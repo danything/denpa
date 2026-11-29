@@ -70,10 +70,16 @@ test.describe("録画の実況", () => {
       const playing = page.waitForRequest(
         /\/api\/recordings\/\d+\/(file|stream)/,
       );
-      await goto(page, `/watch/${id}`);
-      await playing;
-      await page.waitForTimeout(2_000);
-      release();
+      try {
+        await goto(page, `/watch/${id}`);
+        await playing;
+        // 過去ログは録画の先頭から訊くので、先頭より 2 秒進んでから返す (過ぎていたものが 2 秒ぶんある)
+        await page.waitForFunction(
+          () => (document.querySelector("video")?.currentTime ?? 0) >= 2,
+        );
+      } finally {
+        release();
+      }
       await expect(page.getByTestId("jikkyo-comment").first()).toHaveText(
         "録画のコメント",
         { timeout: 20_000 },
