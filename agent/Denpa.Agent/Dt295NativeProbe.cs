@@ -112,7 +112,8 @@ public static class Dt295NativeProbe
     /// <summary>
     /// 選局を <paramref name="options"/>.LockTest 回くり返して、成功した割合と時間を出す (選局の手順や待ちを変えたときの確認用)。
     /// 毎回、同じ種別の別のチャンネル (--alt) に周波数だけ合わせて前の選局から離してから、測るチャンネルを選局する。--alt が選局表に無い名前 (none) なら離さず、同じチャンネルの選局し直しを測る。
-    /// --reopen を付けると毎回機材を閉じて開き直す (INITIALIZE の待ちを試すとき)。成功は、選局が受信を確認して最初の TS が届くこと
+    /// --reopen を付けると毎回機材を閉じて開き直す (INITIALIZE の待ちを試すとき)。成功は、受信の確認が通って最初の TS が届くこと。
+    /// 「受信の確認」は Tune の中で確認を待った時間で、地上波を B 階層のロックから始めたときはロックと 15 ms の待ちまで。そのときは、選局から確認が通るまでの時間も出す
     /// </summary>
     internal static int LockTest(Options options, Func<Dt295Timeline, Dt295NativeDevice> acquire, Action closeIdle, Action closeAll, TextWriter output)
     {
@@ -120,7 +121,7 @@ public static class Dt295NativeProbe
         Dt295NativeTuner Make() => new($"{Dt295.Model} {options.Port}", () => acquire(timeline), closeIdle);
         var alt = options.Alt ?? DefaultAlt(options.Channel);
         var altTuning = ChannelTable.Parse(alt);
-        var results = new List<(bool Ok, double TotalMs, double LockMs, string? Error)>();
+        var results = new List<(bool Ok, double TotalMs, double LockMs, double ConfirmMs, string? Error)>();
         output.WriteLine($"ロックの試験: {options.Channel} を {options.LockTest} 回 (機材を開き直す: {(options.Reopen ? "はい" : "いいえ")}、離れるチャンネル {alt})");
         Dt295NativeTuner? tuner = null;
         try
@@ -153,12 +154,24 @@ public static class Dt295NativeProbe
                     tuner.Tune(options.Tuning);
                     var total = clock.Elapsed.TotalMilliseconds;
                     var lockMs = timeline.Rows.Skip(before).Where(row => row.Name.StartsWith("受信の確認", StringComparison.Ordinal)).Select(row => row.Ms).DefaultIfEmpty(-1).Last();
-                    results.Add((true, total, lockMs, null));
-                    output.WriteLine($"{i,4}: 成功 {total:F0} ms (受信の確認 {lockMs:F0} ms)");
+                    // 地上波を B 階層のロックから始めたときは、Tune が戻ったあとに受信の確認が通る。通るまで待って、選局からの時間を別に出す
+                    var confirmed = tuner.Confirmed;
+                    var confirmMs = -1.0;
+                    if (!confirmed.IsCompleted)
+                    {
+                        // ストリームが終われば (期限で受信の確認のスレッドが止めた)、待たずに失敗と数える
+                        while (!confirmed.Wait(10))
+                        {
+                            if (!tuner.Tuned || clock.Elapsed > Dt295NativeTuner.LockWait + TimeSpan.FromSeconds(1)) throw new IOException(ITuneDevice.SyncFailed);
+                        }
+                        confirmMs = clock.Elapsed.TotalMilliseconds;
+                    }
+                    results.Add((true, total, lockMs, confirmMs, null));
+                    output.WriteLine($"{i,4}: 成功 {total:F0} ms (受信の確認 {lockMs:F0} ms){(confirmMs >= 0 ? $"。B 階層のロックから始め、選局から受信の確認が通るまで {confirmMs:F0} ms" : "")}");
                 }
                 catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException)
                 {
-                    results.Add((false, clock.Elapsed.TotalMilliseconds, -1, error.Message));
+                    results.Add((false, clock.Elapsed.TotalMilliseconds, -1, -1, error.Message));
                     output.WriteLine($"{i,4}: 失敗 {clock.Elapsed.TotalMilliseconds:F0} ms ({error.Message})");
                 }
             }
@@ -172,9 +185,11 @@ public static class Dt295NativeProbe
         var ok = results.Where(result => result.Ok).ToList();
         var totals = ok.Select(result => result.TotalMs).Order().ToList();
         var locks = ok.Where(result => result.LockMs >= 0).Select(result => result.LockMs).Order().ToList();
+        var confirms = ok.Where(result => result.ConfirmMs >= 0).Select(result => result.ConfirmMs).Order().ToList();
         output.WriteLine($"結果: 成功 {ok.Count}/{results.Count} ({(results.Count == 0 ? 0 : 100.0 * ok.Count / results.Count):F1}%)、"
             + $"最初の TS まで 最小 {At(totals, 0):F0} 中央 {At(totals, 0.5):F0} 90% {At(totals, 0.9):F0} 最大 {At(totals, 1):F0} ms、"
-            + $"受信の確認 最小 {At(locks, 0):F0} 中央 {At(locks, 0.5):F0} 90% {At(locks, 0.9):F0} 最大 {At(locks, 1):F0} ms");
+            + $"受信の確認 最小 {At(locks, 0):F0} 中央 {At(locks, 0.5):F0} 90% {At(locks, 0.9):F0} 最大 {At(locks, 1):F0} ms"
+            + (confirms.Count == 0 ? "" : $"、B 階層のロックから始めた {confirms.Count} 回の選局から受信の確認が通るまで 最小 {At(confirms, 0):F0} 中央 {At(confirms, 0.5):F0} 90% {At(confirms, 0.9):F0} 最大 {At(confirms, 1):F0} ms"));
         return ok.Count == results.Count && results.Count > 0 ? 0 : 1;
     }
 
@@ -300,9 +315,19 @@ public static class Dt295NativeProbe
             {
                 output.WriteLine($"設定: {device.SetUp.Time.TotalMilliseconds:F0} ms、制御転送 {device.SetUp.Controls} 回");
             }
-            output.WriteLine("受信の確認: 受かった");
-            output.WriteLine($"選局から最初の TS: {tuneClock.ElapsedMilliseconds} ms");
             firstTsMs = tuneClock.ElapsedMilliseconds;
+            // 地上波を B 階層のロックから始めたときは、受信の確認が通る前に Tune が戻る (Dt295NativeStream.Begin)。通った時刻は受け終わってから出す
+            var confirmed = tuner.Confirmed;
+            var confirmedMs = -1L;
+            var confirmLater = !confirmed.IsCompleted;
+            if (confirmLater)
+            {
+                output.WriteLine("受信の確認: B 階層のロックから取り込みを始めました (受信の確認は続けています)");
+                _ = confirmed.ContinueWith(_ => Interlocked.Exchange(ref confirmedMs, tuneClock.ElapsedMilliseconds),
+                    CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+            else output.WriteLine("受信の確認: 受かった");
+            output.WriteLine($"選局から最初の TS: {firstTsMs} ms");
             var reading = Stopwatch.StartNew();
             // 読む側は Output を 1 回だけ取る (止めたあとに tuner.Output を取り直すと、選局していないとして例外になる)
             var tsStream = tuner.Output;
@@ -360,6 +385,11 @@ public static class Dt295NativeProbe
             }
             streaming = reading.Elapsed;
             ShowSignal();
+            if (confirmLater)
+            {
+                var confirmMs = Interlocked.Read(ref confirmedMs);
+                output.WriteLine(confirmMs >= 0 ? $"受信の確認: 選局から {confirmMs} ms で受かった" : "受信の確認: 受け終わるまでに通らなかった");
+            }
             if (options.DemodDump && tuner.DumpDemod() is { } dump)
             {
                 output.WriteLine("復調のレジスタ 0x00〜0xFF (受信中。C/N のレジスタを探すときは、アンテナの信号を変えて 2 回取って比べる):");
