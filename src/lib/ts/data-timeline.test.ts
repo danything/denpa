@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { ResponseMessage } from "@danything/arib/bml-protocol";
+import { CLOCK } from "@danything/arib/pes";
 import {
   BML_TS,
   bmlHead,
@@ -12,6 +13,7 @@ import {
   stream,
   tdtPacket as tdt,
 } from "@danything/arib/synth";
+import { packetizePes, pes } from "@danything/arib/synth-av";
 
 import { DataBroadcastCapture } from "./data-capture";
 import {
@@ -144,6 +146,13 @@ describe("replayAt", () => {
 
 describe("DataBroadcastCapture.head", () => {
   const { videoPid } = BML_TS;
+  /** PTS が `seconds` の音声の PES。入れ物の始まりを最初の PCR と同じ時刻に置く (ずれは `ts-head.test.ts` で見る) */
+  const audioAt = (seconds: number) =>
+    packetizePes(
+      0x112,
+      pes(0xc0, Math.round(seconds * CLOCK), new Uint8Array(7)),
+      0,
+    ).packets;
 
   test("最初の TDT から、ファイルの先頭からそこまでに PCR が進んだぶんを引く", () => {
     // 先頭の PCR は 1000 秒。12 秒進んだところで初めて TDT (T1) が来る → 先頭は T1 の 12 秒前
@@ -151,6 +160,7 @@ describe("DataBroadcastCapture.head", () => {
     capture.feed(
       stream(
         pcrPacket(videoPid, 1000),
+        audioAt(1000),
         ...head,
         pcrPacket(videoPid, 1006),
         pcrPacket(videoPid, 1012),
@@ -168,6 +178,7 @@ describe("DataBroadcastCapture.head", () => {
     capture.feed(
       stream(
         pcrPacket(videoPid, wrap - 4),
+        audioAt(wrap - 4),
         ...head,
         pcrPacket(videoPid, 3),
         tdt(T1),

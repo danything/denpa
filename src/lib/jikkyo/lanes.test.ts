@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  elapsedOf,
   Lanes,
   lead,
   lineHeight,
@@ -164,5 +165,28 @@ describe("止めるもの", () => {
       13.5 - 1.625,
     );
     expect(lanes.hold(0, "bottom").top).toBeCloseTo(13.5 - 1.625 - 1);
+  });
+});
+
+describe("録画で流し始める時刻を過ぎてから出すもの", () => {
+  test("過ぎたぶん進めた所から流す。まだなら 0、流れ終わっていれば出さない", () => {
+    expect(elapsedOf(1_000, 1_000, SPAN_MS)).toBe(0);
+    expect(elapsedOf(1_500, 1_000, SPAN_MS)).toBe(0);
+    expect(elapsedOf(1_000, 2_500, SPAN_MS)).toBe(1_500);
+    expect(elapsedOf(1_000, 1_000 + SPAN_MS, SPAN_MS)).toBeNull();
+  });
+
+  test("過去ログが遅れて届いても、時刻どおりに流したときと同じ場所に並ぶ", () => {
+    const onTime = fixed();
+    const tops = [0, 100, 734].map((at) => onTime.flow(at, 200, 1000, 20)!.top);
+    // 3 件とも 2 秒過ぎてからまとめて出す。場所は流し始める時刻で決め、過ぎたぶん進めて流す
+    const late = fixed();
+    const w = 2_000;
+    const placed = [0, 100, 734].map((at) => {
+      const flow = late.flow(at, 200, 1000, 20)!;
+      return { top: flow.top, elapsed: elapsedOf(at, w, flow.duration) };
+    });
+    expect(placed.map((p) => p.top)).toEqual(tops);
+    expect(placed.map((p) => p.elapsed)).toEqual([2_000, 1_900, 1_266]);
   });
 });

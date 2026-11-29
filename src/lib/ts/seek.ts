@@ -56,54 +56,78 @@ export function* pesMarks(bytes: Uint8Array): Generator<PesMark> {
       at = next - PACKET;
       continue;
     }
-    const b1 = bytes[at + 1]!;
-    const b3 = bytes[at + 3]!;
-    // 先頭 (payload_unit_start) だけ。誤り・スクランブルは読まない
-    if (!(b1 & 0x40) || b1 & 0x80 || b3 & 0xc0) continue;
-    const control = (b3 >> 4) & 0x03;
-    if (!(control & 0x01)) continue;
-    const offset = at + 4 + (control & 0x02 ? 1 + bytes[at + 4]! : 0);
-    // 先頭の 9 バイト + PTS の 5 バイトがパケットの中に収まっていること
-    if (offset + 14 > at + PACKET) continue;
-    // PES の先頭 (00 00 01) で、PTS が付いているもの
-    if (u16(bytes, offset) !== 0 || bytes[offset + 2] !== 1) continue;
-    if (!(bytes[offset + 7]! & 0x80)) continue;
-    yield { id: bytes[offset + 3]!, pts: readStamp(bytes, offset + 9), at };
+    const mark = pesMark(bytes, at);
+    if (mark !== null) yield mark;
   }
+}
+
+/**
+ * `at` から始まる TS パケット 1 つが PTS の付いた PES の先頭なら、その印。**誤りの印・スクランブルの残るパケットは読まない**。
+ * 切り分け済みのパケットを 1 つずつ見るとき (`ts-head.ts`) にも使う
+ */
+export function pesMark(bytes: Uint8Array, at = 0): PesMark | null {
+  if (at + PACKET > bytes.length || bytes[at] !== SYNC) return null;
+  const b1 = bytes[at + 1]!;
+  const b3 = bytes[at + 3]!;
+  // 先頭 (payload_unit_start) だけ。誤り・スクランブルは読まない
+  if (!(b1 & 0x40) || b1 & 0x80 || b3 & 0xc0) return null;
+  const control = (b3 >> 4) & 0x03;
+  if (!(control & 0x01)) return null;
+  const offset = at + 4 + (control & 0x02 ? 1 + bytes[at + 4]! : 0);
+  // 先頭の 9 バイト + PTS の 5 バイトがパケットの中に収まっていること
+  if (offset + 14 > at + PACKET) return null;
+  // PES の先頭 (00 00 01) で、PTS が付いているもの
+  if (u16(bytes, offset) !== 0 || bytes[offset + 2] !== 1) return null;
+  if (!(bytes[offset + 7]! & 0x80)) return null;
+  return { id: bytes[offset + 3]!, pts: readStamp(bytes, offset + 9), at };
 }
 
 /** 0〜一周の手前に置き直す (90 kHz) */
 export const inWrap = (value: number) => ((value % WRAP) + WRAP) % WRAP;
 
 /** 一周の中の差 `a - b` を、-半周〜+半周に置き直す (90 kHz) */
-function delta(a: number, b: number): number {
+export function delta(a: number, b: number): number {
   const d = inWrap(a - b);
   return d >= WRAP / 2 ? d - WRAP : d;
 }
 
+/** **入れ物の始まり (90 kHz)。** 録画の先頭のバイト列から。読めなければ null。決め方は `HeadPts` */
+export function tsHead(bytes: Uint8Array): number | null {
+  const head = new HeadPts();
+  for (const mark of pesMarks(bytes)) head.add(mark.id, mark.pts);
+  return head.value;
+}
+
 /**
- * **入れ物の始まり (90 kHz)。** 録画の先頭のバイト列から。読めなければ null。
+ * **入れ物の始まりを、PES を見た順に絞る** (`tsHead` と、録りながら測る `ts-head.ts` で同じ決め方にする)。
  *
- * ffmpeg の `start_time` と同じ決め方にする (libavformat の `update_stream_timings`)。
+ * ffmpeg の `start_time` と同じ決め方 (libavformat の `update_stream_timings`)。
  * 映像と音声の最初の PTS のうち早いほう。字幕などの PTS は、それより 1 秒以内に早いときだけ使う
  * (`start_time - start_time_text < AV_TIME_BASE`)。映像は B フレームのぶん後の PES に
  * 早い PTS があるので、見えた中でいちばん早いものを採る
  */
-export function tsHead(bytes: Uint8Array): number | null {
-  let ref: number | null = null;
-  let av: number | null = null;
-  let text: number | null = null;
-  for (const mark of pesMarks(bytes)) {
-    ref ??= mark.pts;
-    const d = delta(mark.pts, ref);
-    if (isVideo(mark.id) || isAudio(mark.id))
-      av = av === null ? d : Math.min(av, d);
-    else if (mark.id === PRIVATE_1)
-      text = text === null ? d : Math.min(text, d);
+export class HeadPts {
+  private ref: number | null = null;
+  private av: number | null = null;
+  private text: number | null = null;
+
+  /** PTS の付いた PES の先頭を 1 つ (`pesMarks` の `id` と `pts`) */
+  add(id: number, pts: number): void {
+    this.ref ??= pts;
+    const d = delta(pts, this.ref);
+    if (isVideo(id) || isAudio(id))
+      this.av = this.av === null ? d : Math.min(this.av, d);
+    else if (id === PRIVATE_1)
+      this.text = this.text === null ? d : Math.min(this.text, d);
   }
-  if (ref === null || av === null) return null;
-  const first = text !== null && text < av && av - text < CLOCK ? text : av;
-  return inWrap(ref + first);
+
+  /** 入れ物の始まり (90 kHz。一周の中)。映像か音声の PES をまだ見ていなければ null */
+  get value(): number | null {
+    const { ref, av, text } = this;
+    if (ref === null || av === null) return null;
+    const first = text !== null && text < av && av - text < CLOCK ? text : av;
+    return inWrap(ref + first);
+  }
 }
 
 /** 先頭から数えた秒。一周をまたいでも増え続ける (録画は一周より短い)。先頭の少し前は負 */
@@ -130,7 +154,7 @@ export function lastMediaPts(bytes: Uint8Array): number | null {
 export type ReadAt = (offset: number, length: number) => Promise<Uint8Array>;
 
 /** 先頭の PTS を探すのに読む量。映像と音声の最初の PES が必ず入る長さ */
-const HEAD_BYTES = 4 * 1024 * 1024;
+export const HEAD_BYTES = 4 * 1024 * 1024;
 
 /** **録画の先頭を読んで、入れ物の始まり (`tsHead`) を返す。** 読めなければ null */
 export async function readHead(read: ReadAt): Promise<number | null> {

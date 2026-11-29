@@ -5,6 +5,7 @@
   import type { Comment } from "#lib/jikkyo/comments.js";
   import type { JikkyoFeed } from "#lib/jikkyo/feed.svelte.js";
   import {
+    elapsedOf,
     fontSize,
     Lanes,
     lead,
@@ -29,6 +30,9 @@
    *   外へ出すのは枠が舞台の幅いっぱいのときだけ (データ放送の小窓などでは、枠と舞台の端の間で欠けて見える)
    * - 録画 (`ahead`) は外を渡るぶん (コメントごとの速さで決まる) 早く流し始め、枠の右の端に着く時刻を外が無いときと同じにする。ライブは届いたときに
    *   外の右の端から流すので、枠に入るのがそのぶん遅れる
+   * - **録画で流し始める時刻を過ぎてから出すものは、いまある位置から流す** (`elapsedOf`。CSS の負の `animation-delay`)。
+   *   過去ログが再生より遅れて届いた (開いてすぐ頭の CM を飛ばすと、届く前に本編が始まる)・飛んだ直後に外を渡るぶん。
+   *   右の端から流すと、過ぎたぶん (最大 10 秒。`cursor.ts` の `LATE_MS`) 映像より遅れて見えていた。流れ終わっているものは出さない
    * - 動きは CSS の `translateX` だけ (JS では動かさない)。止めたら `animation-play-state: paused`、
    *   速さを変えたら長さを割る。流し終えたら外す
    * - 色・位置・大きさはコメントのコマンドどおり (`command.ts`。既定は白で右から左へ)。`ue`・`shita` は枠の中の上・下の端から積んで 3 秒止める
@@ -66,6 +70,8 @@
     rows: number;
     /** 流れ終わるまで (放送時刻の ms) */
     duration: number;
+    /** 出したときに、もう進んでいたぶん (放送時刻の ms。`elapsedOf`) */
+    elapsed: number;
     width: number;
     /** 止めて置く (上・下・動きを減らす設定) */
     still: boolean;
@@ -210,6 +216,14 @@
     return comment.at - lead(frame.width, width, path.right);
   }
 
+  /**
+   * 場所を決める時刻。録画は流し始める時刻 (`startOf`) で、過ぎていれば過ぎたぶん進めて流す (`elapsedOf`)。
+   * ライブは前もって分からないので、届いたいまから流す
+   */
+  function placeAt(comment: Comment, path: Outside, w: number): number {
+    return ahead ? Math.min(w, startOf(comment, path)) : w;
+  }
+
   function tick(): void {
     const w = air();
     if (w === null || frame.width <= 0) return;
@@ -241,16 +255,20 @@
       const still = stillOf(comment);
       const { px, width } = sizeOf(comment, still);
       const rows = px / size;
+      const at = placeAt(comment, path, w);
       const flow = still
-        ? lanes.hold(w, style.place === "shita" ? "bottom" : "top", rows)
-        : lanes.flow(w, width, frame.width, px, rows, path);
+        ? lanes.hold(at, style.place === "shita" ? "bottom" : "top", rows)
+        : lanes.flow(at, width, frame.width, px, rows, path);
       if (flow === null) continue;
+      const elapsed = elapsedOf(at, w, flow.duration);
+      if (elapsed === null) continue;
       added.push({
         id: nextId++,
         text: comment.text,
         top: flow.top,
         rows,
         duration: flow.duration,
+        elapsed,
         width,
         still,
         size: px,
@@ -289,6 +307,9 @@
     style:--from="{frame.width + item.path.right}px"
     style:--to="{-item.width - item.path.left}px"
     style:animation-duration|important="{item.duration / Math.max(rate, 0.1)}ms"
+    style:animation-delay|important={item.elapsed > 0
+      ? `${-item.elapsed / Math.max(rate, 0.1)}ms`
+      : undefined}
     onanimationend={end}>{item.text}</span
   >
 {/snippet}

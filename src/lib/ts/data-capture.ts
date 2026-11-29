@@ -60,8 +60,8 @@ export class DataBroadcastCapture {
    * ここまでに並んだ変化。渡し終えてから読む。
    *
    * **NPT 参照には、TS の先頭から PCR が進んだぶんで時刻を付ける** (`nptUpdated` の `timeUnixMillis`)。観る画面は再生位置を
-   * 同じ物差しで放送の時刻に直す (`watch/[id]` の `airTime`) ので、TDT のずれは入らない。ffmpeg が先頭を最初の PTS に寄せるぶん
-   * (`ts-head.ts`。1 秒足らず) だけ NPT が遅れる。並べる位置 (`at`) は TDT の粒度のまま (ほかの変化と同じ順に並べるため)。先頭は TDT を見るまで決まらないので、ここで付ける
+   * 同じ物差しで放送の時刻に直す (`watch/[id]` の `airTime`。先頭は入れ物の始まりの放送時刻。`ts-head.ts`) ので、TDT のずれは入らない。
+   * 並べる位置 (`at`) は TDT の粒度のまま (ほかの変化と同じ順に並べるため)。先頭は TDT を見るまで決まらないので、ここで付ける
    */
   result(): TimedMessage[] {
     const anchor = this.measure.anchor;

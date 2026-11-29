@@ -73,6 +73,20 @@ export function lead(frameWidth: number, width: number, right: number): number {
   return frameWidth > 0 && speed > 0 ? right / speed : 0;
 }
 
+/**
+ * 流し始める時刻 `start` を過ぎてから出すもの (録画で、過去ログが再生より遅れて届いた・飛んだ直後に外を渡るぶん) を、
+ * いま (`now`) どれだけ進めた所から流すか (放送時刻の ms)。**右の端から流し直さず、いまある位置から流す**
+ * (流し直すと、過ぎたぶんだけ映像より遅れて見える)。流れ終わっている (`duration` を過ぎた) なら null で、流さない
+ */
+export function elapsedOf(
+  start: number,
+  now: number,
+  duration: number,
+): number | null {
+  const elapsed = Math.max(0, now - start);
+  return elapsed < duration ? elapsed : null;
+}
+
 /** 1 件の置き方 */
 interface Flow {
   /** 上の端 (枠の上から、行の高さを 1 として) */

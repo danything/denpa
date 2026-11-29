@@ -57,11 +57,36 @@ test.describe("録画の実況", () => {
           set: () => {},
         });
       });
+      /*
+       * 過去ログは再生が始まってから返す (開いてすぐ頭の CM を飛ばすと、届く前に本編が始まる)。過ぎていたものは
+       * 右の端から流し直さず、いまある位置から流す (負の `animation-delay`)。右の端から流すと、過ぎたぶん映像より遅れて見えていた
+       */
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/api/jikkyo/kakolog?*", async (route) => {
+        await held;
+        await route.continue();
+      });
+      const playing = page.waitForRequest(
+        /\/api\/recordings\/\d+\/(file|stream)/,
+      );
       await goto(page, `/watch/${id}`);
+      await playing;
+      await page.waitForTimeout(2_000);
+      release();
       await expect(page.getByTestId("jikkyo-comment").first()).toHaveText(
         "録画のコメント",
         { timeout: 20_000 },
       );
+      const delays = await page
+        .getByTestId("jikkyo-comment")
+        .evaluateAll((spans) =>
+          spans.map((span) =>
+            parseFloat(getComputedStyle(span).animationDelay),
+          ),
+        );
+      // 秒。1 秒より前から進めて流しているものがある
+      expect(Math.min(...delays)).toBeLessThan(-1);
       // 開いたときに 1 回だけ、録画の先頭から訊く
       const asked = await nx.kakolog();
       expect(asked).toHaveLength(1);
