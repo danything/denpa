@@ -1,7 +1,7 @@
 # 借りているもの (ライセンス)
 
 denpa 自身は **AGPL-3.0-or-later** ([LICENSE](../LICENSE)) です。ただし `packages/arib/` (npm の `@danything/arib`。
-denpa のリリースといっしょに出す) は **MIT** ([packages/arib/LICENSE](../packages/arib/LICENSE)) です。
+denpa のリリースといっしょに出す) は **MPL-2.0** ([packages/arib/LICENSE](../packages/arib/LICENSE)) です。2.7.1 までは MIT で、そのころに MIT で寄せられたコードの著作権表示と許諾の表示は同じ LICENSE に残してあります。
 チューナーエージェント (`agent/`) は **MPL-2.0** ([agent/LICENSE](../agent/LICENSE)) で、ASICEN 系の機材の子プロセス (`agent/asicen/`。asicen-userland を組み込んだ別のプログラム) だけが **GPL-2.0-only** です。
 エージェントとはやりとりするだけの別のプログラムなので、エージェントは MPL-2.0 のままです ([下](#asicen-の子プロセス))。ここには、**コンテナ
 イメージに同梱して配っているもの・リポジトリに写してあるもの・ブラウザへ配る束に

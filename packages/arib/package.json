@@ -1,8 +1,8 @@
 {
   "name": "@danything/arib",
-  "version": "2.7.1",
-  "description": "日本のデジタル放送 (ARIB) の TS と MMT/TLV を読む: PSI・PES・EIT・ARIB の文字・字幕・データ放送、TLV・MMTP・MMT-SI・MH-EIT",
-  "license": "MIT",
+  "version": "3.0.0",
+  "description": "日本のデジタル放送 (ARIB) の TS と MMT/TLV を読んで扱う: PSI・PES・EIT・ARIB の文字・字幕・データ放送、TLV・MMTP・MMT-SI・MH-EIT、録画の CM 検出",
+  "license": "MPL-2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/danything/denpa.git",
@@ -18,7 +18,11 @@
     "caption",
     "bml",
     "mmt",
-    "tlv"
+    "tlv",
+    "cm-detection",
+    "commercial-detection",
+    "logo-detection",
+    "ffmpeg"
   ],
   "type": "module",
   "sideEffects": false,
