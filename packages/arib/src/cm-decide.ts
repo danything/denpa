@@ -30,7 +30,7 @@ export interface CmInput {
   logoBlind?: Range[];
   /** 番組の尺 (番組表。秒)。録画の先頭と末尾に入った前後の番組を見分けるのに使う */
   programLength?: number;
-  /** 番組表どおりなら番組が始まる秒 (録画の先頭の放送時刻から測る。denpa では `encoder.programSpan`)。番組の置き場所が決めきれないときの目安 */
+  /** 番組表どおりなら番組が始まる秒 (ほかの秒と同じ物差し。denpa では `encoder.programSpan` から捨てた先頭を引いたもの)。番組の置き場所が決めきれないときの目安 */
   programStart?: number;
 }
 

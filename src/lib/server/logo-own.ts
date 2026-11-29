@@ -33,11 +33,8 @@ import { run } from "./stream";
  * **局ロゴの判定。** どのコマにロゴが出ているかを調べる。
  *
  * 覚え方と当て方は `@danything/arib/logo-detect`、ffmpeg に渡す引数と届いたコマの読み方は `@danything/arib/logo-scan`。
- * ここは ffmpeg を起動するところと、覚えたものの置き場と、覚え直すかの判断です。
- *
- * 1. 覚えるときは、キーフレームだけ散らして抜き、上下 1/5 の範囲で線の向きを足し合わせて在り処を割り出す。局のぶんを覚えていれば飛ばす
- * 2. 当てるときは、ロゴの枠を CM 検出の 1 回のデコード (`@danything/arib/cm-scan`) で全部のコマから切り出してもらい、
- *    点を付けて区間にする。ついでに散らしたコマを足して、覚えたものを育てる
+ * ここは覚えるときに ffmpeg を起動するところと、覚えたものの置き場と、覚え直すかの判断です。局のぶんを覚えていれば覚えるのは飛ばす。
+ * 当てるコマは、CM 検出の 1 回のデコード (`@danything/arib/cm-scan`) から受け取る。
  *
  * 覚えたものは局ごとの入れ物に、コマの大きさごとに置く (`logo-data.logoRepo`・`modelFile`)。
  * 「覚え直す」で入れ物ごと捨てると、次の録画で一から覚える。
@@ -111,7 +108,7 @@ function track(model: LogoModel, video: Video): Tracker | string {
   return typeof opened === "string" ? failureText(opened) : opened;
 }
 
-/** キーフレームを散らして抜き、上下 1/5 の範囲で向きを足し合わせて在り処を割り出す */
+/** この録画から覚える (ffmpeg を起動して `learnReader` に渡す) */
 async function learn(
   input: string,
   video: Video,
