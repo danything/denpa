@@ -52,28 +52,31 @@ function issue(): Promise<string> {
 }
 
 /** いまのトークン (無ければ受け取る) */
-export async function hubToken(): Promise<string> {
+async function hubToken(): Promise<string> {
   return storedToken() ?? issue();
 }
 
 /**
  * hub を呼ぶ。トークンを付け、401 なら 1 回だけ取り直してやり直す。`path` は `/jikkyo/...`。
- * 長く読むもの (SSE) は `signal` で止める。無ければ `HUB_TIMEOUT` で打ち切る
+ * 長く読むもの (SSE) は `signal` で止める。無ければ `HUB_TIMEOUT` で打ち切る。
+ * 中身がトークンで変わるもの (書いた人の ID) は、`init` をトークンから作る関数で渡す (取り直したら新しいトークンで作り直す)
  */
 export async function hubFetch(
   path: string,
-  init: RequestInit = {},
+  init: RequestInit | ((token: string) => RequestInit) = {},
 ): Promise<Response> {
-  const send = (token: string) =>
-    fetch(`${config.hubUrl}${path}`, {
-      ...init,
+  const send = (token: string) => {
+    const made = typeof init === "function" ? init(token) : init;
+    return fetch(`${config.hubUrl}${path}`, {
+      ...made,
       headers: {
-        ...(init.headers as Record<string, string> | undefined),
+        ...(made.headers as Record<string, string> | undefined),
         Authorization: `Bearer ${token}`,
         "User-Agent": userAgent(),
       },
-      signal: init.signal ?? AbortSignal.timeout(HUB_TIMEOUT),
+      signal: made.signal ?? AbortSignal.timeout(HUB_TIMEOUT),
     });
+  };
   const token = await hubToken();
   const res = await send(token);
   if (res.status !== 401) return res;

@@ -7,11 +7,10 @@ import {
   AUTHOR_COOKIE,
   authorId,
   hubFetch,
-  hubToken,
   newAuthorKey,
 } from "#lib/server/jikkyo-hub.js";
 
-import { readBody } from "../niconico/request.server";
+import { readBody } from "../request.server";
 
 /** 書いた人の鍵の Cookie の長さ (秒。ブラウザの上限の 400 日) */
 const AUTHOR_COOKIE_AGE = 400 * 24 * 60 * 60;
@@ -48,21 +47,24 @@ export async function POST(event) {
 
   let res: Response;
   try {
-    const token = await hubToken();
-    res = await hubFetch(`/jikkyo/channels/${body.channel}/comments`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        author: authorId(token, key),
-        text: text.trim(),
-        color: style.color,
-        position: style.position,
-        size: style.size,
+    // 書いた人の ID はトークンから作るので、hub がトークンを取り直させたら作り直す
+    res = await hubFetch(
+      `/jikkyo/channels/${body.channel}/comments`,
+      (token) => ({
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          author: authorId(token, key),
+          text: text.trim(),
+          color: style.color,
+          position: style.position,
+          size: style.size,
+        }),
       }),
-    });
+    );
   } catch {
     return json({ result: "unknown" satisfies PostResult });
   }

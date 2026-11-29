@@ -3,10 +3,10 @@ import { error, type RequestEvent } from "@sveltejs/kit";
 import { settings } from "#lib/server/settings.js";
 
 /** 実況のチャンネルの ID (`jk1` など。`#lib/jikkyo/channels.ts`) */
-const CHANNEL = /^jk\d{1,4}$/;
+export const CHANNEL = /^jk\d{1,4}$/;
 
 /**
- * 公式の実況へのリクエストの本文を読む。世帯の設定 (連携の「実況」) がオフなら 403。
+ * 実況 (hub と公式) へのリクエストの本文を読む。世帯の設定 (連携の「実況」) がオフなら 403。
  * **JSON だけ受ける** (415)。信頼するネットワークの人は Cookie ではなく接続元で通るので、よそのサイトのフォームから
  * 書き込ませないため (JSON の送信はよそのサイトからだとプリフライトで止まる)
  */

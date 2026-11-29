@@ -496,10 +496,7 @@ export function canceledBroadcasts(at: number): Declined {
  * (`reservations.decided_at`) より新しいときだけ勝つ。同じ時刻なら人が勝つ。
  * 列を足す前のルールと予約はどちらも 0 なので、上げただけでは今までどおり人が勝ち、ルールを保存し直すと効く
  */
-export function ruleWins(
-  rule: Pick<Rule, "decided_at">,
-  decidedAt: number,
-): boolean {
+function ruleWins(rule: Pick<Rule, "decided_at">, decidedAt: number): boolean {
   return rule.decided_at > decidedAt;
 }
 
@@ -1007,7 +1004,7 @@ interface RuleSync {
  * - 手動予約より後に保存したルールは、手動予約をそのルールの予約に切り替える (`claimed_from = manual`)
  * - 引き取った予約を受け持つルールが無くなったら (消した・止めた・外れた)、消さずに引き取る前の形に戻す。
  *   消すと人の決定の記録が無くなり、取り消しより前のルールが立て直したり、人が録ると決めた回が録れなくなったりする。
- *   受け持てるのは、人の決定より新しいルールだけ (古いルールが拾うと、人が決めたことを覆す)
+ *   受け持てるのは、人の決定より新しいルールだけ (古いルールが受け持つと、人が決めたことを覆す)
  * - 録り始めたものは触らない (番組表はこれから始まる番組だけを読み、書き換えるのは `started_at` が空の行だけ)
  *
  * ### 引っ込めないもの

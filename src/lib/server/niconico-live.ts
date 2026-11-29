@@ -46,7 +46,7 @@ export const BATCH = 400;
 /** 最後の `feed` の返事からこの間は「聴かれている」(ms)。上限で閉じない */
 export const HOLD = 10_000;
 /** 局ごとに持つコメントの長さ (受けた時刻で。ms) */
-export const RING = 2 * 60_000;
+const RING = 2 * 60_000;
 
 /** 欄と画面に返す接続の状態 */
 export type LiveState =
@@ -127,7 +127,7 @@ export function allowedSocket(url: string): boolean {
 }
 
 /** `reconnect` で受けたトークンに替えた URL。URL に `audience_token` が無ければ null (hub から受け取り直す) */
-export function reconnectUrl(url: string, token: unknown): string | null {
+function reconnectUrl(url: string, token: unknown): string | null {
   if (typeof token !== "string" || token === "") return null;
   try {
     const target = new URL(url);
@@ -140,7 +140,7 @@ export function reconnectUrl(url: string, token: unknown): string | null {
 }
 
 /** 受けたコメントを端末に渡す形に。流さないもの (空・運営の命令) は null。決まりは `comments.ts` の `toComment` と同じ */
-export function toFeedComment(chat: OfficialChat): FeedComment | null {
+function toFeedComment(chat: OfficialChat): FeedComment | null {
   const text = chat.text.trim();
   if (text === "" || /^\/[a-z]/.test(text)) return null;
   const style = readMail(chat.mail);
@@ -725,7 +725,7 @@ export class NiconicoLive {
     return result;
   }
 
-  /** 全部閉じる (連携を外した) */
+  /** 全部閉じる (連携を外した・世帯の設定で実況をオフにした) */
   closeAll(): void {
     for (const session of [...this.sessions.values()]) session.close();
     this.down.clear();

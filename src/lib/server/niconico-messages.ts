@@ -31,7 +31,7 @@ function varint(
   return null;
 }
 
-/** メッセージを 1 つ、フィールドに分ける。形が壊れていたら投げる */
+/** メッセージを 1 つ、フィールドに分ける。形式が壊れていたら例外を投げる */
 function fields(buf: Uint8Array): Field[] {
   const out: Field[] = [];
   let at = 0;

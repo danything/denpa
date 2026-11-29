@@ -40,13 +40,13 @@ export interface FeedResult {
 
 /** 控えに持つ長さと件数 */
 export const KEEP = 15 * 60_000;
-export const KEEP_COUNT = 1000;
+const KEEP_COUNT = 1000;
 /** 新しいものが無いとき、返事を待つ長さ (ms) */
 export const LONG_POLL = 20_000;
 /** 呼ばれなくなってから hub への購読を閉じるまで (ms) */
 export const IDLE = 30_000;
 /** 知らない局を繋ぎ直さない長さ (ms) */
-export const UNKNOWN_WAIT = 10 * 60_000;
+const UNKNOWN_WAIT = 10 * 60_000;
 /** 局を開いたときに、hub に繋がるのを待つ上限 (ms) */
 export const CONNECT_WAIT = 3_000;
 const RETRY_MIN = 1_000;
@@ -132,6 +132,8 @@ class Channel {
 
   /** 新しいものか状態の変化が来るまで待つ (`ms` まで) */
   wait(ms: number, signal: AbortSignal | undefined): Promise<void> {
+    // もう止められていれば待たない (受け手を足す前に済んだ abort のイベントは届かない)
+    if (signal?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
       const done = () => {
         this.waiters.delete(done);
@@ -213,12 +215,15 @@ class Channel {
         if (signal.aborted) return;
       }
       this.setHub("down");
+      // 待ち終えたら abort の受け手を外す (繋ぎ直すたびに足さない)
       await new Promise<void>((resolve) => {
-        const timer = this.deps.setTimeout(resolve, retry);
-        signal.addEventListener("abort", () => {
+        const done = () => {
           this.deps.clearTimeout(timer);
+          signal.removeEventListener("abort", done);
           resolve();
-        });
+        };
+        const timer = this.deps.setTimeout(done, retry);
+        signal.addEventListener("abort", done);
       });
       retry = Math.min(retry * 2, RETRY_MAX);
     }
