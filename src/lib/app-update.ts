@@ -1,5 +1,7 @@
 import type { NavigationType } from "$app/navigation";
 
+import { RETURN_PATH } from "./niconico";
+
 /**
  * **サーバが新しいバージョンになったあと、画面を新しいバージョンに替える時を決める** (`Shell.svelte`)。
  *
@@ -8,7 +10,7 @@ import type { NavigationType } from "$app/navigation";
  * 新しいバージョンが出たかは SvelteKit が調べる (`$app/state` の `updated`。画面に戻ったとき・フォーカスが戻ったとき・
  * データの応答の `x-sveltekit-version`・1 時間ごと)。替えるのは次の 2 つの時だけにする。
  *
- * - 画面に戻ってきたとき。再生している画面・入力した画面・ダイアログを開いている間など、読み込み直すと失うものがあるときはそのままにする (`Shell.svelte` の `replaceable`)
+ * - 画面に戻ってきたとき (下の `keepsOnReturn` と `Shell.svelte` の `replaceable`)
  * - 別の画面へ移るとき (下の `loadsFully`)。移る先は読み込み直しても失うものが無い
  */
 
@@ -16,8 +18,19 @@ import type { NavigationType } from "$app/navigation";
 export interface Move {
   type: NavigationType;
   willUnload: boolean;
-  from: { url: URL } | null;
+  from: { url: URL; route: { id: string | null } } | null;
   to: { url: URL } | null;
+}
+
+/**
+ * **戻ってきても読み込み直さない画面か** (経路 `route.id` で見る)。映像の画面は `Shell.svelte` が別に見る。
+ *
+ * - `/offline` は再生が始めからになる
+ * - テレビのペアリング (`/device`) は、送ったあとの画面が POST の応答なので、読み込み直すと送り直すかを聞かれる
+ * - ニコニコとの連携の戻り先は結果を URL から消してあるので、読み込み直すと「連携の結果がありません」になる
+ */
+export function keepsOnReturn(route: string | null): boolean {
+  return route === "/offline" || route === "/device" || route === RETURN_PATH;
 }
 
 /**
@@ -28,9 +41,11 @@ export interface Move {
  * - 同じパスで `?` だけ変わる移動 (絞り込み・検索の言葉を URL に書くもの) は替えない。入力の途中で読み込み直すと、打っている欄から焦点が外れる
  * - 戻る・進む (`popstate`) は替えない。読み込みに替えると履歴に 1 つ余分に積まれる
  * - ページを離れる移動 (`willUnload`。外のサイト・ブラウザの再読み込み) は、もともと読み込み直す
+ * - ニコニコとの連携の戻り先から移るときは替えない。戻り先を履歴から消して移る (`replaceState`) が、読み込みに替えると履歴に残る
  */
 export function loadsFully(move: Move): boolean {
   if (move.willUnload || move.to === null) return false;
   if (move.type !== "link" && move.type !== "goto") return false;
+  if (move.from?.route.id === RETURN_PATH) return false;
   return move.to.url.pathname !== move.from?.url.pathname;
 }

@@ -14,7 +14,7 @@
   import Settings from "~icons/lucide/settings";
   import Tv from "~icons/lucide/tv";
 
-  import { loadsFully } from "#lib/app-update.js";
+  import { keepsOnReturn, loadsFully } from "#lib/app-update.js";
   import type { ChannelNotice as NoticeKind } from "#lib/channel-notice.js";
   import ChannelAlert from "#lib/components/ChannelAlert.svelte";
   import ChannelAlertDot from "#lib/components/ChannelAlertDot.svelte";
@@ -34,7 +34,6 @@
   import { markLite } from "#lib/lite.js";
   import { measure } from "#lib/measure.svelte.js";
   import { minuteClock } from "#lib/minute-clock.svelte.js";
-  import { RETURN_PATH } from "#lib/niconico.js";
   import { savingInPage, startOffline } from "#lib/offline.svelte.js";
   import { TABLETOP } from "#lib/phone-form.js";
   import { followNavigation, reload } from "#lib/reload.svelte.js";
@@ -225,21 +224,18 @@
    *
    * 画面に戻ってきたとき (下の `refresh`) は、その場で読み込み直してよい画面だけ替える。
    *
-   * - 映像の画面と /offline は再生が始めからになるので替えない
-   * - 開いてから入力した画面 (`edited`) は打ったものが消え、ダイアログ (番組の詳細・登録など) を開いている間は閉じてしまうので替えない
-   * - テレビのペアリング (`/device`) は送ったあとの画面が POST の応答なので、読み込み直すと送り直すかを聞かれる。
-   *   ニコニコとの連携の戻り先は、結果を URL から消してあるので、読み込み直すと「連携の結果がありません」になる
+   * - 映像の画面は再生が始めからになるので替えない。ほかに替えない画面は `keepsOnReturn`
+   * - 開いてから入力した画面 (`edited`) は打ったものが消えるので替えない
+   * - ダイアログ (番組の詳細・登録など) を開いている間は閉じてしまうので替えない。どのダイアログも `showModal` で開く (開いている間だけ `open` が付く)
    *
    * どれも、次に別の画面へ移るときに替わる (`beforeNavigate`)。
-   * 端末に保存している最中 (ページで受け取っているとき。`savingInPage`) は、読み込み直すと受け取りが止まるので、移るときも替えない。
-   * ニコニコとの連携の戻り先から移るときも替えない。戻り先を履歴から消して移る (`replaceState`) が、読み込みに替えると履歴に残る
+   * 端末に保存している最中 (ページで受け取っているとき。`savingInPage`) は、読み込み直すと受け取りが止まるので、移るときも替えない
    */
   let edited = false;
-  const KEEP_ROUTES = ["/offline", "/device", RETURN_PATH];
   const replaceable = () =>
     !edited &&
     !video &&
-    !KEEP_ROUTES.includes(page.route.id ?? "") &&
+    !keepsOnReturn(page.route.id) &&
     document.querySelector("dialog[open]") === null &&
     !savingInPage();
   onMount(() => {
@@ -254,7 +250,7 @@
   });
   beforeNavigate((move) => {
     if (!updated.current || move.to === null || !loadsFully(move)) return;
-    if (savingInPage() || move.from?.route.id === RETURN_PATH) return;
+    if (savingInPage()) return;
     move.cancel();
     location.href = move.to.url.href;
   });
