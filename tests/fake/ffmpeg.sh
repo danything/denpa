@@ -35,6 +35,11 @@ for arg in "$@"; do
     prev="$arg"
 done
 
+# 切り抜きの画像が読めるかの確かめ (`server/clips.ts` の `readableArgs`)。本物はデコードして捨てるだけなので、何もせずに通す
+if printf '%s\n' "$@" | grep -qx -- '-xerror'; then
+    exit 0
+fi
+
 # 切り抜きの AVIF (`server/clips.ts` の `avifArgs`)。本物は 2 枚 (そのままと一覧用) を書く。ここでは
 # 受けた映像 (最初の `-i`。字幕・コメントの重ねは後ろの `-i`) をそのまま両方へ写す (中身は WebP などのままだが、
 # ブラウザは中身で読むので映る)。重ねは写さない (出し入れしても画像は替わらない)。

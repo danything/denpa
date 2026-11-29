@@ -34,6 +34,7 @@ const {
   checkImage,
   checkParts,
   clipImage,
+  clipReady,
   clipLayer,
   clipSrcDir,
   ClipError,
@@ -47,14 +48,31 @@ const {
   findClips,
   imageInfo,
   liveScene,
+  readableArgs,
   readClipForm,
   recordingScene,
-  saveClip,
+  saveClip: saveClipNow,
   sceneTime,
   setClipLayers,
 } = await import("./clips");
 const { deleteRecordingFiles } = await import("./files");
 const { CLIP_BYTES_MOST, CLIP_PAGE } = await import("../clips");
+
+/** 行の画像の名前 */
+function fileOfId(id: number): string {
+  return orm().select().from(clips).where(eq(clips.id, id)).get()!.file;
+}
+
+/**
+ * 置いて、AVIF ができるまで待つ。`saveClip` は AVIF を作り終える前に返す (作るのは後から。`clipReady` で待てる)
+ */
+async function saveClip(
+  ...args: Parameters<typeof saveClipNow>
+): Promise<Clip> {
+  const clip = await saveClipNow(...args);
+  await clipReady({ id: clip.id, file: fileOfId(clip.id) });
+  return clip;
+}
 
 /**
  * 偽 ffmpeg。`-f avif` の次の名前へ、最初の入力 (映像) を写す (`tests/fake/ffmpeg.sh` と同じ振る舞い)。
@@ -757,16 +775,18 @@ describe("字幕・コメントを分けて受ける", () => {
       "",
     );
     const rows = orm().select().from(clips).all();
-    const cache = (clip: Clip, version: string | null) =>
-      clipImage(
-        { ...clip, file: rows.find((row) => row.id === clip.id)!.file },
-        false,
-        version,
+    const cache = async (clip: Clip, version: string | null) =>
+      (
+        await clipImage(
+          { ...clip, file: rows.find((row) => row.id === clip.id)!.file },
+          false,
+          version,
+        )
       ).headers.get("cache-control");
-    expect(cache(layered, "-1")).toBe("private, max-age=86400");
-    expect(cache(layered, null)).toBe("private, no-cache");
-    expect(cache(layered, "-0")).toBe("private, no-cache");
-    expect(cache(plain, null)).toBe("private, max-age=86400");
+    expect(await cache(layered, "-1")).toBe("private, max-age=86400");
+    expect(await cache(layered, null)).toBe("private, no-cache");
+    expect(await cache(layered, "-0")).toBe("private, no-cache");
+    expect(await cache(plain, null)).toBe("private, max-age=86400");
   });
 
   test("元の画像を 1 枚ずつ返す。替わらないので端末に持たせ、持っていなければ 404", async () => {
@@ -807,6 +827,158 @@ describe("字幕・コメントを分けて受ける", () => {
     // 撮ったときに無かった重ね・元を残さない 1 枚だけのもの
     expect(status(() => clipLayer(fileOf(layered.id), "comments"))).toBe(404);
     expect(status(() => clipLayer(fileOf(plain.id), "frame"))).toBe(404);
+  });
+});
+
+describe("AVIF は返したあとに作る", () => {
+  /** AVIF を作るときだけ `ms` 待ってから、偽 ffmpeg と同じく映像を写す。読めるかの確かめはすぐ通す */
+  function slowFfmpeg(ms: number): string {
+    const path = join(root, `ffmpeg-slow-${ms}.sh`);
+    writeFileSync(
+      path,
+      `#!/bin/sh
+case " $* " in *" avif "*) sleep ${ms / 1000} ;; esac
+exec "${fake}" "$@"
+`,
+    );
+    chmodSync(path, 0o755);
+    return path;
+  }
+
+  test("読めるかの確かめは 1 コマずつデコードして捨てる", () => {
+    expect(readableArgs(["frame.webp", "captions.png"])).toEqual([
+      "-v",
+      "error",
+      "-nostdin",
+      "-xerror",
+      "-i",
+      "frame.webp",
+      "-i",
+      "captions.png",
+      "-map",
+      "0:v:0",
+      "-map",
+      "1:v:0",
+      "-frames:v",
+      "1",
+      "-f",
+      "null",
+      "-",
+    ]);
+  });
+
+  test("AVIF を待たずに返し、画像は作り終えるまで待って返す", async () => {
+    config.ffmpeg = slowFfmpeg(400);
+    try {
+      const started = performance.now();
+      const clip = await saveClipNow(
+        { frame: png(1920, 1080), captions: png(1920, 1080, "c") },
+        liveScene(SERVICE, START),
+        "",
+      );
+      expect(performance.now() - started).toBeLessThan(300);
+      // 行はもうあり、一覧にも並ぶ。大きさはまだ元の画像のぶんだけ
+      expect(findClips({}).clips.map((c) => c.id)).toEqual([clip.id]);
+      expect(clip.bytes).toBe(33 + 34);
+      const file = fileOfId(clip.id);
+      expect(existsSync(clipPath(file))).toBe(false);
+      expect(existsSync(clipSrcDir(file))).toBe(true);
+
+      const image = await clipImage({ ...clip, file }, true, null);
+      expect(image.status).toBe(200);
+      expect(existsSync(clipPath(file))).toBe(true);
+      expect(orm().select().from(clips).get()!.bytes).toBe(33 * 2 + 33 + 34);
+    } finally {
+      config.ffmpeg = fake;
+    }
+  });
+
+  test("前の 1 枚の AVIF を作っている間に置いても待たせない", async () => {
+    config.ffmpeg = slowFfmpeg(400);
+    try {
+      const first = await saveClipNow(
+        { frame: png(1920, 1080) },
+        liveScene(SERVICE, START),
+        "",
+      );
+      const started = performance.now();
+      const second = await saveClipNow(
+        { frame: png(1920, 1080) },
+        liveScene(SERVICE, START),
+        "",
+      );
+      expect(performance.now() - started).toBeLessThan(300);
+      await clipReady({ id: second.id, file: fileOfId(second.id) });
+      // 1 枚ずつ作るので、2 枚目ができたときには 1 枚目もできている。重ねの無いものは元を消す
+      for (const id of [first.id, second.id]) {
+        expect(existsSync(clipPath(fileOfId(id)))).toBe(true);
+        expect(existsSync(clipSrcDir(fileOfId(id)))).toBe(false);
+      }
+      expect(readdirSync(join(clipsDir(), ".work"))).toEqual([]);
+    } finally {
+      config.ffmpeg = fake;
+    }
+  });
+
+  test("作っている間に消されたら、何も残さない", async () => {
+    config.ffmpeg = slowFfmpeg(300);
+    try {
+      const clip = await saveClipNow(
+        { frame: png(1920, 1080), captions: png(1920, 1080, "c") },
+        liveScene(SERVICE, START),
+        "",
+      );
+      const file = fileOfId(clip.id);
+      await Bun.sleep(100);
+      deleteClips([clip.id]);
+      await clipReady({ id: clip.id, file });
+      expect(existsSync(clipPath(file))).toBe(false);
+      expect(existsSync(clipPath(file, true))).toBe(false);
+      expect(existsSync(clipSrcDir(file))).toBe(false);
+      expect(readdirSync(join(clipsDir(), ".work"))).toEqual([]);
+    } finally {
+      config.ffmpeg = fake;
+    }
+  });
+
+  test("作れなかったら行ごと消す", async () => {
+    // 読めるかの確かめは通り、AVIF を作るときだけ落ちる
+    const failing = join(root, "ffmpeg-fail-avif.sh");
+    writeFileSync(
+      failing,
+      `#!/bin/sh
+case " $* " in *" avif "*) exit 1 ;; esac
+exec "${fake}" "$@"
+`,
+    );
+    chmodSync(failing, 0o755);
+    config.ffmpeg = failing;
+    try {
+      const clip = await saveClipNow(
+        { frame: png(1920, 1080) },
+        liveScene(SERVICE, START),
+        "",
+      );
+      const file = fileOfId(clip.id);
+      await clipReady({ id: clip.id, file });
+      expect(orm().select().from(clips).all()).toEqual([]);
+      expect(existsSync(clipSrcDir(file))).toBe(false);
+    } finally {
+      config.ffmpeg = fake;
+    }
+  });
+
+  test("落ちて AVIF を作り損ねたものは、画像を開いたときに元から作る", async () => {
+    const clip = await saveClip(
+      { frame: png(1920, 1080), captions: png(1920, 1080, "c") },
+      liveScene(SERVICE, START),
+      "",
+    );
+    const file = fileOfId(clip.id);
+    rmSync(clipPath(file));
+    rmSync(clipPath(file, true));
+    expect((await clipImage({ ...clip, file }, false, null)).status).toBe(200);
+    expect(existsSync(clipPath(file, true))).toBe(true);
   });
 });
 

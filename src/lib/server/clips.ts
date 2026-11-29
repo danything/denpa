@@ -43,6 +43,7 @@ import { fromTsTime, toTsTime } from "../ts/watch";
 import type { Recording } from "../types";
 import { config } from "./config";
 import { now, orm } from "./db";
+import { emit } from "./events";
 import { pruneEmptyDirs, removeIfExists } from "./fsx";
 import { rulerOf } from "./playback";
 import { tsHeadOf } from "./recording";
@@ -56,11 +57,11 @@ import { searchable } from "./title";
  *
  * 画面は撮った 1 コマを WebP か JPEG で、出していた字幕とコメントはそれぞれ透明な PNG (映像と同じ縦横) で、
  * 分けて送ってくる (`components/player/snapshot.ts`)。ここで ffmpeg に通して重ね、**AVIF** (SVT-AV1 の静止画) にし、
- * 一覧用の小さいもの (幅 480) と一緒に置き場 (`clipsDir()`) に置く。ffmpeg に通すのは、小さくするためと、
- * **画像として読めるかの確認**を兼ねる (読めなければ断る)。
+ * 一覧用の小さいもの (幅 480) と一緒に置き場 (`clipsDir()`) に置く。受けたときは ffmpeg で**画像として読めるかだけ**を確かめて
+ * (読めなければ断る) 返し、AVIF は返したあとに作る (`build`。1080 で 1 秒ほどかかり、押してから保存できたと出るまでを延ばさないため)。
  *
  * **字幕とコメントはあとから出し入れできる** (`setClipLayers`)。受けた元の画像を残しておき、出し入れのたびに
- * 元から重ね直す (AVIF を重ねて作り直すと、そのたびに崩れていくので)。重ねを送らないもの (1 枚だけの画像) は元を残さない。
+ * 元から重ね直す (AVIF を重ねて作り直すと、そのたびに崩れていくので)。重ねを送らないもの (1 枚だけの画像) は、AVIF を作り終えたら元を消す。
  *
  * 番組の情報はサーバが引く。画面が送るのは「どの録画のどこか」か「どの局のいつか」だけで、
  * 番組名・局名・番組の始めからの位置はここで決めて写しておく (番組表は流れ、録画は消える)。
@@ -586,9 +587,125 @@ function workStem(): { work: string; stem: string } {
 }
 
 /**
- * 1 枚を受けて置く。画像を確かめ、重ねて AVIF にし、行を足して置き場へ移す。重ねを受けたときは元の画像も残す
- * (撮ったときは受けた重ねをすべて重ねる。出していたものだけが送られてくる)。
- * 変換できなかった (画像として読めない) ものは 415
+ * ffmpeg で読めるかだけを見る引数。映像と重ねを 1 コマずつデコードして捨てる (`-f null`)。
+ * 壊れていれば `-xerror` で失敗して終わる。AVIF を作るより一桁速い
+ */
+export function readableArgs(inputs: string[]): string[] {
+  return [
+    "-v",
+    "error",
+    "-nostdin",
+    "-xerror",
+    ...inputs.flatMap((input) => ["-i", input]),
+    ...inputs.flatMap((_, i) => ["-map", `${i}:v:0`]),
+    "-frames:v",
+    "1",
+    "-f",
+    "null",
+    "-",
+  ];
+}
+
+/** 画像として読めるか。読めなければ理由をログへ (番組名は出さない) */
+async function readable(inputs: string[]): Promise<boolean> {
+  const result = await run([config.ffmpeg, ...readableArgs(inputs)], {
+    timeoutMs: CONVERT_TIMEOUT,
+    stderr: true,
+  });
+  if (result.code === 0) return true;
+  console.warn(
+    `[clips] 画像を読めませんでした (code ${result.code}): ${result.stderr.trim().split("\n").slice(-3).join(" / ")}`,
+  );
+  return false;
+}
+
+/** AVIF を作っている切り抜き (ID → 作り終える Promise)。画像を返すときはこれを待つ (`clipReady`) */
+const building = new Map<number, Promise<void>>();
+
+/**
+ * **AVIF の 2 枚を後から作る** (`saveClip` が返したあと)。変換の列に並べ、元の画像 (`<ID>.src/`) から
+ * いまの重ねで作って置き場へ移し、行の大きさを書き換える。重ねの無いものは作り終えたら元を消す。
+ * 同じ ID がもう並んでいれば、その Promise を返す
+ */
+function build(id: number): Promise<void> {
+  const running = building.get(id);
+  if (running !== undefined) return running;
+  const task = oneAtATime(() => buildImages(id))
+    .catch((thrown: unknown) => {
+      console.warn(`[clips] AVIF を置けませんでした: ${String(thrown)}`);
+    })
+    .finally(() => building.delete(id));
+  building.set(id, task);
+  return task;
+}
+
+/**
+ * `build` の中身。作っている間に消されたら何もしない。作れなかったら (読めるのは確かめてあるので、
+ * ふつうは起きない) 行ごと消す。撮ったものが一覧に残り続けて、開くと画像が無い、とならないように
+ */
+async function buildImages(id: number): Promise<void> {
+  const clip = clipById(id);
+  if (clip === undefined) return;
+  const dir = clipSrcDir(clip.file);
+  const frame = existsSync(dir) ? srcFrame(dir) : undefined;
+  if (frame === undefined) return;
+  const layers = CLIP_LAYERS.filter((layer) => clip.layers[layer] === true).map(
+    (layer) => join(dir, srcName(layer)),
+  );
+  const { work, stem } = workStem();
+  const full = `${stem}.avif`;
+  const small = `${stem}-small.avif`;
+  try {
+    mkdirSync(work, { recursive: true });
+    const encoded = await encode(join(dir, frame), layers, full, small);
+    // 作っている間に消された。ここからは await を挟まないので、もう消されない
+    if (clipById(id) === undefined) return;
+    if (!encoded) {
+      deleteClips([id]);
+      emit("clips");
+      return;
+    }
+    renameSync(full, clipPath(clip.file));
+    renameSync(small, clipPath(clip.file, true));
+    // 重ねの無いものは元を残さない (出し入れするものが無い)
+    const keepSrc = Object.keys(clip.layers).length > 0;
+    if (!keepSrc) rmSync(dir, { recursive: true, force: true });
+    orm()
+      .update(clips)
+      .set({
+        bytes:
+          statSync(clipPath(clip.file)).size +
+          statSync(clipPath(clip.file, true)).size +
+          (keepSrc ? dirBytes(dir) : 0),
+      })
+      .where(eq(clips.id, id))
+      .run();
+    emit("clips");
+  } finally {
+    rmSync(full, { force: true });
+    rmSync(small, { force: true });
+  }
+}
+
+/**
+ * 切り抜きの AVIF ができるのを待つ。作っていなければすぐ返る。
+ * 落ちて作り損ねたもの (行と元の画像はあるが AVIF が無い) は、ここで作る
+ */
+export function clipReady(clip: { id: number; file: string }): Promise<void> {
+  const running = building.get(clip.id);
+  if (running !== undefined) return running;
+  if (!existsSync(clipPath(clip.file)) && existsSync(clipSrcDir(clip.file)))
+    return build(clip.id);
+  return Promise.resolve();
+}
+
+/**
+ * 1 枚を受けて置く。画像を確かめ、元の画像を置き場へ移して行を足し、**AVIF は後から作る** (`build`)。
+ * 押してから返すまでに AVIF (1080 で 1 秒ほど) を待たせないため。AVIF ができるまで、画像を返す側は `clipReady` で待つ。
+ * 撮ったときは受けた重ねをすべて重ねる (出していたものだけが送られてくる)。
+ *
+ * 読めない画像は 415。ffmpeg でデコードできるかだけを先に確かめる (`readable`)。確かめるのは変換の列に並ばないので、
+ * 前の 1 枚の AVIF を作っている間に押されても待たせない
  */
 export async function saveClip(
   parts: ClipParts,
@@ -601,32 +718,21 @@ export async function saveClip(
   const src = `${stem}.src`;
   const input = join(src, srcName("frame", info.type));
   const layerPaths = layered.map((layer) => join(src, srcName(layer)));
-  const full = `${stem}.avif`;
-  const small = `${stem}-small.avif`;
   try {
-    await oneAtATime(async () => {
-      sweepWork(work);
-      mkdirSync(src, { recursive: true });
-      writeFileSync(input, parts.frame);
-      layered.forEach((layer, i) =>
-        writeFileSync(layerPaths[i]!, parts[layer]!),
-      );
-      if (!(await encode(input, layerPaths, full, small)))
-        throw new ClipError(415, "画像を読めませんでした");
-    });
+    sweepWork(work);
+    mkdirSync(src, { recursive: true });
+    writeFileSync(input, parts.frame);
+    layered.forEach((layer, i) => writeFileSync(layerPaths[i]!, parts[layer]!));
+    if (!(await readable([input, ...layerPaths])))
+      throw new ClipError(415, "画像を読めませんでした");
 
     const takenAt = now();
     const text = captionsText(captions);
-    // 重ねの無いものは元を残さない (出し入れするものが無い)
-    const keepSrc = layered.length > 0;
-    const bytes =
-      statSync(full).size +
-      statSync(small).size +
-      (keepSrc ? dirBytes(src) : 0);
     const has = (layer: ClipLayer) => layered.includes(layer);
     /*
      * **行を足すのと置き場へ移すのは 1 つのトランザクションで。** 名前は ID で決まるので行を先に足すが、
-     * 移せなかった (途中で落ちた) ときに、名前の無い行を残さない
+     * 移せなかった (途中で落ちた) ときに、名前の無い行を残さない。
+     * 大きさは AVIF ができるまで元の画像のぶんだけ (`build` が書き換える)
      */
     const row = orm().transaction((tx) => {
       const added = tx
@@ -640,7 +746,7 @@ export async function saveClip(
           ),
           width: info.width - (info.width % 2),
           height: info.height - (info.height % 2),
-          bytes,
+          bytes: dirBytes(src),
           has_captions: has("captions"),
           has_comments: has("comments"),
           show_captions: has("captions"),
@@ -649,24 +755,15 @@ export async function saveClip(
         .returning()
         .get();
       const file = clipFile(added.id, takenAt);
-      try {
-        mkdirSync(dirname(clipPath(file)), { recursive: true });
-        renameSync(full, clipPath(file));
-        renameSync(small, clipPath(file, true));
-        if (keepSrc) renameSync(src, clipSrcDir(file));
-      } catch (error) {
-        removeIfExists(clipPath(file));
-        removeIfExists(clipPath(file, true));
-        throw error;
-      }
+      mkdirSync(dirname(clipPath(file)), { recursive: true });
+      renameSync(src, clipSrcDir(file));
       tx.update(clips).set({ file }).where(eq(clips.id, added.id)).run();
       return { ...added, file };
     });
+    void build(row.id);
     return toClip({ ...row, alive: row.recording_id });
   } finally {
     rmSync(src, { recursive: true, force: true });
-    rmSync(full, { force: true });
-    rmSync(small, { force: true });
   }
 }
 
@@ -881,17 +978,19 @@ export function deleteClips(ids: number[]): number {
 
 /**
  * 画像を返す。他の API と同じ認証の内側で、**添付にはしない** (開けばそのまま映る)。
- * 世帯の外の共有のキャッシュには置かせない (`private`)。置き場に無ければ 404。
+ * 世帯の外の共有のキャッシュには置かせない (`private`)。AVIF を作っている途中なら作り終えるまで待ち (`clipReady`)、
+ * それでも置き場に無ければ 404。
  *
  * 端末に持たせてよいのは中身が替わらないときだけ。重ねを持たないもの (ID は使い回さない) と、
  * いまの重ねのバージョン (`clipVersion`) を `?v=` に付けて開いたもの。重ねを持つものをバージョンなしで (古いバージョンで) 開いたら、
  * 出し入れで替わるので毎回取り直させる
  */
-export function clipImage(
-  clip: Pick<Clip, "layers"> & { file: string },
+export async function clipImage(
+  clip: Pick<Clip, "id" | "layers"> & { file: string },
   small: boolean,
   version: string | null,
-): Response {
+): Promise<Response> {
+  await clipReady(clip);
   const path = clipPath(clip.file, small);
   if (!existsSync(path)) error(404, "画像がありません");
   const current = clipVersion(clip.layers);

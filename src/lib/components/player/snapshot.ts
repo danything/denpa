@@ -322,27 +322,53 @@ export function copyImage(png: Promise<Blob | null>): Promise<boolean> {
 /** サーバへ送るときの画質 (WebP・JPEG の 0〜1)。上限に収まるまでこの順に下げる */
 const QUALITIES = [0.92, 0.85, 0.75, 0.6];
 
+function encoded(
+  canvas: HTMLCanvasElement,
+  type: string,
+  quality: number,
+): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+}
+
+let webp: Promise<boolean> | null = null;
+/**
+ * WebP を作れるブラウザか。**1 画素の canvas で一度だけ試す。** 作れないブラウザ (Safari) は PNG を返してくるので、
+ * 1080 の 1 コマで試すと、捨てる PNG を作るのに押すたび時間を取られる
+ */
+function encodesWebp(): Promise<boolean> {
+  webp ??= new Promise((resolve) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1;
+    canvas.height = 1;
+    canvas.toBlob((blob) => resolve(blob?.type === "image/webp"), "image/webp");
+  });
+  return webp;
+}
+
+/** 送る映像の形式。WebP (作れないブラウザでは JPEG) */
+async function uploadType(): Promise<string> {
+  return (await encodesWebp()) ? "image/webp" : "image/jpeg";
+}
+
+/** いちばん高い画質で 1 回作る。`uploadBlob` に `first` で渡すと、上限を決める前から作り始められる */
+function firstUpload(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return uploadType().then((type) => encoded(canvas, type, QUALITIES[0]!));
+}
+
 /**
  * **サーバへ送る映像。** PNG は 1080 で数 MB になり、本文の上限 (`CLIP_BYTES_MOST`) を超えるので、
  * WebP (作れないブラウザ (Safari) では JPEG) にして、`most` バイトに収まるまで画質を下げる。
- * サーバは受けたものを AVIF にし直すので、ここは見た目が崩れない程度でよい。収まらなければ null
+ * サーバは受けたものを AVIF にし直すので、ここは見た目が崩れない程度でよい。収まらなければ null。
+ * `first` はいちばん高い画質で作り始めたもの (`firstUpload`)
  */
 async function uploadBlob(
   canvas: HTMLCanvasElement,
   most = CLIP_BYTES_MOST,
+  first: Promise<Blob | null> = firstUpload(canvas),
 ): Promise<Blob | null> {
-  let type = "image/webp";
-  for (const quality of QUALITIES) {
-    let blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, type, quality),
-    );
-    // WebP を作れないブラウザは PNG を返してくる
-    if (blob !== null && blob.type !== type) {
-      type = "image/jpeg";
-      blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, type, quality),
-      );
-    }
+  const type = await uploadType();
+  for (const [i, quality] of QUALITIES.entries()) {
+    const blob = await (i === 0 ? first : encoded(canvas, type, quality));
     if (blob === null) return null;
     if (blob.size <= most) return blob;
   }
@@ -374,6 +400,7 @@ export function frameRoom(layerBytes: number[]): number | null {
 /**
  * **`POST /api/clips` の本文。** 映像 (`frame`) と、出していた重ね (`captions`・`comments`。透明な PNG) を
  * 分けて送る (あとから出し入れできる)。合わせて本文の上限に収まるよう、重ねの残りで映像の画質を下げる。
+ * 映像はいちばん高い画質のものを重ねの PNG と並べて作る (続けて作るより 2〜3 割速い)。
  *
  * 重ねが大きすぎて映像が入らないときは、**重ねたもの (`composite`) を映像として 1 枚だけ送る** (出し入れはできないが、
  * 撮ったものは残る)。それも収まらなければ null
@@ -384,19 +411,25 @@ export async function clipForm(
   composite: HTMLCanvasElement,
 ): Promise<FormData | null> {
   const form = new FormData();
-  const pngs: [string, Blob][] = [];
-  for (const name of ["captions", "comments"] as const) {
-    const layer = layers[name];
-    if (layer === null) continue;
-    const png = await pngOf(layer);
-    if (png !== null) pngs.push([name, png]);
-  }
-  const room = frameRoom(pngs.map(([, png]) => png.size));
-  const blob = room === null ? null : await uploadBlob(frame, room);
-  if (blob !== null) {
-    form.append("frame", blob, `frame.${extensionOf(blob)}`);
-    for (const [name, png] of pngs) form.append(name, png, `${name}.png`);
-    return form;
+  const shown = (["captions", "comments"] as const).filter(
+    (name) => layers[name] !== null,
+  );
+  if (shown.length > 0) {
+    const first = firstUpload(frame);
+    const made = await Promise.all(
+      shown.map(async (name) => [name, await pngOf(layers[name]!)] as const),
+    );
+    const pngs = made.filter(
+      (entry): entry is readonly [(typeof shown)[number], Blob] =>
+        entry[1] !== null,
+    );
+    const room = frameRoom(pngs.map(([, png]) => png.size));
+    const blob = room === null ? null : await uploadBlob(frame, room, first);
+    if (blob !== null) {
+      form.append("frame", blob, `frame.${extensionOf(blob)}`);
+      for (const [name, png] of pngs) form.append(name, png, `${name}.png`);
+      return form;
+    }
   }
   const whole = await uploadBlob(composite, CLIP_BYTES_MOST - FORM_SLACK);
   if (whole === null) return null;
