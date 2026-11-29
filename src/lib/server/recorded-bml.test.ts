@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ResponseMessage } from "@danything/arib/bml-protocol";
+import { CLOCK } from "@danything/arib/pes";
 import {
   BML_TS,
   bmlHead,
@@ -25,6 +26,7 @@ import {
   stream,
   tdtPacket as tdt,
 } from "@danything/arib/synth";
+import { packetizePes, pes } from "@danything/arib/synth-av";
 import { eq } from "drizzle-orm";
 
 import { replayAt } from "#lib/ts/data-timeline.js";
@@ -98,6 +100,8 @@ function recorded(): Uint8Array {
   ];
   return stream(
     pcrPacket(BML_TS.videoPid, PCR),
+    // 入れ物の始まり (音声の最初の PTS) を最初の PCR と同じ時刻に置く
+    packetizePes(0x112, pes(0xc0, PCR * CLOCK, new Uint8Array(7)), 0).packets,
     ...bmlHead(),
     ...at(0),
     ...at(5),
