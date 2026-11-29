@@ -1,6 +1,15 @@
 import { readFile } from "node:fs/promises";
 
-import { expect, goto, stopGuideClock, test } from "./helpers";
+import type { BrowserContext, Page } from "@playwright/test";
+
+import {
+  expect,
+  goto,
+  reserveSoon,
+  stopGuideClock,
+  syncEpg,
+  test,
+} from "./helpers";
 
 /**
  * ホーム画面に置いて、アプリのように開けること。
@@ -609,4 +618,122 @@ test.describe("PWA", () => {
       style: null,
     });
   });
+});
+
+/**
+ * **サーバが新しいバージョンになったら、ホーム画面から開き直したアプリも新しい画面になること。**
+ *
+ * PWA は閉じても捨てられず、開き直すと前の JS のまま続きから動く (戻ってきたときに来るのは `visibilitychange`)。
+ * 新しいバージョンが出たことは、SvelteKit が確かめる `_app/version.json` を書き換えて作る。
+ * どのテストもサービスワーカーが画面を受け持ってから始めるので、その取得はサービスワーカーを通る
+ * (BrowserContext の route はサービスワーカーの取得も受ける)
+ */
+test.describe("新しいバージョンに替える", () => {
+  /** サービスワーカーが受け持つまで待ち、いまのページに印を付ける。読み込み直すと印が消える */
+  async function open(page: Page, path: string): Promise<void> {
+    await goto(page, path);
+    await page.waitForFunction(
+      () => navigator.serviceWorker.controller !== null,
+    );
+    await page.evaluate(() => Object.assign(window, { __before: true }));
+  }
+  const kept = (page: Page) => page.evaluate(() => "__before" in window);
+  /** サーバを新しいバージョンにしたことにする。確かめられた回数を返す */
+  async function nextVersion(context: BrowserContext): Promise<() => number> {
+    let checked = 0;
+    await context.route("**/_app/version.json", (route) => {
+      checked += 1;
+      return route.fulfill({ json: { version: "next" } });
+    });
+    return () => checked;
+  }
+  const comeBack = (page: Page) =>
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+
+  test("開き直した画面の HTML は、サービスワーカーが受け持っていてもサーバから取る", async ({
+    page,
+  }) => {
+    const nonce = () =>
+      page.evaluate(
+        () =>
+          document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce ??
+          "",
+      );
+    await open(page, "/rules");
+    const first = await nonce();
+    await goto(page, "/rules");
+    // nonce は応答ごとに変わる。控えた HTML なら同じものが出る
+    expect(first).not.toBe("");
+    expect(await nonce()).not.toBe(first);
+  });
+
+  test("戻ってきたら、新しいバージョンの画面に読み込み直す", async ({
+    page,
+    context,
+  }) => {
+    await open(page, "/rules");
+    await nextVersion(context);
+    const loaded = page.waitForEvent("load");
+    await comeBack(page);
+    await loaded;
+    await page.locator('[data-hydrated="true"]').waitFor();
+    expect(await kept(page)).toBe(false);
+  });
+
+  test("再生する画面と入力した画面は戻ってきても読み込み直さず、別の画面へ移るときに替える", async ({
+    page,
+    context,
+  }) => {
+    for (const path of ["/offline", "/"]) {
+      await open(page, path);
+      if (path === "/")
+        await page.getByTestId("header-search-input").fill("ニュース");
+      // 開いたあとで新しくする。開いた時点で新しいと分かっていると、戻ってきたときに確かめずに済ませる
+      const checked = await nextVersion(context);
+      await comeBack(page);
+      await expect.poll(checked).toBeGreaterThan(0);
+      // 確かめたあとに読み込み直すなら、この間に始まる
+      await page.waitForTimeout(1_000);
+      expect(await kept(page), path).toBe(true);
+
+      const loaded = page.waitForEvent("load");
+      await page.getByTestId("nav-rules").click();
+      await loaded;
+      await expect(page).toHaveTitle("ルール - denpa");
+      expect(await kept(page), path).toBe(false);
+      await context.unrouteAll();
+    }
+  });
+});
+
+/**
+ * **開き直したアプリは、閉じていた間に増えた予約や録画を一覧に出すこと。**
+ *
+ * 閉じている (凍っている) 間は通知 (SSE) が届かない。ここでは通知の接続を始めから断って、
+ * その間にほかの画面で予約を足す。戻ってきたときの読み直し (`Shell.svelte`) だけで一覧に出るかを見る
+ */
+test("通知が届かない間に増えた予約も、戻ってきたら一覧に出る", async ({
+  page,
+  context,
+  request,
+}) => {
+  await syncEpg(request);
+  await context.route("**/api/events", (route) => route.abort());
+  await goto(page, "/");
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+
+  const other = await context.newPage();
+  const programId = await reserveSoon(other, request, "GR");
+  await other.close();
+  const row = page.locator(
+    `[data-testid="reservation-row"][data-program-id="${programId}"]`,
+  );
+  // 通知が届かないので、戻ってくるまでは前のまま
+  await page.waitForTimeout(1_000);
+  await expect(row).toHaveCount(0);
+
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(row).toHaveCount(1);
 });

@@ -121,10 +121,19 @@ export function liveUpdates(
       if (Date.now() - lastSeen > 60_000) connect();
     }, 15_000);
 
-    // 凍らされている間に切られた接続は、開き直しても通知が届かないまま (上の説明)
+    /*
+     * 凍らされている間に切られた接続は、開き直しても通知が届かないまま (上の説明)。
+     * `CLOSED` にならずに開いたままに見える接続もある (凍っている間に TCP だけ切られたとき。推定)。
+     * 定期チェックと同じ 60 秒で見て、戻った時点で作り直す。定期チェックの周期 (15 秒) を待つと、その間は古い一覧のまま。
+     * 作り直して繋がったら 1 回読み直す (`open`)
+     */
     const revive = () => {
       if (document.visibilityState !== "visible") return;
-      if (source === null || source.readyState === EventSource.CLOSED)
+      if (
+        source === null ||
+        source.readyState === EventSource.CLOSED ||
+        Date.now() - lastSeen > 60_000
+      )
         connect();
     };
     document.addEventListener("visibilitychange", revive);
