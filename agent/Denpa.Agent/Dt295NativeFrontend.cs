@@ -52,7 +52,8 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
         LayerB,
     }
 
-    // 選局と裏の受信の確認が I2C と _batch を同時に触らないように直列化する (sleep の間は握らない)
+    // 選局と裏の受信の確認が I2C と _batch を同時に触らないように直列化する。
+    // 受信の確認を待つ周回は周の間でロックを外し、初期化と衛星の選局は固定の待ちの間もロックを取ったままにする
     private readonly Lock _gate = new();
 
     // 書き込みと、読んだ値を使わないリード・モディファイ・ライトは、ためておいて Flush で I2C の順次実行にまとめて渡す (Dt295I2cBatch)。

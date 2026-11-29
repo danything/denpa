@@ -74,6 +74,12 @@ public interface ITuneDevice : IDisposable
     /// </summary>
     bool Accepts(ChannelTable.Tuning tuning) => !tuning.Cable && !tuning.IsdbC;
 
+    /// <summary>
+    /// 裏で進めている受信の確認が通ったときに呼ぶ処理を登録する。
+    /// すでに確認が通っていれば登録せず false を返し、まだ通っていなければ登録して true を返す (<see cref="TunerPool"/> が後回しの印を消す時点を遅らせる)
+    /// </summary>
+    bool RegisterSyncConfirmed(Action onConfirmed) => false;
+
     /// <summary>同期しなかったときの文言 (どの方式でも同じにする)</summary>
     const string SyncFailed = "同期しませんでした (電波が来ていないか、その周波数に放送がありません)";
 }

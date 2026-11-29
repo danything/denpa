@@ -369,6 +369,7 @@ public sealed class TunerPool(
             lease.KickedMs = lease.Clock.ElapsedMilliseconds;
         }
 
+        var pendingConfirm = false;
         try
         {
             // 自分で選局する。偽の選局を起動するのは適合テストだけ (TuneOptions.FakeTune)
@@ -409,6 +410,7 @@ public sealed class TunerPool(
                         held.Channel = channel;
                         lease.TunedMs = lease.Clock.ElapsedMilliseconds;
                         lease.LockMs = (held.Device as It930xTuner)?.LockMs ?? -1;
+                        pendingConfirm = held.Device.RegisterSyncConfirmed(() => OnSyncConfirmed(index, type, channel, lease));
                     }
                     /*
                      * **選局している間に選局が終えられたら、読み出しを始めない** (取り上げられた・TS を待つ上限を過ぎた)。利用者には選局を終えた側が理由を伝えてある。
@@ -488,16 +490,26 @@ public sealed class TunerPool(
             // 使えないチューナーで終わったことは型で返す。HTTP では 503 にする (Program.cs の /denpa/stream)
             throw unusable ? new TunerUnusableException(reason) : new IOException(reason);
         }
-        // 同期した。前に同期しなかった印は消して、元の順に戻す (TS を待つ上限を過ぎて付けた印は残す)
+        // 同期した。前に同期しなかった印は消して、元の順に戻す (TS を待つ上限を過ぎて付けた印と、裏の受信の確認がまだ通っていない選局の印は残す)
         if (lease.TunedMs >= 0 && !lease.Starved)
         {
             lock (_gate)
             {
-                _unsynced.Remove((index, type, channel));
+                if (!pendingConfirm) _unsynced.Remove((index, type, channel));
                 _unusable.Remove(index);
             }
         }
         return sink;
+    }
+
+    private void OnSyncConfirmed(int index, string type, string channel, Lease lease)
+    {
+        lock (_gate)
+        {
+            if (!_leases.TryGetValue(index, out var current) || current != lease || lease.Starved) return;
+            _unsynced.Remove((index, type, channel));
+            _unusable.Remove(index);
+        }
     }
 
     /// <summary>

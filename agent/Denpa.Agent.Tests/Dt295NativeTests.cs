@@ -825,7 +825,7 @@ public class Dt295NativeTests
     }
 
     [Test]
-    public async Task 地上波で_B_階層だけがロックしたら_15ms_待って取り込みを始め_確認後まで_TEI_を捨ててそのあとは通す()
+    public async Task 地上波で_B_階層のロックから始めたら_15ms_待って_TEI_を捨て_確認前後の区間で捨ててそのあとは通す()
     {
         static byte[] Packet(int index, byte pidLow, bool tei)
         {
@@ -994,6 +994,68 @@ public class Dt295NativeTests
             await Assert.That(totalBytes).IsGreaterThan(0);
             await Assert.That(thrown).IsNotNull();
             await Assert.That(thrown!.Message).Contains(ITuneDevice.SyncFailed);
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [Test]
+    public async Task TEI_を捨てている間に正常なパケットが届かなければ_FirstTs_を過ぎても_LockWait_で_SyncFailed_になる()
+    {
+        var fake = new Dt295Fake();
+        fake.Terrestrial.Regs[0x81] = 0x10;
+        fake.Terrestrial.Regs[0x96] = 0x40; // ずっと B 階層のみ
+        var packets = new List<byte>();
+        for (var i = 0; i < 16; i++)
+        {
+            var record = new byte[192];
+            record[0] = 0x47;
+            record[1] = 0x81; // TEI=1 のみ
+            record[2] = 0x20;
+            record[3] = (byte)(0x10 | (i & 0xF));
+            packets.AddRange(record);
+        }
+        fake.PutRing(0, [.. packets]);
+        fake.WpOnStart = (uint)packets.Count;
+
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000),
+            () => Dt295NativeDevice.CloseIfIdle(port))
+        {
+            FirstTsTimeout = TimeSpan.FromMilliseconds(50),
+            LockTimeout = TimeSpan.FromMilliseconds(220),
+        };
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T25")!));
+            await Assert.That(error.Message).IsEqualTo(ITuneDevice.SyncFailed);
+            await Assert.That(clock.ElapsedMilliseconds).IsGreaterThanOrEqualTo(180);
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [Test]
+    public async Task B_階層のロック直後に確認期限を過ぎてもスレッドを安全に止めて_SyncFailed_にする()
+    {
+        var fake = new Dt295Fake();
+        fake.Terrestrial.Regs[0x81] = 0x10;
+        fake.Terrestrial.Regs[0x96] = 0x40; // ずっと B 階層のみ
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000),
+            () => Dt295NativeDevice.CloseIfIdle(port))
+        {
+            LockTimeout = TimeSpan.Zero,
+        };
+        try
+        {
+            var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T25")!));
+            await Assert.That(error.Message).IsEqualTo(ITuneDevice.SyncFailed);
         }
         finally
         {

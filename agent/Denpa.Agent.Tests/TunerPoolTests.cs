@@ -31,7 +31,34 @@ public class TunerPoolTests
         public bool Stalled { get; init; }
 
         /// <summary>設定されていれば、その回数のパケットを返したあとに読み出しで <see cref="ITuneDevice.SyncFailed"/> を送出する</summary>
-        public int? FailReadAfterPackets { get; init; }
+        public int? FailReadAfterPackets { get; set; }
+
+        /// <summary>true のあいだ <see cref="RegisterSyncConfirmed"/> で確認を後回しにし、<see cref="ConfirmSync"/> で通知する</summary>
+        public bool DeferConfirm { get; set; }
+
+        private Action? _onConfirmed;
+
+        public bool RegisterSyncConfirmed(Action onConfirmed)
+        {
+            lock (Tuning)
+            {
+                if (!DeferConfirm) return false;
+                _onConfirmed += onConfirmed;
+                return true;
+            }
+        }
+
+        public void ConfirmSync()
+        {
+            Action? cb;
+            lock (Tuning)
+            {
+                DeferConfirm = false;
+                cb = _onConfirmed;
+                _onConfirmed = null;
+            }
+            cb?.Invoke();
+        }
 
         public FakeTuner(string path, TimeSpan tune, TimeSpan read, StreamFormat format = StreamFormat.Ts, byte[]? content = null)
         {
@@ -860,7 +887,7 @@ public class TunerPoolTests
 
     /// <summary>
     /// **TS を出したあとに受信の確認が期限切れになったとき (<see cref="ITuneDevice.SyncFailed"/>)、
-    /// 閉じて開いたまま後回しにし (<c>_unsynced</c>)、次の選局では同じ組の別チューナーを選ぶ**</summary>
+    /// デバイスは閉じずに開いたまま後回しにし (<c>_unsynced</c>)、次の選局では同じ組の別チューナーを選ぶ**</summary>
     [Test]
     public async Task TS_を出したあとに_SyncFailed_で終わったら後回しにして次の選局で別チューナーを選ぶ(CancellationToken cancel)
     {
@@ -895,6 +922,73 @@ public class TunerPoolTests
             await Assert.That(opened.Count(t => t.Path == "fake:b")).IsEqualTo(1);
             await Assert.That(a.Tunes).IsEqualTo(1);
             second.Leave();
+        }
+        finally
+        {
+            pool.CloseAll();
+        }
+    }
+
+    /// <summary>
+    /// **受信の確認が通る前に選局から戻ったときは後回しの印 (<c>_unsynced</c>) を消さず、
+    /// 裏で受信の確認が通ったときに消して元の順へ戻す**</summary>
+    [Test]
+    public async Task 裏の受信の確認が通る前に選局から戻ったときは後回しの印を残し_確認が通ったときに消す(CancellationToken cancel)
+    {
+        await Task.Yield();
+        var content = Enumerable.Range(0, 8)
+            .SelectMany(_ => new B25Tests.Ts().Videos(1, null).Wire)
+            .ToArray();
+        var opened = new List<FakeTuner>();
+        var pool = new TunerPool([Spec("A", "fake:a"), Spec("B", "fake:b")], () => { }, new TuneOptions(), spec =>
+        {
+            var tuner = new FakeTuner(spec.Device!, TimeSpan.Zero, TimeSpan.FromMilliseconds(1), content: content)
+            {
+                FailReadAfterPackets = spec.Device == "fake:a" ? 4 : null,
+            };
+            lock (opened) opened.Add(tuner);
+            return tuner;
+        });
+        try
+        {
+            // 1. A が TS 送出後に SyncFailed で終わり、T27 で後回しになる
+            var failed = pool.Open("GR", "T27", 3, "epg T27");
+            await foreach (var _ in failed.Reader.ReadAllAsync(cancel)) { }
+            await Assert.That(failed.FailedWith).Contains(ITuneDevice.SyncFailed);
+            var a = opened.Single(t => t.Path == "fake:a");
+
+            // 2. B を他チャンネルで塞いで A を未確認のまま開き、戻ったあと T29 へ移して両方を T27 から外す
+            a.FailReadAfterPackets = null;
+            a.DeferConfirm = true;
+            var holdB = pool.Open("GR", "T28", 5, "live T28", pin: "fake:b");
+            var b = opened.Single(t => t.Path == "fake:b");
+            var unconfirmed = pool.Open("GR", "T27", 3, "epg T27");
+            await Assert.That(a.Tunes).IsEqualTo(2);
+            unconfirmed.Leave();
+            var moveA = pool.Open("GR", "T29", 6, "live T29");
+            moveA.Leave();
+            holdB.Leave();
+
+            // 3. 両方とも T27 に合っていない状態で再び T27 を開くと、未確認の A は後回しのまま B が選ばれる
+            var preferB = pool.Open("GR", "T27", 3, "epg T27");
+            await Assert.That(a.Tunes).IsEqualTo(3);
+            await Assert.That(b.Tunes).IsEqualTo(2);
+            preferB.Leave();
+
+            // 4. 再び A を未確認のまま開き、今度は受信の確認を通す → 後回しの印が消えて次は A が選ばれる
+            var holdB2 = pool.Open("GR", "T28", 6, "live T28", pin: "fake:b");
+            var confirming = pool.Open("GR", "T27", 3, "epg T27");
+            await Assert.That(a.Tunes).IsEqualTo(4);
+            a.ConfirmSync();
+            confirming.Leave();
+            var moveA2 = pool.Open("GR", "T29", 6, "live T29");
+            moveA2.Leave();
+            holdB2.Leave();
+
+            var restoredA = pool.Open("GR", "T27", 3, "epg T27");
+            await Assert.That(a.Tunes).IsEqualTo(6);
+            await Assert.That(b.Tunes).IsEqualTo(3);
+            restoredA.Leave();
         }
         finally
         {
