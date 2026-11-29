@@ -48,9 +48,9 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
     public Task? CardWarmTask => _cardWarm;
 
     /// <summary>
-    /// カードの電源投入から ATR・T=1 の IFSD の取り決めまでを、別のスレッドで始める (1 台に 1 回)。選局 (衛星の固定の待ちを含む) と
-    /// 受信の確認の周回の間に進むので、TS が届くころにはカードが使える。制御転送と機材のプログラムへの要求は 1 つずつ通る (<c>Dt295NativeLink</c>) ので、
-    /// 選局の I2C の手順と交互に入る。カードが無ければ記録に残して終わる (使うときの <see cref="Dt295NativeCard.Reset"/> がもう一度試す)
+    /// カードの電源投入から ATR・T=1 の IFSD の取り決めまでを、別のスレッドで始める (1 台に 1 回)。選局・取り込みの設定・受信の確認と並んで進む。
+    /// 地上波の選局には固定の待ちが無いので、地上波では主に受信の確認の周回の間に進み、衛星では固定の待ちの間にも進む。
+    /// 制御転送と機材のプログラムへの要求は 1 つずつ通る (<c>Dt295NativeLink</c>) ので、選局と受信の確認の I2C の手順と交互に入る。カードが無ければ記録に残して終わる (使うときの <see cref="Dt295NativeCard.Reset"/> がもう一度試す)
     /// </summary>
     public void WarmCard()
     {

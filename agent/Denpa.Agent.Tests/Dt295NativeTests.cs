@@ -1,3 +1,5 @@
+using TUnit.Assertions.Enums;
+
 namespace Denpa.Agent.Tests;
 
 /*
@@ -575,7 +577,7 @@ public class Dt295NativeTests
     }
 
     [Test]
-    public async Task 同じ種別の選局し直しは先頭の手順を省き_種別が替わるときは前の側を待機させる()
+    public async Task 同じ種別の選局し直しは先頭の手順を省き_衛星へ替わるときは先に_T_側を待機させる()
     {
         var fake = Rig();
         var port = $"test-{Guid.NewGuid():N}";
@@ -606,12 +608,7 @@ public class Dt295NativeTests
         var satelliteAgain = Tune(satellite);
         await Assert.That(satelliteAgain).DoesNotContain("10 W 2500");
         await Assert.That(satelliteAgain).Contains("10 W 0E77");
-
-        // 地上波へ戻る: 先に S 側を待機させる表 (S 復調 1C=AA ほか。仕様書 7.2.2。推定) が入り、0B=01 も入る
-        var back = Tune(terrestrial);
-        await Assert.That(back).Contains("11 W 1CAA");
-        await Assert.That(back).Contains("11 W 1701");
-        await Assert.That(back).Contains("10 W FEC00B01");
+        // 衛星から地上波へ戻るときの順 (先に S 側を待機させる) は、地上波の選局の I2C を全部照らすテストで確かめる
 
         device.Release();
         Dt295NativeDevice.CloseIfIdle(port);
@@ -748,23 +745,57 @@ public class Dt295NativeTests
     }
 
     [Test]
-    public async Task 地上波の選局は固定の待ちを置かずに_I2C_の順を保って書き切る()
+    public async Task 地上波の選局は固定の待ちを置かずに_仕様書_7_2_2_の_I2C_を表の順にすべて書き_衛星のあとは先に_S_側を待機させる()
     {
         var fake = Rig();
         var port = $"test-{Guid.NewGuid():N}";
         var waits = new List<int>();
         var device = Dt295NativeDevice.Acquire(port, () => fake, null, waits.Add, 2000);
-        try
+        // 仕様書 7.2.2 の表の順 (T25 = 545143 kHz → N = 0x8849。f ≦ 699999 なので 31=81・7C=1F)。
+        // 読み変更書きは、チューナーが「FEC0FB <reg>」→「FEC1」→ 1 バイト読み → 書き、復調が「<reg>」→ 1 バイト読み → 書き。
+        // 読み変更書きで書く値は、偽の機材が返した値に仕様書のマスクを当てたもの
+        string[] Terrestrial(int demod0E) =>
+        [
+            "10 W FEC00B01",                                                // t=1 0B=01 (前に地上波を選んでいないときだけ)
+            "10 W FEC01201",                                                // t=2 12=01
+            "10 W 0300", "10 W 1DAA", "10 W 1EAA", "10 W 1FAA", "10 W 2500", "10 W 234D",  // t=22 T 復調
+            "10 W FEC0FB0D", "10 W FEC1", "10 R 1", "10 W FEC00D00",        // t=22 0D: 旧 & 0xFE
+            "10 W FEC00F20",                                                // t=22 0F=20
+            "10 W FEC01049", "10 W FEC01188", "10 W FEC00001", "10 W FEC03181", "10 W FEC00000", "10 W FEC07C1F", "10 W FEC01200",  // t=23
+            "10 W FEC0FB6E", "10 W FEC1", "10 R 1", "10 W FEC06E81",        // t=23 6E: 旧 | 0x80
+            "10 W FEC0FB14", "10 W FEC1", "10 R 1", "10 W FEC01413",        // t=24 14: 旧 & 0xDF
+            "10 W FEC01201",                                                // t=25 12=01
+            "10 W FEC0FB6E", "10 W FEC1", "10 R 1", "10 W FEC06E01",        // t=45 6E: 旧 & 0x7F
+            "10 W 0E", "10 R 1", $"10 W 0E{demod0E:X2}",                    // t=45 0E: (旧 & 0x70) | 0x01
+            "10 W 0F10", "10 W 4F05", "10 W 0140",                          // t=45
+            "10 W 234C",                                                    // t=46
+            "10 W 1D02", "10 W 1E2A", "10 W 1F8A",                          // t=146
+        ];
+        // 衛星を選んでいたあとに先に流す、S 側を待機させる表 (仕様書 7.2.2。推定)
+        string[] restSatellite =
+        [
+            "11 W 1CAA", "11 W 1F2A", "11 W 1E28", "11 W 0A00", "11 W 0301", "11 W 1701",
+            "11 W FEC02AB9", "11 W FEC02970", "11 W FEC0283E", "11 W FEC02A19", "11 W FEC01C00", "11 W FEC011C0A7",
+        ];
+        List<string> Tune(Action action)
         {
             waits.Clear();
             var from = fake.I2cLog.Count;
-            device.Frontend.TuneTerrestrial(545143);
-            var i2c = fake.I2cLog.Skip(from).ToList();
+            action();
+            return fake.I2cLog.Skip(from).ToList();
+        }
+        try
+        {
+            // 開いたあとの最初の地上波。0E は初期化のあとの値 (偽物は 0x00) から 0x01 になる
+            var first = Tune(() => device.Frontend.TuneTerrestrial(545143));
             await Assert.That(waits).IsEmpty();
-            var resetRelease = i2c.IndexOf("10 W 234C");
-            var finish = i2c.IndexOf("10 W 1D02");
-            await Assert.That(resetRelease).IsGreaterThan(0);
-            await Assert.That(finish).IsGreaterThan(resetRelease);
+            await Assert.That(first).IsEquivalentTo(Terrestrial(0x01), CollectionOrdering.Matching);
+
+            // 衛星から地上波へ戻る。0E は衛星の選局で 0x77 になっているので (0x77 & 0x70) | 0x01 = 0x71
+            Tune(() => device.Frontend.TuneSatellite(1318000));
+            var back = Tune(() => device.Frontend.TuneTerrestrial(545143));
+            await Assert.That(waits).IsEmpty();
+            await Assert.That(back).IsEquivalentTo([.. restSatellite, .. Terrestrial(0x71)], CollectionOrdering.Matching);
         }
         finally
         {
