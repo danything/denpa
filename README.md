@@ -239,7 +239,8 @@ denpa のサーバは、起動したときと 1 時間ごとに、新しいバ�
 渡せるようにしてほしい、という理由で選んでいます。借りているもの (ffmpeg・Denpa Font ほか) は
 元のライセンスのままで、一覧は [docs/licenses.md](docs/licenses.md)。
 
-チューナーエージェント (`agent/`) だけは **MPL-2.0** ([agent/LICENSE](agent/LICENSE))。ほかのソフトに組み込んだり一緒に配ったりできる一方で、
-エージェントのファイルを直して配るなら、そのファイルは同じ条件で公開してください。
+チューナーエージェント (`agent/`) と、放送を読むライブラリ `packages/arib/` (npm の `@danything/arib`) は **MPL-2.0** ([agent/LICENSE](agent/LICENSE)・[packages/arib/LICENSE](packages/arib/LICENSE))。
+ほかのソフトに組み込んだり一緒に配ったりできる一方で、そのファイルを直して配るなら、直したファイルは同じ条件で公開してください。
+`@danything/arib` の 2.7.1 までは MIT です。
 ASICEN 系の機材の子プロセス (`agent/asicen/`。asicen-userland を組み込んだ `denpa-asicen`) は **GPL-2.0-only** の別のプログラムで、
 エージェントとは標準入出力でやりとりするだけなので、エージェントは MPL-2.0 のままです ([docs/licenses.md](docs/licenses.md#asicen-の子プロセス))。
