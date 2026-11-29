@@ -95,7 +95,7 @@
   $effect(() => {
     note =
       phase === "loading"
-        ? "Hybridcast を読み込み中…"
+        ? "Hybridcast を読み込んでいます…"
         : phase === "failed"
           ? "Hybridcast のアプリを読み込めませんでした。「戻る」で閉じます"
           : "";
