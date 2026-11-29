@@ -16,7 +16,7 @@ import type { Span } from "../ts/logo-detect";
 export const MATERIAL_VERSION = 2;
 
 /** 切れ目はこの強さ以上だけ持つ (`cm-decide` の弱い切れ目の下限) */
-const CUT_KEEP = 3;
+export const CUT_KEEP = 3;
 /** ロゴの点の目盛り。0〜2.55 を 1 バイトで */
 const SCORE_SCALE = 100;
 

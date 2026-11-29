@@ -170,3 +170,86 @@ describe("フィルタの引数に入れるパス", () => {
     );
   });
 });
+
+/**
+ * **出力の引数を丸ごと固める。** 偽 ffmpeg (`tests/fake/ffmpeg.sh`) とテスト (`tests/e2e/26-hwenc-hevc.spec.ts`) は引数の形を見ているので、
+ * 置き場を移すときも 1 字も変えない。期待値はそのとき触らない
+ */
+describe("出力の引数", () => {
+  const logo = { filter: "crop=10:10:0:0", size: 100, onFrame: () => {} };
+  const places = [
+    {
+      name: "Linux のパス",
+      files: { cuts: "/tmp/x/cuts", silences: "/tmp/x/silences" },
+      cuts: "file='/tmp/x/cuts'",
+      silences: "file='/tmp/x/silences'",
+    },
+    {
+      name: "Windows のパス",
+      files: {
+        cuts: "C:\\Windows\\Temp\\denpa-scan-jmsQ9b\\cuts",
+        silences: "C:\\Windows\\Temp\\denpa-scan-jmsQ9b\\silences",
+      },
+      cuts: "file='C\\:/Windows/Temp/denpa-scan-jmsQ9b/cuts'",
+      silences: "file='C\\:/Windows/Temp/denpa-scan-jmsQ9b/silences'",
+    },
+  ];
+  for (const place of places) {
+    const head = ["-an", "-sn", "-dn", "-fps_mode", "passthrough", "-vf"];
+    const cuts = `scdet=threshold=100,metadata=mode=print:key=lavfi.scd.score:${place.cuts}`;
+    const audio = [
+      "-map",
+      "0:a:0",
+      "-af",
+      `silencedetect=noise=0.00152587890625:d=0.15,ametadata=mode=print:${place.silences}`,
+      "-f",
+      "null",
+      "-",
+    ];
+    const cases = [
+      {
+        name: "映像・ロゴ・音",
+        want: { video: true, logo, audio: true },
+        args: [
+          ...head,
+          `${cuts},crop=10:10:0:0,format=gray`,
+          "-f",
+          "rawvideo",
+          "pipe:1",
+          ...audio,
+        ],
+      },
+      {
+        name: "映像・ロゴ",
+        want: { video: true, logo, audio: false },
+        args: [
+          ...head,
+          `${cuts},crop=10:10:0:0,format=gray`,
+          "-f",
+          "rawvideo",
+          "pipe:1",
+        ],
+      },
+      {
+        name: "映像・音",
+        want: { video: true, audio: true },
+        args: [...head, cuts, "-f", "null", "-", ...audio],
+      },
+      {
+        name: "映像だけ",
+        want: { video: true, logo: null, audio: false },
+        args: [...head, cuts, "-f", "null", "-"],
+      },
+      { name: "音だけ", want: { video: false, audio: true }, args: audio },
+      {
+        name: "どちらも読まない",
+        want: { video: false, audio: false },
+        args: [],
+      },
+    ];
+    for (const c of cases)
+      test(`${place.name}: ${c.name}`, () => {
+        expect(scanOutputs(c.want, place.files)).toEqual(c.args);
+      });
+  }
+});

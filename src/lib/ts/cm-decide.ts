@@ -58,7 +58,7 @@ const REACH = 0.2;
 /** これより弱い切れ目は切れ目と見ない */
 const CUT_MIN = 8;
 /** 弱い切れ目の下限。明るい映像どうしの切り替わりはこのくらい */
-const CUT_WEAK = 3;
+export const CUT_WEAK = 3;
 /** 「15 秒の倍数」とみなす誤差 (秒) */
 const CM_TOLERANCE = 0.6;
 /** CM の区間 1 つの尺の上限 (秒)。下限は 15 秒 */

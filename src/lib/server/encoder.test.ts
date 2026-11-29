@@ -21,6 +21,7 @@ import {
 } from "@danything/arib/synth";
 import { SynthMmtAv } from "@danything/arib/synth-mmt-av";
 
+import { scanOutputs } from "./cm-scan";
 import { config } from "./config";
 import {
   buildArgs,
@@ -755,6 +756,83 @@ describe("CM を探しながらエンコードする", () => {
       args.indexOf("scdet=threshold=0"),
     );
     expect(args.slice(-outputs.length)).toEqual(outputs);
+  });
+
+  // 偽 ffmpeg (`tests/fake/ffmpeg.sh`) は引数の形を見ているので、本物の出力を足した引数を丸ごと固める。置き場を移すときも期待値は触らない
+  test("本物の CM 検出の出力を足した引数", () => {
+    const args = buildArgs("/in.m2ts", "/out.mkv", 1, null, "av1", {
+      analysis: scanOutputs(
+        {
+          video: true,
+          audio: true,
+          logo: { filter: "crop=10:10:0:0", size: 100, onFrame: () => {} },
+        },
+        { cuts: "/tmp/x/cuts", silences: "/tmp/x/silences" },
+      ),
+    });
+    expect(args).toEqual([
+      "-y",
+      "-analyzeduration",
+      "15000000",
+      "-probesize",
+      "30000000",
+      "-i",
+      "/in.m2ts",
+      "-ignore_unknown",
+      "-vf",
+      "bwdif=mode=send_frame:deint=interlaced,format=yuv420p",
+      "-map",
+      "0:v?",
+      "-c:v",
+      "libsvtav1",
+      "-preset",
+      "8",
+      "-crf",
+      "37",
+      "-map",
+      "0:a",
+      "-c:a",
+      "libopus",
+      "-b:a",
+      "256k",
+      "-map",
+      "0:s:0?",
+      "-c:s",
+      "copy",
+      "-metadata:s:s:0",
+      "title=字幕",
+      "-metadata:s:s:0",
+      "language=jpn",
+      "-disposition:s:0",
+      "default",
+      "-disposition:v:0",
+      "default",
+      "-disposition:a:0",
+      "default",
+      "-nostats",
+      "-progress",
+      "pipe:3",
+      "-f",
+      "matroska",
+      "/out.mkv",
+      "-an",
+      "-sn",
+      "-dn",
+      "-fps_mode",
+      "passthrough",
+      "-vf",
+      "scdet=threshold=100,metadata=mode=print:key=lavfi.scd.score:file='/tmp/x/cuts',crop=10:10:0:0,format=gray",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+      "-map",
+      "0:a:0",
+      "-af",
+      "silencedetect=noise=0.00152587890625:d=0.15,ametadata=mode=print:file='/tmp/x/silences'",
+      "-f",
+      "null",
+      "-",
+    ]);
   });
 
   test("進み具合は fd 3 へ (標準出力はロゴの枠が使い、標準エラーはログで混み合う)", () => {
