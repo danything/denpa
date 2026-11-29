@@ -680,14 +680,22 @@ test.describe("新しいバージョンに替える", () => {
     expect(await kept(page)).toBe(false);
   });
 
-  test("再生する画面と入力した画面は戻ってきても読み込み直さず、別の画面へ移るときに替える", async ({
+  test("再生する画面・入力した画面・ダイアログを開いている間は戻ってきても読み込み直さず、別の画面へ移るときに替える", async ({
     page,
     context,
   }) => {
-    for (const path of ["/offline", "/"]) {
+    for (const path of ["/offline", "/", "/clips"]) {
       await open(page, path);
       if (path === "/")
         await page.getByTestId("header-search-input").fill("ニュース");
+      // 番組の詳細などと同じく showModal で開く。移る前に閉じる
+      if (path === "/clips")
+        await page.evaluate(() => {
+          const dialog = document.createElement("dialog");
+          dialog.id = "e2e-dialog";
+          document.body.append(dialog);
+          dialog.showModal();
+        });
       // 開いたあとで新しくする。開いた時点で新しいと分かっていると、戻ってきたときに確かめずに済ませる
       const checked = await nextVersion(context);
       await comeBack(page);
@@ -695,6 +703,10 @@ test.describe("新しいバージョンに替える", () => {
       // 確かめたあとに読み込み直すなら、この間に始まる
       await page.waitForTimeout(1_000);
       expect(await kept(page), path).toBe(true);
+      if (path === "/clips")
+        await page.evaluate(() =>
+          document.querySelector<HTMLDialogElement>("#e2e-dialog")?.close(),
+        );
 
       const loaded = page.waitForEvent("load");
       await page.getByTestId("nav-rules").click();

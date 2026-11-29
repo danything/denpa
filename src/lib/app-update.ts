@@ -8,7 +8,7 @@ import type { NavigationType } from "$app/navigation";
  * 新しいバージョンが出たかは SvelteKit が調べる (`$app/state` の `updated`。画面に戻ったとき・フォーカスが戻ったとき・
  * データの応答の `x-sveltekit-version`・1 時間ごと)。替えるのは次の 2 つの時だけにする。
  *
- * - 画面に戻ってきたとき。再生している画面と、入力した画面はそのままにする (`Shell.svelte` の `refresh`)
+ * - 画面に戻ってきたとき。再生している画面・入力した画面・ダイアログを開いている間など、読み込み直すと失うものがあるときはそのままにする (`Shell.svelte` の `replaceable`)
  * - 別の画面へ移るとき (下の `loadsFully`)。移る先は読み込み直しても失うものが無い
  */
 
