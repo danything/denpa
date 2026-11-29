@@ -591,13 +591,15 @@ public sealed class Dt295NativeTuner : ITuneDevice
                 if (error is IOException) throw;
                 throw new IOException(error.Message, error);
             }
-            // TEI=1 を捨てている間は、受信の確認の期限まで待つ (確認が通るまで、全部のパケットに TEI=1 が付いていることがある)
-            var firstWait = deadline is { } end ? TimeSpan.FromMilliseconds(Math.Max(0, end - Environment.TickCount64)) : FirstTs;
+            // TEI=1 を捨てている間は、受信の確認の期限まで待つ (確認が通るまで、全部のパケットに TEI=1 が付いていることがある)。
+            // 期限の間際に B 階層がロックしても FirstTs は待つ (確認が通らなければ、期限で受信の確認のスレッドが止める)
+            var firstWait = deadline is { } end ? TimeSpan.FromMilliseconds(Math.Max(FirstTs.TotalMilliseconds, end - Environment.TickCount64)) : FirstTs;
             bool arrived;
             using (timeline.Step("最初の TS を待つ", "取り込みを始めてから、読み取り側が最初のパケットを詰めるまで")) arrived = _stream.WaitFirst(firstWait);
             if (!arrived)
             {
-                var reason = _stream.Reason ?? (deadline is null ? $"選局から {FirstTs.TotalSeconds:0} 秒、TS が来ません" : ITuneDevice.SyncFailed);
+                // 受信の確認が通ったのに TS が来ないのは、電波ではなく取り込みが止まっている
+                var reason = _stream.Reason ?? (deadline is null || _stream.Confirmed.IsCompleted ? $"選局から {firstWait.TotalSeconds:0} 秒、TS が来ません" : ITuneDevice.SyncFailed);
                 Stop(release: false);
                 throw new IOException(reason);
             }
