@@ -1,8 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
-import { loadsFully, type Move } from "./app-update";
+import { keepsOnReturn, loadsFully, type Move } from "./app-update";
+import { RETURN_PATH } from "./niconico";
 
-const at = (path: string) => ({ url: new URL(path, "http://denpa.local") });
+const at = (path: string, route: string | null = path) => ({
+  url: new URL(path, "http://denpa.local"),
+  route: { id: route },
+});
 
 const move = (over: Partial<Move>): Move => ({
   type: "link",
@@ -44,5 +48,31 @@ describe("loadsFully", () => {
 
   test("開いた直後 (前の画面が無い) の goto は替える", () => {
     expect(loadsFully(move({ type: "goto", from: null }))).toBe(true);
+  });
+});
+
+describe("ニコニコとの連携の戻り先", () => {
+  test("戻り先から移るときは替えない (戻り先を履歴に残さない)", () => {
+    expect(
+      loadsFully(
+        move({
+          type: "goto",
+          from: at(RETURN_PATH),
+          to: at("/settings/integrations#jikkyo"),
+        }),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("keepsOnReturn", () => {
+  test("/offline・/device・連携の戻り先は、戻ってきても替えない", () => {
+    for (const route of ["/offline", "/device", RETURN_PATH])
+      expect(keepsOnReturn(route), route).toBe(true);
+  });
+
+  test("ほかの画面は替える", () => {
+    for (const route of ["/", "/guide", "/settings/general", null])
+      expect(keepsOnReturn(route), String(route)).toBe(false);
   });
 });

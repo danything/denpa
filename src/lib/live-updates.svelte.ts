@@ -18,7 +18,7 @@ import { dataAge, reload } from "./reload.svelte";
  * 結果、**開き直しても通知が二度と来ない**状態になり、リロードするまで
  * 古い一覧を見せ続けていた。
  *
- * 見えるようになったら、閉じていれば開き直す。閉じていなければ何もしない軽い判定なので、
+ * 見えるようになったら、閉じているか 60 秒何も届いていなければ開き直す。どちらでもなければ何もしない軽い判定なので、
  * 毎回確かめる。読み直しそのものは `Shell.svelte` が受け持つ。通知を使っていない画面 (番組表・
  * ルール) も同じように古いままだった
  *
@@ -64,6 +64,9 @@ export function liveUpdates(
     };
 
     const connect = () => {
+      // `error` のあとに待っている作り直しは要らなくなる。残すと、ここで作った接続をまた作り直す
+      if (retry !== null) clearTimeout(retry);
+      retry = null;
       source?.close();
       lastSeen = Date.now(); // 新しい接続にも 60 秒待つ
       source = new EventSource(resolve("api/events"));

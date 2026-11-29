@@ -453,6 +453,14 @@ function sizeOf(response: Response, probed: number | null): number | null {
   return Number.isFinite(length) && length > 0 ? length : probed;
 }
 
+/**
+ * ページで受け取っている最中の録画があるか。画面を読み込み直すと受け取りが止まり、失敗として残る
+ * (`Shell.svelte` は、その間は新しいバージョンの画面に替えない)
+ */
+export function savingInPage(): boolean {
+  return inPage.size > 0;
+}
+
 /** ページで受け取っているなら止める (取り消し・削除) */
 function stopInPage(id: number): void {
   inPage.get(id)?.abort();
