@@ -802,9 +802,9 @@ export const recordings = sqliteTable(
     record_from: integer("record_from"),
     record_to: integer("record_to"),
     /**
-     * **元の TS の先頭 (再生位置 0 の手前) の放送時刻** (unix ms)。最初の TDT から、そこまでに PCR が進んだぶんを引いて測る
-     * (`ts/ts-head.ts`)。録っている間 (`recorder.ts`) と、エンコードのとき (`recorded-bml.ts`。空なら) に書く。
-     * 実況のコメントを再生位置に合わせるのに使う。測れていない録画 (TDT を読めない・取り込んだ録画) は NULL で、
+     * **元の TS の先頭 (再生位置 0。入れ物の始まり) の放送時刻** (unix ms)。最初の TDT から、そこまでに PCR が進んだぶんを引き、入れ物の始まりまでの差を足して測る
+     * (`ts/ts-head.ts`)。録っている間 (`recorder.ts`)、TS を取り込むとき (`ts-import.ts`)、エンコードのとき (`recorded-bml.ts`。空なら) に書く。
+     * 実況のコメントを再生位置に合わせるのに使う。測れていない録画 (TDT を読めない・引き継いだ録画) は NULL で、
      * そのときは予定の時刻 (`record_from ?? start_at − START_MARGIN`) で代わりに合わせる (`server/jikkyo.ts`)
      */
     ts_head: integer("ts_head"),

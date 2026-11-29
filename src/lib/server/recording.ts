@@ -85,8 +85,8 @@ export function plannedStartSql(): SQL<number> {
 }
 
 /**
- * **元の TS の先頭 (再生位置 0 の手前) の放送時刻** (unix ms)。測った値 (`ts_head`) があればそれ、
- * 測れていない録画 (TDT を読めない・取り込んだ録画) は録り始める予定の時刻 (`plannedStart`) で
+ * **元の TS の先頭 (再生位置 0) の放送時刻** (unix ms)。測った値 (`ts_head`) があればそれ、
+ * 測れていない録画 (TDT を読めない・引き継いだ録画) は録り始める予定の時刻 (`plannedStart`) で
  * 代わりにする。数秒ずれることがある。実況のコメント (`jikkyo.ts`)、切り抜きの位置 (`clips.ts`)、
  * CM 検出で番組の始まりを見分けるところ (`encoder.programSpan`) が使う
  */

@@ -37,13 +37,12 @@ export interface SeriesGroup<T extends Groupable> {
   key: string;
   /** まとめるキーそのもの。開いているかどうかはこれで覚える */
   group: string;
+  /** いちばん新しい回 (これからの予約を含めて) の番組名から決めた名前 */
   name: string;
   /** 放送順 (古い回が先)。録画の側の回 (先頭から `past` 本) のあとに、これからの予約が続く */
   items: T[];
   /** 録画の側の回 (録れたもの・録り逃し・終わった予約) の数 */
   past: number;
-  /** いちばん新しい回 */
-  newest: T;
 }
 
 export type GroupEntry<T extends Groupable> =
@@ -108,7 +107,6 @@ export function groupBySeries<T extends Groupable>(
       side.push({ at: nearest.at, entry: { kind: "single", item: nearest } });
       continue;
     }
-    const newest = items[items.length - 1]!;
     side.push({
       at: nearest.at,
       entry: {
@@ -116,10 +114,9 @@ export function groupBySeries<T extends Groupable>(
         group: {
           key: `group-${group}`,
           group,
-          name: newest.groupName,
+          name: items[items.length - 1]!.groupName,
           items,
           past: before.length,
-          newest,
         },
       },
     });

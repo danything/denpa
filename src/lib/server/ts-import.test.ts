@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { CLOCK } from "@danything/arib/pes";
 import {
   eitSection,
   packetize,
@@ -24,6 +25,7 @@ import {
   type SynthEvent,
   tdtPacket,
 } from "@danything/arib/synth";
+import { packetizePes, pes } from "@danything/arib/synth-av";
 import { eq } from "drizzle-orm";
 
 /**
@@ -184,6 +186,26 @@ describe("読み方", () => {
     expect(facts!.events.map((event) => event.eventId).sort()).toEqual([
       10, 11,
     ]);
+  });
+
+  test("先頭は入れ物の始まり (映像と音声の最初の PTS) の放送時刻。最初の PCR より後になる", async () => {
+    // 最初の PCR は 100 秒。音声は 0.6 秒後、映像は 0.9 秒後に映る (再生位置 0 は `ts/seek.ts` の `tsHead`)
+    const whole = tsBytes();
+    const pesAt = (pid: number, streamId: number, seconds: number) =>
+      packetizePes(
+        pid,
+        pes(streamId, Math.round(seconds * CLOCK), new Uint8Array(7)),
+        0,
+      ).packets;
+    const bytes = stream(
+      whole.subarray(0, 188),
+      pesAt(VIDEO, 0xe0, 100.9),
+      pesAt(AUDIO, 0xc0, 100.6),
+      whole.subarray(188),
+    );
+    const path = place(join(importDir, "pes.m2ts"), bytes);
+    const facts = await readTsFacts(path, bytes.length);
+    expect(facts!.headAt).toBe(T0 + 600);
   });
 
   test("大きいファイルは先頭と末尾だけ読む", async () => {

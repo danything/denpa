@@ -38,7 +38,6 @@ describe("番組ごとにまとめる", () => {
       "rec-4",
       "rec-6",
     ]);
-    expect(anime.group.newest.key).toBe("rec-6");
     expect(anime.group.name).toBe("アニメの名前");
   });
 
@@ -122,7 +121,6 @@ describe("録画と予約を 1 つの見出しにまとめる", () => {
       "res-2",
     ]);
     expect(anime.group.past).toBe(2);
-    expect(anime.group.newest.key).toBe("res-2");
   });
 
   test("予約だけの番組は次の回の位置に置く", () => {
