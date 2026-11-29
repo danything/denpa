@@ -970,7 +970,7 @@
 {/snippet}
 {#snippet votes(value: number)}
   <span data-testid="search-votes"
-    >約 <span class="num">{value}</span> 世帯</span
+    ><span class="num">{value}</span> 世帯</span
   >
 {/snippet}
 <!-- 放送中と終わった番組は、2 段目の先頭に状態を書く。これからの番組には書かない (時刻で分かる) -->

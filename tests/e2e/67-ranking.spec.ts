@@ -189,7 +189,7 @@ test.describe("番組ランキング", () => {
       `[data-testid="search-program"][data-program-id="${programId}"]`,
     );
     await expect(mine.getByTestId("search-rank")).toHaveText(/^\d+$/);
-    await expect(mine.getByTestId("search-votes")).toHaveText("約 10 世帯");
+    await expect(mine.getByTestId("search-votes")).toHaveText("10 世帯");
     await expect(mine.getByTestId("search-program-state")).toHaveText(
       "予約済み",
     );
@@ -209,7 +209,7 @@ test.describe("番組ランキング", () => {
     expect(await rows.count()).toBeGreaterThan(5);
     const away = section.getByTestId("search-ranking-away").first();
     await expect(away).toContainText("受信できない局・BSよその局1");
-    await expect(away).toContainText("約 5 世帯");
+    await expect(away).toContainText("5 世帯");
     await expect(away.getByRole("button")).toHaveCount(0);
 
     // やめると節を出さない

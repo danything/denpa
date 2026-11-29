@@ -629,7 +629,7 @@ interface HubAiring extends AiringId {
 /** hub の順位の 1 件 (`GET /ranking` の `entries`) */
 interface HubEntry {
   rank: number;
-  /** 予約した家とライブで観た家を合わせた家の数を、5 の倍数に切り下げたもの */
+  /** 予約した家とライブで観た家を合わせた家の数 (切り下げない。地域をまたいでまとめた番組は放送ごとの数の合計) */
   votes: number;
   name: string;
   /** 地上波の系列の名前 (「TBS 系」)。独立局と BS・CS は null */
