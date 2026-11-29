@@ -551,6 +551,7 @@ export async function openCm(
     want: () => ({ video, logo: logo?.scan() ?? null, audio: true }),
     duration: measured,
     async decide(found, { skip, before, video: read = true }) {
+      for (const warning of found.warnings) console.warn(`[cm] ${warning}`);
       /** ロゴが使えなかった理由。呼ぶたびに支度のときの理由から始める */
       let why = opening;
       /*

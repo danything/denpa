@@ -60,6 +60,22 @@ export interface Scan {
   logoFrames: number;
   /** ffmpeg が出力した入れ物の尺 (秒)。ffprobe で測れなかったときの代わり。無ければ NaN */
   duration: number;
+  /**
+   * 書き出しのうち読めなかったもの (時刻の無いコマ・コマの行の無い点・1 コマも読めない)。ffmpeg を上げて
+   * 書き出しの形が変わったときに出る。使う側はログに出す
+   */
+  warnings: string[];
+}
+
+/** 一時ファイルのパス (`scanOutputs` が書き出し先にする) */
+export interface ScanFiles {
+  cuts: string;
+  silences: string;
+}
+
+export interface ScanOptions {
+  /** 無音を測る音声 (`-map` の指定)。省けば `0:a:0` (1 つめの入力の 1 本目の音声) */
+  audioStream?: string;
 }
 
 const DURATION = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/;
@@ -131,7 +147,8 @@ export function parseSilences(text: string, end: number): Range[] {
  */
 export function scanOutputs(
   want: ScanWant,
-  files: { cuts: string; silences: string },
+  files: ScanFiles,
+  options: ScanOptions = {},
 ): string[] {
   const args: string[] = [];
   if (want.video) {
@@ -159,10 +176,10 @@ export function scanOutputs(
     );
   }
   if (want.audio) {
-    // 主音声だけ。録画の末尾にだけ現れる副音声を選ばないように (cm.probeLiveAudio)
+    // 主音声だけ。録画の末尾にだけ現れる副音声を選ばないように (denpa の cm.probeLiveAudio)
     args.push(
       "-map",
-      "0:a:0",
+      options.audioStream ?? "0:a:0",
       "-af",
       `silencedetect=noise=${SILENCE_NOISE}:d=${SILENCE_MIN},ametadata=mode=print:file=${filterPath(files.silences)}`,
       "-f",
@@ -195,7 +212,7 @@ export interface ScanReader {
   line(line: string): boolean;
   /**
    * 読み終えたら。書き出しを読んで片付ける。`duration` (ffprobe で測った尺。読んだものの物差しで) は
-   * 終わりまで続いた無音を閉じるのに使う
+   * 終わりまで続いた無音を閉じるのに使う。**読むのは 1 回目だけ**で、2 回目からは 1 回目と同じものを返す
    */
   result(code: number, stderr: string, duration?: number): Scan;
 }
@@ -204,8 +221,12 @@ export interface ScanReader {
  * 書き出しの置き場。読み取りごとに一時フォルダを 1 つ作る (名前は他と重ならない)。
  * **パスはフィルタの引数に入る**ので、`:` `,` などを含まない一時フォルダの下に固定の名前で置く
  */
-function scratch(): { dir: string; cuts: string; silences: string } {
-  const dir = mkdtempSync(join(tmpdir(), "denpa-scan-"));
+function scratch(parent: string): {
+  dir: string;
+  cuts: string;
+  silences: string;
+} {
+  const dir = mkdtempSync(join(parent, "denpa-scan-"));
   return { dir, cuts: join(dir, "cuts"), silences: join(dir, "silences") };
 }
 
@@ -217,13 +238,50 @@ function read(path: string): string {
   }
 }
 
-export function scanReader(want: ScanWant): ScanReader {
-  const files = scratch();
+/**
+ * 切れ目の書き出しのうち、読めなかった行。知らない行は飛ばして読むので (`parseCuts`)、飛ばしたことをここで数える。
+ * `metadata` の書き出しの形が変わったとき (ffmpeg を上げたとき) に気づくため
+ */
+function cutWarnings(text: string, frames: number): string[] {
+  let noTime = 0;
+  let orphan = 0;
+  /** 直前のコマの行。`null` は無い (点の行のあと・先頭) */
+  let last: "time" | "no-time" | null = null;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("frame:")) {
+      last = FRAME_TIME.test(line) ? "time" : "no-time";
+      if (last === "no-time") noTime++;
+    } else if (line.startsWith("lavfi.scd.score=")) {
+      if (last === null) orphan++;
+      last = null;
+    }
+  }
+  const out: string[] = [];
+  if (frames === 0)
+    out.push("場面の切れ目の書き出しを 1 コマも読めませんでした");
+  if (noTime > 0)
+    out.push(`時刻の無いコマが ${noTime} コマありました (材料に入れていない)`);
+  if (orphan > 0) out.push(`コマの行の無い切れ目の点が ${orphan} 個ありました`);
+  return out;
+}
+
+/**
+ * 読み取りを始める。`dir` は一時フォルダを作る親 (省けば `os.tmpdir()`)。
+ * `video` と `audio` が両方偽なら、足す出力も取れる材料も無いので投げる
+ */
+export function scanReader(
+  want: ScanWant,
+  options: ScanOptions & { dir?: string } = {},
+): ScanReader {
+  if (!want.video && !want.audio)
+    throw new RangeError("映像も音も読まない読み取りは作れません");
+  const files = scratch(options.dir ?? tmpdir());
   const { logo } = want;
   let logoFrames = 0;
   let told = Number.NaN;
+  let done: Scan | null = null;
   return {
-    outputs: scanOutputs(want, files),
+    outputs: scanOutputs(want, files, options),
     // チャンクの境目はコマの境目と揃わない
     onStdout: logo
       ? framer(logo.size, (bytes) => logo.onFrame(bytes, logoFrames++))
@@ -235,12 +293,15 @@ export function scanReader(want: ScanWant): ScanReader {
       return true;
     },
     result(code, stderr, duration) {
+      // 一時フォルダはもう無いので読み直さない
+      if (done !== null) return done;
       const end =
         duration !== undefined && Number.isFinite(duration) ? duration : told;
-      const { times, cuts } = parseCuts(read(files.cuts));
+      const text = read(files.cuts);
+      const { times, cuts } = parseCuts(text);
       const silences = parseSilences(read(files.silences), end);
       rmSync(files.dir, { recursive: true, force: true });
-      return {
+      done = {
         code,
         stderr,
         times,
@@ -248,7 +309,11 @@ export function scanReader(want: ScanWant): ScanReader {
         silences,
         logoFrames,
         duration: told,
+        // 読み切れなかった回は、欠けているのが当たり前なので言わない
+        warnings:
+          want.video && code === 0 ? cutWarnings(text, times.length) : [],
       };
+      return done;
     },
   };
 }

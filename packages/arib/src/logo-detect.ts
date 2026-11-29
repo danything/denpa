@@ -160,7 +160,7 @@ const MAX_COUNT = 6000;
  * 覚えたものに、この録画のぶんを足す。
  *
  * **古いぶんは薄めていく** (`MAX_COUNT` を超えたら比で縮める)。局がロゴを替えたとき
- * (特番の飾りつき・周年のロゴ) に、いつまでも前のロゴが残らないように
+ * (特番の飾りつき・周年のロゴ) に、いつまでも前のロゴが残らないように。`add` の大きさが違えば `base` をそのまま返す
  */
 export function mergeModel(base: LogoModel, add: Orientation): LogoModel {
   const o = base.orientation;
@@ -188,7 +188,7 @@ const TEMPLATE_MIN = 40;
 const SHIFT = 6;
 
 /** 当てるための型。`crop` を切り出したコマに対して `points` の画素を見る */
-interface Template {
+export interface Template {
   /** 切り出す枠 (コマの座標)。ずらして測るぶんの余白を含む */
   crop: Rect;
   /** 見る画素 (`crop` の中の添字) と、そこでの向き (倍角の単位ベクトル) */
@@ -407,7 +407,7 @@ function peak(
 }
 
 /** コマごとに測るもの。`score`・`level`・`texture` を並べたもの */
-interface Readings {
+export interface Readings {
   scores: Float32Array;
   levels: Uint8Array;
   textures: Uint8Array;
@@ -596,12 +596,30 @@ function spansOf(
   return runs.map(([start, end]) => ({ start, end }));
 }
 
-/** 覚えたものの書き出し。先頭に印と数、あとは向きの和 */
+/**
+ * 覚えたものの書き出し。先頭 64 バイトに印と数、あとは向きの和 (形式は denpa の docs/cm.md「覚えた型の形式」)。
+ *
+ * 印の数字は 1 桁で上げる (`denpa-logo2`〜`9`)。読むときは印の後ろの 0 まで比べるので、
+ * 2 桁にすると前の印と見分けられなくなる
+ */
 const MAGIC = "denpa-logo1";
 const HEADER = 64;
+/**
+ * 端末のバイト順がリトルエンディアンか。**向きの和は端末のバイト順のまま書く** (`Float32Array` で丸ごと写す)。
+ * ビッグエンディアンの端末では読み書きしない (書いたものを別の端末で読むと値が崩れる)
+ */
+const LITTLE_ENDIAN = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
+/** 書き出す。枠の大きさが向きの和の大きさと違う・ビッグエンディアンの端末なら投げる */
 export function encodeModel(model: LogoModel): Uint8Array {
   const { width, height, count, sx, sy } = model.orientation;
+  if (!LITTLE_ENDIAN)
+    throw new RangeError("ビッグエンディアンの端末では書き出せません");
+  // 形式は枠の大きさを書かず、向きの和の大きさを枠の大きさとして読む
+  if (model.rect.width !== width || model.rect.height !== height)
+    throw new RangeError(
+      `枠の大きさ (${model.rect.width}x${model.rect.height}) が向きの和の大きさ (${width}x${height}) と違います`,
+    );
   const bytes = new Uint8Array(HEADER + width * height * 8);
   const view = new DataView(bytes.buffer);
   bytes.set(new TextEncoder().encode(MAGIC));
@@ -625,10 +643,14 @@ export function encodeModel(model: LogoModel): Uint8Array {
   return bytes;
 }
 
-/** 読めなければ `null` (形式が違う・切れている) */
+/** 読めなければ `null` (形式が違う・切れている・枠がコマからはみ出す・ビッグエンディアンの端末) */
 export function decodeModel(bytes: Uint8Array): LogoModel | null {
-  if (bytes.length < HEADER) return null;
-  if (new TextDecoder().decode(bytes.subarray(0, MAGIC.length)) !== MAGIC)
+  if (!LITTLE_ENDIAN || bytes.length < HEADER) return null;
+  // 印の後ろの 0 まで比べる (`denpa-logo10` を `denpa-logo1` と読まない)
+  if (
+    new TextDecoder().decode(bytes.subarray(0, MAGIC.length)) !== MAGIC ||
+    bytes[MAGIC.length] !== 0
+  )
     return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const [frameWidth, frameHeight, x, y, width, height, count] = Array.from(
@@ -637,6 +659,14 @@ export function decodeModel(bytes: Uint8Array): LogoModel | null {
   ) as [number, number, number, number, number, number, number];
   const size = width * height;
   if (size === 0 || bytes.length < HEADER + size * 8) return null;
+  // 外から渡されたバイト列でも、型を作るときにコマの外を読まないように
+  if (
+    frameWidth === 0 ||
+    frameHeight === 0 ||
+    x + width > frameWidth ||
+    y + height > frameHeight
+  )
+    return null;
   /*
    * Float32Array は 4 バイト境界から始まる必要があるので写す。**`slice` では写らないことがある。**
    * `readFileSync` の Buffer は `slice` が写しではなく窓を返し、`.buffer` が共有の大きな塊になる

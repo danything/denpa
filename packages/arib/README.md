@@ -154,13 +154,16 @@ ffmpeg.on("close", (code) => {
 - `scanOutputs` が返すのは、ffmpeg の引数のうち入力 (`-i`) より後ろに足す出力だけです。映像の出力と音の出力の 2 つで、エンコードの出力のあとに足しても同じに動きます (`-map` は出力ごとなので、エンコードの `-map` は効かない)
 - 映像の出力は `-an -sn -dn -fps_mode passthrough -vf "scdet=threshold=100,metadata=mode=print:key=lavfi.scd.score:file=<一時ファイル>[,<枠のフィルタ>,format=gray]"` と、
   ロゴがあれば `-f rawvideo pipe:1`、無ければ `-f null -`。コマを間引かず増やさないので、一時ファイルの 1 コマとロゴの枠の 1 コマは同じ順に並びます。映像の無い録画は `video: false` で読みます (映像の出力を足すと ffmpeg ごと落ちる)
-- 音の出力は `-map 0:a:0 -af "silencedetect=noise=<50/32768>:d=0.15,ametadata=mode=print:file=<一時ファイル>" -f null -`。録画は 1 つめの入力に置きます
-- `scanReader` は読み取りごとに一時フォルダ (`os.tmpdir()` の下の `denpa-scan-…`) を作り、`result` が読んで消します。ffmpeg が成功しても失敗しても `result` を呼びます
+- 音の出力は `-map <audioStream> -af "silencedetect=noise=<50/32768>:d=0.15,ametadata=mode=print:file=<一時ファイル>" -f null -`。`audioStream` を省けば `0:a:0` なので、録画は 1 つめの入力に置きます。主音声が 1 本目でない録画は `audioStream` で選びます
+- `video` と `audio` が両方 `false` なら、`scanOutputs` は空の配列を返し、`scanReader` は一時フォルダを作る前に `RangeError` を投げます
+- `scanReader` は読み取りごとに一時フォルダ (`dir`。省けば `os.tmpdir()`。その下の `denpa-scan-…`) を作り、`result` が読んで消します。ffmpeg が成功しても失敗しても起動できなくても `result` を呼びます。
+  `result` が読むのは 1 回目だけで、2 回目からは 1 回目と同じ `Scan` を返します
 - 一時ファイルのパスは、シェルを通さずに引数 1 つでフィルタの並びを渡す形にエスケープします (`filterPath`)。シェルを通すときのエスケープは使う側の仕事です
 - 標準出力 (`pipe:1`) はロゴの枠だけに使います。ほかの出力や `-progress pipe:1` を向けないでください。標準出力の塊は `onStdout` に、標準エラーの行は `line` に渡します。
   `line` は `Duration:` を読むので、ログの段は `info` 以上にします
 - 時刻 (`times`・`silences`) はフィルタの並びの中の時刻で、入力の前の `-ss` で捨てたぶんを引いた値です。コンテナの先頭からの秒に直すのは使う側です。`-copyts` を付けると物差しが変わります
 - `logoFrames` は標準出力から届いたロゴの枠の数です。`times.length` と違えば読み落としがあります
+- `warnings` は書き出しのうち読めなかったものです (時刻の無いコマ・コマの行の無い点・1 コマも読めない)。知らない行は飛ばして読むので、ffmpeg を上げて形が変わったときはここに出ます。ログに出してください
 - `framer` が渡すコマは毎回同じ置き場で、呼び返しのあとに上書きされます。持っておくなら写します
 
 ### ロゴ
@@ -170,7 +173,9 @@ ffmpeg.on("close", (code) => {
 - 覚え直すかの判断 (当たらなければ覚え直す、前と重ならない所で覚えたなら持ち帰らない) は使う側が書きます。部品は `overlaps`・`mergeModel`・`Tracker.read` です
 - 覚えた型の置き場と、書きかけを読ませない書き方 (隣に書いて差し替える) は使う側の仕事です
 - 書き出しの形式 (`encodeModel`) は先頭 64 バイトのヘッダーと向きの和です。表は denpa の [docs/cm.md](https://github.com/danything/denpa/blob/main/docs/cm.md#覚えた型の形式) にあります。
-  ヘッダーの数はリトルエンディアン、向きの和の float32 は端末のバイト順で書くので、リトルエンディアンの端末どうしで読み書きします
+  ヘッダーの数はリトルエンディアン、向きの和の float32 は端末のバイト順で書くので、リトルエンディアンの端末だけで読み書きします (ビッグエンディアンの端末では `encodeModel` が投げ、`decodeModel` が `null` を返す)
+- `decodeModel` は、印が違う・切れている・コマの大きさが 0・枠がコマからはみ出すものに `null` を返します。`encodeModel` は、枠の大きさが向きの和の大きさと違えば投げます (形式は枠の大きさを書かない)
+- 形式を変えるときは印の数字を 1 桁で上げ (`denpa-logo2`)、新しいバージョンは前の形式も読みます。古いバージョンは新しい形式を読めません
 
 ### 対応する FFmpeg
 

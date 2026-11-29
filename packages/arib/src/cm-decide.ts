@@ -35,7 +35,7 @@ export interface CmInput {
 }
 
 /** 境目の候補。無音 1 つにつき、その中の切れ目 (無ければ真ん中) */
-interface Boundary {
+export interface Boundary {
   /** 無音 */
   silence: Range;
   /** 切れ目 (新しい場面の 1 コマ目の秒)。強い順 */

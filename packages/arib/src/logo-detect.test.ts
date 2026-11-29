@@ -346,6 +346,33 @@ describe("覚えたものを持つ", () => {
     expect(decodeModel(new Uint8Array(100))).toBeNull();
   });
 
+  /** 書き出したものの一部を書き換えて読む */
+  function patched(edit: (bytes: Uint8Array, view: DataView) => void) {
+    const bytes = encodeModel(model());
+    edit(bytes, new DataView(bytes.buffer));
+    return decodeModel(bytes);
+  }
+
+  test("印は後ろの 0 まで比べる (先の形式の denpa-logo10 を読まない)", () => {
+    expect(patched(() => {})).not.toBeNull();
+    expect(patched((bytes) => (bytes[11] = "0".charCodeAt(0)))).toBeNull();
+  });
+
+  test("枠がコマからはみ出すもの・コマの大きさが 0 のものは読まない", () => {
+    // 16 バイト目からコマの幅・高さ、枠の x・y
+    expect(patched((_, view) => view.setUint32(16, 0, true))).toBeNull();
+    expect(patched((_, view) => view.setUint32(20, 0, true))).toBeNull();
+    expect(patched((_, view) => view.setUint32(24, W, true))).toBeNull();
+    expect(patched((_, view) => view.setUint32(28, H, true))).toBeNull();
+  });
+
+  test("枠の大きさが向きの和と違うものは書かない (読むと別の枠になる)", () => {
+    const m = model();
+    expect(() =>
+      encodeModel({ ...m, rect: { ...m.rect, width: m.rect.width + 1 } }),
+    ).toThrow(RangeError);
+  });
+
   test("足していくと、古いぶんは薄まる", () => {
     const m = model();
     const add = emptyOrientation(m.rect.width, m.rect.height);
