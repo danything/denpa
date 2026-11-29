@@ -180,7 +180,7 @@ describe("フィルタの引数に入れるパス", () => {
 
 /**
  * **出力の引数を丸ごと固める。** 偽 ffmpeg (`tests/fake/ffmpeg.sh`) とテスト (`tests/e2e/26-hwenc-hevc.spec.ts`) は引数の形を見ているので、
- * 置き場を移すときも 1 字も変えない。期待値はそのとき触らない
+ * 引数を変えたら、期待値と一緒にそちらも合わせて直す
  */
 describe("出力の引数", () => {
   const logo = { filter: "crop=10:10:0:0", size: 100, onFrame: () => {} };

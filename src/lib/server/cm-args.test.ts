@@ -8,7 +8,7 @@ import type { LogoModel } from "@danything/arib/logo-detect";
 /**
  * **CM 検出が自分で起動する ffmpeg の引数を丸ごと固める** (`cm-run.scan`、`logo-own.openLogo` の覚える所と当てる枠)。
  * 偽 ffmpeg (`tests/fake/ffmpeg.sh`) とテスト (`tests/e2e/26-hwenc-hevc.spec.ts`) は引数の形を見ているので、
- * 置き場を移すときも 1 字も変えない。期待値はそのとき触らない。
+ * 引数を変えたら、期待値と一緒にそちらも合わせて直す。
  *
  * ffmpeg は起動しない。起動する `run` だけ差し替えて、渡された引数を残す (`hwenc-probe.test.ts` と同じ。`--isolate` で回る)
  */

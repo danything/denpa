@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 import { concatBytes } from "./bytes.js";
 import { type ScanLogo, type ScanReader, scanReader } from "./cm-scan.js";
-import { cropFilter } from "./logo-scan.js";
+import { bandHeight } from "./logo-detect.js";
+import { cropFilter, learnReader } from "./logo-scan.js";
 import { PID_PAT } from "./psi.js";
 import {
   AUDIO_TICKS,
@@ -19,7 +20,7 @@ import {
 import { packetize, patSection, programMap } from "./synth.js";
 
 /**
- * **本物の ffmpeg に `scanReader` の出力を足して読む。** 引数の形と書き出しの読み方が、組んだ ffmpeg で通るかを見る
+ * **本物の ffmpeg に `scanReader` と `learnReader` の引数を渡して読む。** 引数の形と書き出しの読み方が、組んだ ffmpeg で通るかを見る
  * (ffmpeg を上げて `metadata` の書き出しの形が変わったら、ここが落ちる)。
  *
  * ffmpeg の無い所 (CI の単体テスト・開発のコンテナ) では外れる。denpa のイメージの中では `.github/image-smoke.sh` が
@@ -150,5 +151,44 @@ test.skipIf(ffmpeg === null)(
     expect(found.warnings).toEqual([]);
     expect(found.times).toHaveLength(60);
     expect(found.silences).toEqual([]);
+  },
+);
+
+test.skipIf(ffmpeg === null)(
+  "ロゴを覚える引数: キーフレームを散らして抜き、上下の範囲を縦に並べた白黒のコマを出す",
+  async () => {
+    const input = join(root, "learn.ts");
+    writeFileSync(input, recording());
+    const video = { width: 256, height: 144, duration: 3 };
+    const reader = learnReader(video);
+    let bytes = 0;
+    const code = await new Promise<number>((resolve) => {
+      const child = spawn(
+        ffmpeg!,
+        [
+          "-hide_banner",
+          "-nostdin",
+          "-v",
+          "error",
+          ...reader.args.input,
+          "-i",
+          input,
+          ...reader.args.output,
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      child.stdout.on("data", (chunk: Uint8Array) => {
+        bytes += chunk.length;
+        reader.onStdout(chunk);
+      });
+      child.on("close", (exit) => resolve(exit ?? -1));
+    });
+    expect(code).toBe(0);
+    // 0.5 秒おきに 3 秒ぶん (6 コマほど)
+    const frame = video.width * bandHeight(video.height) * 2;
+    expect(bytes).toBeGreaterThanOrEqual(frame * 2);
+    expect(bytes % frame).toBe(0);
+    const learned = reader.result();
+    if (learned !== "no-area") expect(learned.frameWidth).toBe(video.width);
   },
 );

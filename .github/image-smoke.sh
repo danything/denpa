@@ -119,13 +119,6 @@ denpa)
     ff -ss 0.5 -i h264.mkv -c:v libx264 -preset ultrafast -c:a aac -ac 2 \
         -f mp4 -movflags frag_keyframe+empty_moov stream.mp4
     ff -i h264.mkv -vn -c:a aac -f adts audio.aac
-    # CM 検出 (@danything/arib の cm-scan・logo-scan)。場面の切れ目と無音はファイルへ、ロゴの帯はグレーの rawvideo で
-    ff -i in.ts -an -fps_mode passthrough \
-        -vf "scdet@cm=threshold=100,metadata=mode=print:key=lavfi.scd.score:file=cuts.txt" -f null -
-    ff -i in.ts -map 0:a:0 -af "silencedetect=noise=-50dB:d=0.5,ametadata=mode=print:file=silences.txt" -f null -
-    ff -skip_frame nokey -i in.ts -an \
-        -vf "fps=1/0.5,split[a][b];[a]crop=iw:ih/5:0:0:exact=1,scale=480:216[t];[b]crop=iw:ih/5:0:ih*4/5:exact=1,scale=480:216[u];[t][u]vstack,format=gray" \
-        -frames:v 2 -f rawvideo logo.raw
     # CM のチャプターを書き足す (cm.ts の chapterArgs)。H.264 の mkv にそのまま写して付ける
     run /usr/local/bin/bun -e '
         await Bun.write("chapters.txt", ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=A\n");
@@ -153,12 +146,12 @@ denpa)
     # イメージには src が無いので、チェックアウトを読み取り専用で渡す (fps.ts はほかのモジュールを読まない)
     docker run --rm -v "$PWD:/src:ro" -v "$work:/work" -w /work --entrypoint /usr/local/bin/bun "$image" \
         /src/scripts/fps-smoke.ts /work
-    # CM 検出の出力の引数と読み取り (@danything/arib の cm-scan) を、イメージの ffmpeg で通す。書き出しの形が変わったら落ちる。
+    # CM 検出の引数と読み取り (@danything/arib の cm-scan・logo-scan) を、イメージの ffmpeg で通す。書き出しの形が変わったら落ちる。
     # FFMPEG を渡すので、ffmpeg が見つからずにテストが外れることは無い
     docker run --rm -v "$PWD:/src:ro" -w /src -e FFMPEG=/usr/local/bin/ffmpeg --entrypoint /usr/local/bin/bun "$image" \
         test ./packages/arib/src/cm-scan-ffmpeg.test.ts
     run /usr/local/bin/bun -e '
-        for (const name of ["in.ts", "h264.mkv", "av1.mkv", "live.mp4", "uhd.mp4", "stream.mp4", "audio.aac", "cuts.txt", "logo.raw", "chapters.mkv", "late.mka", "late.mkv", "thumb.jpg", "full.avif", "small.avif", "layered.avif", "layered-small.avif"]) {
+        for (const name of ["in.ts", "h264.mkv", "av1.mkv", "live.mp4", "uhd.mp4", "stream.mp4", "audio.aac", "chapters.mkv", "late.mka", "late.mkv", "thumb.jpg", "full.avif", "small.avif", "layered.avif", "layered-small.avif"]) {
             const size = Bun.file(name).size;
             console.log(`${name}: ${size} バイト`);
             if (size === 0) process.exit(1);

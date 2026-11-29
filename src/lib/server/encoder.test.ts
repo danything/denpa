@@ -758,7 +758,7 @@ describe("CM を探しながらエンコードする", () => {
     expect(args.slice(-outputs.length)).toEqual(outputs);
   });
 
-  // 偽 ffmpeg (`tests/fake/ffmpeg.sh`) は引数の形を見ているので、本物の出力を足した引数を丸ごと固める。置き場を移すときも期待値は触らない
+  // 偽 ffmpeg (`tests/fake/ffmpeg.sh`) は引数の形を見ているので、本物の出力を足した引数を丸ごと固める。引数を変えたら、偽 ffmpeg も合わせて直す
   test("本物の CM 検出の出力を足した引数", () => {
     const args = buildArgs("/in.m2ts", "/out.mkv", 1, null, "av1", {
       analysis: scanOutputs(

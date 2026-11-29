@@ -14,7 +14,7 @@ import type { Span } from "@danything/arib/logo-detect";
 /** 中身の形式のバージョン。形式を変えたら上げる (古いバージョンの行は使わずに読み直す) */
 export const MATERIAL_VERSION = 2;
 
-/** 切れ目はこの強さ以上だけ持つ (`cm-decide` の弱い切れ目の下限) */
+/** 切れ目はこの強さ以上だけ持つ (`cm-decide` の弱い切れ目の下限 `WEAK_CUT`。テストで突き合わせる) */
 export const CUT_KEEP = 3;
 /** ロゴの点の目盛り。0〜2.55 を 1 バイトで */
 const SCORE_SCALE = 100;
