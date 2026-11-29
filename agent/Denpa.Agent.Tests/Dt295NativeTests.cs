@@ -854,12 +854,6 @@ public class Dt295NativeTests
         var fake = new Dt295Fake();
         fake.Terrestrial.Regs[0x81] = 0x10;
         fake.Terrestrial.Regs[0x96] = 0x40; // B 階層だけロック
-        var confirmedPoll = new ManualResetEventSlim();
-        fake.Terrestrial.Derive = (demod, reg) =>
-        {
-            if (reg == 0x96 && demod.Regs.GetValueOrDefault(0x96) == 0xE0) confirmedPoll.Set();
-            return null;
-        };
         var initial = new List<byte>();
         for (var i = 0; i < 24; i++) initial.AddRange(Packet(i, 0x21, tei: (i & 1) == 0));
         var duringConfirm = new List<byte>();
@@ -872,14 +866,12 @@ public class Dt295NativeTests
         var waits = new List<int>();
         var port = $"test-{Guid.NewGuid():N}";
         var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, waits.Add, 2000),
-            () => Dt295NativeDevice.CloseIfIdle(port))
-        {
-            PostConfirmDrop = TimeSpan.FromMilliseconds(350),
-        };
+            () => Dt295NativeDevice.CloseIfIdle(port));
         try
         {
             tuner.Tune(ChannelTable.Parse("T25")!);
             await Assert.That(waits).Contains(Dt295NativeFrontend.LayerBWaitMs);
+            await Assert.That(tuner.Confirmed.IsCompleted).IsFalse();
 
             var ring = (DeviceStream)tuner.Output;
             for (var i = 0; i < 4; i++)
@@ -888,11 +880,9 @@ public class Dt295NativeTests
                 await Assert.That((pkt[1] & 0x80) == 0).IsTrue();
             }
 
-            // 受信の確認が通った直後の余裕区間では TEI=1 をまだ捨てる
-            fake.Terrestrial.Regs[0x96] = 0xE0;
-            await Assert.That(confirmedPoll.Wait(TimeSpan.FromSeconds(5))).IsTrue();
-            await Task.Delay(20);
+            // 受信の確認が通る前後に届いた TEI=1 も捨てる
             fake.Wp = (uint)(initial.Count + duringConfirm.Count);
+            fake.Terrestrial.Regs[0x96] = 0xE0;
             var seenPhase2 = 0;
             while (seenPhase2 < 2)
             {
@@ -901,8 +891,9 @@ public class Dt295NativeTests
                 if (pkt[2] == 0x22) seenPhase2++;
             }
 
-            // 余裕区間 (350 ms) を過ぎたら TEI=1 もそのまま通す
-            await Task.Delay(500);
+            // 確認のあと PostConfirmTeiDrop を過ぎたら TEI=1 もそのまま通す
+            await tuner.Confirmed.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(Dt295NativeStream.PostConfirmTeiDrop * 2);
             fake.Wp = (uint)(initial.Count + duringConfirm.Count + afterConfirm.Count);
             byte[] phase3;
             do
@@ -968,7 +959,8 @@ public class Dt295NativeTests
         var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000),
             () => Dt295NativeDevice.CloseIfIdle(port))
         {
-            LockTimeout = TimeSpan.FromMilliseconds(180),
+            // 最初の TS が期限までに届くように、テストを並べて動かしても足りる長さにする
+            LockTimeout = TimeSpan.FromSeconds(1),
         };
         try
         {
@@ -994,6 +986,30 @@ public class Dt295NativeTests
             await Assert.That(totalBytes).IsGreaterThan(0);
             await Assert.That(thrown).IsNotNull();
             await Assert.That(thrown!.Message).Contains(ITuneDevice.SyncFailed);
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [Test]
+    public async Task B_階層のロックから始めて_全部のパケットに_TEI_が付いたまま期限を過ぎたら_選局が_SyncFailed_で失敗する()
+    {
+        var fake = Rig(records: 4);
+        for (var at = 1u; at < 192 * 4; at += 192) fake.PutRing(at, [0x81]);
+        fake.Terrestrial.Regs[0x81] = 0x10;
+        fake.Terrestrial.Regs[0x96] = 0x40;
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000),
+            () => Dt295NativeDevice.CloseIfIdle(port))
+        {
+            LockTimeout = TimeSpan.FromMilliseconds(180),
+        };
+        try
+        {
+            var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T25")!));
+            await Assert.That(error!.Message).Contains(ITuneDevice.SyncFailed);
         }
         finally
         {

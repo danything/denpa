@@ -51,6 +51,12 @@ public interface ITuneDevice : IDisposable
     bool Tuned { get; }
 
     /// <summary>
+    /// 最後の選局で受信の確認が通ると完了する。<see cref="Tune"/> の中で確認を済ませる機材は、戻った時点で完了している。
+    /// PIX-DT295 の地上波は確認の前に TS を出し始めるので、<see cref="Tune"/> のあとで完了し、通らなければ完了しない
+    /// </summary>
+    Task Confirmed => Task.CompletedTask;
+
+    /// <summary>
     /// いま受けているチャンネルの受信の状態と C/N。受けていない・測れない機材は null。
     /// **読むだけで、受信中の TS を乱さないこと** (TunerPool が使用中のチューナーを <see cref="TunerSignal.Every"/> ごとに呼ぶ。選局し直している最中は呼ばない)
     /// </summary>

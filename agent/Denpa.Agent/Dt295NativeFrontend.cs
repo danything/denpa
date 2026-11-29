@@ -34,11 +34,7 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     /// </summary>
     public const int TerrestrialPollMs = 4, SatellitePollMs = 3;
 
-    /// <summary>
-    /// 地上波で B 階層のロックを確認したあとに取り込みを始めるまでの待ち (ms)。
-    /// 連続切替 60 回の詳細ログで、B 階層のロックの 3.05〜5.50 ms 後にフルセグ映像 PID を含む約 20 個の TEI=1 パケットがまとまって出ることがあった (60 回中 4 回)。
-    /// 最大値の約 3 倍の 15 ms を待つことで取り込みを始める前に出終わり、実機 140 回で 0 回になった
-    /// </summary>
+    /// <summary>地上波で B 階層のロックが立ってから取り込みを始めるまでの待ち (ms)。ロックの直後にまとまって出る TEI=1 のパケットを、取り込みを始める前に出し終えさせる</summary>
     public const int LayerBWaitMs = 15;
 
     /// <summary>地上波で取り込みを始めるときのロック状態</summary>
@@ -46,13 +42,14 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     {
         /// <summary>期限までにロックしなかった</summary>
         None,
-        /// <summary>受信の確認 (ロックの印と要る階層) が通った</summary>
+        /// <summary>受信の確認 (0x81 の bit4 と要る階層) が通った</summary>
         Full,
         /// <summary>B 階層 (0x96 の bit6) のロックで始めた。受信の確認は裏で続ける</summary>
         LayerB,
     }
 
-    // 選局と裏の受信の確認が I2C と _batch を同時に触らないように直列化する (sleep の間は握らない)
+    // 選局と、取り込みを始めたあとの受信の確認が、I2C と _batch を同時に使わないようにするロック。
+    // 受信の確認を待つ周回は周の間でロックを外し、初期化 (Initialize) と衛星の選局 (TuneSatellite) は固定の待ちの間もロックを取ったままにする
     private readonly Lock _gate = new();
 
     // 書き込みと、読んだ値を使わないリード・モディファイ・ライトは、ためておいて Flush で I2C の順次実行にまとめて渡す (Dt295I2cBatch)。
@@ -140,69 +137,67 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     /// <summary>仕様書 7.1.1 から 7.1.5 までを順に</summary>
     public void Initialize()
     {
-        lock (_gate)
-        {
-            using var phases = new Dt295Timeline.Phases(timeline);
-            // 7.1.1 T 復調の初期値 (表の順。番号が続くものは 1 転送にまとめる)
-            Next(phases, "T 復調の初期値", "7.1.1");
-            DemodPairs(Terrestrial,
-                0x01, 0x00, 0x03, 0x90, 0x06, 0x80, 0x1C, 0x20, 0x1D, 0x56, 0x1E, 0x6A, 0x1F, 0x9A, 0x23, 0x4D,
-                0x25, 0x00, 0x26, 0x00, 0x32, 0x21, 0x3B, 0x21, 0x3C, 0x3F, 0x70, 0x18, 0x73, 0x45, 0x74, 0x11,
-                0x75, 0x02, 0x76, 0x00, 0x77, 0x01, 0x7D, 0xD2, 0xE4, 0xF4, 0xF4, 0x80);
+        using var gate = _gate.EnterScope();
+        using var phases = new Dt295Timeline.Phases(timeline);
+        // 7.1.1 T 復調の初期値 (表の順。番号が続くものは 1 転送にまとめる)
+        Next(phases, "T 復調の初期値", "7.1.1");
+        DemodPairs(Terrestrial,
+            0x01, 0x00, 0x03, 0x90, 0x06, 0x80, 0x1C, 0x20, 0x1D, 0x56, 0x1E, 0x6A, 0x1F, 0x9A, 0x23, 0x4D,
+            0x25, 0x00, 0x26, 0x00, 0x32, 0x21, 0x3B, 0x21, 0x3C, 0x3F, 0x70, 0x18, 0x73, 0x45, 0x74, 0x11,
+            0x75, 0x02, 0x76, 0x00, 0x77, 0x01, 0x7D, 0xD2, 0xE4, 0xF4, 0xF4, 0x80);
 
-            // 7.1.2 T チューナーの初期化
-            Next(phases, "T チューナーの初期化", "7.1.2");
-            void T(int reg, params int[] data) => Tuner(Terrestrial, reg, data);
-            T(0xFF);                              // リセット指示と推定 (仕様書)
-            T(0x00, 0x01);
-            T(0x96, 0x00);
-            T(0x00, 0x00);
-            Pairs((reg, value) => T(reg, value),
-                0x14, 0x13, 0x6D, 0x8A, 0x6D, 0x0A, 0xDF, 0x19, 0x45, 0x1B, 0xA9, 0x59, 0xAA, 0x6A, 0xBE, 0x4C, 0xCF, 0x2A, 0xD2, 0xF5,
-                0xD0, 0x34, 0x77, 0xE7, 0x78, 0xE3, 0x6F, 0x51, 0x7B, 0x84, 0x7C, 0x9F, 0x56, 0x41, 0xCD, 0x64, 0xC3, 0x2C, 0x9D, 0x61,
-                0xF7, 0x52, 0x58, 0x81, 0xB1, 0x30);
-            T(0x00, 0x01);
-            TunerRmw(Terrestrial, 0x31, 0x2F, 0xD0);
-            T(0x00, 0x00);
-            T(0x01, 0x89);
-            T(0x02, 0x00);
-            T(0x6D, 0x0A);
-            T(0x0B, 0x01);
-            TunerRmw(Terrestrial, 0x04, 0xC0, 0x01);
-            T(0x05, 0x1B);
-            TunerRmw(Terrestrial, 0x08, 0xF2, 0x05);
-            TunerRmw(Terrestrial, 0x09, 0x80, 0x42);
-            TunerRmw(Terrestrial, 0x5E, 0xEF, 0x00);
-            Pairs((reg, value) => T(reg, value),
-                0x0A, 0x00, 0x0C, 0x00, 0x13, 0x04, 0x53, 0xFE, 0x57, 0x91, 0x5A, 0xF9, 0x5B, 0x18, 0x5C, 0xF1, 0x62, 0xC2, 0x6E, 0x01,
-                0x6F, 0x51, 0x87, 0x77, 0x88, 0x55, 0x93, 0x22, 0x97, 0x02, 0xBA, 0x30, 0x98, 0xAF, 0x9B, 0x20, 0x9C, 0x1E, 0xA0, 0x18,
-                0xA5, 0x09, 0xC2, 0xA9, 0xC5, 0x7C, 0xCD, 0xE8, 0xCE, 0x7F, 0xD5, 0x03, 0xD9, 0x04, 0xEA, 0x0D, 0xDC, 0x1C, 0x6D, 0x0A);
-            T(0x03, 0x00);
-            T(0x03, 0x01);
-            // 03=01 のあとの 100 ms は、T チューナーだけの待ち。別の I2C アドレス (0x11) の S 側の初期化 (7.1.3〜7.1.4) はこの間に実行する。
-            // 仕様書の時刻順とは違うが、S 側は T 側のレジスタに触らない (仕様書に無い判断)
-            WaitDoing(100, "仕様書 7.1.2。03=01 のあと。この間に S 側 7.1.3〜7.1.4 を実行する", InitializeSatellite);
-            TunerRmw(Terrestrial, 0x0D, 0xFE, 0x00);
-            T(0x0F, 0x20);
-            T(0x10, 0x49);
-            T(0x11, 0x76);                        // 473.143 MHz 相当 (0x7649。仕様書 7.2.3 の式)
-            T(0x00, 0x01);
-            T(0x31, 0x81);
-            T(0x00, 0x00);
-            T(0x7C, 0x1F);
-            T(0x0B, 0x01);
-            T(0x12, 0x01);
-            Wait(20, "仕様書 7.1.2。12=01 のあと");
-            T(0x12, 0x00);
-            T(0x0B, 0x00);
+        // 7.1.2 T チューナーの初期化
+        Next(phases, "T チューナーの初期化", "7.1.2");
+        void T(int reg, params int[] data) => Tuner(Terrestrial, reg, data);
+        T(0xFF);                              // リセット指示と推定 (仕様書)
+        T(0x00, 0x01);
+        T(0x96, 0x00);
+        T(0x00, 0x00);
+        Pairs((reg, value) => T(reg, value),
+            0x14, 0x13, 0x6D, 0x8A, 0x6D, 0x0A, 0xDF, 0x19, 0x45, 0x1B, 0xA9, 0x59, 0xAA, 0x6A, 0xBE, 0x4C, 0xCF, 0x2A, 0xD2, 0xF5,
+            0xD0, 0x34, 0x77, 0xE7, 0x78, 0xE3, 0x6F, 0x51, 0x7B, 0x84, 0x7C, 0x9F, 0x56, 0x41, 0xCD, 0x64, 0xC3, 0x2C, 0x9D, 0x61,
+            0xF7, 0x52, 0x58, 0x81, 0xB1, 0x30);
+        T(0x00, 0x01);
+        TunerRmw(Terrestrial, 0x31, 0x2F, 0xD0);
+        T(0x00, 0x00);
+        T(0x01, 0x89);
+        T(0x02, 0x00);
+        T(0x6D, 0x0A);
+        T(0x0B, 0x01);
+        TunerRmw(Terrestrial, 0x04, 0xC0, 0x01);
+        T(0x05, 0x1B);
+        TunerRmw(Terrestrial, 0x08, 0xF2, 0x05);
+        TunerRmw(Terrestrial, 0x09, 0x80, 0x42);
+        TunerRmw(Terrestrial, 0x5E, 0xEF, 0x00);
+        Pairs((reg, value) => T(reg, value),
+            0x0A, 0x00, 0x0C, 0x00, 0x13, 0x04, 0x53, 0xFE, 0x57, 0x91, 0x5A, 0xF9, 0x5B, 0x18, 0x5C, 0xF1, 0x62, 0xC2, 0x6E, 0x01,
+            0x6F, 0x51, 0x87, 0x77, 0x88, 0x55, 0x93, 0x22, 0x97, 0x02, 0xBA, 0x30, 0x98, 0xAF, 0x9B, 0x20, 0x9C, 0x1E, 0xA0, 0x18,
+            0xA5, 0x09, 0xC2, 0xA9, 0xC5, 0x7C, 0xCD, 0xE8, 0xCE, 0x7F, 0xD5, 0x03, 0xD9, 0x04, 0xEA, 0x0D, 0xDC, 0x1C, 0x6D, 0x0A);
+        T(0x03, 0x00);
+        T(0x03, 0x01);
+        // 03=01 のあとの 100 ms は、T チューナーだけの待ち。別の I2C アドレス (0x11) の S 側の初期化 (7.1.3〜7.1.4) はこの間に実行する。
+        // 仕様書の時刻順とは違うが、S 側は T 側のレジスタに触らない (仕様書に無い判断)
+        WaitDoing(100, "仕様書 7.1.2。03=01 のあと。この間に S 側 7.1.3〜7.1.4 を実行する", InitializeSatellite);
+        TunerRmw(Terrestrial, 0x0D, 0xFE, 0x00);
+        T(0x0F, 0x20);
+        T(0x10, 0x49);
+        T(0x11, 0x76);                        // 473.143 MHz 相当 (0x7649。仕様書 7.2.3 の式)
+        T(0x00, 0x01);
+        T(0x31, 0x81);
+        T(0x00, 0x00);
+        T(0x7C, 0x1F);
+        T(0x0B, 0x01);
+        T(0x12, 0x01);
+        Wait(20, "仕様書 7.1.2。12=01 のあと");
+        T(0x12, 0x00);
+        T(0x0B, 0x00);
 
-            // 7.1.5 締め
-            Next(phases, "締め", "7.1.5");
-            Demod(Terrestrial, 0x47, 0x00);
-            Demod(Terrestrial, 0x4F, 0x05);
-            Demod(Terrestrial, 0x72, 0x00);
-            Flush();
-        }
+        // 7.1.5 締め
+        Next(phases, "締め", "7.1.5");
+        Demod(Terrestrial, 0x47, 0x00);
+        Demod(Terrestrial, 0x4F, 0x05);
+        Demod(Terrestrial, 0x72, 0x00);
+        Flush();
     }
 
     /// <summary>S 側の初期化 (仕様書 7.1.3・7.1.4)。T チューナーの待ちの間に実行する</summary>
@@ -321,68 +316,66 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
         if (kHz is < 90000 or > 770000) throw new Dt295NativeException($"地上波の周波数 {kHz} kHz は 90000〜770000 kHz の外です");
         var divider = TerrestrialDivider(kHz);
         var high = kHz > 699999;               // 帯の切り替えは 1 か所だけ (仕様書 7.2.3)
-        lock (_gate)
+        using var gate = _gate.EnterScope();
+        void T(int reg, params int[] data) => Tuner(Terrestrial, reg, data);
+        using var phases = new Dt295Timeline.Phases(timeline);
+        var before = _last;
+        _last = Last.None;
+        // 衛星を選んでいたあとは、先に S 側を待機させる (仕様書 7.2.2。推定)
+        if (before == Last.Satellite)
         {
-            void T(int reg, params int[] data) => Tuner(Terrestrial, reg, data);
-            using var phases = new Dt295Timeline.Phases(timeline);
-            var before = _last;
-            _last = Last.None;
-            // 衛星を選んでいたあとは、先に S 側を待機させる (仕様書 7.2.2。推定)
-            if (before == Last.Satellite)
-            {
-                Next(phases, "S 側を待機させる", "7.2.2。衛星を選んでいたあと");
-                RestSatellite();
-            }
-            // t=1〜2: 0B=01 は前に地上波を選んでいないときだけ先頭に入る (仕様書 7.2.2)
-            // 仕様書 7.2.2 は t=2→22 (20 ms)・t=25→45 (20 ms)・t=46→146 (100 ms) に固定の待ちを置く。
-            // 実機で省いても全回ロックし、TEI 付きのパケットと連続性の飛びが 0 だったため省く
-            Next(phases, "t=1〜2 チューナーを動かす", "7.2.2");
-            if (before != Last.Terrestrial) T(0x0B, 0x01);
-            T(0x12, 0x01);
-            // t=22
-            Next(phases, "t=22 復調の準備", "7.2.2");
-            Demod(Terrestrial, 0x03, 0x00);
-            Demod(Terrestrial, 0x1D, 0xAA);
-            Demod(Terrestrial, 0x1E, 0xAA);
-            Demod(Terrestrial, 0x1F, 0xAA);
-            Demod(Terrestrial, 0x25, 0x00);
-            Demod(Terrestrial, 0x23, 0x4D);
-            TunerRmw(Terrestrial, 0x0D, 0xFE, 0x00);
-            T(0x0F, 0x20);
-            // t=23
-            Next(phases, "t=23 周波数の設定", "7.2.2。7.2.3 の式");
-            T(0x10, divider & 0xFF);
-            T(0x11, divider >> 8);
-            T(0x00, 0x01);
-            T(0x31, high ? 0x91 : 0x81);
-            T(0x00, 0x00);
-            T(0x7C, high ? 0x9F : 0x1F);
-            T(0x12, 0x00);
-            TunerRmw(Terrestrial, 0x6E, 0xFF, 0x80);
-            // t=24
-            Next(phases, "t=24〜25", "7.2.2");
-            TunerRmw(Terrestrial, 0x14, 0xDF, 0x00);
-            // t=25
-            T(0x12, 0x01);
-            // t=45。TS の出し元は T 復調 (仕様書 8.1.5)
-            Next(phases, "t=45 TS の出し元を T 復調に", "7.2.2。8.1.5");
-            TunerRmw(Terrestrial, 0x6E, 0x7F, 0x00);
-            DemodRmw(Terrestrial, 0x0E, 0x70, 0x01);
-            Demod(Terrestrial, 0x0F, 0x10);
-            Demod(Terrestrial, 0x4F, 0x05);
-            Demod(Terrestrial, 0x01, 0x40);
-            // t=46
-            Next(phases, "t=46", "7.2.2");
-            Demod(Terrestrial, 0x23, 0x4C);
-            // t=146
-            Next(phases, "t=146 復調の仕上げ", "7.2.2");
-            Demod(Terrestrial, 0x1D, 0x02);
-            Demod(Terrestrial, 0x1E, 0x2A);
-            Demod(Terrestrial, 0x1F, 0x8A);
-            Flush();
-            _last = Last.Terrestrial;
-            _tunedKHz = kHz;
+            Next(phases, "S 側を待機させる", "7.2.2。衛星を選んでいたあと");
+            RestSatellite();
         }
+        // t=1〜2: 0B=01 は前に地上波を選んでいないときだけ先頭に入る (仕様書 7.2.2)
+        // 仕様書 7.2.2 は t=2→22 (20 ms)・t=25→45 (20 ms)・t=46→146 (100 ms) に固定の待ちを置く。
+        // 実機で省いても全回ロックし、TEI 付きのパケットと連続性の飛びが 0 だったため省く
+        Next(phases, "t=1〜2 チューナーを動かす", "7.2.2");
+        if (before != Last.Terrestrial) T(0x0B, 0x01);
+        T(0x12, 0x01);
+        // t=22
+        Next(phases, "t=22 復調の準備", "7.2.2");
+        Demod(Terrestrial, 0x03, 0x00);
+        Demod(Terrestrial, 0x1D, 0xAA);
+        Demod(Terrestrial, 0x1E, 0xAA);
+        Demod(Terrestrial, 0x1F, 0xAA);
+        Demod(Terrestrial, 0x25, 0x00);
+        Demod(Terrestrial, 0x23, 0x4D);
+        TunerRmw(Terrestrial, 0x0D, 0xFE, 0x00);
+        T(0x0F, 0x20);
+        // t=23
+        Next(phases, "t=23 周波数の設定", "7.2.2。7.2.3 の式");
+        T(0x10, divider & 0xFF);
+        T(0x11, divider >> 8);
+        T(0x00, 0x01);
+        T(0x31, high ? 0x91 : 0x81);
+        T(0x00, 0x00);
+        T(0x7C, high ? 0x9F : 0x1F);
+        T(0x12, 0x00);
+        TunerRmw(Terrestrial, 0x6E, 0xFF, 0x80);
+        // t=24
+        Next(phases, "t=24〜25", "7.2.2");
+        TunerRmw(Terrestrial, 0x14, 0xDF, 0x00);
+        // t=25
+        T(0x12, 0x01);
+        // t=45。TS の出し元は T 復調 (仕様書 8.1.5)
+        Next(phases, "t=45 TS の出し元を T 復調に", "7.2.2。8.1.5");
+        TunerRmw(Terrestrial, 0x6E, 0x7F, 0x00);
+        DemodRmw(Terrestrial, 0x0E, 0x70, 0x01);
+        Demod(Terrestrial, 0x0F, 0x10);
+        Demod(Terrestrial, 0x4F, 0x05);
+        Demod(Terrestrial, 0x01, 0x40);
+        // t=46
+        Next(phases, "t=46", "7.2.2");
+        Demod(Terrestrial, 0x23, 0x4C);
+        // t=146
+        Next(phases, "t=146 復調の仕上げ", "7.2.2");
+        Demod(Terrestrial, 0x1D, 0x02);
+        Demod(Terrestrial, 0x1E, 0x2A);
+        Demod(Terrestrial, 0x1F, 0x8A);
+        Flush();
+        _last = Last.Terrestrial;
+        _tunedKHz = kHz;
     }
 
     private bool CheckTerrestrialLocked(int layers, out bool layerBLocked)
@@ -404,7 +397,7 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
         return false;
     }
 
-    /// <summary>いま地上波の受信の確認が通っているか (1 回だけ読む)。取り込み開始後に裏で監視するスレッドが使う</summary>
+    /// <summary>いま地上波の受信の確認が通っているか (1 回だけ読む)。取り込みを始めたあとの受信の確認 (<see cref="Dt295NativeStream"/>) が使う</summary>
     public bool IsTerrestrialLocked(int layers = 0xE0)
     {
         lock (_gate) return CheckTerrestrialLocked(layers, out _);
@@ -414,46 +407,20 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     /// 地上波の受信の確認 (仕様書 7.2.4)。<paramref name="layers"/> は要求する階層 (A = 0x80、B = 0x40、C = 0x20)。受かったら true。
     /// 常駐イメージは 1 回の SERVICE で 1 段ずつ進めるが、ここは 1 周で段 0 から 2 まで続けて読む
     /// </summary>
-    public bool WaitTerrestrialLock(TimeSpan timeout, int layers = 0xE0)
+    public bool WaitTerrestrialLock(TimeSpan timeout, int layers = 0xE0) => WaitTerrestrialStart(timeout, layers, layerB: false) == TerrestrialStart.Full;
+
+    /// <summary>
+    /// 地上波で取り込みを始められるまで待つ (<see cref="WaitTerrestrialLock"/> と同じ周回)。<paramref name="layerB"/> なら、受信の確認が通る前でも
+    /// B 階層 (0x96 の bit6) のロックが立てば <see cref="LayerBWaitMs"/> 待って <see cref="TerrestrialStart.LayerB"/> を返す。B 階層が無い局は受信の確認が先に通る
+    /// </summary>
+    public TerrestrialStart WaitTerrestrialStart(TimeSpan timeout, int layers = 0xE0, bool layerB = true)
     {
         var clock = Stopwatch.StartNew();
         // 周回の数と、周の間の待ちの合計を表に出す
         using var scope = timeline.Step("受信の確認 (地上波)", "7.2.4");
         var polls = 0;
         var waited = 0;
-        void Report() => scope?.Note($"{polls} 周、周の間の待ち {waited} ms (1 回 {TerrestrialPollMs} ms)");
-        while (true)
-        {
-            polls++;
-            bool locked;
-            lock (_gate) locked = CheckTerrestrialLocked(layers, out _);
-            if (locked)
-            {
-                Report();
-                return true;
-            }
-            if (clock.Elapsed > timeout)
-            {
-                Report();
-                return false;
-            }
-            sleep(TerrestrialPollMs);
-            waited += TerrestrialPollMs;
-        }
-    }
-
-    /// <summary>
-    /// 地上波で取り込みを始められるまで待つ。従来の受信の確認を先に判定し、通らなければ B 階層 (0x96 の bit6) のロックから <see cref="LayerBWaitMs"/> 待って始める。
-    /// ワンセグ専用局など B 階層を使わない局は従来の受信の確認が先に通るため、待機も TEI=1 の除去も入らない
-    /// </summary>
-    public TerrestrialStart WaitTerrestrialStart(TimeSpan timeout, int layers = 0xE0)
-    {
-        var clock = Stopwatch.StartNew();
-        using var scope = timeline.Step("受信の確認 (地上波)", "7.2.4");
-        var polls = 0;
-        var waited = 0;
-        void Report(string? extra = null) =>
-            scope?.Note($"{polls} 周、周の間の待ち {waited} ms ({(extra is null ? "" : $"{extra}、")}1 回 {TerrestrialPollMs} ms)");
+        void Report(string extra = "") => scope?.Note($"{polls} 周、周の間の待ち {waited} ms ({extra}1 回 {TerrestrialPollMs} ms)");
         while (true)
         {
             polls++;
@@ -465,11 +432,11 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
                 Report();
                 return TerrestrialStart.Full;
             }
-            if ((layers & 0x40) != 0 && layerBLocked)
+            if (layerB && layerBLocked)
             {
                 sleep(LayerBWaitMs);
                 waited += LayerBWaitMs;
-                Report($"B 階層のロック + {LayerBWaitMs} ms 待機");
+                Report($"B 階層のロックのあと {LayerBWaitMs} ms、");
                 return TerrestrialStart.LayerB;
             }
             if (clock.Elapsed > timeout)
@@ -534,80 +501,78 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     {
         if (ifKhz is < 950000 or > 2150000) throw new Dt295NativeException($"衛星の IF {ifKhz} kHz は 950000〜2150000 kHz の外です");
         var (registers, band) = SatelliteDivider(ifKhz);
-        lock (_gate)
-        {
-            void S(int reg, params int[] data) => Tuner(Satellite, reg, data);
-            using var phases = new Dt295Timeline.Phases(timeline);
-            var before = _last;
-            _last = Last.None;
-            // t=1: T 側を待機させる (衛星を選んでいたあとは、T はもう待機している)
-            Next(phases, "t=1 T 側を待機させる", "7.3.2");
-            if (before != Last.Satellite) RestTerrestrialCore();
-            DemodRmw(Satellite, 0x1E, 0xCF, 0x20);
-            S(0x11, 0x00, 0xA7);
-            S(0x2A, 0xB9);
-            // t=2
-            Next(phases, "t=2〜3 復調の準備", "7.3.2");
-            S(0x1C, 0xC0);
-            S(0x29, 0x71);
-            Demod(Satellite, 0x17, 0x00);
-            Demod(Satellite, 0x1E, 0x20);
-            Demod(Satellite, 0x0A, 0xFF);
-            Demod(Satellite, 0x03, 0x01);
-            Demod(Satellite, 0x1C, 0xAA);
-            Demod(Satellite, 0x1F, 0x2A);
-            // t=3。TSID の初期値 0x40F1 は TSID 指定の有無によらない
-            Demod(Satellite, 0x8F, 0x40);
-            Demod(Satellite, 0x90, 0xF1);
-            Demod(Satellite, 0x1E, 0x28);
-            Demod(Satellite, 0x0A, 0x00);
-            Demod(Satellite, 0x03, 0x01);
-            S(0x11, 0x00, 0xA7);
-            S(0x2A, 0xB9);
-            S(0x1C, 0xC0);
-            // t=4: 周波数 (reg 00〜04 を 1 転送)、VCO 帯 (reg 09)
-            Next(phases, "t=4〜5 周波数と VCO 帯", "7.3.2。7.3.3");
-            S(0x29, 0x71);
-            _batch.Write(Satellite, [0xFE, 0xC0, 0x00, .. registers]);
-            S(0x09, band);
-            S(0x37, 0xAC);
-            S(0x05, 0x80);
-            // t=5
-            S(0x2A, 0xBB);
-            Wait(10, "仕様書 7.3.2。t=5 から t=15");
-            // t=15。T 復調の 0E/0F = 77 は TS の出し元を衛星にする (仕様書 8.1.5)
-            Next(phases, "t=15〜16 TS の出し元を衛星に", "7.3.2。8.1.5");
-            Demod(Satellite, 0x1E, 0x20);
-            Demod(Satellite, 0x0A, 0xFF);
-            Demod(Satellite, 0x03, 0x01);
-            Demod(Satellite, 0x03, 0x01);
-            Demod(Terrestrial, 0x0E, 0x77);
-            Demod(Terrestrial, 0x0F, 0x77);
-            DemodRmw(Satellite, 0x07, 0x70, 0x01);
-            Demod(Satellite, 0x08, 0x10);
-            // t=16: チューナーから 2 バイト読み、reg 0x50 = 0xF0 | (読んだ値の bit0)。
-            // どちらのバイトの bit0 かは仕様書に無い (「bit の出どころは推定」)。先頭のバイトの bit0 にする
-            _batch.Write(Satellite, 0xFE, 0xC1);
-            _batch.Read(Satellite, 2);
-            _batch.WriteModified(Satellite, [0xFE, 0xC0, 0x50], 0x01, 0xF0);
-            Wait(20, "仕様書 7.3.2 は約 40 ms。実機で 20 ms でも BS15・CS22 が 30 回ずつ全部ロックし、ロックまでが 20 ms ほど短くなることを確かめて 20 ms にした。t=16 から t=56");
-            // t=56
-            Next(phases, "t=56", "7.3.2");
-            Demod(Satellite, 0x1E, 0x20);
-            Demod(Satellite, 0x0A, 0xFF);
-            Demod(Satellite, 0x03, 0x01);
-            Demod(Satellite, 0x03, 0x01);
-            Wait(100, "仕様書 7.3.2。t=56 から t=157");
-            // t=157
-            Next(phases, "t=157 復調の仕上げ", "7.3.2");
-            Demod(Satellite, 0x1C, 0x08);
-            Demod(Satellite, 0x1F, 0x08);
-            DemodRmw(Satellite, 0xA5, 0xFF, 0x40);
-            DemodRmw(Satellite, 0xA3, 0x88, 0x11);
-            Flush();
-            _last = Last.Satellite;
-            _tunedKHz = ifKhz;
-        }
+        using var gate = _gate.EnterScope();
+        void S(int reg, params int[] data) => Tuner(Satellite, reg, data);
+        using var phases = new Dt295Timeline.Phases(timeline);
+        var before = _last;
+        _last = Last.None;
+        // t=1: T 側を待機させる (衛星を選んでいたあとは、T はもう待機している)
+        Next(phases, "t=1 T 側を待機させる", "7.3.2");
+        if (before != Last.Satellite) RestTerrestrialCore();
+        DemodRmw(Satellite, 0x1E, 0xCF, 0x20);
+        S(0x11, 0x00, 0xA7);
+        S(0x2A, 0xB9);
+        // t=2
+        Next(phases, "t=2〜3 復調の準備", "7.3.2");
+        S(0x1C, 0xC0);
+        S(0x29, 0x71);
+        Demod(Satellite, 0x17, 0x00);
+        Demod(Satellite, 0x1E, 0x20);
+        Demod(Satellite, 0x0A, 0xFF);
+        Demod(Satellite, 0x03, 0x01);
+        Demod(Satellite, 0x1C, 0xAA);
+        Demod(Satellite, 0x1F, 0x2A);
+        // t=3。TSID の初期値 0x40F1 は TSID 指定の有無によらない
+        Demod(Satellite, 0x8F, 0x40);
+        Demod(Satellite, 0x90, 0xF1);
+        Demod(Satellite, 0x1E, 0x28);
+        Demod(Satellite, 0x0A, 0x00);
+        Demod(Satellite, 0x03, 0x01);
+        S(0x11, 0x00, 0xA7);
+        S(0x2A, 0xB9);
+        S(0x1C, 0xC0);
+        // t=4: 周波数 (reg 00〜04 を 1 転送)、VCO 帯 (reg 09)
+        Next(phases, "t=4〜5 周波数と VCO 帯", "7.3.2。7.3.3");
+        S(0x29, 0x71);
+        _batch.Write(Satellite, [0xFE, 0xC0, 0x00, .. registers]);
+        S(0x09, band);
+        S(0x37, 0xAC);
+        S(0x05, 0x80);
+        // t=5
+        S(0x2A, 0xBB);
+        Wait(10, "仕様書 7.3.2。t=5 から t=15");
+        // t=15。T 復調の 0E/0F = 77 は TS の出し元を衛星にする (仕様書 8.1.5)
+        Next(phases, "t=15〜16 TS の出し元を衛星に", "7.3.2。8.1.5");
+        Demod(Satellite, 0x1E, 0x20);
+        Demod(Satellite, 0x0A, 0xFF);
+        Demod(Satellite, 0x03, 0x01);
+        Demod(Satellite, 0x03, 0x01);
+        Demod(Terrestrial, 0x0E, 0x77);
+        Demod(Terrestrial, 0x0F, 0x77);
+        DemodRmw(Satellite, 0x07, 0x70, 0x01);
+        Demod(Satellite, 0x08, 0x10);
+        // t=16: チューナーから 2 バイト読み、reg 0x50 = 0xF0 | (読んだ値の bit0)。
+        // どちらのバイトの bit0 かは仕様書に無い (「bit の出どころは推定」)。先頭のバイトの bit0 にする
+        _batch.Write(Satellite, 0xFE, 0xC1);
+        _batch.Read(Satellite, 2);
+        _batch.WriteModified(Satellite, [0xFE, 0xC0, 0x50], 0x01, 0xF0);
+        Wait(20, "仕様書 7.3.2 は約 40 ms。実機で 20 ms でも BS15・CS22 が 30 回ずつ全部ロックし、ロックまでが 20 ms ほど短くなることを確かめて 20 ms にした。t=16 から t=56");
+        // t=56
+        Next(phases, "t=56", "7.3.2");
+        Demod(Satellite, 0x1E, 0x20);
+        Demod(Satellite, 0x0A, 0xFF);
+        Demod(Satellite, 0x03, 0x01);
+        Demod(Satellite, 0x03, 0x01);
+        Wait(100, "仕様書 7.3.2。t=56 から t=157");
+        // t=157
+        Next(phases, "t=157 復調の仕上げ", "7.3.2");
+        Demod(Satellite, 0x1C, 0x08);
+        Demod(Satellite, 0x1F, 0x08);
+        DemodRmw(Satellite, 0xA5, 0xFF, 0x40);
+        DemodRmw(Satellite, 0xA3, 0x88, 0x11);
+        Flush();
+        _last = Last.Satellite;
+        _tunedKHz = ifKhz;
     }
 
     /// <summary>
@@ -665,18 +630,16 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     /// </summary>
     public Dt295Signal Signal(bool satellite)
     {
-        lock (_gate)
+        using var gate = _gate.EnterScope();
+        if (satellite)
         {
-            if (satellite)
-            {
-                var locked = DemodRead(Satellite, 0xC3, 1)[0] <= 0x0F;
-                var cn = DemodRead(Satellite, 0xBC, 2);
-                return new Dt295Signal(satellite, locked, (uint)((cn[0] << 8) | cn[1]), 2);
-            }
-            var status = DemodRead(Terrestrial, 0x80, 2);
-            var raw = DemodRead(Terrestrial, 0x8B, 3);
-            return new Dt295Signal(satellite, (status[1] & 0x10) != 0, (uint)((raw[0] << 16) | (raw[1] << 8) | raw[2]), 3);
+            var locked = DemodRead(Satellite, 0xC3, 1)[0] <= 0x0F;
+            var cn = DemodRead(Satellite, 0xBC, 2);
+            return new Dt295Signal(satellite, locked, (uint)((cn[0] << 8) | cn[1]), 2);
         }
+        var status = DemodRead(Terrestrial, 0x80, 2);
+        var raw = DemodRead(Terrestrial, 0x8B, 3);
+        return new Dt295Signal(satellite, (status[1] & 0x10) != 0, (uint)((raw[0] << 16) | (raw[1] << 8) | raw[2]), 3);
     }
 
     /// <summary>
@@ -685,12 +648,10 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     /// </summary>
     public byte[] DumpDemod(bool satellite)
     {
-        lock (_gate)
-        {
-            var dump = new byte[256];
-            for (var at = 0; at < 256; at += 32) DemodRead(satellite ? Satellite : Terrestrial, at, 32).CopyTo(dump, at);
-            return dump;
-        }
+        using var gate = _gate.EnterScope();
+        var dump = new byte[256];
+        for (var at = 0; at < 256; at += 32) DemodRead(satellite ? Satellite : Terrestrial, at, 32).CopyTo(dump, at);
+        return dump;
     }
 
     /// <summary>段 1・2: TMCC の TSID 表 (0xCE から 16 バイト) から選び、S 復調 0x8F〜0x90 に書く。表が全部 0 なら null</summary>
