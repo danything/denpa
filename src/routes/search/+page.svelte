@@ -865,7 +865,7 @@
 
 <!--
   **人気の番組** (番組ランキング。言葉なしで開いたとき。`server/ranking.ts`)。これから・放送中・終わって 24 時間以内の番組を、hub の順位のまま混ぜて出す。
-  行は「これからの放送」と同じで、1 段目の先頭に順位、2 段目の先頭に放送の状態 (放送中・放送済み)、最後に「約 120 世帯」。
+  行は「これからの放送」と同じで、1 段目の先頭に順位、2 段目の先頭に放送の状態 (放送中・放送済み)、最後に「120 世帯」。
   受信できない局の番組はボタンを出さず、押しても詳細を開かない (手元の番組表に無い)。`view` が null の間は hub を待っている
 -->
 {#snippet rankingSection(view: RankingView | null)}
@@ -969,9 +969,7 @@
   <span class="rank num" data-testid="search-rank">{value}</span>
 {/snippet}
 {#snippet votes(value: number)}
-  <span data-testid="search-votes"
-    ><span class="num">{value}</span> 世帯</span
-  >
+  <span data-testid="search-votes"><span class="num">{value}</span> 世帯</span>
 {/snippet}
 <!-- 放送中と終わった番組は、2 段目の先頭に状態を書く。これからの番組には書かない (時刻で分かる) -->
 {#snippet airingState(state: AiringState)}
