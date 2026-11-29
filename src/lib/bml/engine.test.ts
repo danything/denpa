@@ -785,6 +785,70 @@ describe("lockModuleOnMemoryEx", () => {
     expect(inside(bml).ureg[1]).toBe("NaN,1");
     expect(logs.some((line) => line.includes("/61/0000"))).toBe(true);
   });
+
+  test("前の文書が押さえて待っているモジュールを移った先の文書が押さえ直すと、届いたとき移った先の文書に ModuleLocked が来る", async () => {
+    const { bml } = open();
+    const [, , entry] = carousel([
+      startup(
+        "",
+        `function start() {
+            browser.lockModuleOnMemoryEx("/50/0001");
+            browser.launchDocument("menu.bml", "cut");
+        }`,
+      ),
+      bmlFile(
+        "menu.bml",
+        '<bevent><beitem id="l" type="ModuleLocked" module_ref="/50/0001" subscribe="subscribe" onoccur="locked();"/></bevent>',
+        `function start() { browser.Ureg[1] = "" + browser.lockModuleOnMemoryEx("/50/0001"); }
+        function locked() { browser.Ureg[2] = "" + document.currentEvent.status; }`,
+      ),
+    ]);
+    feedAll(bml, [
+      PROGRAM,
+      {
+        type: "pmt",
+        components: [
+          { pid: 0x140, componentId: 0x40, streamType: 0x0d },
+          { pid: 0x150, componentId: 0x50, streamType: 0x0d },
+        ],
+      },
+      {
+        type: "moduleListUpdated",
+        componentId: 0x40,
+        modules: [{ id: 0, version: 1, size: 1 }],
+        dataEventId: 1,
+      },
+      {
+        type: "moduleListUpdated",
+        componentId: 0x50,
+        modules: [{ id: 1, version: 1, size: 1 }],
+        dataEventId: 1,
+      },
+      entry!,
+    ]);
+    // 移った先の文書が押さえ直してから届ける (モジュールが遅れて届くライブと同じ順)
+    expect((await watch(() => inside(bml).ureg[1] !== "")).done).toBe(true);
+    expect(inside(bml).ureg[1]).toBe("1");
+    expect(bml.path).toBe("/40/0000/menu.bml");
+    bml.feed({
+      type: "moduleDownloaded",
+      componentId: 0x50,
+      moduleId: 1,
+      version: 1,
+      dataEventId: 1,
+      files: [
+        {
+          contentLocation: "a.txt",
+          contentType: media("text", "plain"),
+          dataBase64: "",
+        },
+      ],
+    });
+    expect((await watch(() => inside(bml).ureg[2] !== "", 3000)).done).toBe(
+      true,
+    );
+    expect(inside(bml).ureg[2]).toBe("0");
+  });
 });
 
 /**
