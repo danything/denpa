@@ -40,9 +40,9 @@ const VIDEO_TYPES = new Set([0x01, 0x02, 0x1b, 0x24]);
 const DIGITAL_TV = 0x01;
 
 /** 先頭から読む上限。TOT は 5 秒おきに来るので、BS の 24 Mbps でも 15 MB ほどでそろう */
-export const HEAD_MAX = 32 * 1024 * 1024;
+const HEAD_MAX = 32 * 1024 * 1024;
 /** 末尾から読む長さ。最後の時刻 (TDT/TOT) が無ければ次の長さで読み直す */
-export const TAIL_STEPS = [4 * 1024 * 1024, 16 * 1024 * 1024];
+const TAIL_STEPS = [4 * 1024 * 1024, 16 * 1024 * 1024];
 /** 1 回の read の大きさ */
 const CHUNK = 1024 * 1024;
 /** スクランブルを見分けるのに要るパケットの数。これに満たなければ「掛かっていない」とみなす */

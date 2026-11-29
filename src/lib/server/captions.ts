@@ -157,7 +157,7 @@ export function rawCaptionArgs(
 export const FLUSH_DATA = Uint8Array.from([0x80, 0xff, 0xf0]);
 
 /** 字幕を押し出すために足したコマか (`FLUSH_DATA`) */
-export const isFlush = (data: Uint8Array): boolean =>
+const isFlush = (data: Uint8Array): boolean =>
   data.length === FLUSH_DATA.length &&
   data.every((byte, i) => byte === FLUSH_DATA[i]);
 

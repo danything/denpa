@@ -3,7 +3,7 @@ import { json } from "@sveltejs/kit";
 import { jikkyoLive } from "#lib/server/jikkyo-live.js";
 import { niconicoLive } from "#lib/server/niconico-live.js";
 
-import { readBody } from "../niconico/request.server";
+import { readBody } from "../request.server";
 
 function cursor(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0

@@ -131,4 +131,20 @@ describe("JikkyoLive", () => {
     expect(hub.opened).toHaveLength(1);
     live.closeAll();
   });
+
+  test("もう止められた呼び出しは、続きを待たずに返す", async () => {
+    const hub = fakeHub();
+    const live = new JikkyoLive(hub.deps);
+    const stop = new AbortController();
+    stop.abort();
+    let done = false;
+    const call = live.feed("jk1", 5, live.epoch, stop.signal).then((r) => {
+      done = true;
+      return r;
+    });
+    await tick();
+    expect(done).toBe(true);
+    expect((await call).comments).toEqual([]);
+    live.closeAll();
+  });
 });

@@ -74,9 +74,9 @@ const LOG_LIMIT = 200;
 /**
  * 1 回で見るファイルの上限。間違えて大きな木を指したときに終わらないのを防ぐ。超えたら止めて、もっと下のフォルダを指してもらう
  */
-export const FILE_LIMIT = 20_000;
+const FILE_LIMIT = 20_000;
 /** 更新時刻がこれより新しいファイルは、ほかのソフトがまだ書いているかもしれないので飛ばす (次の実行で入る) */
-export const SETTLE_MS = 10 * 60_000;
+const SETTLE_MS = 10 * 60_000;
 /** 取り込む拡張子。エンコード済み (mp4・mkv) と 4K の局の録画 (`.mmts`) は入れない */
 const TS_FILE = /\.(?:ts|m2ts)$/i;
 
@@ -287,7 +287,7 @@ export type ImportValues = Omit<
  * **TS から録画の行を組む。** 番組が読めなければファイル名 (拡張子なし) と時刻だけで作る。
  * 時刻が読めなければ、終わり = ファイルの更新時刻、始まり = 終わり − PCR で測った長さ
  */
-export function planRecording(
+function planRecording(
   facts: TsFacts,
   name: string,
   mtime: number,

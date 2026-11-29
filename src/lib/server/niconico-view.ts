@@ -24,11 +24,11 @@ import {
 /** これだけバイトが届かなければ止まったとみなす (ms)。セグメントは 16 秒ほどの区間なので、それより少し長く */
 export const STALL = 30_000;
 /** view の取り直しの間隔の頭打ち (ms) */
-export const VIEW_BACKOFF_MAX = 30_000;
+const VIEW_BACKOFF_MAX = 30_000;
 /** セグメントを試す回数 */
-export const SEGMENT_TRIES = 3;
+const SEGMENT_TRIES = 3;
 /** 重なりを除くために ID を持つ長さ (投稿時刻で。ms) */
-export const ID_SPAN = 3 * 60_000;
+const ID_SPAN = 3 * 60_000;
 /** 古い ID を捨てる間隔 (ms) */
 const PRUNE_EVERY = 10_000;
 

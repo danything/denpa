@@ -478,7 +478,7 @@ export interface CaptionHit {
 }
 
 /** 1 本の録画で見せる当たりの数 */
-export const CAPTION_HITS = 3;
+const CAPTION_HITS = 3;
 /** 同じ録画の当たりをまとめる間 (ms)。1 文が何枚にも分かれて出る字幕で、同じ語が続けて当たる */
 const CAPTION_GAP = 10_000;
 /** 1 回に読む当たりの行の数と、読む行の上限。よく出る語でも、ここで止める (100 万行で 2 万行を読んで 90 ms ほど) */

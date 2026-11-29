@@ -3,8 +3,8 @@ import { error, json } from "@sveltejs/kit";
 import { hubFetch } from "#lib/server/jikkyo-hub.js";
 import { settings } from "#lib/server/settings.js";
 
-/** 実況のチャンネルの ID (`jk1` など) */
-const CHANNEL = /^jk\d{1,4}$/;
+import { CHANNEL } from "../request.server";
+
 /** 1 回に取ってよい長さ (過去ログ API の決まり) */
 const MAX_SPAN = 3 * 24 * 60 * 60_000;
 
