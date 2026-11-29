@@ -132,6 +132,8 @@ denpa)
         -map_chapters 1 -metadata:s:a:2 title=副音声 -c copy -f matroska late.mkv
     # サムネイル (metadata.ts) と、それを切り抜きに見立てた AVIF (clips.ts)
     ff -ss 1 -i in.ts -vf field=top,thumbnail,scale=320:-2,setsar=1 -frames:v 1 thumb.jpg
+    # 切り抜きを受けたときの、読めるかだけの確かめ (clips.ts の readableArgs)
+    ff -xerror -i thumb.jpg -i thumb.jpg -map 0:v:0 -map 1:v:0 -frames:v 1 -f null -
     ff -i thumb.jpg -map_metadata -1 \
         -filter_complex "[0:v:0]split[a][b];[a]scale=w=trunc(iw/2)*2:h=trunc(ih/2)*2:out_color_matrix=bt709:out_range=full,format=yuv420p[full];[b]scale=w='min(160,trunc(iw/2)*2)':h=-2:out_color_matrix=bt709:out_range=full,format=yuv420p[small]" \
         -map "[full]" -frames:v 1 -c:v libsvtav1 -preset 8 -crf 30 -svtav1-params avif=1 -f avif full.avif \
