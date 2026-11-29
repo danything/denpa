@@ -311,6 +311,39 @@ describe("押さえ直し", () => {
   });
 });
 
+describe("届くのを待っている間の押さえ直し", () => {
+  test("届いたら、最後に押さえた呼び出しへ 1 回だけ知らせる", async () => {
+    const r = new Resources();
+    r.feed(pmt(0x40));
+    r.feed(dii(0x40, [[1, 1]]));
+    const first: number[] = [];
+    const second: number[] = [];
+    expect(r.lock(0x40, 1, "lockEx", (s) => first.push(s))).toBe(1);
+    expect(r.lock(0x40, 1, "lockEx", (s) => second.push(s))).toBe(1);
+    expect(r.locked()).toEqual([["/40/0001", true, true]]);
+    r.feed(module(0x40, 1, 1, [["a.txt", "x"]]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(first).toEqual([]);
+    expect(second).toEqual([0]);
+    expect(r.locked()).toEqual([["/40/0001", true, false]]);
+  });
+
+  test("外してから押さえ直したら、外す前の呼び出しには知らせない", async () => {
+    const r = new Resources();
+    r.feed(pmt(0x40));
+    r.feed(dii(0x40, [[1, 1]]));
+    const before: number[] = [];
+    const after: number[] = [];
+    r.lock(0x40, 1, "lock", (s) => before.push(s));
+    r.unlock(0x40, 1);
+    r.lock(0x40, 1, "lock", (s) => after.push(s));
+    r.feed(module(0x40, 1, 1, [["a.txt", "x"]]));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(before).toEqual([]);
+    expect(after).toEqual([0]);
+  });
+});
+
 describe("PNG・DRCS・深い入れ子", () => {
   /** PNG のチャンクの名前の並び */
   const chunks = (png: Uint8Array): string[] => {

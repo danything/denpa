@@ -71,6 +71,15 @@ export interface Dii {
 
 export type LockKind = "lock" | "lockEx";
 
+/** 押さえたモジュール 1 つ (`lock`) */
+interface Lock {
+  /** 押さえたバージョン。届くのを待っている間は null */
+  module: Module | null;
+  kind: LockKind;
+  /** 待ちが終わったら知らせる先。待っている間に押さえ直したら、最後に押さえた呼び出しのものに替える */
+  done: (status: number) => void;
+}
+
 /** 文書の中の名前を解決したもの */
 export interface Ref {
   component: number;
@@ -146,10 +155,7 @@ export class Resources {
   pmtSeen = false;
   readonly dii = new Map<number, Dii>();
   private readonly cache = new Map<string, Module>();
-  private readonly locks = new Map<
-    string,
-    { module: Module | null; kind: LockKind }
-  >();
+  private readonly locks = new Map<string, Lock>();
   private pending: Pending[] = [];
   program: ProgramInfoMessage | null = null;
   /** 待ちが増えた・減ったとき (「データ取得中」の表示) */
@@ -534,8 +540,13 @@ export class Resources {
     if (this.pmtSeen && !this.pmt.has(component))
       return kind === "lockEx" ? -3 : -1;
     if (held !== undefined) {
-      // 同じ種類で押さえ直す。待っている途中ならその待ちに任せる (通知は 1 回)
-      if (held.module === null) return 1;
+      // 同じ種類で押さえ直す。待っている途中ならその待ちに任せ、届いたら最後に押さえた呼び出しへ知らせる (通知は 1 回)。
+      // 前の文書が押さえて待っているモジュールを、移った先の文書が押さえ直すことがある。エンジンは前の文書への
+      // 通知を捨てるので、知らせる先を替えないと、移った先の文書には届いても ModuleLocked が来ない
+      if (held.module === null) {
+        held.done = done;
+        return 1;
+      }
       // 届いている今のバージョンで押さえ直し、前のバージョンを返す (web-bml の lockCachedModule と同じ)
       const now = this.cache.get(k);
       if (now !== undefined && now !== held.module) {
@@ -553,14 +564,14 @@ export class Resources {
       return 1;
     }
     const event = dii?.dataEventId;
-    this.locks.set(k, { module: null, kind });
+    const entry: Lock = { module: null, kind, done };
+    this.locks.set(k, entry);
     void this.wait(component, module, kind).then((found) => {
-      const entry = this.locks.get(k);
-      // 待つ間に外された
-      if (entry === undefined || entry.kind !== kind) return;
+      // 待つ間に外された (外したあとに押さえ直したものは、その押さえ直しの待ちが知らせる)
+      if (this.locks.get(k) !== entry) return;
       if (found === null) {
         this.locks.delete(k);
-        done(-2);
+        entry.done(-2);
         return;
       }
       const now = this.dii.get(component)?.dataEventId;
@@ -571,11 +582,11 @@ export class Resources {
         now !== event
       ) {
         this.locks.delete(k);
-        done(-1);
+        entry.done(-1);
         return;
       }
       entry.module = found;
-      done(0);
+      entry.done(0);
     });
     return 1;
   }
