@@ -254,14 +254,14 @@ function byDay<T extends TimelineItem>(
 }
 
 /**
- * 番組ごとに並べ (`groupBySeries`)、側ごとの行に開く。見出しのキーには置いた側を付ける
- * (録画の見出しと予約の見出しで、開いたかどうかを別に覚える)。
+ * 番組ごとに並べ (`groupBySeries`)、側ごとの行に開く。見出しのキーには置いた側を付ける (`past-group-アニメ`)。
+ * 開いたかどうかは番組 (まとめるキー) だけで覚えるので、予約だけの番組に録画が入って録画の側へ移っても開いたまま。
  * `groupBySeries` は遅い順に返すので、ふだんは逆にして早い順にする (逆の並びのときはそのまま)。
  * 番組の中の回はどちらも放送順
  */
 function bySeries<T extends TimelineItem>(
   parts: Sections<T>,
-  isOpen: (zone: "future" | "past", group: string) => boolean,
+  isOpen: (group: string) => boolean,
   reversed: boolean,
 ): Record<"future" | "past", TimelineLine<T>[]> {
   const sides = groupBySeries(parts.past, parts.future);
@@ -280,7 +280,7 @@ function bySeries<T extends TimelineItem>(
     const lines: TimelineLine<T>[] = [
       { kind: "side", key: `side-${zone}`, zone },
     ];
-    for (const line of groupLines(entries, (group) => isOpen(zone, group))) {
+    for (const line of groupLines(entries, isOpen)) {
       lines.push(line.kind === "head" ? { ...line, zone } : line);
     }
     return lines;
@@ -296,8 +296,8 @@ interface LineOptions {
   grouped: boolean;
   /** 新しい順で表示 (上下を返す)。`parts` も同じ向きで並べて渡す (`sections`) */
   reversed?: boolean;
-  /** その側のその番組を開いているか (まとめて表示のとき) */
-  isOpen: (zone: "future" | "past", group: string) => boolean;
+  /** その番組を開いているか (まとめて表示のとき)。1 つの番組に見出しは 1 つなので、側は問わない */
+  isOpen: (group: string) => boolean;
 }
 
 /** 描く行を、録れたもの・録画中と「いま」の行・予約の 3 つに分けたもの */

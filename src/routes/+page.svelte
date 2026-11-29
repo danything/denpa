@@ -439,16 +439,16 @@
    */
   // svelte-ignore state_referenced_locally
   let grouped = $state(data.grouped);
-  /** 開いた番組のキー。見出しを置いた側を付けて覚える (`future:アニメ`。録画が入ると録画の側の見出しに移り、閉じた形から始まる) */
-  const openKey = (zone: "future" | "past", group: string) =>
-    `${zone}:${group}`;
-  function isOpen(zone: "future" | "past", group: string): boolean {
-    return openedGroups.has(openKey(zone, group));
+  /**
+   * 開いた番組 (まとめるキー)。1 つの番組に見出しは 1 つなので、側は付けない。
+   * 予約だけの番組に録画が入って見出しが録画の側へ移っても、開いたまま
+   */
+  function isOpen(group: string): boolean {
+    return openedGroups.has(group);
   }
-  function toggleGroup(zone: "future" | "past", group: string): void {
-    const key = openKey(zone, group);
-    if (openedGroups.has(key)) openedGroups.delete(key);
-    else openedGroups.add(key);
+  function toggleGroup(group: string): void {
+    if (openedGroups.has(group)) openedGroups.delete(group);
+    else openedGroups.add(group);
   }
   /** 端末に覚える (サーバが読む。`cookie.writeCookie`) */
   function remember(name: string, on: boolean): void {

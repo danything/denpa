@@ -62,7 +62,7 @@
   type="button"
   class="group-head item"
   aria-expanded={open}
-  onclick={() => ctx.toggleGroup(zone, group.group)}
+  onclick={() => ctx.toggleGroup(group.group)}
   data-testid="recording-group"
   data-zone={zone}
   data-group={group.group}

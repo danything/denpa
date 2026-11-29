@@ -376,8 +376,7 @@ describe("まとめて表示", () => {
     const { past, future } = timelineLines(sections(items), {
       now: NOW,
       grouped: true,
-      isOpen: (zone, group) =>
-        (zone === "past" && group === "アニメ") || group === "映画",
+      isOpen: (group) => group === "アニメ" || group === "映画",
     });
     expect(keys(past)).toEqual([
       "side-past",
@@ -417,7 +416,7 @@ describe("まとめて表示", () => {
     const { past } = timelineLines(sections(items), {
       now: NOW,
       grouped: true,
-      isOpen: (zone, group) => zone === "past" && group === "アニメ",
+      isOpen: (group) => group === "アニメ",
     });
     // [side, rec-n, head, rec-a1, rec-a2, split, res-a1, res-a2]
     expect(pageStart(past, 3)).toBe(2);
@@ -725,7 +724,7 @@ describe("新しい順で表示 (上下を返す)", () => {
       now: NOW,
       grouped: true,
       reversed: true,
-      isOpen: (_zone, group) => group === "アニメ" || group === "ドラマ",
+      isOpen: (group) => group === "アニメ" || group === "ドラマ",
     });
     // 予約だけの番組は次の回が遠いものが上。録画のあるアニメは「いま」の行の上に立たない
     expect(keys(future)).toEqual([
