@@ -37,7 +37,7 @@ export type MediaWaitEvent =
 /**
  * `kind` を受けたあと、データを待って止まっているか。`was` は受ける前の値。
  * `stalled` はデータの取得が進んでいないだけで、先のデータがあれば再生は止まらないので、そのときは出さない。
- * 止めている間の `stalled` も出さない (止めたのは詰まりではない。`pause` で引っ込めるのと同じ)
+ * 止めている間の `stalled` も出さない。止めたのは詰まりではないので、`pause` で引っ込めるのと同じ扱いにする
  */
 export function waitingAfter(
   was: boolean,
