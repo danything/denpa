@@ -21,10 +21,10 @@
  * どの日を今日とするかは描いた時刻 (`LineOptions.now`) で決める。「いま」の時刻や「今日」「昨日」の呼び名と
  * 同じ物差しなので、開いたまま 0 時を越えても食い違わない。読み直すと、前の日の行は「昨日」の下に移る。
  *
- * **まとめて表示** (`#lib/grouping.ts`) は両側に効く。同じ番組でも、録画は「いま」の行の上、予約は「いま」の行の下と
- * **側ごとに別の見出し**を立てる。1 つにまとめると、見出しの位置が時間の並びから外れる
- * (「いま」の行の下にあるのに中身は過去の回) うえ、開いたときに「いま」の行をまたいで中身が並ぶため。
- * 見出しの位置は**その側でいちばん「いま」の行に近い回**で決める (予約は次の回、録画は最新の回)。
+ * **まとめて表示** (`#lib/grouping.ts`) は両側に効き、**同じ番組の録画と予約を 1 つの見出し**にまとめる (issue #3240)。
+ * 録画が 1 本でもある番組は「いま」の行の上 (録画の側) の最新の回の位置、予約だけの番組は「いま」の行の下の次の回の位置に置く。
+ * どちらも「いま」の行にいちばん近い回の位置なので、見出しは時間の並びから外れない。開いた中身は放送順で、
+ * 録れた回とこれからの回の間に「いま」の境目 (`split`) を挟む。
  * 番組の見出しには日付が無いので、側の見出し (「録画」「これからの予約」) を貼り付けて、
  * 「いま」の行から離れても、いまどちらの側を読んでいるかを見せる。
  * 録画中の行は「録画」の側の末尾 (「いま」の行のすぐ上) に、番組でまとめずにそのまま並べる。
@@ -75,7 +75,6 @@ export interface Traits {
 /** 絞り込み。サイドバーの並び・狭い画面のチップの並びもこの順 */
 export const FILTERS = [
   { id: "all", label: "すべて" },
-  { id: "reservations", label: "予約" },
   { id: "recording", label: "録画中" },
   { id: "unfinished", label: "未視聴" },
 ] as const;
@@ -111,8 +110,6 @@ export function passes(
   switch (filter) {
     case "all":
       return true;
-    case "reservations":
-      return item.zone === "future";
     case "recording":
       return item.zone === "now";
     case "unfinished":
@@ -187,7 +184,9 @@ export type TimelineLine<T extends TimelineItem> =
       group: SeriesGroup<T>;
       open: boolean;
     }
-  | { kind: "row"; key: string; item: T; nested: boolean };
+  | { kind: "row"; key: string; item: T; nested: boolean }
+  /** 開いた番組の中の「いま」の境目 (録れた回とこれからの回の間。まとめて表示) */
+  | { kind: "split"; key: string };
 
 /** その時刻の日の 0 時 (端末のタイムゾーン) */
 export function dayStart(at: number): number {
@@ -255,37 +254,38 @@ function byDay<T extends TimelineItem>(
 }
 
 /**
- * 番組ごとに並べる。見出しのキーに側を付ける (同じ番組が両側に立つため)。
+ * 番組ごとに並べ (`groupBySeries`)、側ごとの行に開く。見出しのキーには置いた側を付ける (`past-group-アニメ`)。
+ * 開いたかどうかは番組 (まとめるキー) だけで覚えるので、予約だけの番組に録画が入って録画の側へ移っても開いたまま。
  * `groupBySeries` は遅い順に返すので、ふだんは逆にして早い順にする (逆の並びのときはそのまま)。
  * 番組の中の回はどちらも放送順
  */
 function bySeries<T extends TimelineItem>(
-  items: T[],
-  zone: "future" | "past",
-  isOpen: (zone: "future" | "past", group: string) => boolean,
+  parts: Sections<T>,
+  isOpen: (group: string) => boolean,
   reversed: boolean,
-): TimelineLine<T>[] {
-  if (items.length === 0) return [];
-  const series = groupBySeries(
-    items,
-    zone === "future" ? "earliest" : "latest",
-  );
-  const entries: GroupEntry<T>[] = (reversed ? series : series.reverse()).map(
-    (entry) =>
-      entry.kind === "group"
-        ? {
-            kind: "group",
-            group: { ...entry.group, key: `${zone}-${entry.group.key}` },
-          }
-        : entry,
-  );
-  const lines: TimelineLine<T>[] = [
-    { kind: "side", key: `side-${zone}`, zone },
-  ];
-  for (const line of groupLines(entries, (group) => isOpen(zone, group))) {
-    lines.push(line.kind === "head" ? { ...line, zone } : line);
-  }
-  return lines;
+): Record<"future" | "past", TimelineLine<T>[]> {
+  const sides = groupBySeries(parts.past, parts.future);
+  const side = (zone: "future" | "past"): TimelineLine<T>[] => {
+    const series = sides[zone];
+    if (series.length === 0) return [];
+    const entries: GroupEntry<T>[] = (reversed ? series : series.reverse()).map(
+      (entry) =>
+        entry.kind === "group"
+          ? {
+              kind: "group",
+              group: { ...entry.group, key: `${zone}-${entry.group.key}` },
+            }
+          : entry,
+    );
+    const lines: TimelineLine<T>[] = [
+      { kind: "side", key: `side-${zone}`, zone },
+    ];
+    for (const line of groupLines(entries, isOpen)) {
+      lines.push(line.kind === "head" ? { ...line, zone } : line);
+    }
+    return lines;
+  };
+  return { past: side("past"), future: side("future") };
 }
 
 /** 時間軸の描き方 */
@@ -296,8 +296,8 @@ interface LineOptions {
   grouped: boolean;
   /** 新しい順で表示 (上下を返す)。`parts` も同じ向きで並べて渡す (`sections`) */
   reversed?: boolean;
-  /** その側のその番組を開いているか (まとめて表示のとき) */
-  isOpen: (zone: "future" | "past", group: string) => boolean;
+  /** その番組を開いているか (まとめて表示のとき)。1 つの番組に見出しは 1 つなので、側は問わない */
+  isOpen: (group: string) => boolean;
 }
 
 /** 描く行を、録れたもの・録画中と「いま」の行・予約の 3 つに分けたもの */
@@ -337,14 +337,10 @@ export function timelineLines<T extends TimelineItem>(
     return reversedLines(parts, options, live, line);
   const now: TimelineLine<T>[] = [...live, line];
   if (options.grouped) {
-    const past = bySeries(parts.past, "past", options.isOpen, false);
+    const { past, future } = bySeries(parts, options.isOpen, false);
     if (past.length === 0 && parts.now.length > 0)
       now.unshift({ kind: "side", key: "side-past", zone: "past" });
-    return {
-      past,
-      now,
-      future: bySeries(parts.future, "future", options.isOpen, false),
-    };
+    return { past, now, future };
   }
   const today = dayStart(options.now);
   const past = byDay(parts.past, "past", today, false);
@@ -370,16 +366,13 @@ function reversedLines<T extends TimelineItem>(
 ): Lines<T> {
   if (options.grouped) {
     // 「録画」の見出しは録画中の行の上に立てるので、`past` の先頭から `now` へ移す
-    const past = bySeries(parts.past, "past", options.isOpen, true).slice(1);
+    const sides = bySeries(parts, options.isOpen, true);
+    const past = sides.past.slice(1);
     const now: TimelineLine<T>[] = [line];
     if (parts.past.length > 0 || live.length > 0)
       now.push({ kind: "side", key: "side-past", zone: "past" });
     now.push(...live);
-    return {
-      past,
-      now,
-      future: bySeries(parts.future, "future", options.isOpen, true),
-    };
+    return { past, now, future: sides.future };
   }
   const today = dayStart(options.now);
   const future = byDay(parts.future, "future", today, true);
@@ -427,6 +420,11 @@ export function blocks<T extends TimelineItem>(
   return out;
 }
 
+/** 開いた番組の中の行か (中の回と「いま」の境目) */
+function inGroup<T extends TimelineItem>(line: TimelineLine<T>): boolean {
+  return line.kind === "split" || (line.kind === "row" && line.nested);
+}
+
 /**
  * 「いま」の行より上の側 (ふだんは録れたもの、逆の並びは予約) を末尾 (「いま」の行の側) から `count` 行だけ描くとき、何行目から描くか。
  * 先頭が日付の見出しの途中 (見出しより下の行) や開いた番組の中に落ちたら、その見出しまで戻す。
@@ -440,7 +438,8 @@ export function pageStart<T extends TimelineItem>(
   let at = Math.max(0, lines.length - count);
   while (at > 0) {
     const line = lines[at]!;
-    if (line.kind !== "row" || (grouped && !line.nested)) break;
+    const inside = grouped ? inGroup(line) : line.kind === "row";
+    if (!inside) break;
     at -= 1;
   }
   // 残りが側の見出し (「録画」) だけなら、それも描く
@@ -460,9 +459,8 @@ export function pageEnd<T extends TimelineItem>(
   while (end < lines.length && end > 0) {
     const next = lines[end]!;
     const prev = lines[end - 1]!;
-    const inGroup = next.kind === "row" && next.nested;
     // 見出しだけが末尾に残る (日付の見出し) か、開いた番組の途中で切れるなら、もう 1 行描く
-    if (!inGroup && prev.kind !== "day") break;
+    if (!inGroup(next) && prev.kind !== "day") break;
     end += 1;
   }
   return end;
