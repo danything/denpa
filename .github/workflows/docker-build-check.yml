@@ -51,6 +51,9 @@ on:
       # image-smoke がイメージの ffmpeg で確かめるもの
       - "src/lib/server/fps.ts"
       - "scripts/fps-smoke.ts"
+      - "packages/arib/src/cm-scan.ts"
+      - "packages/arib/src/cm-scan-ffmpeg.test.ts"
+      - "packages/arib/src/logo-scan.ts"
   workflow_dispatch: {}
 
 concurrency:
@@ -92,6 +95,7 @@ jobs:
               Dockerfile | agent/* | patches/* | wasm/* | package.json | packages/*/package.json | bun.lock | server.js) images=true ;;
               src/lib/server/address.ts | src/lib/server/compress.ts | src/lib/server/fresh-worker.ts | src/lib/server/hold-signals.ts | vite.config.ts | drizzle/* | .dockerignore) images=true ;;
               src/lib/server/fps.ts | scripts/fps-smoke.ts) images=true ;;
+              packages/arib/src/cm-scan.ts | packages/arib/src/cm-scan-ffmpeg.test.ts | packages/arib/src/logo-scan.ts) images=true ;;
             esac
           done < <(gh api --paginate "repos/${{ github.repository }}/pulls/$PR/files" --jq '.[].filename')
           echo "images=$images" >> "$GITHUB_OUTPUT"

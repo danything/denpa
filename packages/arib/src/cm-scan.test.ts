@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import {
   filterPath,
@@ -252,4 +259,69 @@ describe("出力の引数", () => {
         expect(scanOutputs(c.want, place.files)).toEqual(c.args);
       });
   }
+});
+
+describe("読み取りの約束", () => {
+  /** 書き出しの置き場を取り出して、切れ目を書く */
+  function withCuts(reader: { outputs: string[] }, text: string): string {
+    const cuts = /file='([^']+\/cuts)'/.exec(reader.outputs.join(" "))![1]!;
+    writeFileSync(cuts, text);
+    return cuts;
+  }
+
+  test("2 回目の result は 1 回目と同じものを返す (一時フォルダはもう無い)", () => {
+    const reader = scanReader({ video: true, audio: false });
+    withCuts(reader, "frame:0 pts:0 pts_time:0.5\nlavfi.scd.score=1\n");
+    const first = reader.result(0, "");
+    expect(first.times).toEqual([0.5]);
+    expect(reader.result(1, "x")).toBe(first);
+  });
+
+  test("映像も音も読まないなら、一時フォルダを作る前に投げる", () => {
+    expect(() => scanReader({ video: false, audio: false })).toThrow(
+      RangeError,
+    );
+  });
+
+  test("一時フォルダは dir の下に作る。音声は audioStream で選べる", () => {
+    const parent = mkdtempSync(join(tmpdir(), "cm-scan-dir-"));
+    try {
+      const reader = scanReader(
+        { video: false, audio: true },
+        { dir: parent, audioStream: "0:a:1" },
+      );
+      expect(reader.outputs.slice(0, 2)).toEqual(["-map", "0:a:1"]);
+      expect(readdirSync(parent)).toHaveLength(1);
+      reader.result(0, "");
+      expect(readdirSync(parent)).toEqual([]);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  test("読めなかった行は warnings に出す。読み切れなかった回は出さない", () => {
+    const text = [
+      "frame:0 pts:0 pts_time:0.5",
+      "lavfi.scd.score=1",
+      "frame:1 pts:NOPTS pts_time:NOPTS",
+      "lavfi.scd.score=2",
+      "lavfi.scd.score=3",
+      "",
+    ].join("\n");
+    const ok = scanReader({ video: true, audio: false });
+    withCuts(ok, text);
+    const found = ok.result(0, "");
+    expect(found.times).toEqual([0.5]);
+    expect(found.warnings).toEqual([
+      "時刻の無いコマが 1 コマありました (材料に入れていない)",
+      "コマの行の無い切れ目の点が 1 個ありました",
+    ]);
+
+    const empty = scanReader({ video: true, audio: false });
+    expect(empty.result(0, "").warnings).toEqual([
+      "場面の切れ目の書き出しを 1 コマも読めませんでした",
+    ]);
+    const failed = scanReader({ video: true, audio: false });
+    expect(failed.result(1, "").warnings).toEqual([]);
+  });
 });
