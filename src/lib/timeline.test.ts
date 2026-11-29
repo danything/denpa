@@ -329,56 +329,99 @@ describe("まとめて表示", () => {
     item("res-a1", "future", NOW + 2 * H, "アニメ"),
     item("res-d1", "future", NOW + 10 * H, "ドラマ"),
     item("res-d2", "future", NOW + 20 * H, "ドラマ"),
+    item("res-m1", "future", NOW + 3 * H, "映画"),
+    item("res-m2", "future", NOW + 40 * H, "映画"),
     item("res-x", "future", NOW + 5 * H, "単発"),
     item("rec-a1", "past", NOW - 20 * H, "アニメ"),
     item("rec-a2", "past", NOW - 2 * H, "アニメ"),
     item("rec-n", "past", NOW - 5 * H, "ニュース"),
   ];
 
-  test("同じ番組でも、予約と録画で側ごとに別の見出しを立てる", () => {
+  test("同じ番組の録画と予約は 1 つの見出しにまとめ、録画の側の最新の回の位置に置く", () => {
     const { past, future } = timelineLines(sections(items), {
       now: NOW,
       grouped: true,
       isOpen: () => false,
     });
+    // アニメは録画があるので「いま」の行の上だけ。最新の回 (2 時間前) はニュース (5 時間前) より新しいので「いま」の行の側
     expect(keys(past)).toEqual(["side-past", "rec-n", "past-group-アニメ"]);
-    expect(keys(future)).toEqual([
-      "side-future",
-      "future-group-アニメ",
-      "res-x",
-      "future-group-ドラマ",
+    const anime = past.find((line) => line.kind === "head");
+    if (anime?.kind !== "head") throw new Error("見出しが無い");
+    expect(anime.group.items.map((i) => i.key)).toEqual([
+      "rec-a1",
+      "rec-a2",
+      "res-a1",
+      "res-a2",
     ]);
+    expect(anime.group.past).toBe(2);
+    expect(keys(future)).not.toContain("future-group-アニメ");
   });
 
-  test("予約の番組は次の回の位置に置く (いちばん早い予約が「いま」の行のすぐ下)", () => {
+  test("予約だけの番組は「いま」の行の下の、次の回の位置に置く", () => {
     const { future } = timelineLines(sections(items), {
       now: NOW,
       grouped: true,
       isOpen: () => false,
     });
-    const heads = future.filter((line) => line.kind === "head");
-    // アニメの次の回 (2 時間後) はドラマの次の回 (10 時間後) より早いので、「いま」の行の側 (上) に来る
-    expect(heads.map((line) => line.key)).toEqual([
-      "future-group-アニメ",
+    // 映画の次の回 (3 時間後) は単発 (5 時間後) とドラマの次の回 (10 時間後) より早いので、「いま」の行の側 (上) に来る
+    expect(keys(future)).toEqual([
+      "side-future",
+      "future-group-映画",
+      "res-x",
       "future-group-ドラマ",
     ]);
   });
 
-  test("開くのは側ごと。中身は放送順", () => {
+  test("開くと放送順で、録れた回とこれからの回の間に「いま」の境目を挟む", () => {
     const { past, future } = timelineLines(sections(items), {
       now: NOW,
       grouped: true,
-      isOpen: (zone, group) => zone === "future" && group === "アニメ",
+      isOpen: (zone, group) =>
+        (zone === "past" && group === "アニメ") || group === "映画",
     });
-    expect(keys(future)).toEqual([
-      "side-future",
-      "future-group-アニメ",
+    expect(keys(past)).toEqual([
+      "side-past",
+      "rec-n",
+      "past-group-アニメ",
+      "rec-a1",
+      "rec-a2",
+      "past-group-アニメ-now",
       "res-a1",
       "res-a2",
+    ]);
+    expect(past.at(-1)).toMatchObject({ kind: "row", nested: true });
+    // 予約だけの番組には境目を挟まない
+    expect(keys(future)).toEqual([
+      "side-future",
+      "future-group-映画",
+      "res-m1",
+      "res-m2",
       "res-x",
       "future-group-ドラマ",
     ]);
-    expect(keys(past)).toEqual(["side-past", "rec-n", "past-group-アニメ"]);
+  });
+
+  test("録画 1 本と予約 1 本の番組も、合わせて 2 本なのでまとめる", () => {
+    const { past, future } = timelineLines(
+      sections([
+        item("rec-1", "past", NOW - 2 * H, "アニメ"),
+        item("res-1", "future", NOW + 2 * H, "アニメ"),
+      ]),
+      { now: NOW, grouped: true, isOpen: () => false },
+    );
+    expect(keys(past)).toEqual(["side-past", "past-group-アニメ"]);
+    expect(future).toEqual([]);
+  });
+
+  test("描く範囲は、開いた番組の中の「いま」の境目でも切らない", () => {
+    const { past } = timelineLines(sections(items), {
+      now: NOW,
+      grouped: true,
+      isOpen: (zone, group) => zone === "past" && group === "アニメ",
+    });
+    // [side, rec-n, head, rec-a1, rec-a2, split, res-a1, res-a2]
+    expect(pageStart(past, 3)).toBe(2);
+    expect(pageEnd(past, 5)).toBe(past.length);
   });
 });
 
@@ -401,7 +444,6 @@ describe("絞り込み", () => {
   test("件数はボタンごとに数える", () => {
     expect(countFilters(items, traits)).toEqual({
       all: 6,
-      reservations: 1,
       recording: 1,
       unfinished: 2,
       conflict: 0,
@@ -423,9 +465,7 @@ describe("絞り込み", () => {
     expect(passes("failed", items[5]!, traits(items[5]!))).toBe(false);
   });
 
-  test("予約は「いま」の行の下、録画中は「いま」の行のすぐ上、未視聴と失敗は録れたものだけ", () => {
-    expect(passes("reservations", items[0]!, plain)).toBe(true);
-    expect(passes("reservations", items[1]!, plain)).toBe(false);
+  test("録画中は「いま」の行のすぐ上、未視聴と失敗は録れたものだけ", () => {
     expect(passes("recording", items[1]!, plain)).toBe(true);
     // 録画中は観終えていなくても「未視聴」に入れない (まだ録っている)
     expect(
@@ -685,24 +725,29 @@ describe("新しい順で表示 (上下を返す)", () => {
       now: NOW,
       grouped: true,
       reversed: true,
-      isOpen: (_zone, group) => group === "アニメ",
+      isOpen: (_zone, group) => group === "アニメ" || group === "ドラマ",
     });
-    // 予約は次の回が遠い番組が上。次に録る番組 (アニメ) が「いま」の行のすぐ上
+    // 予約だけの番組は次の回が遠いものが上。録画のあるアニメは「いま」の行の上に立たない
     expect(keys(future)).toEqual([
       "side-future",
       "future-group-ドラマ",
+      "res-d1",
+      "res-d2",
       "res-x",
-      "future-group-アニメ",
-      "res-a1",
-      "res-a2",
     ]);
     expect(keys(now)).toEqual(["now", "side-past"]);
+    // 録画のある番組は録画の側で新しい順。中は放送順で、録れた回とこれからの回の間に「いま」の境目
     expect(keys(past)).toEqual([
       "past-group-アニメ",
       "rec-a1",
       "rec-a2",
+      "past-group-アニメ-now",
+      "res-a1",
+      "res-a2",
       "rec-n",
     ]);
+    // 下の側を先頭から描く終わりは、開いた番組の途中で切らない
+    expect(pageEnd(past, 4)).toBe(6);
   });
 
   test("録れたものを「いま」の行の側 (先頭) から描く終わりは、開いた番組と日付の見出しの途中で切らない", () => {

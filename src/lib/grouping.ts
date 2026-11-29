@@ -6,10 +6,14 @@
  * `seriesGroup`)。番組名から決めたシリーズ名 (`series-heads.seriesName`) で、エンコードしたものを置くフォルダと同じ決め方。
  * フォルダは録ったときの名前のままなので、あとで学んだ先頭で分かれたフォルダも一覧では 1 つにまとまる。
  *
+ * **同じ番組の録画と予約は 1 つの見出しにまとめる** (issue #3240)。予約が多くても、見出しの数は番組の数で済む。
+ * 見出しを置く側と位置は `groupBySeries`。
+ *
  * 並びは 2 段。
  *
- * - **番組どうしは時刻の遅い順** (ホームの時間軸はふだん逆にして早い順に並べ、新しい順で表示のときはこのまま使う)。番組の位置は `anchor` の回で決める
- * - **番組の中は放送順** (第 1 話が上)。開いた番組を上から読めば話が進む。新しい順で表示のときも放送順のまま
+ * - **番組どうしは時刻の遅い順** (ホームの時間軸はふだん逆にして早い順に並べ、新しい順で表示のときはこのまま使う)
+ * - **番組の中は放送順** (第 1 話が上)。録画の側の回のあとにこれからの予約が続き、開いたときはその間に「いま」の境目を挟む。
+ *   開いた番組を上から読めば話が進む。新しい順で表示のときも放送順のまま
  *
  * **1 本しか無い番組はまとめない。** 見出しを押してやっと 1 行出るのでは手間が増える
  * だけなので、ふつうの行としてその日付の位置に混ぜる。
@@ -34,8 +38,10 @@ export interface SeriesGroup<T extends Groupable> {
   /** まとめるキーそのもの。開いているかどうかはこれで覚える */
   group: string;
   name: string;
-  /** 放送順 (古い回が先) */
+  /** 放送順 (古い回が先)。録画の側の回 (先頭から `past` 本) のあとに、これからの予約が続く */
   items: T[];
+  /** 録画の側の回 (録れたもの・録り逃し・終わった予約) の数 */
+  past: number;
   /** いちばん新しい回 */
   newest: T;
 }
@@ -43,56 +49,89 @@ export interface SeriesGroup<T extends Groupable> {
 export type GroupEntry<T extends Groupable> =
   { kind: "single"; item: T } | { kind: "group"; group: SeriesGroup<T> };
 
-/** 画面に描く 1 行。見出しか、行そのもの (`nested` は番組の中の行) */
+/**
+ * 画面に描く 1 行。見出しか、行そのもの (`nested` は番組の中の行) か、開いた番組の中の「いま」の境目
+ * (`split`。録画の側の回と予約の間。両方がある番組だけ)
+ */
 type GroupLine<T extends Groupable> =
   | { kind: "head"; key: string; group: SeriesGroup<T>; open: boolean }
-  | { kind: "row"; key: string; item: T; nested: boolean };
+  | { kind: "row"; key: string; item: T; nested: boolean }
+  | { kind: "split"; key: string };
+
+/** 番組ごとにまとめたものを、置く側ごとに分けたもの。どちらも時刻の遅い順 */
+interface SeriesSides<T extends Groupable> {
+  past: GroupEntry<T>[];
+  future: GroupEntry<T>[];
+}
 
 /**
- * 番組ごとにまとめて並べる。渡す順は問わない。
- * 同じ時刻どうしは渡した順を保つ (並べ替えは安定)
+ * 番組ごとにまとめ、見出しを置く側 (「いま」の行の上の録画の側か、下の予約の側か) に分けて並べる。渡す順は問わない。
+ * 同じ時刻どうしは渡した順を保つ (並べ替えは安定)。見出しの位置は、どちらも「いま」の行にいちばん近い回で決める。
  *
- * @param anchor 番組の位置をどの回で決めるか。`latest` はいちばん新しい回 (録画の一覧)、
- *     `earliest` はいちばん早い回 (これからの予約。次に録る回の位置に置く)。どちらも並びは時刻の遅い順
+ * - 録画の側の回が 1 本でもある番組 … 録画の側の、最新の回の位置
+ * - 予約だけの番組 … 予約の側の、次の回の位置
+ *
+ * こうすると、録画は「いま」の行の上、予約だけの番組は下という分け方を保てる。
+ * 1 本だけの番組はまとめず、その回の側に置く
+ *
+ * @param past 録画の側の回 (録れたもの・録り逃し・終わった予約)
+ * @param future これからの予約
  */
 export function groupBySeries<T extends Groupable>(
-  items: T[],
-  anchor: "latest" | "earliest" = "latest",
-): GroupEntry<T>[] {
-  const buckets = new Map<string, T[]>();
-  for (const item of items) {
-    const bucket = buckets.get(item.group);
-    if (bucket === undefined) buckets.set(item.group, [item]);
-    else bucket.push(item);
-  }
+  past: T[],
+  future: T[] = [],
+): SeriesSides<T> {
+  const buckets = new Map<string, { past: T[]; future: T[] }>();
+  const add = (item: T, side: "past" | "future") => {
+    let bucket = buckets.get(item.group);
+    if (bucket === undefined) {
+      bucket = { past: [], future: [] };
+      buckets.set(item.group, bucket);
+    }
+    bucket[side].push(item);
+  };
+  for (const item of past) add(item, "past");
+  for (const item of future) add(item, "future");
 
-  const entries: { at: number; entry: GroupEntry<T> }[] = [];
+  const byTime = (a: T, b: T) => a.at - b.at;
+  const sides: Record<
+    "past" | "future",
+    { at: number; entry: GroupEntry<T> }[]
+  > = { past: [], future: [] };
   for (const [group, bucket] of buckets) {
-    const ordered = [...bucket].sort((a, b) => a.at - b.at);
-    const newest = ordered[ordered.length - 1]!;
-    if (ordered.length === 1) {
-      entries.push({ at: newest.at, entry: { kind: "single", item: newest } });
+    const before = [...bucket.past].sort(byTime);
+    const after = [...bucket.future].sort(byTime);
+    const items = [...before, ...after];
+    const side = before.length > 0 ? sides.past : sides.future;
+    const nearest = before.at(-1) ?? after[0]!;
+    if (items.length === 1) {
+      side.push({ at: nearest.at, entry: { kind: "single", item: nearest } });
       continue;
     }
-    entries.push({
-      at: anchor === "latest" ? newest.at : ordered[0]!.at,
+    const newest = items[items.length - 1]!;
+    side.push({
+      at: nearest.at,
       entry: {
         kind: "group",
         group: {
           key: `group-${group}`,
           group,
           name: newest.groupName,
-          items: ordered,
+          items,
+          past: before.length,
           newest,
         },
       },
     });
   }
-  return entries.sort((a, b) => b.at - a.at).map(({ entry }) => entry);
+  const latestFirst = (list: { at: number; entry: GroupEntry<T> }[]) =>
+    list.sort((a, b) => b.at - a.at).map(({ entry }) => entry);
+  return { past: latestFirst(sides.past), future: latestFirst(sides.future) };
 }
 
 /**
- * 描く行に開く。閉じている番組は見出しだけ、開いている番組は見出しの下に中身を続ける
+ * 描く行に開く。閉じている番組は見出しだけ、開いている番組は見出しの下に中身を続ける。
+ * 録画の側の回と予約の両方がある番組は、その間に「いま」の境目 (`split`) を挟む
  *
  * @param isOpen その番組 (まとめるキー) を開いているか
  */
@@ -111,16 +150,15 @@ export function groupLines<T extends Groupable>(
       });
       continue;
     }
-    const open = isOpen(entry.group.group);
-    lines.push({
-      kind: "head",
-      key: entry.group.key,
-      group: entry.group,
-      open,
-    });
+    const { group } = entry;
+    const open = isOpen(group.group);
+    lines.push({ kind: "head", key: group.key, group, open });
     if (!open) continue;
-    for (const item of entry.group.items)
+    group.items.forEach((item, i) => {
+      if (i > 0 && i === group.past)
+        lines.push({ kind: "split", key: `${group.key}-now` });
       lines.push({ kind: "row", key: item.key, item, nested: true });
+    });
   }
   return lines;
 }

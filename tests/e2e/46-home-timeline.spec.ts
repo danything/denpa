@@ -456,7 +456,17 @@ test.describe("ホームの 1 本の一覧", () => {
 
   test("絞り込みのボタンは件数どおりの行に絞る", async ({ page }) => {
     await goto(page, "/");
-    for (const id of ["reservations", "unfinished", "failed"]) {
+    // 絞り込みはすべて・録画中・未視聴 (予約と録画は「いま」の上と下で分かれているので、「予約」「録画済み」は無い。issue #3240)
+    const filters = await (
+      await filterBox(page)
+    )
+      .locator("[data-filter]")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("data-filter")),
+      );
+    expect(filters.slice(0, 3)).toEqual(["all", "recording", "unfinished"]);
+    expect(filters).not.toContain("reservations");
+    for (const id of ["unfinished", "failed"]) {
       const count = await countOf(page, id);
       await homeFilter(page, id);
       await expect(
@@ -474,10 +484,6 @@ test.describe("ホームの 1 本の一覧", () => {
     ).toHaveCount(0);
     await homeFilter(page, "failed");
     await expect(rows(page).filter({ hasText: "一覧試験の失敗" })).toHaveCount(
-      1,
-    );
-    await homeFilter(page, "reservations");
-    await expect(rows(page).filter({ hasText: "一覧試験の予約" })).toHaveCount(
       1,
     );
     await expect(page.getByTestId("timeline-matched")).toBeVisible();

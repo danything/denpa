@@ -3,7 +3,8 @@
 
   /**
    * **番組の見出し** (まとめて表示)。押すと開く・閉じる。本物の button なので、Tab で辿れて Enter / Space で開く。
-   * 同じ番組でも「いま」の行の上 (録画) と下 (予約) で別の見出し (`#lib/timeline.ts`)
+   * 同じ番組の録画と予約は 1 つの見出し (`#lib/grouping.ts`)。録画があれば「いま」の行の上、予約だけなら下に立つ。
+   * 数は側ごとに「録画 5・予約 3」(録画の側には録り逃しと終わった予約も入る)、日付は「最新 …」「次 …」の両方を出す
    */
   import Icon from "#lib/components/player/Icon.svelte";
   import { dateTime } from "#lib/format.js";
@@ -32,8 +33,28 @@
     group.items.filter((item) => item.kind === "rec" && ctx.unwatched(item.rec))
       .length,
   );
-  const next = $derived(
-    zone === "future" ? (group.items[0] ?? group.newest) : group.newest,
+  /** 録画の側の最新の回と、次の予約 (どちらも無ければ undefined) */
+  const latest = $derived(
+    group.past > 0 ? group.items[group.past - 1] : undefined,
+  );
+  const next = $derived(group.items[group.past]);
+  const count = $derived(
+    [
+      group.past > 0 ? `録画 ${group.past}` : null,
+      group.items.length > group.past
+        ? `予約 ${group.items.length - group.past}`
+        : null,
+    ]
+      .filter((part) => part !== null)
+      .join("・"),
+  );
+  const dates = $derived(
+    [
+      latest === undefined ? null : `最新 ${dateTime(latest.at)}`,
+      next === undefined ? null : `次 ${dateTime(next.at)}`,
+    ]
+      .filter((part) => part !== null)
+      .join("・"),
   );
 </script>
 
@@ -58,7 +79,7 @@
   <span class="row-body">
     <span class="title-line">
       <span class="tiny muted num nowrap" data-testid="recording-group-count"
-        >{group.items.length} 本</span
+        >{count}</span
       >
       {#if fresh > 0}
         <span class="group-unwatched tiny">
@@ -69,11 +90,8 @@
         >{group.name}</span
       >
     </span>
-    <span class="row-meta num">
-      {zone === "future"
-        ? `次 ${dateTime(next.at)}`
-        : `最新 ${dateTime(group.newest.at)}`}
-    </span>
+    <span class="row-meta num" data-testid="recording-group-dates">{dates}</span
+    >
   </span>
 </button>
 <!--
@@ -85,7 +103,7 @@
   {@const href =
     recSource?.kind === "rec"
       ? ctx.ruleFrom("recording", recSource.rec.id)
-      : next.kind === "res"
+      : next?.kind === "res"
         ? ctx.ruleFrom("program", next.res.program_id)
         : null}
   {#if href !== null}

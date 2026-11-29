@@ -435,11 +435,11 @@
 
   /**
    * **「まとめて表示」(issue #480)。** 端末ごとに cookie で覚え、**サーバが読む**
-   * (`+page.server.ts`)。予約にも録画にも効き、同じ番組でも「いま」の行の上と下で別の見出しになる
+   * (`+page.server.ts`)。予約にも録画にも効き、同じ番組の録画と予約は 1 つの見出しになる (`#lib/grouping.ts`)
    */
   // svelte-ignore state_referenced_locally
   let grouped = $state(data.grouped);
-  /** 開いた番組のキー。側ごとに分けて覚える (`future:アニメ`) */
+  /** 開いた番組のキー。見出しを置いた側を付けて覚える (`future:アニメ`。録画が入ると録画の側の見出しに移り、閉じた形から始まる) */
   const openKey = (zone: "future" | "past", group: string) =>
     `${zone}:${group}`;
   function isOpen(zone: "future" | "past", group: string): boolean {
@@ -545,14 +545,13 @@
 
   /**
    * まだ描いていない**録れたものの本数** (「残り N 件」)。閉じた見出し 1 つに何本も入っているので、
-   * 描く行の数では数えない
+   * 描く行の数では数えない。録画の見出しに入っている予約 (まとめて表示) も数えない
    */
   const pastRest = $derived.by(() => {
     let shown = 0;
     for (const line of pastRows) {
-      if (line.kind === "row") shown += 1;
-      else if (line.kind === "head" && !line.open)
-        shown += line.group.items.length;
+      if (line.kind === "row" && line.item.zone !== "future") shown += 1;
+      else if (line.kind === "head" && !line.open) shown += line.group.past;
     }
     return Math.max(0, parts.past.length - shown);
   });

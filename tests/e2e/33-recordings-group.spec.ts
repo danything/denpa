@@ -61,11 +61,14 @@ const SEEDS: Seed[] = [
   })),
 ];
 
-/** これからの予約。録画と同じ番組 (アニメ) の続きの回と、1 本だけの予約 */
+/** これからの予約。録画と同じ番組 (アニメ) の続きの回、1 本だけの予約、予約だけの番組 (映画) */
 const RESERVATIONS: Seed[] = [
   { name: "グループ試験アニメ #4", series: "", at: FUTURE + 1 * DAY },
   { name: "グループ試験アニメ #5", series: "", at: FUTURE + 2 * DAY },
   { name: "グループ試験特番", series: "", at: FUTURE + 1.5 * DAY },
+  // 予約だけの番組 (録画が無い)。「いま」の行の下に見出しが立つ
+  { name: "グループ試験映画 #1", series: "", at: FUTURE + 3 * DAY },
+  { name: "グループ試験映画 #2", series: "", at: FUTURE + 4 * DAY },
 ];
 
 /** bun:sqlite で DB に書く。`script` の中では `db` と `rows` (渡した行) が使える */
@@ -145,6 +148,13 @@ async function listed(
     (name) => name !== "",
   );
 }
+
+/** この試験で入れた行だけ */
+const ours = (names: string[]) =>
+  names.filter(
+    (name) =>
+      name.startsWith("グループ試験") || name.startsWith("group:グループ試験"),
+  );
 
 /**
  * 開き直す。**一覧を全部描かせる `goto` は使わない** — 続きを足す印を画面に
@@ -228,17 +238,21 @@ test.describe("ホームの一覧のまとめて表示", () => {
       '[data-testid="recording-group"][data-zone="past"][data-group="グループ試験アニメ"]',
     );
     await expect(anime).toHaveAttribute("aria-expanded", "false");
-    await expect(anime.getByTestId("recording-group-count")).toHaveText("3 本");
+    await expect(anime.getByTestId("recording-group-count")).toHaveText(
+      "録画 3・予約 2",
+    );
 
-    // 押すと見出しのすぐ下に、第 1 話から順に開く
+    // 押すと見出しのすぐ下に、第 1 話から順に開く (録れた回のあとにこれからの回)
     await anime.click();
     await expect(anime).toHaveAttribute("aria-expanded", "true");
-    expect((await listed(page)).slice(-5)).toEqual([
+    expect((await listed(page)).slice(-7)).toEqual([
       "グループ試験ドラマ",
       "group:グループ試験アニメ",
       "グループ試験アニメ #1",
       "グループ試験アニメ #2",
       "グループ試験アニメ #3",
+      "グループ試験アニメ #4",
+      "グループ試験アニメ #5",
     ]);
 
     // キーボードでも開ける (本物の button なので Enter で押せる)
@@ -257,44 +271,88 @@ test.describe("ホームの一覧のまとめて表示", () => {
   });
 
   /**
-   * **予約もまとめる。** 同じ番組でも、録画は「いま」の行の上、予約は「いま」の行の下と側ごとに別の見出しを立てる
-   * (1 つにすると、見出しの位置が時間の並びから外れ、開くと中身が「いま」の行をまたぐ)。予約の番組は次の回の位置
+   * **同じ番組の録画と予約は 1 つの見出しにまとめる** (issue #3240)。録画のある番組は「いま」の行の上 (最新の回の位置)、
+   * 予約だけの番組は「いま」の行の下 (次の回の位置)。開くと放送順で、録れた回とこれからの回の間に「いま」の境目が入る。
+   * 中の予約の行でも、ふだんどおり取り消せる
    */
-  test("予約もまとめ、同じ番組でも「いま」の行の上と下で別の見出しになる", async ({
+  test("同じ番組の予約と録画は 1 つの見出しにまとまり、予約だけの番組は「いま」の行の下に立つ", async ({
     page,
   }) => {
     await goto(page, "/");
     await toggleGrouped(page);
-    const future = await listed(page, "future");
-    // 2100 年の予約はいちばん先なので、一覧の末尾に来る。番組は次の回が早い順
-    // (アニメの次の回 #4 は特番より早いので、「いま」の行の側 = 上に来る)
-    expect(future.slice(-2)).toEqual([
-      "group:グループ試験アニメ",
+    // 録画のあるアニメは「いま」の行の下に見出しを立てない。予約だけの映画は見出し、1 本だけの特番はふつうの行
+    expect(ours(await listed(page, "future"))).toEqual([
       "グループ試験特番",
+      "group:グループ試験映画",
     ]);
-    const ahead = page.locator(
-      '[data-testid="recording-group"][data-zone="future"][data-group="グループ試験アニメ"]',
-    );
-    const behind = page.locator(
+    await expect(
+      page.locator(
+        '[data-testid="recording-group"][data-group="グループ試験アニメ"]',
+      ),
+    ).toHaveCount(1);
+    const anime = page.locator(
       '[data-testid="recording-group"][data-zone="past"][data-group="グループ試験アニメ"]',
     );
-    await expect(ahead.getByTestId("recording-group-count")).toHaveText("2 本");
-    await expect(behind.getByTestId("recording-group-count")).toHaveText(
-      "3 本",
+    await expect(anime.getByTestId("recording-group-dates")).toHaveText(
+      /^最新 .+・次 .+$/,
     );
+    const movie = page.locator(
+      '[data-testid="recording-group"][data-zone="future"][data-group="グループ試験映画"]',
+    );
+    await expect(movie.getByTestId("recording-group-count")).toHaveText(
+      "予約 2",
+    );
+    await expect(movie.getByTestId("recording-group-dates")).toHaveText(/^次 /);
 
-    // 開くのは側ごと。予約の見出しを開いても、録画の見出しは閉じたまま
-    await ahead.click();
-    await expect(ahead).toHaveAttribute("aria-expanded", "true");
-    await expect(behind).toHaveAttribute("aria-expanded", "false");
-    expect(await listed(page, "future")).toEqual(
-      expect.arrayContaining([
-        "グループ試験アニメ #4",
-        "グループ試験アニメ #5",
-      ]),
+    // 開くと、録れた回のすぐ後ろに「いま」の境目、その下にこれからの回
+    await anime.click();
+    const inside = await page
+      .getByTestId("timeline")
+      .locator(
+        '[data-testid="group-now"], [data-testid="recording-row"], [data-testid="reservation-row"]',
+      )
+      .evaluateAll((nodes) =>
+        nodes
+          .map((node) =>
+            node.getAttribute("data-testid") === "group-now"
+              ? "@group-now"
+              : (node.querySelector(".row-name")?.textContent?.trim() ?? ""),
+          )
+          .filter(
+            (name) =>
+              name === "@group-now" || name.startsWith("グループ試験アニメ"),
+          ),
+      );
+    expect(inside).toEqual([
+      "グループ試験アニメ #1",
+      "グループ試験アニメ #2",
+      "グループ試験アニメ #3",
+      "@group-now",
+      "グループ試験アニメ #4",
+      "グループ試験アニメ #5",
+    ]);
+    // 中の予約の行にも、ふだんの予約の行と同じ「取消」が出る
+    await expect(
+      page
+        .getByTestId("reservation-row")
+        .filter({ hasText: "グループ試験アニメ #4" })
+        .getByTestId("cancel-button"),
+    ).toBeVisible();
+    // 録画のある番組の「ルールを作る」は、いちばん新しい録画から
+    await expect(page.getByTestId("group-rule")).toHaveAttribute(
+      "href",
+      /from=recording%3A\d+/,
     );
-    // 予約の番組からもルールを作れる (次の回の番組から)
-    await expect(page.getByTestId("group-rule")).toHaveCount(1);
+    await anime.click();
+
+    // 予約だけの番組からもルールを作れる (次の回の番組から)
+    await movie.click();
+    await expect(movie).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByTestId("group-now")).toHaveCount(0);
+    await expect(page.getByTestId("group-rule")).toHaveAttribute(
+      "href",
+      /from=program%3A\d+/,
+    );
 
     // 戻す
     await toggleGrouped(page);
@@ -484,14 +542,6 @@ test.describe("ホームの一覧のまとめて表示", () => {
       .getByTestId("recordings-reverse-toggle")
       .click();
   }
-  /** この試験で入れた行だけ */
-  const ours = (names: string[]) =>
-    names.filter(
-      (name) =>
-        name.startsWith("グループ試験") ||
-        name.startsWith("group:グループ試験"),
-    );
-
   /**
    * **新しい順で表示 (issue #1930) は端末に覚える。** 覚えはサーバが読む cookie で、まとめて表示と同じ仕組み。
    * 上下を返し、「いま」の上に予約 (遠い順)、下に録画 (新しい順)。まとめて表示でも番組どうしは新しい順で、中は放送順
@@ -511,6 +561,8 @@ test.describe("ホームの一覧のまとめて表示", () => {
       await expect
         .poll(async () => ours(await listed(page)))
         .toEqual([
+          "グループ試験映画 #2",
+          "グループ試験映画 #1",
           "グループ試験アニメ #5",
           "グループ試験特番",
           "グループ試験アニメ #4",
@@ -539,8 +591,11 @@ test.describe("ホームの一覧のまとめて表示", () => {
     await open(page);
     await expectReversed();
 
-    // まとめて表示でも、番組どうしは新しい順。中は放送順のまま
+    // まとめて表示でも、番組どうしは新しい順。中は放送順のまま。予約だけの番組は「いま」の上で、次の回が遠い順
     await toggleGrouped(page);
+    await expect
+      .poll(async () => ours(await listed(page)))
+      .toEqual(["group:グループ試験映画", "グループ試験特番"]);
     await expect
       .poll(async () => ours(await listed(page, "future")).slice(0, 4))
       .toEqual([
@@ -554,13 +609,17 @@ test.describe("ホームの一覧のまとめて表示", () => {
     );
     await anime.click();
     await expect
-      .poll(async () => ours(await listed(page, "future")).slice(0, 4))
+      .poll(async () => ours(await listed(page, "future")).slice(0, 6))
       .toEqual([
         "group:グループ試験アニメ",
         "グループ試験アニメ #1",
         "グループ試験アニメ #2",
         "グループ試験アニメ #3",
+        "グループ試験アニメ #4",
+        "グループ試験アニメ #5",
       ]);
+    // 新しい順でも、「いま」の境目は録れた回とこれからの回の間
+    await expect(page.getByTestId("group-now")).toHaveCount(1);
     await toggleGrouped(page);
 
     // 戻すと次に開いたときも古い順
@@ -573,6 +632,8 @@ test.describe("ホームの一覧のまとめて表示", () => {
         "グループ試験アニメ #4",
         "グループ試験特番",
         "グループ試験アニメ #5",
+        "グループ試験映画 #1",
+        "グループ試験映画 #2",
       ]);
   });
 

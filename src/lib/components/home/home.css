@@ -480,7 +480,7 @@
   .board .t-time {
     font-size: var(--dp-text-xs);
   }
-  .board .t-rows .t-now {
+  .board .t-rows :is(.t-now, .group-now) {
     --now-time-size: var(--dp-text-xs);
   }
   /*
@@ -528,6 +528,14 @@
  */
 .board .row.nested {
   padding-left: var(--nest-indent);
+}
+/*
+ * 開いた番組の中の「いま」の境目 (`TimelineEntry`)。「いま」の行と同じ赤い点と赤い時刻で、点を中の行の中身にそろえる
+ * (時刻の左の余白 `--dp-space-3` のぶんを引く)
+ */
+.board .t-rows .group-now {
+  margin: 0.125rem 0;
+  padding-left: calc(var(--nest-indent) - var(--dp-space-3));
 }
 
 /* **狭い画面では行の操作を「⋯」1 つに** (`TimelineRow`。番組名に幅を回す)。広い画面は並べ、「⋯」は出さない */
