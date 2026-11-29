@@ -170,7 +170,7 @@ internal sealed class Dt295NativeStream
 
     /// <summary>
     /// 取り込みの設定と端点の開始までを済ませ、読み出し側を開く。**取り込みはまだ始めない** (TS は出ない)。選局のあとの受信の確認の間に呼んで、
-    /// 受信を確認できたらすぐ <see cref="Begin"/> できるようにする。受信が確認できなければ <see cref="Abort"/>
+    /// 取り込みを始められたら (受信の確認が通るか、地上波の B 階層のロック) すぐ <see cref="Begin"/> できるようにする。どちらも来なければ <see cref="Abort"/>
     /// </summary>
     public static Dt295NativeStream Prepare(Dt295NativeDevice device, string name, Action stalled)
     {
@@ -462,7 +462,7 @@ public sealed class Dt295NativeTuner : ITuneDevice
     private Dt295NativeStream? _stream;
     private bool _satellite;
 
-    /// <summary>最後に合わせて受信を確認したもの (どの機材で、どのチャンネルか)。選局が途中で失敗したら null</summary>
+    /// <summary>最後に合わせて取り込みを始めたもの (どの機材で、どのチャンネルか)。選局が途中で失敗したら null。理由を残して終わったストリーム (あとから受信の確認が通らなかったときも) のあとは、次の <see cref="Tune"/> で null にする</summary>
     private (Dt295NativeDevice Device, ChannelTable.Tuning Tuning, uint StreamId)? _last;
 
     /// <summary>同じチャンネルのまま受信が続いているかを確かめる時間の上限 (受かっていれば地上波は 1 周、衛星は数周で済む)</summary>
