@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
-import { type CmMaterial, decodeMaterial, encodeMaterial } from "./cm-material";
+import { CUT_WEAK } from "../ts/cm-decide";
+import {
+  type CmMaterial,
+  CUT_KEEP,
+  decodeMaterial,
+  encodeMaterial,
+} from "./cm-material";
 
 /** CM 検出の材料の控え (`cm-material.ts`) の書き出しと読み戻し */
 
@@ -81,4 +87,12 @@ describe("材料の控え", () => {
   test("壊れたものは読まない", () => {
     expect(decodeMaterial(new Uint8Array([1, 2, 3]))).toBeNull();
   });
+});
+
+/*
+ * 控えから決め直すので、決め方が使う切れ目は控えに残っていなければならない。
+ * 落ちたら (決め方の弱い切れ目の下限を下げたら)、`CUT_KEEP` を同じだけ下げて `MATERIAL_VERSION` を上げる
+ */
+test("控えは決め方が使う弱い切れ目まで持つ", () => {
+  expect(CUT_KEEP).toBeLessThanOrEqual(CUT_WEAK);
 });
