@@ -677,10 +677,10 @@ test.describe("新しいバージョンに替える", () => {
     page,
     context,
   }) => {
-    for (const path of ["/offline", "/search"]) {
+    for (const path of ["/offline", "/"]) {
       await open(page, path);
-      if (path === "/search")
-        await page.getByTestId("search-input").fill("ニュース");
+      if (path === "/")
+        await page.getByTestId("header-search-input").fill("ニュース");
       // 開いたあとで新しくする。開いた時点で新しいと分かっていると、戻ってきたときに確かめずに済ませる
       const checked = await nextVersion(context);
       await comeBack(page);
