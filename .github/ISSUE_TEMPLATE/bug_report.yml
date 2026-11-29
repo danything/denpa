@@ -45,3 +45,10 @@ body:
       label: 環境
       description: チューナー・OS・ブラウザなど、関係しそうなもの。「Issue にする」から開くと、サーバの CPU と GPU・端末も入ります
       placeholder: PX-W3U4 / k3s / Android Chrome
+  - type: input
+    id: ai
+    attributes:
+      label: AI を使ったなら、ツールとモデル
+      placeholder: Claude Code / Claude Opus 5.5
+    validations:
+      required: false
