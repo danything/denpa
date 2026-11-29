@@ -149,7 +149,7 @@ describe("今日の見出しは「いま」の行をまたいで 1 つ", () => {
     ]);
   });
 
-  test("予約だけ・未視聴だけに絞っても、今日の見出しは 1 つ", () => {
+  test("予約だけ・録画だけのとき (競合・未視聴で絞ったとき) も、今日の見出しは 1 つ", () => {
     const reservations = byDayLines([
       item("res-1", "future", NOW + H),
       item("res-2", "future", NOW + 2 * H),

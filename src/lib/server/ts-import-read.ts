@@ -16,6 +16,7 @@ import {
   parseTimeTable,
   PID_TIME,
 } from "@danything/arib/eit";
+import { CLOCK } from "@danything/arib/pes";
 import {
   packetPid,
   PacketStream,
@@ -29,6 +30,7 @@ import {
 } from "@danything/arib/psi";
 
 import { PCR_WRAP, readPcr } from "../ts/clock";
+import { delta as ptsDelta, HEAD_BYTES, HeadPts, pesMark } from "../ts/seek";
 import { openExactRecording } from "./recording-io";
 
 /** EIT の PID と p/f[actual] の table_id (ARIB STD-B10) */
@@ -75,14 +77,46 @@ class Region {
   lastTime: TimeMark | null = null;
   /** 同期の取れたパケットを 1 つでも読めたか */
   synced = false;
+  /**
+   * 入れ物の始まりの候補 (先頭の部分だけ)。`ts/seek.ts` の `tsHead` (再生位置 0) と同じく、どの局の PES も `HEAD_BYTES` まで見る
+   */
+  readonly start = new HeadPts();
+  /**
+   * 入れ物の始まりを探して読んだバイト数。`ts/ts-head.ts` と同じく、切り分けたパケットの数で数える。
+   * 先頭を読む上限 `HEAD_MAX` (32 MB) は `HEAD_BYTES` (4 MB) より大きいので、PCR の無い TS もその前に決まる
+   */
+  private read = 0;
+  /**
+   * 入れ物の始まりが決まったか。`ts/ts-head.ts` と同じく、PCR が候補を過ぎたら (それより早い PTS はもう来ない)、
+   * 映像も音声も無いまま `HEAD_BYTES` 読んだら決まる
+   */
+  startKnown: boolean;
 
-  constructor(private readonly scan: TsScan) {}
+  constructor(
+    private readonly scan: TsScan,
+    isHead = false,
+  ) {
+    this.startKnown = !isHead;
+  }
 
   feed(chunk: Uint8Array): void {
     this.sdt.feed(chunk);
     const table = this.sdt.actual;
     if (table !== null) this.scan.sdt ??= table;
     for (const packet of this.packets.feed(chunk)) this.feedPacket(packet);
+  }
+
+  /** 入れ物の始まりの候補に PES を 1 つ足し、決まったかを見る。`pcr` はこのパケットの PCR (秒。無ければ NaN) */
+  private findStart(packet: Uint8Array, pcr: number): void {
+    const mark = pesMark(packet);
+    if (mark !== null) this.start.add(mark.id, mark.pts);
+    this.read += packet.length;
+    const start = this.start.value;
+    this.startKnown =
+      this.read >= HEAD_BYTES ||
+      (start !== null &&
+        Number.isFinite(pcr) &&
+        ptsDelta(Math.round(pcr * CLOCK), start) >= 0);
   }
 
   private feedPacket(packet: Uint8Array): void {
@@ -93,6 +127,7 @@ class Region {
       if (!this.firstPcr.has(pid)) this.firstPcr.set(pid, pcr);
       this.lastPcr.set(pid, pcr);
     }
+    if (!this.startKnown) this.findStart(packet, pcr);
     // ペイロードのあるパケットのスクランブルを PID ごとに数える (どの局の ES かは最後に決める)
     if ((packet[3]! & 0x10) !== 0)
       this.scan.count(pid, (packet[3]! & 0xc0) !== 0);
@@ -175,6 +210,7 @@ class TsScan {
       [...programs.keys()].every((program) => this.maps.has(program)) &&
       this.sdt !== null &&
       head.firstTime !== null &&
+      head.startKnown &&
       [...this.events.values()].some((event) => programs.has(event.serviceId))
     );
   }
@@ -209,7 +245,7 @@ export interface TsFacts {
   serviceName: string;
   video: boolean;
   scrambled: boolean;
-  /** 先頭 (再生位置 0) と末尾の放送時刻 (unix ms)。TDT/TOT が読めなければ null */
+  /** 先頭 (再生位置 0。入れ物の始まり) と末尾の放送時刻 (unix ms)。TDT/TOT が読めなければ null */
   headAt: number | null;
   tailAt: number | null;
   /** 最初の PCR から最後の PCR までの秒。読めなければ null */
@@ -246,7 +282,8 @@ function summarize(scan: TsScan, head: Region, tail: Region): TsFacts | null {
   const service = scan.sdt?.services.find((one) => one.serviceId === program);
 
   /*
-   * 先頭の時刻 = 最初の TDT/TOT − そこまでに PCR が進んだぶん (`ts/ts-head.ts` と同じ測り方)、末尾の時刻 = 最後の TDT/TOT + そのあと PCR が進んだぶん。
+   * 先頭の時刻 = 最初の TDT/TOT − そこまでに PCR が進んだぶん + 最初の PCR から入れ物の始まり (映像と音声の最初の PTS) までの差
+   * (`ts/ts-head.ts` と同じ測り方。再生位置 0 の放送時刻)、末尾の時刻 = 最後の TDT/TOT + そのあと PCR が進んだぶん。
    * PCR が読めなければ TDT/TOT の時刻のまま (5 秒ほど内側にずれる)
    */
   const since = (mark: TimeMark, pcr: number | undefined) => {
@@ -256,20 +293,19 @@ function summarize(scan: TsScan, head: Region, tail: Region): TsFacts | null {
     // 一周や飛びを読み違えた大きな値は使わない
     return delta < 60 ? delta : 0;
   };
+  const firstPcr = pcrPid === null ? undefined : head.firstPcr.get(pcrPid);
+  const start = head.start.value;
+  const lag =
+    start === null || firstPcr === undefined
+      ? 0
+      : ptsDelta(start, Math.round(firstPcr * CLOCK)) / CLOCK;
   const first = head.firstTime;
   const last = tail.lastTime ?? head.lastTime;
   const lastRegion = tail.lastTime === null ? head : tail;
   const headAt =
     first === null
       ? null
-      : Math.round(
-          first.at -
-            since(
-              first,
-              pcrPid === null ? undefined : head.firstPcr.get(pcrPid),
-            ) *
-              1000,
-        );
+      : Math.round(first.at - since(first, firstPcr) * 1000 + lag * 1000);
   const tailAt =
     last === null
       ? null
@@ -281,7 +317,6 @@ function summarize(scan: TsScan, head: Region, tail: Region): TsFacts | null {
             ) *
               1000,
         );
-  const firstPcr = pcrPid === null ? undefined : head.firstPcr.get(pcrPid);
   const lastPcr =
     pcrPid === null
       ? undefined
@@ -341,7 +376,7 @@ export async function readTsFacts(
   const file = await openExactRecording(path);
   try {
     const scan = new TsScan();
-    const head = new Region(scan);
+    const head = new Region(scan, true);
     const whole = size <= HEAD_MAX + TAIL_STEPS[0]!;
     await readRange(file, 0, whole ? size : HEAD_MAX, (chunk) => {
       head.feed(chunk);

@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { CLOCK } from "@danything/arib/pes";
 import {
   eitSection,
   packetize,
@@ -24,6 +25,7 @@ import {
   type SynthEvent,
   tdtPacket,
 } from "@danything/arib/synth";
+import { packetizePes, pes } from "@danything/arib/synth-av";
 import { eq } from "drizzle-orm";
 
 /**
@@ -84,6 +86,22 @@ function esPacket(pid: number, scrambled = false): Uint8Array {
   packet[2] = pid & 0xff;
   packet[3] = (scrambled ? 0xc0 : 0x00) | 0x10;
   return packet;
+}
+
+/** PTS が `seconds` の PES の先頭 (0xE0 は映像、0xC0 は音声) */
+const pesAt = (pid: number, streamId: number, seconds: number) =>
+  packetizePes(
+    pid,
+    pes(streamId, Math.round(seconds * CLOCK), new Uint8Array(7)),
+    0,
+  ).packets;
+
+/** 空のパケット (PID 0x1FFF) を `bytes` ぶん */
+function nulls(bytes: number): Uint8Array {
+  const out = new Uint8Array(Math.ceil(bytes / 188) * 188).fill(0xff);
+  for (let at = 0; at < out.length; at += 188)
+    out.set([0x47, 0x1f, 0xff, 0x10], at);
+  return out;
 }
 
 /** 偽の録画。先頭に表と TDT、間に ES、末尾に TDT。`eit: false` なら番組表を載せない */
@@ -184,6 +202,39 @@ describe("読み方", () => {
     expect(facts!.events.map((event) => event.eventId).sort()).toEqual([
       10, 11,
     ]);
+  });
+
+  test("先頭は入れ物の始まり (映像と音声の最初の PTS) の放送時刻。最初の PCR より後になる", async () => {
+    // 最初の PCR は 100 秒。音声は 0.6 秒後、映像は 0.9 秒後に映る (再生位置 0 は `ts/seek.ts` の `tsHead`)
+    const whole = tsBytes();
+    const bytes = stream(
+      whole.subarray(0, 188),
+      pesAt(VIDEO, 0xe0, 100.9),
+      pesAt(AUDIO, 0xc0, 100.6),
+      whole.subarray(188),
+    );
+    const path = place(join(importDir, "pes.m2ts"), bytes);
+    const facts = await readTsFacts(path, bytes.length);
+    expect(facts!.headAt).toBe(T0 + 600);
+  });
+
+  test("大きいファイルでも、PCR が候補を過ぎるまで先頭を読み続ける (音声の PES が後ろの read に入っていても拾う)", async () => {
+    // 表と TDT は映像の PES と同じ最初の read に入る。音声の PES はその 2 MB 後ろで、そのあとの PCR (100.7 秒) で決まる
+    const whole = tsBytes();
+    const tail = 188 * 2;
+    const bytes = stream(
+      whole.subarray(0, 188),
+      pesAt(VIDEO, 0xe0, 100.9),
+      whole.subarray(188, whole.length - tail),
+      nulls(2 * 1024 * 1024),
+      pesAt(AUDIO, 0xc0, 100.6),
+      pcrPacket(VIDEO, 100.7),
+      nulls(40 * 1024 * 1024),
+      whole.subarray(whole.length - tail),
+    );
+    const path = place(join(importDir, "late-audio.m2ts"), bytes);
+    const facts = await readTsFacts(path, bytes.length);
+    expect(facts!.headAt).toBe(T0 + 600);
   });
 
   test("大きいファイルは先頭と末尾だけ読む", async () => {

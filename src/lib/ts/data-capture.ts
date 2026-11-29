@@ -42,7 +42,7 @@ export class DataBroadcastCapture {
   }
 
   /**
-   * **ファイルの先頭 (再生位置 0 の手前) の放送実時刻** (unix ms)。TDT を一度も見ていなければ null。
+   * **ファイルの先頭 (再生位置 0。入れ物の始まり) の放送実時刻** (unix ms)。TDT を一度も見ていないか、入れ物の始まりが決まっていなければ null。
    * 測り方は [ts-head.ts](ts-head.ts)。DB の予定 (`start_at`) から推さず、TS そのものから測る
    */
   get head(): number | null {

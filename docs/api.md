@@ -1276,8 +1276,8 @@ OAuth のデバイス認可 (RFC 8628) と同じ方式です。どちらも資�
 - `durationMs` は[一覧](#録画の一覧-get-apirecordings)の `durationMs` と同じもの (録画中は `null`)。
   追っかけのストリームが終わったとき、録り終えて最後まで観たのかを確かめるのに使えます (一覧を取り直さずに済む)
 - 追っかけ再生の画面は `recordings` の通知 ([上記](#変化の通知-get-apievents)) のたびにこれを読み、`encoded` が `true` になったら観る画面への案内を出す
-- `jikkyo` は実況のチャンネルと、元の TS の先頭 (再生位置 0 の手前) の放送時刻 (`head`)、録画の終わりの放送時刻 (`end`。予定。どちらも epoch ms)。実況の無い局と、世帯の設定がオフのときは `null`。
-  `head` は TS から測った値で、測れていない録画 (取り込んだものなど) は予定の時刻 (`record_from`、無ければ番組の始まりから前のマージンを引いたもの) です。
+- `jikkyo` は実況のチャンネルと、元の TS の先頭 (再生位置 0) の放送時刻 (`head`)、録画の終わりの放送時刻 (`end`。予定。どちらも epoch ms)。実況の無い局と、世帯の設定がオフのときは `null`。
+  `head` は TS から測った値で、測れていない録画 (EPGStation・EDCB から引き継いだものなど) は予定の時刻 (`record_from`、無ければ番組の始まりから前のマージンを引いたもの) です。
   再生位置を元の TS の秒に直して ([`playback` の `ruler`](#録画の観方-get-apirecordingsidplayback)) 足すと、その場面の放送時刻になります。
   [`/api/jikkyo/kakolog`](#実況のコメント-post-apijikkyofeedget-apijikkyokakolog) にその時刻のコメントを訊けば、場面に合ったコメントが取れます
 
