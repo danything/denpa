@@ -653,10 +653,10 @@
               onpause={player.events.pause}
               onended={player.events.ended}
               onwaiting={player.events.waiting}
-              onstalled={player.events.waiting}
+              onstalled={player.events.stalled}
               onseeking={player.events.seeking}
-              onplaying={player.events.flowing}
-              oncanplay={player.events.flowing}
+              onplaying={player.events.playing}
+              oncanplay={player.events.canplay}
               ontimeupdate={player.events.timeupdate}
               onseeked={player.events.seeked}
               onsuspend={player.events.suspend}

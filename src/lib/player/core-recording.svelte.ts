@@ -63,6 +63,7 @@ import { CaptionLayer } from "#lib/player/captions.svelte.js";
 import { RecordingClock } from "#lib/player/clock-recording.js";
 import { DataLayer } from "#lib/player/data.svelte.js";
 import { playable, RecordingFeed } from "#lib/player/feed-recording.js";
+import { type MediaWaitEvent, waitingAfter } from "#lib/player/media-wait.js";
 import { emptyVideo, rangesOf } from "#lib/player/mse-sink.js";
 import { Note } from "#lib/player/notes.svelte.js";
 import { canvasSupport, rawUnsupported } from "#lib/raw/support.js";
@@ -2182,6 +2183,12 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     buffering = false;
   }
 
+  /** `<video>` のイベントで、待っているかを決め直す (`media-wait.ts`) */
+  function settle(target: HTMLVideoElement, kind: MediaWaitEvent): void {
+    if (waitingAfter(buffering, kind, target)) stall();
+    else flowing();
+  }
+
   function clearCaptions(): void {
     captions.hide();
   }
@@ -2396,11 +2403,17 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       if (fromFront(event) !== null) hooks.ended();
     },
     waiting(event: Event): void {
-      if (fromFront(event) !== null) stall();
+      const target = fromFront(event);
+      if (target !== null) settle(target, "waiting");
+    },
+    stalled(event: Event): void {
+      const target = fromFront(event);
+      if (target !== null) settle(target, "stalled");
     },
     seeking(event: Event): void {
-      if (fromFront(event) === null) return;
-      stall();
+      const target = fromFront(event);
+      if (target === null) return;
+      settle(target, "seeking");
       // シーク・CM スキップのあとは測り直す。段は持ち越す
       adapt.reset();
       // 飛んだ先はまだ読んでいない
@@ -2408,12 +2421,19 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       // 飛んだ直後の 1 コマは飛ぶ前の時刻を持っていることがあるので、映像の遅れに数えない (`unslipper`)
       unslip.seeked();
     },
-    flowing(event: Event): void {
-      if (fromFront(event) !== null) flowing();
+    canplay(event: Event): void {
+      const target = fromFront(event);
+      if (target !== null) settle(target, "canplay");
+    },
+    playing(event: Event): void {
+      const target = fromFront(event);
+      if (target !== null) settle(target, "playing");
     },
     timeupdate(event: Event): void {
       const target = fromFront(event);
       if (target === null) return;
+      // 飛んだ先を持っていて `canplay`・`playing` が来ない Safari でも、先のデータがあれば引っ込める
+      settle(target, "timeupdate");
       // 作り直している最中の位置 (0 に戻る) は時計に出さない (`hold`)
       if (!holding) at = target.currentTime;
       hooks.frame(undefined, null);
@@ -2421,7 +2441,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       feedData();
     },
     seeked(event: Event): void {
-      if (fromFront(event) === null) return;
+      const target = fromFront(event);
+      if (target === null) return;
+      settle(target, "seeked");
       feedData();
       // 飛んだ先に着いてからも 3 秒は数えない。飛んだ先を出すまでのデコードが長い (AV1) と、着いた直後にまだ詰まる
       adapt.reset();
