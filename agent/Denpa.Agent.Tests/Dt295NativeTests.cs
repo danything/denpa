@@ -993,8 +993,11 @@ public class Dt295NativeTests
         }
     }
 
+    /// <summary>期限 0 ms は、取り込みを始めた直後に期限が切れるとき (受信の確認のスレッドが、読み出しのスレッドを待って止める)</summary>
     [Test]
-    public async Task B_階層のロックから始めて_全部のパケットに_TEI_が付いたまま期限を過ぎたら_選局が_SyncFailed_で失敗する()
+    [Arguments(0)]
+    [Arguments(180)]
+    public async Task B_階層のロックから始めて_全部のパケットに_TEI_が付いたまま期限を過ぎたら_選局が_SyncFailed_で失敗する(int lockMs)
     {
         var fake = Rig(records: 4);
         for (var at = 1u; at < 192 * 4; at += 192) fake.PutRing(at, [0x81]);
@@ -1004,12 +1007,12 @@ public class Dt295NativeTests
         var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000),
             () => Dt295NativeDevice.CloseIfIdle(port))
         {
-            LockTimeout = TimeSpan.FromMilliseconds(180),
+            LockTimeout = TimeSpan.FromMilliseconds(lockMs),
         };
         try
         {
             var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T25")!));
-            await Assert.That(error!.Message).Contains(ITuneDevice.SyncFailed);
+            await Assert.That(error!.Message).IsEqualTo(ITuneDevice.SyncFailed);
         }
         finally
         {
