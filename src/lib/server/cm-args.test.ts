@@ -3,10 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { LogoModel } from "../ts/logo-detect";
+import type { LogoModel } from "@danything/arib/logo-detect";
 
 /**
- * **CM 検出が自分で起動する ffmpeg の引数を丸ごと固める** (`cm-scan.scan`、`logo-own.openLogo` の覚える所と当てる枠)。
+ * **CM 検出が自分で起動する ffmpeg の引数を丸ごと固める** (`cm-run.scan`、`logo-own.openLogo` の覚える所と当てる枠)。
  * 偽 ffmpeg (`tests/fake/ffmpeg.sh`) とテスト (`tests/e2e/26-hwenc-hevc.spec.ts`) は引数の形を見ているので、
  * 置き場を移すときも 1 字も変えない。期待値はそのとき触らない。
  *
@@ -29,9 +29,9 @@ mock.module("./stream", () => ({
 const { config } = await import("./config");
 const ffmpegBefore = config.ffmpeg;
 config.ffmpeg = "/opt/ffmpeg/bin/ffmpeg";
-const { scan } = await import("./cm-scan");
+const { scan } = await import("./cm-run");
 const { openLogo, save } = await import("./logo-own");
-const { emptyOrientation } = await import("../ts/logo-detect");
+const { emptyOrientation } = await import("@danything/arib/logo-detect");
 
 const root = mkdtempSync(join(tmpdir(), "cm-args-"));
 afterAll(() => {

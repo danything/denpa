@@ -127,10 +127,10 @@ for arg in "$@"; do
 done
 if printf '%s\n' "$@" | grep -q silencedetect; then
     echo "  Duration: 00:10:00.00, start: 0.000000, bitrate: 15000 kb/s" >&2
-    # 無音は ametadata の書き出し先 (`file=`) へ。本物と同じ形式 (cm-scan.parseSilences)
+    # 無音は ametadata の書き出し先 (`file=`) へ。本物と同じ形式 (@danything/arib/cm-scan の parseSilences)
     silences="$(printf '%s\n' "$@" | grep -o 'ametadata=mode=print:file=[^,]*' | head -1)"
     silences="${silences#ametadata=mode=print:file=}"
-    # パスはフィルタの引数として '…' で囲んである (cm-scan.filterPath)。一時フォルダのパスに : や ' は無いので、囲みだけ外す
+    # パスはフィルタの引数として '…' で囲んである (@danything/arib/cm-scan の filterPath)。一時フォルダのパスに : や ' は無いので、囲みだけ外す
     silences="${silences#\'}"
     silences="${silences%\'}"
     if [ -n "$silences" ]; then

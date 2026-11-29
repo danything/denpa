@@ -7,7 +7,7 @@ import {
   isCmLength,
   missingVideo,
   type Range,
-} from "./cm-decide";
+} from "./cm-decide.js";
 
 /**
  * CM の境目の決め方 (`cm-decide.ts`)。材料は合成したもの。コマは 30 コマ/秒で並べ、

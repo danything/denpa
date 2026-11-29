@@ -12,10 +12,10 @@ import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 
 import { joinBytes } from "@danything/arib/bytes";
+import { coherence, decodeModel } from "@danything/arib/logo-detect";
 import { and, eq, ne } from "drizzle-orm";
 
 import { toHalfWidth } from "../fold";
-import { coherence, decodeModel } from "../ts/logo-detect";
 import { PNG_SIGNATURE, pngChunk } from "../ts/png";
 import { config } from "./config";
 import { orm } from "./db";

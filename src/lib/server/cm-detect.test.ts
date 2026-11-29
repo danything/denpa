@@ -6,7 +6,7 @@ import { join } from "node:path";
 /**
  * CM 検出の流れ (`cm.openCm` → 読む → `decide`) を、偽 ffmpeg (`tests/fake/ffmpeg.sh`) で通す。
  * 偽 ffmpeg は 300 秒と 360 秒に 1 秒の無音を返し、尺 (`Duration:`) は 600 秒。ffprobe は無い。
- * ふだんはエンコードと一緒に読むが、ここでは同じ出力を `cm-scan.scan` で読む
+ * ふだんはエンコードと一緒に読むが、ここでは同じ出力を `cm-run.scan` で読む
  */
 const root = mkdtempSync(join(tmpdir(), "denpa-cm-"));
 const { config } = await import("./config");
@@ -16,7 +16,7 @@ config.ffmpeg = "tests/fake/ffmpeg.sh";
 config.ffprobe = join(root, "no-ffprobe");
 
 const { openCm } = await import("./cm");
-const { scan } = await import("./cm-scan");
+const { scan } = await import("./cm-run");
 const { logoUnusable } = await import("../format");
 
 async function detect(at: { skip?: number; video?: boolean } = {}) {

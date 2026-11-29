@@ -1,14 +1,16 @@
-import { clock, LOGO_OK, LOGO_UNUSABLE } from "../format";
 import {
+  cmShare,
   decideCm,
-  intersect,
+  MAX_CM_RATIO,
   missingVideo,
   type Range,
-  totalLength,
-} from "../ts/cm-decide";
-import { OFF, ON } from "../ts/logo-detect";
+} from "@danything/arib/cm-decide";
+import type { Scan, ScanWant } from "@danything/arib/cm-scan";
+import { OFF, ON } from "@danything/arib/logo-detect";
+
+import { clock, LOGO_OK, LOGO_UNUSABLE } from "../format";
 import type { CmMaterial } from "./cm-material";
-import { type Scan, scan, type ScanWant } from "./cm-scan";
+import { scan } from "./cm-run";
 import { config } from "./config";
 import { logoRepo, share } from "./logo-data";
 import { openLogo } from "./logo-own";
@@ -19,8 +21,8 @@ import { tsProbe } from "./ts-probe";
 /**
  * CM 検出。
  *
- * **1 本の ffmpeg で 1 回だけデコードして材料を取り** (`cm-scan.ts`。無音・場面の切れ目・局ロゴの枠)、
- * 境目は TS で決める (`ts/cm-decide.ts`)。
+ * **1 本の ffmpeg で 1 回だけデコードして材料を取り** (`@danything/arib/cm-scan`。無音・場面の切れ目・局ロゴの枠)、
+ * 境目は TS で決める (`@danything/arib/cm-decide`)。
  *
  * - **ロゴの消えている所を CM にする**。境目は近くの「無音 + 切れ目」に寄せる
  * - ロゴが使えない (覚えられない・当たらない・結果がおかしい) ときは、同じ材料から
@@ -30,24 +32,6 @@ import { tsProbe } from "./ts-probe";
  */
 
 export type { Range };
-
-/**
- * これ以上が CM 判定になったら、その結果は信じない。
- *
- * **ロゴでも尺だけでも同じ値を使う。** どちらも「番組が丸ごと CM」は
- * 検出が効いていない兆候で、本編を削るより CM が残るほうが被害が小さい。
- */
-const MAX_CM_RATIO = 0.5;
-
-/**
- * CM 判定が占める割合 (0〜1)。**映像の欠けた所 (`missing`) は分母にも分子にも入れない。** 欠けた所は CM か番組か決められない。
- * 尺で割ると、途中から最後まで映像が欠けた録画で、欠けた所のぶん割合が上がる (`ts/cm-decide.missingVideo`)
- */
-function cmShare(cm: Range[], duration: number, missing: Range[]): number {
-  const known = duration - totalLength(missing);
-  if (!Number.isFinite(known) || known <= 0) return 0;
-  return (totalLength(cm) - totalLength(intersect(cm, missing))) / known;
-}
 
 /** CM 判定が占める割合 (%。整数に丸める) */
 export function cmRatio(

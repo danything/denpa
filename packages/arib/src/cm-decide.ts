@@ -1,10 +1,10 @@
 /**
- * CM の境目を決める (純粋な計算)。材料は `server/cm-scan.ts` が 1 回のデコードで取ったもの。
+ * CM の境目を決める (純粋な計算)。材料は `cm-scan.ts` が 1 回のデコードで取ったもの。
  *
- * 秒はどれも材料を読んだ ffmpeg の時刻 (`-ss` で捨てたあとの先頭が 0。コンテナの先頭からの秒に直すのは呼ぶ側の `server/cm.ts`)。
+ * 秒はどれも材料を読んだ ffmpeg の時刻 (`-ss` で捨てたあとの先頭が 0。コンテナの先頭からの秒に直すのは呼ぶ側。denpa では `cm.ts`)。
  */
 
-import { OFF as LOGO_OFF } from "./logo-detect";
+import { OFF as LOGO_OFF } from "./logo-detect.js";
 
 export interface Range {
   start: number;
@@ -30,7 +30,7 @@ export interface CmInput {
   logoBlind?: Range[];
   /** 番組の尺 (番組表。秒)。録画の先頭と末尾に入った前後の番組を見分けるのに使う */
   programLength?: number;
-  /** 番組表どおりなら番組が始まる秒 (録画の先頭の放送時刻から測る。`server/encoder.programSpan`)。番組の置き場所が決めきれないときの目安 */
+  /** 番組表どおりなら番組が始まる秒 (録画の先頭の放送時刻から測る。denpa では `encoder.programSpan`)。番組の置き場所が決めきれないときの目安 */
   programStart?: number;
 }
 
@@ -58,7 +58,7 @@ const REACH = 0.2;
 /** これより弱い切れ目は切れ目と見ない */
 const CUT_MIN = 8;
 /** 弱い切れ目の下限。明るい映像どうしの切り替わりはこのくらい */
-export const CUT_WEAK = 3;
+export const WEAK_CUT = 3;
 /** 「15 秒の倍数」とみなす誤差 (秒) */
 const CM_TOLERANCE = 0.6;
 /** CM の区間 1 つの尺の上限 (秒)。下限は 15 秒 */
@@ -156,7 +156,7 @@ export function boundaries(input: CmInput, shortest = SILENCE_MIN): Boundary[] {
       ) {
         if (times[i]! > silence.end + REACH) break;
         if (cuts[i]! >= CUT_MIN) found.push({ at: times[i]!, cut: cuts[i]! });
-        else if (cuts[i]! >= CUT_WEAK) weak.push(times[i]!);
+        else if (cuts[i]! >= WEAK_CUT) weak.push(times[i]!);
       }
     }
     const still = found.length === 0;
@@ -1142,4 +1142,26 @@ export function decideCm(input: CmInput): Range[] {
       ? byLogo(input, logo)
       : byLength(input, boundaries(input, SILENCE_MIN_ALONE));
   return trimMissing(cm, missingVideo(input.times, input.duration));
+}
+
+/**
+ * これ以上が CM 判定になったら、その結果は信じない。
+ *
+ * **ロゴでも尺だけでも同じ値を使う。** どちらも「番組が丸ごと CM」は
+ * 検出が効いていない兆候で、本編を削るより CM が残るほうが被害が小さい。
+ */
+export const MAX_CM_RATIO = 0.5;
+
+/**
+ * CM 判定が占める割合 (0〜1)。**映像の欠けた所 (`missing`) は分母にも分子にも入れない。** 欠けた所は CM か番組か決められない。
+ * 尺で割ると、途中から最後まで映像が欠けた録画で、欠けた所のぶん割合が上がる (`missingVideo`)
+ */
+export function cmShare(
+  cm: Range[],
+  duration: number,
+  missing: Range[],
+): number {
+  const known = duration - totalLength(missing);
+  if (!Number.isFinite(known) || known <= 0) return 0;
+  return (totalLength(cm) - totalLength(intersect(cm, missing))) / known;
 }

@@ -1,7 +1,6 @@
 import { joinBytes } from "@danything/arib/bytes";
-
-import type { Range } from "../ts/cm-decide";
-import type { Span } from "../ts/logo-detect";
+import type { Range } from "@danything/arib/cm-decide";
+import type { Span } from "@danything/arib/logo-detect";
 
 /**
  * **CM 検出の材料の控え** (`cm_materials`)。1 回のデコードで取った無音・場面の切れ目・ロゴの点を、数だけ縮めて DB に置く。

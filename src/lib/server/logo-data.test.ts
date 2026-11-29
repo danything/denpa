@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { emptyOrientation, encodeModel } from "../ts/logo-detect";
+import { emptyOrientation, encodeModel } from "@danything/arib/logo-detect";
 
 /**
  * 覚えたロゴ (`own-logo-<幅>x<高さ>.bin`) を画像にするところ。
