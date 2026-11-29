@@ -20,17 +20,17 @@ function replay(
   return seen;
 }
 
-const SEEKING = { readyState: 1, seeking: true };
-const METADATA = { readyState: 1, seeking: false };
-const CURRENT = { readyState: 2, seeking: false };
-const ENOUGH = { readyState: 4, seeking: false };
+const SEEKING = { readyState: 1, seeking: true, paused: false };
+const METADATA = { readyState: 1, seeking: false, paused: false };
+const CURRENT = { readyState: 2, seeking: false, paused: false };
+const ENOUGH = { readyState: 4, seeking: false, paused: false };
 
 describe("観る画面の「読み込み中」", () => {
   test("シークの間も readyState が下がらず canplay・playing が来なくても、着いたら引っ込める (#3306)", () => {
     // seeking → timeupdate → seeked だけが来て、canplay・playing は来ない
     expect(
       replay([
-        ["seeking", { readyState: 4, seeking: true }],
+        ["seeking", { readyState: 4, seeking: true, paused: false }],
         ["timeupdate", ENOUGH],
         ["seeked", ENOUGH],
       ]),
@@ -40,8 +40,8 @@ describe("観る画面の「読み込み中」", () => {
   test("飛んでいる間の timeupdate では引っ込めない", () => {
     expect(
       replay([
-        ["seeking", { readyState: 4, seeking: true }],
-        ["timeupdate", { readyState: 4, seeking: true }],
+        ["seeking", { readyState: 4, seeking: true, paused: false }],
+        ["timeupdate", { readyState: 4, seeking: true, paused: false }],
       ]),
     ).toEqual([true, true]);
   });
@@ -52,7 +52,7 @@ describe("観る画面の「読み込み中」", () => {
         ["seeking", SEEKING],
         ["timeupdate", METADATA],
         ["seeked", CURRENT],
-        ["canplay", { readyState: 3, seeking: false }],
+        ["canplay", { readyState: 3, seeking: false, paused: false }],
         ["playing", ENOUGH],
       ]),
     ).toEqual([true, true, true, false, false]);
@@ -69,10 +69,14 @@ describe("観る画面の「読み込み中」", () => {
     ).toEqual([false, true, true, false]);
   });
 
-  test("stalled は、先のデータがあれば出さず、無ければ出す", () => {
+  test("stalled は、再生中に先のデータが無いときだけ出す", () => {
     expect(replay([["stalled", ENOUGH]])).toEqual([false]);
     expect(replay([["stalled", CURRENT]])).toEqual([true]);
     // 出している間の stalled は引っ込めない
     expect(replay([["stalled", ENOUGH]], true)).toEqual([true]);
+    // 止めている間は、先のデータが無くても出さない
+    expect(replay([["stalled", { ...CURRENT, paused: true }]])).toEqual([
+      false,
+    ]);
   });
 });
