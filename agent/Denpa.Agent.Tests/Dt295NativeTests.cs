@@ -823,4 +823,200 @@ public class Dt295NativeTests
         await Assert.That(Dt295NativeStream.SelectKickPackets(cardBusy: false, cardProgram: false, TimeSpan.Zero)).IsEqualTo(normal);
         await Assert.That(Dt295NativeStream.SelectKickPackets(cardBusy: true, cardProgram: false, window - TimeSpan.FromMilliseconds(1))).IsEqualTo(card);
     }
+
+    [Test]
+    public async Task 地上波で_B_階層だけがロックしたら_15ms_待って取り込みを始め_確認後まで_TEI_を捨ててそのあとは通す()
+    {
+        static byte[] Packet(int index, byte pidLow, bool tei)
+        {
+            var record = new byte[192];
+            record[0] = 0x47;
+            record[1] = (byte)((tei ? 0x80 : 0x00) | 0x01);
+            record[2] = pidLow;
+            record[3] = (byte)(0x10 | (index & 0xF));
+            return record;
+        }
+        static byte[] ReadPacket(DeviceStream ring)
+        {
+            var buf = new byte[188];
+            var got = 0;
+            var deadline = System.Diagnostics.Stopwatch.StartNew();
+            while (got < 188 && deadline.Elapsed < TimeSpan.FromSeconds(5))
+            {
+                var n = ring.Read(buf, got, 188 - got, () => deadline.Elapsed >= TimeSpan.FromSeconds(5));
+                if (n <= 0) break;
+                got += n;
+            }
+            if (got != 188) throw new TimeoutException($"188 バイト読めませんでした ({got})");
+            return buf;
+        }
+
+        var fake = new Dt295Fake();
+        fake.Terrestrial.Regs[0x81] = 0x10;
+        fake.Terrestrial.Regs[0x96] = 0x40; // B 階層だけロック
+        var initial = new List<byte>();
+        for (var i = 0; i < 24; i++) initial.AddRange(Packet(i, 0x21, tei: (i & 1) == 0));
+        var duringConfirm = new List<byte>();
+        for (var i = 0; i < 16; i++) duringConfirm.AddRange(Packet(i, 0x22, tei: (i & 1) == 0));
+        var afterConfirm = new List<byte>();
+        for (var i = 0; i < 16; i++) afterConfirm.AddRange(Packet(i, 0x23, tei: true));
+        fake.PutRing(0, [.. initial, .. duringConfirm, .. afterConfirm]);
+        fake.WpOnStart = (uint)initial.Count;
+
+        var waits = new List<int>();
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, waits.Add, 2000),
+            () => Dt295NativeDevice.CloseIfIdle(port));
+        try
+        {
+            tuner.Tune(ChannelTable.Parse("T25")!);
+            await Assert.That(waits).Contains(Dt295NativeFrontend.LayerBWaitMs);
+            await Assert.That(tuner.Confirmed.IsCompleted).IsFalse();
+
+            var ring = (DeviceStream)tuner.Output;
+            for (var i = 0; i < 4; i++)
+            {
+                var pkt = ReadPacket(ring);
+                await Assert.That((pkt[1] & 0x80) == 0).IsTrue();
+            }
+
+            // 受信の確認が通る前後に届いた TEI=1 も捨てる
+            fake.Wp = (uint)(initial.Count + duringConfirm.Count);
+            fake.Terrestrial.Regs[0x96] = 0xE0;
+            var seenPhase2 = 0;
+            while (seenPhase2 < 2)
+            {
+                var pkt = ReadPacket(ring);
+                await Assert.That((pkt[1] & 0x80) == 0).IsTrue();
+                if (pkt[2] == 0x22) seenPhase2++;
+            }
+
+            // 確認のあと PostConfirmTeiDrop を過ぎたら TEI=1 もそのまま通す
+            await tuner.Confirmed.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(Dt295NativeStream.PostConfirmTeiDrop * 2);
+            fake.Wp = (uint)(initial.Count + duringConfirm.Count + afterConfirm.Count);
+            byte[] phase3;
+            do
+            {
+                phase3 = ReadPacket(ring);
+            }
+            while (phase3[2] != 0x23);
+            await Assert.That((phase3[1] & 0x80) != 0).IsTrue();
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [Test]
+    public async Task ワンセグ専用局のように_B_階層が無い局は従来の受信の確認から始め_15ms_待たずに_TEI_も通す()
+    {
+        var fake = Rig(records: 8);
+        // 確認前から TEI=1 を 1 個混ぜる (Full で始まるためそのまま通る)
+        fake.PutRing(0, [0x47, 0x81, 0x20, 0x10]);
+        fake.Terrestrial.Regs[0x80] = 0x00;
+        fake.Terrestrial.Regs[0x81] = 0x10;
+        fake.Terrestrial.Regs[0x96] = 0x80; // A 階層のみロック (B 階層 bit6 は 0)
+        // TMCC (0xB2..0xB9): A=13 (tmcc[2]=0x68), B=0xF (tmcc[3]=0x03, tmcc[4]=0xC0), C=0xF (tmcc[5]=0x1E)
+        fake.Terrestrial.Regs[0xB4] = 0x68;
+        fake.Terrestrial.Regs[0xB5] = 0x03;
+        fake.Terrestrial.Regs[0xB6] = 0xC0;
+        fake.Terrestrial.Regs[0xB7] = 0x1E;
+
+        var waits = new List<int>();
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, waits.Add, 2000),
+            () => Dt295NativeDevice.CloseIfIdle(port));
+        try
+        {
+            var device = Dt295NativeDevice.Acquire(port, () => fake, null, waits.Add, 2000);
+            waits.Clear();
+            device.Release();
+
+            tuner.Tune(ChannelTable.Parse("T25")!);
+            await Assert.That(waits).DoesNotContain(Dt295NativeFrontend.LayerBWaitMs);
+
+            var ring = (DeviceStream)tuner.Output;
+            var buffer = new byte[188];
+            var n = ring.Read(buffer, 0, buffer.Length, () => false);
+            await Assert.That(n).IsEqualTo(188);
+            await Assert.That((buffer[1] & 0x80) != 0).IsTrue();
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [Test]
+    public async Task B_階層のロックから始めて受信の確認が期限までに通らなければ_TS_を出したあとで_SyncFailed_を送出する()
+    {
+        var fake = Rig(records: 4);
+        fake.Terrestrial.Regs[0x81] = 0x10;
+        fake.Terrestrial.Regs[0x96] = 0x40; // ずっと B 階層のみ
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000),
+            () => Dt295NativeDevice.CloseIfIdle(port))
+        {
+            // 最初の TS が期限までに届くように、テストを並べて動かしても足りる長さにする
+            LockTimeout = TimeSpan.FromSeconds(1),
+        };
+        try
+        {
+            tuner.Tune(ChannelTable.Parse("T25")!);
+            var ring = (DeviceStream)tuner.Output;
+            var buffer = new byte[188 * 4];
+            var totalBytes = 0;
+            var deadline = System.Diagnostics.Stopwatch.StartNew();
+            IOException? thrown = null;
+            try
+            {
+                while (deadline.Elapsed < TimeSpan.FromSeconds(5))
+                {
+                    var n = ring.Read(buffer, 0, buffer.Length, () => deadline.Elapsed >= TimeSpan.FromSeconds(5));
+                    if (n <= 0) break;
+                    totalBytes += n;
+                }
+            }
+            catch (IOException error)
+            {
+                thrown = error;
+            }
+            await Assert.That(totalBytes).IsGreaterThan(0);
+            await Assert.That(thrown).IsNotNull();
+            await Assert.That(thrown!.Message).Contains(ITuneDevice.SyncFailed);
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    /// <summary>期限 0 ms は、取り込みを始めた直後に期限が切れるとき (受信の確認のスレッドが、読み出しのスレッドを待って止める)</summary>
+    [Test]
+    [Arguments(0)]
+    [Arguments(180)]
+    public async Task B_階層のロックから始めて_全部のパケットに_TEI_が付いたまま期限を過ぎたら_選局が_SyncFailed_で失敗する(int lockMs)
+    {
+        var fake = Rig(records: 4);
+        for (var at = 1u; at < 192 * 4; at += 192) fake.PutRing(at, [0x81]);
+        fake.Terrestrial.Regs[0x81] = 0x10;
+        fake.Terrestrial.Regs[0x96] = 0x40;
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000),
+            () => Dt295NativeDevice.CloseIfIdle(port))
+        {
+            LockTimeout = TimeSpan.FromMilliseconds(lockMs),
+        };
+        try
+        {
+            var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T25")!));
+            await Assert.That(error!.Message).IsEqualTo(ITuneDevice.SyncFailed);
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
 }

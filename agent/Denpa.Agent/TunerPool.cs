@@ -369,6 +369,7 @@ public sealed class TunerPool(
             lease.KickedMs = lease.Clock.ElapsedMilliseconds;
         }
 
+        var confirmed = Task.CompletedTask;
         try
         {
             // 自分で選局する。偽の選局を起動するのは適合テストだけ (TuneOptions.FakeTune)
@@ -407,6 +408,7 @@ public sealed class TunerPool(
                             throw;
                         }
                         held.Channel = channel;
+                        confirmed = held.Device.Confirmed;
                         lease.TunedMs = lease.Clock.ElapsedMilliseconds;
                         lease.LockMs = (held.Device as It930xTuner)?.LockMs ?? -1;
                     }
@@ -488,14 +490,18 @@ public sealed class TunerPool(
             // 使えないチューナーで終わったことは型で返す。HTTP では 503 にする (Program.cs の /denpa/stream)
             throw unusable ? new TunerUnusableException(reason) : new IOException(reason);
         }
-        // 同期した。前に同期しなかった印は消して、元の順に戻す (TS を待つ上限を過ぎて付けた印は残す)
+        // 同期した。前に同期しなかった印は消して、元の順に戻す (TS を待つ上限を過ぎて付けた印は残す)。
+        // 受信の確認の前に Tune が戻る機材 (ITuneDevice.Confirmed) では、同期しなかった印は確認が通ってから消す
         if (lease.TunedMs >= 0 && !lease.Starved)
         {
-            lock (_gate)
+            lock (_gate) _unusable.Remove(index);
+            _ = confirmed.ContinueWith(_ =>
             {
-                _unsynced.Remove((index, type, channel));
-                _unusable.Remove(index);
-            }
+                lock (_gate)
+                {
+                    if (!lease.Starved) _unsynced.Remove((index, type, channel));
+                }
+            }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
         return sink;
     }
@@ -641,11 +647,20 @@ public sealed class TunerPool(
 
     private void OnExit(Lease lease)
     {
+        var unsynced = lease.Error is not null && lease.Error.Contains(ITuneDevice.SyncFailed, StringComparison.Ordinal);
         lock (_gate)
         {
             if (!Forget(lease)) return;
+            if (unsynced) _unsynced[(lease.Tuner, lease.Type, lease.Channel)] = Environment.TickCount64;
             // 選局が落ちた。利用者には失敗として伝える (失敗を伝えずに終わると空ファイルになる)
             lease.Dismiss($"選局が終了しました{(lease.Error is null ? "" : $" ({lease.Error})")}");
+        }
+        if (unsynced)
+        {
+            lock (_deviceGate)
+            {
+                if (_held.TryGetValue(lease.Tuner, out var held) && held.Channel == lease.Channel) held.Channel = null;
+            }
         }
         onChange();
     }

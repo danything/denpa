@@ -30,6 +30,14 @@ public class TunerPoolTests
         /// <summary>選局すると、ロックしたのにこの受信機だけ TS が届かないと答える (同じ機材のほかの受信機には TS が届いている IT930x の機材)</summary>
         public bool Stalled { get; init; }
 
+        /// <summary>null でなければ、TS の読み出しがこの文で例外を送出する (TS を出したあとに受信が切れた)</summary>
+        public volatile string? ReadError;
+
+        /// <summary>選局の受信の確認 (<see cref="ITuneDevice.Confirmed"/>)。null なら <see cref="Tune"/> の中で済んでいる</summary>
+        public TaskCompletionSource? Confirm;
+
+        public Task Confirmed => Confirm?.Task ?? Task.CompletedTask;
+
         public FakeTuner(string path, TimeSpan tune, TimeSpan read, StreamFormat format = StreamFormat.Ts, byte[]? content = null)
         {
             Path = path;
@@ -102,6 +110,7 @@ public class TunerPoolTests
                 try
                 {
                     Thread.Sleep(read);
+                    if (owner.ReadError is { } error) throw new IOException(error);
                     if (owner.Format == StreamFormat.Tlv)
                     {
                         NullTlv.CopyTo(buffer.AsSpan(offset));
@@ -848,6 +857,58 @@ public class TunerPoolTests
         public EcmAnswer Ecm(ReadOnlySpan<byte> ecm) => throw new InvalidOperationException("カードに問い合わせました");
         public int Emm(ReadOnlySpan<byte> payload) => throw new InvalidOperationException("カードに問い合わせました");
         public int Confirm(ReadOnlySpan<byte> verificationData, ushort dateMjd) => throw new InvalidOperationException("カードに問い合わせました");
+    }
+
+    /*
+     * TS を出したあとに同期しなかった (PIX-DT295 の地上波で、受信の確認が期限までに通らなかった) チューナーは、そのチャンネルで後回しにする。
+     * 同じチューナーで選局し直しても、受信の確認が通るまでは後回しの印を消さない
+     */
+    [Test]
+    public async Task TS_を出したあとに同期しなかったチューナーは_受信の確認が通るまで後回しにする(CancellationToken cancel)
+    {
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a"), Spec("B", "fake:b")], TimeSpan.Zero, TimeSpan.FromMilliseconds(1));
+        // 選局して TS が届いたら、読み出しを reason で失敗させて選局を終える
+        async Task<string?> Once(string channel, string? pin = null, string reason = "受信が切れました")
+        {
+            var sink = rig.Pool.Open("GR", channel, 3, $"epg {channel}", pin: pin);
+            await FirstChunk(sink, cancel);
+            List<FakeTuner> tuners = [.. rig.Opened("fake:a"), .. rig.Opened("fake:b")];
+            foreach (var tuner in tuners) tuner.ReadError = reason;
+            var failed = await Drain(sink, cancel);
+            foreach (var tuner in tuners) tuner.ReadError = null;
+            return failed;
+        }
+        try
+        {
+            await Assert.That(await Once("T27", reason: ITuneDevice.SyncFailed)).Contains(ITuneDevice.SyncFailed);
+            var a = rig.Opened("fake:a").Single();
+            await Assert.That(a.Closed).IsFalse();
+
+            // 名指しで A を選局し直す。受信の確認はまだ通っていない。
+            // A を別のチャンネルに合わせておく (合っているチューナーは、後回しの印より先に選ばれる)
+            var confirm = new TaskCompletionSource();
+            a.Confirm = confirm;
+            await Once("T27", pin: "fake:a");
+            a.Confirm = new TaskCompletionSource();
+            await Once("T20", pin: "fake:a");
+
+            // 印は残っているので、次の選局は B を選ぶ
+            await Once("T27");
+            var b = rig.Opened("fake:b").Single();
+            await Assert.That(b.Tunes).IsEqualTo(1);
+            await Once("T20", pin: "fake:b");
+
+            // 受信の確認が通ったら印を消して、元の順 (A が先) に戻す
+            confirm.SetResult();
+            await Once("T27");
+            await Assert.That(a.Tunes).IsEqualTo(4);
+            await Assert.That(b.Tunes).IsEqualTo(2);
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
     }
 }
 

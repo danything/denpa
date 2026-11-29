@@ -34,6 +34,24 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     /// </summary>
     public const int TerrestrialPollMs = 4, SatellitePollMs = 3;
 
+    /// <summary>地上波で B 階層のロックが立ってから取り込みを始めるまでの待ち (ms)。ロックの直後にまとまって出る TEI=1 のパケットを、取り込みを始める前に出し終えさせる</summary>
+    public const int LayerBWaitMs = 15;
+
+    /// <summary>地上波で取り込みを始めるときのロック状態</summary>
+    public enum TerrestrialStart
+    {
+        /// <summary>期限までにロックしなかった</summary>
+        None,
+        /// <summary>受信の確認 (0x81 の bit4 と要る階層) が通った</summary>
+        Full,
+        /// <summary>B 階層 (0x96 の bit6) のロックで始めた。受信の確認は裏で続ける</summary>
+        LayerB,
+    }
+
+    // 選局と、取り込みを始めたあとの受信の確認が、I2C と _batch を同時に使わないようにするロック。
+    // 受信の確認を待つ周回は周の間でロックを外し、初期化 (Initialize) と衛星の選局 (TuneSatellite) は固定の待ちの間もロックを取ったままにする
+    private readonly Lock _gate = new();
+
     // 書き込みと、読んだ値を使わないリード・モディファイ・ライトは、ためておいて Flush で I2C の順次実行にまとめて渡す (Dt295I2cBatch)。
     // 読んだ値をこちらで使う読み出し (DemodRead) は、ためた分と一緒に実行してその値を返す。待ち (Wait) と段の切れ目の前にも実行する
     private readonly Dt295I2cBatch _batch = new();
@@ -119,6 +137,7 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     /// <summary>仕様書 7.1.1 から 7.1.5 までを順に</summary>
     public void Initialize()
     {
+        using var gate = _gate.EnterScope();
         using var phases = new Dt295Timeline.Phases(timeline);
         // 7.1.1 T 復調の初期値 (表の順。番号が続くものは 1 転送にまとめる)
         Next(phases, "T 復調の初期値", "7.1.1");
@@ -239,7 +258,10 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     private uint _tunedKHz;
 
     /// <summary>最後に選局を終えた側と周波数が、これと同じか。ほかの手段 (診断の離れる選局など) で復調の周波数が替わると false になる</summary>
-    public bool IsTuned(bool satellite, uint kHz) => _last == (satellite ? Last.Satellite : Last.Terrestrial) && _tunedKHz == kHz;
+    public bool IsTuned(bool satellite, uint kHz)
+    {
+        lock (_gate) return _last == (satellite ? Last.Satellite : Last.Terrestrial) && _tunedKHz == kHz;
+    }
 
     /// <summary>S 側を待機させる (仕様書 7.2.2 の「衛星を選んでいたあとは、先に S 側を休ませる表 0x803ADB98」。推定)</summary>
     private void RestSatellite()
@@ -261,6 +283,11 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
 
     /// <summary>T 側を待機させる (仕様書 7.3.2 の t=1、9 章の SHUTDOWN)</summary>
     public void RestTerrestrial()
+    {
+        lock (_gate) RestTerrestrialCore();
+    }
+
+    private void RestTerrestrialCore()
     {
         Demod(Terrestrial, 0x25, 0x00);
         Demod(Terrestrial, 0x23, 0x4D);
@@ -289,6 +316,7 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
         if (kHz is < 90000 or > 770000) throw new Dt295NativeException($"地上波の周波数 {kHz} kHz は 90000〜770000 kHz の外です");
         var divider = TerrestrialDivider(kHz);
         var high = kHz > 699999;               // 帯の切り替えは 1 か所だけ (仕様書 7.2.3)
+        using var gate = _gate.EnterScope();
         void T(int reg, params int[] data) => Tuner(Terrestrial, reg, data);
         using var phases = new Dt295Timeline.Phases(timeline);
         var before = _last;
@@ -350,47 +378,71 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
         _tunedKHz = kHz;
     }
 
+    private bool CheckTerrestrialLocked(int layers, out bool layerBLocked)
+    {
+        layerBLocked = false;
+        // ロックの印 (0x81 の bit4) が立っていなければ、段 1 も段 2 も成り立たないので、0x96 は読まない (1 周の転送が半分になる)
+        var v80 = DemodRead(Terrestrial, 0x80, 2);
+        if ((v80[1] & 0x10) == 0) return false;
+        var v96 = DemodRead(Terrestrial, 0x96, 1)[0];
+        if ((v96 & layers) == layers) return true;
+        if ((v80[0] & 0x20) == 0 && (v96 & layers) != 0)
+        {
+            // 段 2: TMCC の階層ごとのセグメント数から、実在する階層だけで確かめる
+            var tmcc = DemodRead(Terrestrial, 0xB2, 8);
+            var present = PresentLayers(tmcc);
+            if (present != 0 && (present & layers) != 0 && (v96 & present & layers) == (present & layers)) return true;
+        }
+        layerBLocked = (v96 & 0x40) != 0;
+        return false;
+    }
+
+    /// <summary>いま地上波の受信の確認が通っているか (1 回だけ読む)。取り込みを始めたあとの受信の確認 (<see cref="Dt295NativeStream"/>) が使う</summary>
+    public bool IsTerrestrialLocked(int layers = 0xE0)
+    {
+        lock (_gate) return CheckTerrestrialLocked(layers, out _);
+    }
+
     /// <summary>
     /// 地上波の受信の確認 (仕様書 7.2.4)。<paramref name="layers"/> は要求する階層 (A = 0x80、B = 0x40、C = 0x20)。受かったら true。
     /// 常駐イメージは 1 回の SERVICE で 1 段ずつ進めるが、ここは 1 周で段 0 から 2 まで続けて読む
     /// </summary>
-    public bool WaitTerrestrialLock(TimeSpan timeout, int layers = 0xE0)
+    public bool WaitTerrestrialLock(TimeSpan timeout, int layers = 0xE0) => WaitTerrestrialStart(timeout, layers, layerB: false) == TerrestrialStart.Full;
+
+    /// <summary>
+    /// 地上波で取り込みを始められるまで待つ (<see cref="WaitTerrestrialLock"/> と同じ周回)。<paramref name="layerB"/> なら、受信の確認が通る前でも
+    /// B 階層 (0x96 の bit6) のロックが立てば <see cref="LayerBWaitMs"/> 待って <see cref="TerrestrialStart.LayerB"/> を返す。B 階層が無い局は受信の確認が先に通る
+    /// </summary>
+    public TerrestrialStart WaitTerrestrialStart(TimeSpan timeout, int layers = 0xE0, bool layerB = true)
     {
         var clock = Stopwatch.StartNew();
         // 周回の数と、周の間の待ちの合計を表に出す
         using var scope = timeline.Step("受信の確認 (地上波)", "7.2.4");
         var polls = 0;
         var waited = 0;
-        void Report() => scope?.Note($"{polls} 周、周の間の待ち {waited} ms (1 回 {TerrestrialPollMs} ms)");
+        void Report(string extra = "") => scope?.Note($"{polls} 周、周の間の待ち {waited} ms ({extra}1 回 {TerrestrialPollMs} ms)");
         while (true)
         {
             polls++;
-            // ロックの印 (0x81 の bit4) が立っていなければ、段 1 も段 2 も成り立たないので、0x96 は読まない (1 周の転送が半分になる)
-            var v80 = DemodRead(Terrestrial, 0x80, 2);
-            if ((v80[1] & 0x10) != 0)
+            bool full;
+            bool layerBLocked;
+            lock (_gate) full = CheckTerrestrialLocked(layers, out layerBLocked);
+            if (full)
             {
-                var v96 = DemodRead(Terrestrial, 0x96, 1)[0];
-                if ((v96 & layers) == layers)
-                {
-                    Report();
-                    return true;
-                }
-                if ((v80[0] & 0x20) == 0 && (v96 & layers) != 0)
-                {
-                    // 段 2: TMCC の階層ごとのセグメント数から、実在する階層だけで確かめる
-                    var tmcc = DemodRead(Terrestrial, 0xB2, 8);
-                    var present = PresentLayers(tmcc);
-                    if (present != 0 && (present & layers) != 0 && (v96 & present & layers) == (present & layers))
-                    {
-                        Report();
-                        return true;
-                    }
-                }
+                Report();
+                return TerrestrialStart.Full;
+            }
+            if (layerB && layerBLocked)
+            {
+                sleep(LayerBWaitMs);
+                waited += LayerBWaitMs;
+                Report($"B 階層のロックのあと {LayerBWaitMs} ms、");
+                return TerrestrialStart.LayerB;
             }
             if (clock.Elapsed > timeout)
             {
                 Report();
-                return false;
+                return TerrestrialStart.None;
             }
             sleep(TerrestrialPollMs);
             waited += TerrestrialPollMs;
@@ -449,13 +501,14 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     {
         if (ifKhz is < 950000 or > 2150000) throw new Dt295NativeException($"衛星の IF {ifKhz} kHz は 950000〜2150000 kHz の外です");
         var (registers, band) = SatelliteDivider(ifKhz);
+        using var gate = _gate.EnterScope();
         void S(int reg, params int[] data) => Tuner(Satellite, reg, data);
         using var phases = new Dt295Timeline.Phases(timeline);
         var before = _last;
         _last = Last.None;
         // t=1: T 側を待機させる (衛星を選んでいたあとは、T はもう待機している)
         Next(phases, "t=1 T 側を待機させる", "7.3.2");
-        if (before != Last.Satellite) RestTerrestrial();
+        if (before != Last.Satellite) RestTerrestrialCore();
         DemodRmw(Satellite, 0x1E, 0xCF, 0x20);
         S(0x11, 0x00, 0xA7);
         S(0x2A, 0xB9);
@@ -537,17 +590,26 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
         {
             polls++;
             // 段 0: 0xC3 の上位 4 ビットが 0 なら同期
-            if (DemodRead(Satellite, 0xC3, 1)[0] <= 0x0F && Select(tsid) is { } selected)
+            int? selected;
+            lock (_gate)
+            {
+                selected = DemodRead(Satellite, 0xC3, 1)[0] <= 0x0F ? Select(tsid) : null;
+            }
+            if (selected is { } want)
             {
                 // 段 3: 0xC5 の bit1
-                while (clock.Elapsed <= timeout && (DemodRead(Satellite, 0xC5, 1)[0] & 0x02) == 0)
+                while (clock.Elapsed <= timeout)
                 {
+                    bool ready;
+                    lock (_gate) ready = (DemodRead(Satellite, 0xC5, 1)[0] & 0x02) != 0;
+                    if (ready) break;
                     sleep(SatellitePollMs);
                     waited += SatellitePollMs;
                 }
                 // 段 4: 0xE6 の TSID が選んだものと同じなら受かった
-                var now = DemodRead(Satellite, 0xE6, 2);
-                if (((now[0] << 8) | now[1]) == selected)
+                byte[] now;
+                lock (_gate) now = DemodRead(Satellite, 0xE6, 2);
+                if (((now[0] << 8) | now[1]) == want)
                 {
                     Report();
                     return true;
@@ -568,6 +630,7 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     /// </summary>
     public Dt295Signal Signal(bool satellite)
     {
+        using var gate = _gate.EnterScope();
         if (satellite)
         {
             var locked = DemodRead(Satellite, 0xC3, 1)[0] <= 0x0F;
@@ -585,6 +648,7 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
     /// </summary>
     public byte[] DumpDemod(bool satellite)
     {
+        using var gate = _gate.EnterScope();
         var dump = new byte[256];
         for (var at = 0; at < 256; at += 32) DemodRead(satellite ? Satellite : Terrestrial, at, 32).CopyTo(dump, at);
         return dump;

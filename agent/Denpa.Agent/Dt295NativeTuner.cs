@@ -116,6 +116,9 @@ internal sealed class Dt295NativeStream
     /// </summary>
     internal const uint CardKickPackets = 128;
 
+    /// <summary>B 階層のロックから取り込みを始めたとき、受信の確認が通ったあとも TEI=1 のパケットを捨てる時間。確認の直前に復調を出たパケットが、取り込みのリングと要求を通って届き終わるまでの余裕 (docs/agent.md)</summary>
+    internal static readonly TimeSpan PostConfirmTeiDrop = TimeSpan.FromMilliseconds(250);
+
     private const int PumpTimeoutMs = 10_000;
 
     private readonly Pipe _pipe = TsBuffer.New();
@@ -126,10 +129,17 @@ internal sealed class Dt295NativeStream
     private readonly Thread _reader;
     private readonly Thread _kicker;
     private readonly ManualResetEventSlim _first = new();
+    private readonly Lock _teardownGate = new();
+    private Thread? _watcher;
     private Dt295NativeBoard.CaptureSaved? _capture;
     private Dt295NativeBoard.EndpointSaved? _endpoint;
     private bool _capturing;
+    private bool _tornDown;
     private long _beganAt;
+    private readonly TaskCompletionSource _confirmed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool _dropTei;
+    private long _droppedBefore;
+    private long _droppedAfter;
     private volatile bool _stopped;
     private volatile bool _ended;
     private volatile string? _reason;
@@ -139,6 +149,9 @@ internal sealed class Dt295NativeStream
     public bool Ended => _ended;
 
     public string? Reason => _reason;
+
+    /// <summary>受信の確認が通ると完了する (<see cref="ITuneDevice.Confirmed"/>)</summary>
+    public Task Confirmed => _confirmed.Task;
 
     /// <summary>最初の TS を詰めた時刻 (Stopwatch)。まだなら 0</summary>
     public long FirstAt { get; private set; }
@@ -174,24 +187,47 @@ internal sealed class Dt295NativeStream
         return stream;
     }
 
-    /// <summary>機材のプログラムの状態を戻し、取り込みを始めて、読み出しと要求を動かす。TS はここから出る (<see cref="Prepare"/> のあと、受信を確認してから)</summary>
-    public void Begin()
+    /// <summary>
+    /// 機材のプログラムの状態を戻し、取り込みを始めて、読み出しと要求を動かす。TS はここから出る (<see cref="Prepare"/> のあと)。
+    /// <paramref name="deadline"/> (<see cref="Environment.TickCount64"/>) があれば、地上波の受信の確認をまだ待っている。確認を続けて、通ってから
+    /// <see cref="PostConfirmTeiDrop"/> まで TEI=1 のパケットを捨て、期限までに通らなければ <see cref="ITuneDevice.SyncFailed"/> で終える
+    /// </summary>
+    public void Begin(long? deadline = null)
     {
         // 失敗したら呼んだ側が Abort する (Dt295NativeTuner.Tune)
+        _dropTei = deadline is not null;
         _device.Board.ResetPumpState();
         using (_device.Timeline.Step("取り込みの開始", "0x1902010 = 0x02000000")) _device.Board.StartCapture();
         _capturing = true;
         _beganAt = Stopwatch.GetTimestamp();
         _reader.Start();
         _kicker.Start();
+        // 受信の確認を見るスレッドは、止めるときに読み出しと要求のスレッドを待つので、その 2 つのあとに動かす
+        if (deadline is not { } until)
+        {
+            _confirmed.SetResult();
+            return;
+        }
+        _watcher = new Thread(() => WatchLock(until)) { IsBackground = true, Name = "dt295-lock" };
+        _watcher.Start();
     }
 
     /// <summary><see cref="Begin"/> の前に取りやめる。設定を戻して、読み出し側を閉じる</summary>
     public void Abort()
     {
-        EndCapture();
-        _in.Dispose();
+        TeardownCapture();
         Output.Dispose();
+    }
+
+    private void TeardownCapture()
+    {
+        lock (_teardownGate)
+        {
+            if (_tornDown) return;
+            _tornDown = true;
+            EndCapture();
+            _in.Dispose();
+        }
     }
 
     private void ArmCapture()
@@ -223,7 +259,11 @@ internal sealed class Dt295NativeStream
     }
 
     /// <summary>最初の TS を待つ。来なければ false</summary>
-    public bool WaitFirst(TimeSpan timeout) => _first.Wait(timeout) || FirstAt != 0;
+    public bool WaitFirst(TimeSpan timeout)
+    {
+        _first.Wait(timeout);
+        return FirstAt != 0;
+    }
 
     private void Read()
     {
@@ -240,9 +280,33 @@ internal sealed class Dt295NativeStream
                 // 同期が続く範囲ごとにまとめて詰める (パケットごとのコピーと呼び出しを省く)
                 framer.PushRuns(raw.AsSpan(0, got), run =>
                 {
-                    run.CopyTo(writer.GetSpan(run.Length));
-                    writer.Advance(run.Length);
-                    wrote = true;
+                    if (!_dropTei)
+                    {
+                        run.CopyTo(writer.GetSpan(run.Length));
+                        writer.Advance(run.Length);
+                        wrote = true;
+                        return;
+                    }
+                    var confirmed = _confirmed.Task.IsCompleted;
+                    var span = writer.GetSpan(run.Length);
+                    var written = 0;
+                    for (var at = 0; at + TsSync.Packet <= run.Length; at += TsSync.Packet)
+                    {
+                        var pkt = run.Slice(at, TsSync.Packet);
+                        if ((pkt[1] & 0x80) != 0)
+                        {
+                            if (confirmed) _droppedAfter++;
+                            else _droppedBefore++;
+                            continue;
+                        }
+                        pkt.CopyTo(span.Slice(written, TsSync.Packet));
+                        written += TsSync.Packet;
+                    }
+                    if (written > 0)
+                    {
+                        writer.Advance(written);
+                        wrote = true;
+                    }
                 });
                 if (!wrote) continue;
                 if (FirstAt == 0)
@@ -261,6 +325,7 @@ internal sealed class Dt295NativeStream
         finally
         {
             _ended = true;
+            _first.Set();
             writer.Complete();
         }
     }
@@ -306,16 +371,68 @@ internal sealed class Dt295NativeStream
         Log.Write($"[{_name}] {reason}");
     }
 
+    /// <summary>地上波の受信の確認を <paramref name="deadline"/> まで続ける (<see cref="Begin"/>)。通れば <see cref="PostConfirmTeiDrop"/> のあと TEI=1 を捨てるのをやめる</summary>
+    private void WatchLock(long deadline)
+    {
+        try
+        {
+            while (!_stopped && !_ended)
+            {
+                if (_device.Frontend.IsTerrestrialLocked())
+                {
+                    _confirmed.SetResult();
+                    var confirmedAt = Stopwatch.GetTimestamp();
+                    while (!_stopped && !_ended && Stopwatch.GetElapsedTime(confirmedAt) < PostConfirmTeiDrop) Thread.Sleep(10);
+                    _dropTei = false;
+                    return;
+                }
+                if (Environment.TickCount64 > deadline)
+                {
+                    Halt(ITuneDevice.SyncFailed);
+                    return;
+                }
+                Thread.Sleep(Dt295NativeFrontend.TerrestrialPollMs);
+            }
+        }
+        catch (Exception error) when (error is IOException or TimeoutException or ObjectDisposedException or InvalidOperationException)
+        {
+            if (error is UsbGoneException) _device.Fail(error);
+            Halt($"受信の確認を続けられませんでした ({error.Message})");
+        }
+    }
+
+    /// <summary>
+    /// 受信の確認のスレッドから流すのを終える。理由は <see cref="_stopped"/> を立てる前に残し (<see cref="End"/>)、<see cref="Output"/> は止めずに
+    /// 読み出しのスレッドの <see cref="PipeWriter.Complete"/> で読む側へ理由を返す
+    /// </summary>
+    private void Halt(string reason)
+    {
+        End(reason);
+        _ended = true;
+        _stopped = true;
+        JoinAndTeardown();
+    }
+
+    /// <summary>要求と読み出しのスレッドが終わるのを待ち、取り込みを止めて設定を戻す</summary>
+    private void JoinAndTeardown()
+    {
+        if (_kicker.IsAlive) _kicker.Join(TimeSpan.FromSeconds(3));
+        _reader.Join(TimeSpan.FromSeconds(2));
+        TeardownCapture();
+    }
+
     /// <summary>止める。要求と読み出しを止め、取り込みを止めて設定を戻し、読んでいる途中の呼び出しが戻ってからバッファを閉じる</summary>
     public void Stop()
     {
         _stopped = true;
         ChildTs.Close(Output, () =>
         {
-            if (_kicker.IsAlive) _kicker.Join(TimeSpan.FromSeconds(3));
-            _reader.Join(TimeSpan.FromSeconds(2));
-            EndCapture();
-            _in.Dispose();
+            _watcher?.Join(TimeSpan.FromSeconds(5));
+            JoinAndTeardown();
+            if (_droppedBefore + _droppedAfter > 0)
+            {
+                Log.Write($"[{_name}] 受信の確認の前後に TEI=1 のパケットを捨てました (確認前 {_droppedBefore} 個、確認後 {_droppedAfter} 個)");
+            }
         });
         _ended = true;
     }
@@ -328,11 +445,14 @@ internal sealed class Dt295NativeStream
 /// </summary>
 public sealed class Dt295NativeTuner : ITuneDevice
 {
-    /// <summary>受信の確認を待つ上限。地上波は約 0.4 秒、衛星は約 0.1 秒でロックした (実機)</summary>
+    /// <summary>受信の確認を待つ上限 (地上波を B 階層のロックから始めたときも、確認が通るまでの期限)。地上波は約 0.56 秒、衛星は約 0.1 秒で確認が通った (実機)</summary>
     internal static readonly TimeSpan LockWait = TimeSpan.FromSeconds(10);
 
-    /// <summary>ロックから最初の TS を待つ上限。取り込みを始めて約 3 ms で出た (実機)</summary>
+    /// <summary>取り込み開始から最初の TS を待つ上限。取り込みを始めて約 3 ms で出た (実機)</summary>
     internal static readonly TimeSpan FirstTs = TimeSpan.FromSeconds(5);
+
+    /// <summary><see cref="LockWait"/>。テストだけが短くする</summary>
+    internal TimeSpan LockTimeout { get; set; } = LockWait;
 
     private readonly string _name;
     private readonly Func<Dt295NativeDevice> _acquire;
@@ -374,6 +494,14 @@ public sealed class Dt295NativeTuner : ITuneDevice
         }
     }
 
+    public Task Confirmed
+    {
+        get
+        {
+            lock (_gate) return _stream?.Confirmed ?? Task.CompletedTask;
+        }
+    }
+
     internal Dt295NativeDevice? Device => _device;
 
     public void Tune(ChannelTable.Tuning tuning)
@@ -382,6 +510,7 @@ public sealed class Dt295NativeTuner : ITuneDevice
         lock (_gate)
         {
             // 前の受信の途中で使えなくなった (USB が抜けた) 機材は返して、開き直す
+            if (_stream is { Reason: not null }) _last = null;
             Stop(release: _device is { Faulted: true });
             try
             {
@@ -400,6 +529,8 @@ public sealed class Dt295NativeTuner : ITuneDevice
             device.WarmCard();
             using var whole = timeline.Step("選局から最初の TS まで");
             Dt295NativeStream? prepared = null;
+            // 受信の確認の期限 (Environment.TickCount64)。地上波を B 階層のロックから始め、確認をまだ待っているときだけ
+            long? deadline = null;
             var before = _last;
             _last = null;
             try
@@ -432,12 +563,22 @@ public sealed class Dt295NativeTuner : ITuneDevice
                 }
                 // 取り込みの設定は、受信の確認を待つ間に済ませておく (TS はまだ出ない)
                 prepared = Dt295NativeStream.Prepare(device, _name, () => Task.Run(Stall));
-                // 取り込みを始めるのは、受信の確認 (7.2.4・7.3.4) が済んでから (TMCC が確定する前の TS には transport_error_indicator が付く)
-                if (!reuse && !(tuning.Satellite ? frontend.WaitSatelliteLock(LockWait, tsid) : frontend.WaitTerrestrialLock(LockWait)))
+                // 取り込みを始めるのは、衛星は受信の確認 (7.3.4) が済んでから、地上波は B 階層のロックから 15 ms 待ってから (B 階層が無い局は受信の確認から)
+                if (!reuse)
                 {
-                    throw new IOException(ITuneDevice.SyncFailed);
+                    if (tuning.Satellite)
+                    {
+                        if (!frontend.WaitSatelliteLock(LockTimeout, tsid)) throw new IOException(ITuneDevice.SyncFailed);
+                    }
+                    else
+                    {
+                        var until = Environment.TickCount64 + (long)LockTimeout.TotalMilliseconds;
+                        var start = frontend.WaitTerrestrialStart(LockTimeout);
+                        if (start == Dt295NativeFrontend.TerrestrialStart.None) throw new IOException(ITuneDevice.SyncFailed);
+                        if (start == Dt295NativeFrontend.TerrestrialStart.LayerB) deadline = until;
+                    }
                 }
-                prepared.Begin();
+                prepared.Begin(deadline);
                 _stream = prepared;
                 prepared = null;
                 _last = (device, tuning, streamId);
@@ -450,11 +591,15 @@ public sealed class Dt295NativeTuner : ITuneDevice
                 if (error is IOException) throw;
                 throw new IOException(error.Message, error);
             }
+            // TEI=1 を捨てている間は、受信の確認の期限まで待つ (確認が通るまで、全部のパケットに TEI=1 が付いていることがある)。
+            // 期限の間際に B 階層がロックしても FirstTs は待つ (確認が通らなければ、期限で受信の確認のスレッドが止める)
+            var firstWait = deadline is { } end ? TimeSpan.FromMilliseconds(Math.Max(FirstTs.TotalMilliseconds, end - Environment.TickCount64)) : FirstTs;
             bool arrived;
-            using (timeline.Step("最初の TS を待つ", "取り込みを始めてから、読み取り側が最初のパケットを詰めるまで")) arrived = _stream.WaitFirst(FirstTs);
+            using (timeline.Step("最初の TS を待つ", "取り込みを始めてから、読み取り側が最初のパケットを詰めるまで")) arrived = _stream.WaitFirst(firstWait);
             if (!arrived)
             {
-                var reason = _stream.Reason ?? $"選局から {FirstTs.TotalSeconds:0} 秒、TS が来ません";
+                // 受信の確認が通ったのに TS が来ないのは、電波ではなく取り込みが止まっている
+                var reason = _stream.Reason ?? (deadline is null || _stream.Confirmed.IsCompleted ? $"選局から {firstWait.TotalSeconds:0} 秒、TS が来ません" : ITuneDevice.SyncFailed);
                 Stop(release: false);
                 throw new IOException(reason);
             }
