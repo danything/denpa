@@ -43,7 +43,7 @@ internal sealed class FakeIt930x : IUsbDevice
     /// </summary>
     public Dictionary<byte, ICxdBus> I2c { get; } = [];
 
-    // カードの番地 (SDK の brRegister.h・brVariable.h)
+    // カードのアドレス (SDK の brRegister.h・brVariable.h)
     public const uint UartRxLength = 0x496B;
     public const uint UartRealSend = 0x4965;
     public const uint CardResetOutput = 0xD8E3;
@@ -321,12 +321,12 @@ internal sealed class FakeIt930x : IUsbDevice
         }
     }
 
-    /// <summary>レジスタの読み書きの、長さと番地。番地の長さは 0xFF までなら 1、それより上は 2 (SDK)</summary>
+    /// <summary>レジスタの読み書きの、長さとアドレス。アドレスの長さは 0xFF までなら 1、それより上は 2 (SDK)</summary>
     private static (int Length, uint Address) Header(ReadOnlySpan<byte> payload)
     {
         var address = (uint)((payload[2] << 24) | (payload[3] << 16) | (payload[4] << 8) | payload[5]);
         var expected = address > 0xFF ? 2 : 1;
-        if (payload[1] != expected) throw new InvalidOperationException($"番地の長さが違う ({payload[1]}、期待は {expected})");
+        if (payload[1] != expected) throw new InvalidOperationException($"アドレスの長さが違う ({payload[1]}、期待は {expected})");
         return (payload[0], address);
     }
 

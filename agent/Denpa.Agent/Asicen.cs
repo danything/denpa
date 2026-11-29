@@ -510,6 +510,7 @@ public sealed record AsicenReceiver(int Index, bool Terrestrial, bool Satellite)
     }
 }
 
+/// <summary>
 /// 子プロセスで開いた筐体 1 台。**筐体 1 台につき子プロセスを 1 つ起動し、使う受信機がある間だけ開いておく。**
 ///
 /// <para>

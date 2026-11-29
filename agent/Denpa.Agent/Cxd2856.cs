@@ -13,10 +13,10 @@ namespace Denpa.Agent;
 /// </summary>
 public interface ICxdBus
 {
-    /// <summary>1 回の I2C の書き込み。<paramref name="data"/> の先頭がレジスタの番地で、続けて書く値</summary>
+    /// <summary>1 回の I2C の書き込み。<paramref name="data"/> の先頭がレジスタのアドレスで、続けて書く値</summary>
     void Write(byte address, ReadOnlySpan<byte> data);
 
-    /// <summary>読む。読む番地は、その前の <see cref="Write"/> で番地の 1 バイトだけを書いて決めておく (仕様書 1.3)</summary>
+    /// <summary>読む。読むアドレスは、その前の <see cref="Write"/> でアドレスの 1 バイトだけを書いて決めておく (仕様書 1.3)</summary>
     void Read(byte address, Span<byte> data);
 }
 
@@ -174,7 +174,7 @@ internal sealed class CxdLink(ICxdBus bus, byte demodAddress, Action<int> sleep)
         bus.Write(Address(target), data);
     }
 
-    /// <summary>読む (番地の 1 バイトを書いてから、続けて読む。仕様書 1.3)</summary>
+    /// <summary>読む (アドレスの 1 バイトを書いてから、続けて読む。仕様書 1.3)</summary>
     public byte[] Read(CxdTarget target, byte register, int length)
     {
         var address = Address(target);

@@ -94,7 +94,7 @@ public sealed class It930xBridge
     /// </summary>
     private const int ReplyBuffer = 512;
 
-    /// <summary>レジスタの書き込み 1 回の上限 (フレームの 63 バイトから、長さ・コマンド・シーケンス番号・読み書きの長さ・番地 6 バイト・チェックサムを引いた残り)</summary>
+    /// <summary>レジスタの書き込み 1 回の上限 (フレームの 63 バイトから、長さ・コマンド・シーケンス番号・読み書きの長さ・アドレス 6 バイト・チェックサムを引いた残り)</summary>
     public const int MaxWrite = It930xFrame.Max - 12;
 
     /// <summary>レジスタの読み出し 1 回の上限 (応答が 63 バイトに収まる長さ)</summary>
@@ -354,7 +354,7 @@ public sealed class It930xBridge
 
     /// <summary>
     /// レジスタを読む (<c>BrCmd_readRegisters</c>)。<see cref="MaxRead"/> バイトずつに分けて読む。
-    /// 番地の長さは 0xFF までなら 1、それより上は 2 (<c>IT9300_readRegisters</c>)
+    /// アドレスの長さは 0xFF までなら 1、それより上は 2 (<c>IT9300_readRegisters</c>)
     /// </summary>
     public byte[] ReadRegisters(uint address, int length)
     {
@@ -402,7 +402,7 @@ public sealed class It930xBridge
     }
 
     /// <summary>
-    /// ブリッジの中に残っている TS のバッファの数 (<see cref="PsbCount"/> と次の番地。SDK と同じく 0xDA99 から読む)。
+    /// ブリッジの中に残っている TS のバッファの数 (<see cref="PsbCount"/> と次のアドレス。SDK と同じく 0xDA99 から読む)。
     /// 2 つの値が何を数えているかは SDK に書いていない (SDK はどちらかが 0 でなければ捨てるだけ)
     /// </summary>
     public It930xPsb ReadPsb()
@@ -663,9 +663,9 @@ public sealed class It930xBridge
     }
 
     /// <summary>
-    /// GPIOH の値のレジスタ (<c>p_br_reg_top_gpiohN_o</c>)。出力にする (<c>_en</c>) は + 1、機能を有効にする (<c>_on</c>) は + 2 (brRegister.h。IT930x の仕様書 7.2 の番地と同じ)。
+    /// GPIOH の値のレジスタ (<c>p_br_reg_top_gpiohN_o</c>)。出力にする (<c>_en</c>) は + 1、機能を有効にする (<c>_on</c>) は + 2 (brRegister.h。IT930x の仕様書 7.2 のアドレスと同じ)。
     /// 入力の値 (<c>r_br_reg_top_gpiohN_i</c>) は - 1。いま使う 7 つだけ (GPIOH6・GPIOH14 はカード。<c>IT9300_bcasDetectCard</c>・<c>IT9300_bcasResetCard</c>)。
-    /// GPIOH3 (受信機が 1 つの機種の電源。IT930x の仕様書 7.3) と GPIOH10 (LNB の短絡の検出。IT930x の仕様書 8) の番地は IT930x の仕様書 7.1 の値で、ほかの GPIOH と同じ並び
+    /// GPIOH3 (受信機が 1 つの機種の電源。IT930x の仕様書 7.3) と GPIOH10 (LNB の短絡の検出。IT930x の仕様書 8) のアドレスは IT930x の仕様書 7.1 の値で、ほかの GPIOH と同じ並び
     /// </summary>
     public static uint GpioOutput(int pin) => pin switch
     {
@@ -746,7 +746,7 @@ public sealed class It930xBridge
         return Command(It930xFrame.UartRead, [(byte)length], length);
     }
 
-    /// <summary>読み書きのコマンドの中身: 長さ、番地の長さ、番地 4 バイト (上位から)、書くバイト</summary>
+    /// <summary>読み書きのコマンドの中身: 長さ、アドレスの長さ、アドレス 4 バイト (上位から)、書くバイト</summary>
     private static byte[] Address(uint address, int length, ReadOnlySpan<byte> data)
     {
         var payload = new byte[6 + data.Length];

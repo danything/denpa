@@ -103,9 +103,9 @@ public class It930xTests
     }
 
     [Test]
-    public async Task 番地が_0xFF_までなら番地の長さは_1()
+    public async Task アドレスが_0xFF_までならアドレスの長さは_1()
     {
-        // 偽物が番地の長さを確かめる (IT9300_readRegisters)
+        // 偽物がアドレスの長さを確かめる (IT9300_readRegisters)
         var usb = new FakeIt930x();
         var (bridge, _) = Bridge(usb);
         usb.Registers[0x00FF] = 0xAB;

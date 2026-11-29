@@ -112,7 +112,7 @@ public static class Zd1j
 /// <para>
 /// **エージェントが動いている間ずっと開いたまま。** ブリッジの起動と DiB8096 の初期化は開くときの 1 回だけ (DiB8096 はチューナーが初めて使うとき)。
 /// PT3 などのデバイスを TunerPool が開きっぱなしにするのと同じ扱いで、開き直すとブリッジの起動と DiB8096 の初期化で 1 秒ほどかかる。
-/// 閉じるのは、定義が変わってチューナーが捨てられたときと、設定で差し込み口のカードリーダーを無効にしたとき (どちらも使っている側がいなければ。<see cref="CloseIfIdle"/>)・止めるとき (<see cref="CloseAll"/>)・USB が抜けたとき。
+/// 閉じるのは、定義が変わってチューナーが捨てられたときと、設定で差し込み口のカードリーダーを無効にしたとき (どちらも使っている側がいなければ。<see cref="CloseIfIdle"/>)・止めるとき (<see cref="PortOwner{TSelf}.CloseAll"/>)・USB が抜けたとき。
 /// </para>
 /// </summary>
 public sealed class Zd1jBoard : PortOwner<Zd1jBoard>, IDibTime
@@ -192,7 +192,7 @@ public sealed class Zd1jBoard : PortOwner<Zd1jBoard>, IDibTime
     /// <summary>開く段の名前 (USB を開くところ)。そのあとの段は <see cref="Mb86h47.Start"/> が渡す</summary>
     private const string OpeningUsb = "USB を開く";
 
-    /// <summary>ポートごとの、最後に記録した開けなかった理由。同じ理由は繰り返し記録しない (<see cref="Registry"/> の中で触る)</summary>
+    /// <summary>ポートごとの、最後に記録した開けなかった理由。同じ理由は繰り返し記録しない (<see cref="PortOwner{TSelf}.Registry"/> の中で触る)</summary>
     private static readonly Dictionary<string, string> LastFailure = [];
 
     /// <summary>

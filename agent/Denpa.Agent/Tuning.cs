@@ -674,7 +674,7 @@ internal sealed unsafe class DeviceStream(SafeFileHandle handle, Func<string?>? 
                     // 空いた時間も採る。リングバッファの深さ (3.5 秒ぶん) と突き合わせる (`TakeOverflows`)
                     var gap = (int)Stopwatch.GetElapsedTime(_handedAt).TotalMilliseconds;
                     if (gap > _worstGap) _worstGap = gap;
-                    // 溢れたぶんは捨てられている。ここからは新しい溜まり方になる
+                    // 溢れたぶんは捨てられている。空いた時間はここから測り直す
                     _handedAt = Stopwatch.GetTimestamp();
                     continue;
                 }
