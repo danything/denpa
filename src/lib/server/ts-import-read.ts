@@ -83,15 +83,17 @@ class Region {
   readonly start = new HeadPts();
   /** 入れ物の始まりを探して読んだバイト数 */
   private read = 0;
+  /**
+   * 入れ物の始まりが決まったか。`ts/ts-head.ts` と同じく、PCR が候補を過ぎたら (それより早い PTS はもう来ない)、
+   * 映像も音声も無いまま `HEAD_BYTES` 読んだら決まる
+   */
+  startKnown: boolean;
 
   constructor(
     private readonly scan: TsScan,
-    private readonly isHead = false,
-  ) {}
-
-  /** 入れ物の始まりが決まったか (映像か音声の PES を見たか、見ないまま `HEAD_BYTES` 読んだ) */
-  get startKnown(): boolean {
-    return this.start.value !== null || this.read >= HEAD_BYTES;
+    isHead = false,
+  ) {
+    this.startKnown = !isHead;
   }
 
   feed(chunk: Uint8Array): void {
@@ -101,19 +103,28 @@ class Region {
     for (const packet of this.packets.feed(chunk)) this.feedPacket(packet);
   }
 
+  /** 入れ物の始まりの候補に PES を 1 つ足し、決まったかを見る。`pcr` はこのパケットの PCR (秒。無ければ NaN) */
+  private findStart(packet: Uint8Array, pcr: number): void {
+    const mark = pesMark(packet);
+    if (mark !== null) this.start.add(mark.id, mark.pts);
+    this.read += packet.length;
+    const start = this.start.value;
+    this.startKnown =
+      this.read >= HEAD_BYTES ||
+      (start !== null &&
+        Number.isFinite(pcr) &&
+        ptsDelta(Math.round(pcr * CLOCK), start) >= 0);
+  }
+
   private feedPacket(packet: Uint8Array): void {
     this.synced = true;
-    if (this.isHead && this.read < HEAD_BYTES) {
-      const mark = pesMark(packet);
-      if (mark !== null) this.start.add(mark.id, mark.pts);
-      this.read += packet.length;
-    }
     const pid = packetPid(packet);
     const pcr = readPcr(packet);
     if (Number.isFinite(pcr)) {
       if (!this.firstPcr.has(pid)) this.firstPcr.set(pid, pcr);
       this.lastPcr.set(pid, pcr);
     }
+    if (!this.startKnown) this.findStart(packet, pcr);
     // ペイロードのあるパケットのスクランブルを PID ごとに数える (どの局の ES かは最後に決める)
     if ((packet[3]! & 0x10) !== 0)
       this.scan.count(pid, (packet[3]! & 0xc0) !== 0);
@@ -291,12 +302,7 @@ function summarize(scan: TsScan, head: Region, tail: Region): TsFacts | null {
   const headAt =
     first === null
       ? null
-      : Math.round(
-          first.at -
-            since(first, firstPcr) * 1000 +
-            // 一周や飛びを読み違えた大きな値は使わない
-            (Math.abs(lag) < 60 ? lag : 0) * 1000,
-        );
+      : Math.round(first.at - since(first, firstPcr) * 1000 + lag * 1000);
   const tailAt =
     last === null
       ? null
