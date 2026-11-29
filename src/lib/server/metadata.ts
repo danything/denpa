@@ -1,6 +1,7 @@
 import { extname } from "node:path";
 
-import type { Range } from "../ts/cm-decide";
+import type { Range } from "@danything/arib/cm-decide";
+
 import { config } from "./config";
 import { removeIfExists } from "./fsx";
 import { recordingInput } from "./recording-io";

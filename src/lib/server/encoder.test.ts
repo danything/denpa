@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { concatBytes } from "@danything/arib/bytes";
+import { scanOutputs } from "@danything/arib/cm-scan";
 import { MmtServiceFilter } from "@danything/arib/mmt-service-filter";
 import {
   packetize,
@@ -21,7 +22,6 @@ import {
 } from "@danything/arib/synth";
 import { SynthMmtAv } from "@danything/arib/synth-mmt-av";
 
-import { scanOutputs } from "./cm-scan";
 import { config } from "./config";
 import {
   buildArgs,

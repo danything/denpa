@@ -13,7 +13,7 @@ import { join } from "node:path";
  * 覚えたロゴ (`own-logo-*.bin`) の置き場まわり。
  *
  * 見るのは**覚えたかどうかの判断**と、**同じ映像を映している局の束ね方**。
- * 覚え方そのものは `ts/logo-detect.test.ts`。
+ * 覚え方そのものは `packages/arib/src/logo-detect.test.ts`。
  *
  * **DB には触らない。** 行を渡すだけで試せるようにしてある。
  */

@@ -16,10 +16,10 @@
  * - **当てるときは、覚えた縁の向きが何割そろうか**を見る (`score`)。後ろの柄が
  *   たまたま揃うぶんは、同じ型を斜めにずらした所で測って差し引く
  *
- * DOM もファイルも触らない純粋な計算。コマを抜くのは `server/logo-own.ts`。
+ * DOM もファイルも触らない純粋な計算。ffmpeg に渡す引数と届いたコマの読み取りは `logo-scan.ts`。
  */
 
-import { CORNERS, pickArea, type Rect, regionOf } from "./logo-area";
+import { CORNERS, pickArea, type Rect, regionOf } from "./logo-area.js";
 
 /**
  * 画素ごとの「線の向き」の和。**角を倍にした単位ベクトル**を足したもの。

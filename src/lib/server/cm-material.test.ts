@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { CUT_WEAK } from "../ts/cm-decide";
+import { WEAK_CUT } from "@danything/arib/cm-decide";
+
 import {
   type CmMaterial,
   CUT_KEEP,
@@ -94,5 +95,5 @@ describe("材料の控え", () => {
  * 落ちたら (決め方の弱い切れ目の下限を下げたら)、`CUT_KEEP` を同じだけ下げて `MATERIAL_VERSION` を上げる
  */
 test("控えは決め方が使う弱い切れ目まで持つ", () => {
-  expect(CUT_KEEP).toBeLessThanOrEqual(CUT_WEAK);
+  expect(CUT_KEEP).toBeLessThanOrEqual(WEAK_CUT);
 });

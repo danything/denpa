@@ -2,24 +2,21 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Range } from "../ts/cm-decide";
-import { framer } from "../ts/logo-detect";
-import { config } from "./config";
-import { recordingInput } from "./recording-io";
-import { run } from "./stream";
+import type { Range } from "./cm-decide.js";
+import { framer } from "./logo-detect.js";
 
 /**
- * **CM 検出の材料を、1 回だけデコードして取る。**
+ * **CM 検出の材料を、1 回だけデコードして取る。** ffmpeg に足す出力の引数を作り、出力を読む。ffmpeg を起動するのは使う側。
  *
  * 取るのは 3 つ。どれもコマの時刻 (ffmpeg の時刻) にそろえて返す。
  *
  * - 場面の切れ目は、`scdet` の点をコマごとに `metadata` で一時ファイルへ書く (1 コマ 2 行)
- * - 局ロゴの枠は、枠だけ切り出した白黒のコマを標準出力へ出す。点を付けるのは呼ぶ側 (`logo-own.ts`)
+ * - 局ロゴの枠は、枠だけ切り出した白黒のコマを標準出力へ出す。点を付けるのは呼ぶ側 (`logo-scan.tracker`)
  * - 無音は、主音声の `silencedetect` を `ametadata` で一時ファイルへ書く
  *
- * ふだんは**エンコードと同じ ffmpeg で一緒に読む** (`scanReader` の `outputs` をエンコードする出力のあとに足す。
- * `encoder.ts`)。ここの `scan` が自分で ffmpeg を起動するのは、ロゴを覚え直して枠だけ読み直すとき、
- * CM 検出だけやり直すとき、エンコードのあとに音だけ読み直すとき。
+ * denpa はふだん**エンコードと同じ ffmpeg で一緒に読む** (`scanReader` の `outputs` をエンコードする出力のあとに足す)。
+ * 自分で ffmpeg を起動して読むのは、ロゴを覚え直して枠だけ読み直すとき、CM 検出だけやり直すとき、
+ * エンコードのあとに音だけ読み直すとき (denpa の `cm-run.scan`)。
  *
  * **材料は標準エラーに出させない。** ffmpeg は書き切れないログの行をエラーにせず捨てるので、エンコードと一緒に読むと
  * 行が落ちる (実測 30 分で 54712 行のうち 1 行)。ファイルへ書かせれば落ちない。標準エラーから読むのはコンテナの尺 (`Duration:`) だけ。
@@ -47,13 +44,6 @@ export interface ScanWant {
   logo?: ScanLogo | null;
   /** 無音を測るか */
   audio: boolean;
-}
-
-interface ScanOptions extends ScanWant {
-  signal?: AbortSignal | undefined;
-  timeoutMs: number;
-  /** 入力の前に置く引数。エンコードと同じだけ先頭を捨てる (`-ss`) ときに */
-  before?: string[];
 }
 
 export interface Scan {
@@ -261,59 +251,4 @@ export function scanReader(want: ScanWant): ScanReader {
       };
     },
   };
-}
-
-/** 自分で ffmpeg を起動して読むときの引数 (`before` は入力の前に置く) */
-function scanArgs(
-  input: string,
-  outputs: string[],
-  before: string[] = [],
-): string[] {
-  // 読んだ所は標準エラーへ (`-progress`)。CM 検出だけやり直すときの進み具合 (`onTime`)
-  return [
-    config.ffmpeg,
-    "-hide_banner",
-    "-nostats",
-    "-v",
-    "info",
-    "-progress",
-    "pipe:2",
-    ...before,
-    ...recordingInput(input),
-    ...outputs,
-  ];
-}
-
-const PROGRESS = /^out_time_us=(\d+)$/;
-
-/** 録画を 1 回だけデコードして、CM 検出の材料を取る (エンコードと一緒に読まないとき) */
-export async function scan(
-  input: string,
-  options: ScanOptions & { onTime?: (seconds: number) => void },
-): Promise<Scan> {
-  const reader = scanReader(options);
-  const other: string[] = [];
-  const result = await run(scanArgs(input, reader.outputs, options.before), {
-    signal: options.signal,
-    timeoutMs: options.timeoutMs,
-    // 録ったあとの処理なので、ライブに CPU を譲る (stream.lowerPriority)
-    lowPriority: true,
-    ...(reader.onStdout ? { onStdout: reader.onStdout } : {}),
-    onStderrLine: (line) => {
-      if (reader.line(line)) return;
-      const progress = PROGRESS.exec(line);
-      if (progress !== null) {
-        options.onTime?.(Number(progress[1]) / 1e6);
-        return;
-      }
-      // 落ちた理由を読むために、材料でない行 (警告・エラー) の末尾だけ残す
-      if (line !== "" && !line.includes("=")) other.push(line);
-      if (other.length > 5) other.shift();
-    },
-  }).catch((error) => {
-    // 一時フォルダを消す (`result` が消す)
-    reader.result(-1, "");
-    throw error;
-  });
-  return reader.result(result.code, other.join("\n"));
 }

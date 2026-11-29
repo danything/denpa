@@ -1,11 +1,11 @@
-import { eq } from "drizzle-orm";
-
 import {
   intersect,
   MISSING_MIN,
   missingVideo,
   totalLength,
-} from "../ts/cm-decide";
+} from "@danything/arib/cm-decide";
+import { eq } from "drizzle-orm";
+
 import type { Recording, VideoLoss } from "../types";
 import type { CmMaterial } from "./cm-material";
 import { orm } from "./db";
@@ -20,7 +20,7 @@ import { recordings } from "./schema";
  * 2.2 GB しかなく、映像は 18 分 50 秒で止まっていた)。届いたバイト数は局と番組で大きく違うので、量からは決められない。
  *
  * - 測る範囲は、番組の時刻のうち録り始めてから録り終えるまで。マージンの所と、チューナーを譲った所 (`format.clipNote`) は入れない
- * - 映像が無かった所は、コマの時刻が `MISSING_MIN` 秒以上空いた所 (`ts/cm-decide.missingVideo`)。範囲の先頭から 1 コマ目まで、
+ * - 映像が無かった所は、コマの時刻が `MISSING_MIN` 秒以上空いた所 (`cm-decide.missingVideo`)。範囲の先頭から 1 コマ目まで、
  *   最後のコマから範囲の終わりまでも数える (入れ物の尺より手前で映像が止まった録画もある)
  * - 材料の時刻は、足すと入れ物の先頭からの秒になる (`offset`)。入れ物の先頭の放送時刻は `ts_head`
  *   (測れていなければ録り始める予定の時刻。`recording.tsHeadOf`)

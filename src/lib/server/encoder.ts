@@ -16,6 +16,11 @@ import {
   CAPTION_TEXT_VERSION,
   type CaptionPages,
 } from "@danything/arib/caption-text";
+import {
+  type Scan,
+  type ScanReader,
+  scanReader,
+} from "@danything/arib/cm-scan";
 import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 
 import { audioChannels, audioTitles, DUAL_MONO } from "#lib/arib.js";
@@ -51,7 +56,7 @@ import {
   shiftRanges,
 } from "./cm";
 import { loadMaterial, saveMaterial } from "./cm-material-store";
-import { type Scan, scan, type ScanReader, scanReader } from "./cm-scan";
+import { scan } from "./cm-run";
 import { config } from "./config";
 import { noteDecoded, noteStillScrambled } from "./contracts";
 import { affected, now, orm } from "./db";

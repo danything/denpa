@@ -9,7 +9,7 @@ import {
   scanLine,
   scanOutputs,
   scanReader,
-} from "./cm-scan";
+} from "./cm-scan.js";
 
 /**
  * CM 検出の材料を 1 回のデコードで取るところ (`cm-scan.ts`)。ffmpeg は動かさず、

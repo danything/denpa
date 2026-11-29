@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import type { Rect } from "./logo-area";
-import { addFrame, emptyOrientation, findArea } from "./logo-detect";
+import type { Rect } from "./logo-area.js";
+import { addFrame, emptyOrientation, findArea } from "./logo-detect.js";
 
 /**
  * ロゴの在り処の選び方 (`logo-area.pickArea`)。強さは自前のロゴ判定と同じ
@@ -15,7 +15,7 @@ import { addFrame, emptyOrientation, findArea } from "./logo-detect";
 
 const W = 960;
 const H = 720;
-/** 上下の帯の高さ。`server/logo-own.ts` と同じく縦の 1/5 */
+/** 上下の帯の高さ。`logo-scan.learnReader` と同じく縦の 1/5 */
 const BAND = Math.round(H / 5) & ~1;
 
 /** 番組のコマ 1 枚 (8bit グレースケール) */
@@ -23,7 +23,7 @@ interface Frame {
   data: Uint8Array;
 }
 
-/** 上下の帯で向きを足し合わせて割り出す。`server/logo-own.ts` の覚え方と同じ */
+/** 上下の帯で向きを足し合わせて割り出す。`logo-scan.learnReader` の覚え方と同じ */
 function find(frames: Frame[]): Rect | null {
   const top = emptyOrientation(W, BAND);
   const bottom = emptyOrientation(W, BAND);

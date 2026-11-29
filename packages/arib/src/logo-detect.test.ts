@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { type Rect, regionOf } from "./logo-area";
+import { type Rect, regionOf } from "./logo-area.js";
 import {
   addFrame,
   bandHeight,
@@ -17,7 +17,7 @@ import {
   mergeModel,
   readLogo,
   score,
-} from "./logo-detect";
+} from "./logo-detect.js";
 
 /**
  * 自前のロゴ判定 (`logo-detect.ts`)。
@@ -85,7 +85,7 @@ function frame(rand: () => number, logo: boolean, base?: number): Uint8Array {
   return data;
 }
 
-/** 上下の帯 (高さ H/5) で向きを足し合わせる。`server/logo-own.ts` の覚え方と同じ */
+/** 上下の帯 (高さ H/5) で向きを足し合わせる。`logo-scan.learnReader` の覚え方と同じ */
 function learn(frames: Uint8Array[]) {
   const band = bandHeight(H);
   const top = emptyOrientation(W, band);
