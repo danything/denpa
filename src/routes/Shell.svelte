@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { afterNavigate, goto } from "$app/navigation";
+  import { afterNavigate, beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
-  import { navigating, page } from "$app/state";
+  import { navigating, page, updated } from "$app/state";
   import { onMount, type Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import CalendarDays from "~icons/lucide/calendar-days";
@@ -14,6 +14,7 @@
   import Settings from "~icons/lucide/settings";
   import Tv from "~icons/lucide/tv";
 
+  import { loadsFully } from "#lib/app-update.js";
   import type { ChannelNotice as NoticeKind } from "#lib/channel-notice.js";
   import ChannelAlert from "#lib/components/ChannelAlert.svelte";
   import ChannelAlertDot from "#lib/components/ChannelAlertDot.svelte";
@@ -219,6 +220,31 @@
   });
 
   /**
+   * **サーバが新しいバージョンになっていたら、画面ごと読み込み直す** (いつ替えるかは `#lib/app-update.ts`)。
+   *
+   * 画面に戻ってきたとき (下の `refresh`) は、その場で読み込み直してよい画面だけ替える。
+   * 映像の画面と /offline は再生が始めからになるので替えない。開いてから入力した画面 (`edited`) は打ったものが消えるので替えない。
+   * どちらも、次に別の画面へ移るときに替わる (`beforeNavigate`)
+   */
+  let edited = false;
+  const replaceable = () => !edited && !video && page.route.id !== "/offline";
+  onMount(() => {
+    const mark = () => {
+      edited = true;
+    };
+    document.addEventListener("input", mark, true);
+    return () => document.removeEventListener("input", mark, true);
+  });
+  afterNavigate(({ from, to }) => {
+    if (from?.url.pathname !== to?.url.pathname) edited = false;
+  });
+  beforeNavigate((move) => {
+    if (!updated.current || move.to === null || !loadsFully(move)) return;
+    move.cancel();
+    location.href = move.to.url.href;
+  });
+
+  /**
    * **戻ってきたら読み直す。** PWA は閉じても捨てられず、次に開くと前に閉じたときの一覧がそのまま出る。
    * 通知 (`liveUpdates`) の接続も凍っている間に切られ、その間に起きたことは流れてこない (溜めていない)。
    *
@@ -229,7 +255,16 @@
   onMount(() => {
     const refresh = () => {
       if (document.visibilityState !== "visible") return;
+      if (updated.current && replaceable()) {
+        location.reload();
+        return;
+      }
       reload();
+      // SvelteKit も戻ったときに確かめる。確かめている最中なら、取得を重ねずにその結果を待つ
+      void updated.check().then((fresh) => {
+        if (fresh && document.visibilityState === "visible" && replaceable())
+          location.reload();
+      });
     };
     const restored = (event: PageTransitionEvent) => {
       if (event.persisted) refresh();
