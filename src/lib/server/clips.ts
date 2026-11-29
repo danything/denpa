@@ -640,8 +640,8 @@ function build(id: number): Promise<void> {
 }
 
 /**
- * `build` の中身。作っている間に消されたら何もしない。作れなかったら (読めるのは確かめてあるので、
- * ふつうは起きない) 行ごと消す。撮ったものが一覧に残り続けて、開くと画像が無い、とならないように
+ * `build` の中身。作っている間に消されたら何もしない。作れなかったら (時間切れ・ディスクが一杯など。読めるのは確かめてある)、
+ * 行と元の画像を残して戻る。次に画像を開いたときに `clipReady` が作り直す (保存しましたと出たものを消さない)
  */
 async function buildImages(id: number): Promise<void> {
   const clip = clipById(id);
@@ -660,11 +660,7 @@ async function buildImages(id: number): Promise<void> {
     const encoded = await encode(join(dir, frame), layers, full, small);
     // 作っている間に消された。ここからは await を挟まないので、もう消されない
     if (clipById(id) === undefined) return;
-    if (!encoded) {
-      deleteClips([id]);
-      emit("clips");
-      return;
-    }
+    if (!encoded) return;
     renameSync(full, clipPath(clip.file));
     renameSync(small, clipPath(clip.file, true));
     // 重ねの無いものは元を残さない (出し入れするものが無い)
@@ -757,7 +753,12 @@ export async function saveClip(
       const file = clipFile(added.id, takenAt);
       mkdirSync(dirname(clipPath(file)), { recursive: true });
       renameSync(src, clipSrcDir(file));
-      tx.update(clips).set({ file }).where(eq(clips.id, added.id)).run();
+      try {
+        tx.update(clips).set({ file }).where(eq(clips.id, added.id)).run();
+      } catch (error) {
+        rmSync(clipSrcDir(file), { recursive: true, force: true });
+        throw error;
+      }
       return { ...added, file };
     });
     void build(row.id);

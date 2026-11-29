@@ -941,7 +941,7 @@ exec "${fake}" "$@"
     }
   });
 
-  test("作れなかったら行ごと消す", async () => {
+  test("作れなかったら行と元の画像を残し、次に画像を開いたときに作り直す", async () => {
     // 読めるかの確かめは通り、AVIF を作るときだけ落ちる
     const failing = join(root, "ffmpeg-fail-avif.sh");
     writeFileSync(
@@ -961,7 +961,21 @@ exec "${fake}" "$@"
       );
       const file = fileOfId(clip.id);
       await clipReady({ id: clip.id, file });
-      expect(orm().select().from(clips).all()).toEqual([]);
+      expect(orm().select().from(clips).all()).toHaveLength(1);
+      expect(existsSync(clipSrcDir(file))).toBe(true);
+      expect(existsSync(clipPath(file))).toBe(false);
+      // 作れないままなら 404
+      const status = await clipImage({ ...clip, file }, false, null).then(
+        (res) => res.status,
+        (thrown: { status?: number }) => thrown.status,
+      );
+      expect(status).toBe(404);
+
+      config.ffmpeg = fake;
+      expect((await clipImage({ ...clip, file }, false, null)).status).toBe(
+        200,
+      );
+      // 重ねの無いものは、作り終えたら元を消す
       expect(existsSync(clipSrcDir(file))).toBe(false);
     } finally {
       config.ffmpeg = fake;
