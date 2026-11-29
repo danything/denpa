@@ -159,11 +159,15 @@ public static class Dt295NativeProbe
                     var confirmMs = -1.0;
                     if (!confirmed.IsCompleted)
                     {
-                        if (!confirmed.Wait(Dt295NativeTuner.LockWait)) throw new IOException(ITuneDevice.SyncFailed);
+                        // ストリームが終われば (期限で受信の確認のスレッドが止めた)、待たずに失敗と数える
+                        while (!confirmed.Wait(10))
+                        {
+                            if (!tuner.Tuned || clock.Elapsed > Dt295NativeTuner.LockWait + TimeSpan.FromSeconds(1)) throw new IOException(ITuneDevice.SyncFailed);
+                        }
                         confirmMs = clock.Elapsed.TotalMilliseconds;
                     }
                     results.Add((true, total, lockMs, confirmMs, null));
-                    output.WriteLine($"{i,4}: 成功 {total:F0} ms (受信の確認 {lockMs:F0} ms{(confirmMs >= 0 ? $"、B 階層のロックから始めて、選局から受信の確認が通るまで {confirmMs:F0} ms" : "")})");
+                    output.WriteLine($"{i,4}: 成功 {total:F0} ms (受信の確認 {lockMs:F0} ms){(confirmMs >= 0 ? $"。B 階層のロックから始め、選局から受信の確認が通るまで {confirmMs:F0} ms" : "")}");
                 }
                 catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException)
                 {

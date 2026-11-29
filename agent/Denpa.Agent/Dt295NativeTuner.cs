@@ -462,7 +462,7 @@ public sealed class Dt295NativeTuner : ITuneDevice
     private Dt295NativeStream? _stream;
     private bool _satellite;
 
-    /// <summary>最後に合わせて取り込みを始めたもの (どの機材で、どのチャンネルか)。選局が途中で失敗したら null。理由を残して終わったストリーム (あとから受信の確認が通らなかったときも) のあとは、次の <see cref="Tune"/> で null にする</summary>
+    /// <summary>最後に合わせて取り込みを始めたもの (どの機材で、どのチャンネルか)。選局が途中で失敗したら null。理由を残して終わったストリームのあとは、次の <see cref="Tune"/> で null にする。取り込みを始めたあとで受信の確認が通らなかったときも同じ</summary>
     private (Dt295NativeDevice Device, ChannelTable.Tuning Tuning, uint StreamId)? _last;
 
     /// <summary>同じチャンネルのまま受信が続いているかを確かめる時間の上限 (受かっていれば地上波は 1 周、衛星は数周で済む)</summary>
