@@ -2,7 +2,14 @@ import { readFile } from "node:fs/promises";
 
 import type { BrowserContext, Page } from "@playwright/test";
 
-import { expect, goto, stopGuideClock, test } from "./helpers";
+import {
+  expect,
+  goto,
+  reserveSoon,
+  stopGuideClock,
+  syncEpg,
+  test,
+} from "./helpers";
 
 /**
  * ホーム画面に置いて、アプリのように開けること。
@@ -697,4 +704,36 @@ test.describe("新しいバージョンに替える", () => {
       await context.unrouteAll();
     }
   });
+});
+
+/**
+ * **開き直したアプリは、閉じていた間に増えた予約や録画を一覧に出すこと。**
+ *
+ * 閉じている (凍っている) 間は通知 (SSE) が届かない。ここでは通知の接続を始めから断って、
+ * その間にほかの画面で予約を足す。戻ってきたときの読み直し (`Shell.svelte`) だけで一覧に出るかを見る
+ */
+test("通知が届かない間に増えた予約も、戻ってきたら一覧に出る", async ({
+  page,
+  context,
+  request,
+}) => {
+  await syncEpg(request);
+  await context.route("**/api/events", (route) => route.abort());
+  await goto(page, "/");
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+
+  const other = await context.newPage();
+  const programId = await reserveSoon(other, request, "GR");
+  await other.close();
+  const row = page.locator(
+    `[data-testid="reservation-row"][data-program-id="${programId}"]`,
+  );
+  // 通知が届かないので、戻ってくるまでは前のまま
+  await page.waitForTimeout(1_000);
+  await expect(row).toHaveCount(0);
+
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect(row).toHaveCount(1);
 });
