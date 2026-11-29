@@ -81,7 +81,10 @@ class Region {
    * 入れ物の始まりの候補 (先頭の部分だけ)。`ts/seek.ts` の `tsHead` (再生位置 0) と同じく、どの局の PES も `HEAD_BYTES` まで見る
    */
   readonly start = new HeadPts();
-  /** 入れ物の始まりを探して読んだバイト数 */
+  /**
+   * 入れ物の始まりを探して読んだバイト数。`ts/ts-head.ts` と同じく、切り分けたパケットの数で数える。
+   * 先頭を読む上限 `HEAD_MAX` (32 MB) は `HEAD_BYTES` (4 MB) より大きいので、PCR の無い TS もその前に決まる
+   */
   private read = 0;
   /**
    * 入れ物の始まりが決まったか。`ts/ts-head.ts` と同じく、PCR が候補を過ぎたら (それより早い PTS はもう来ない)、
