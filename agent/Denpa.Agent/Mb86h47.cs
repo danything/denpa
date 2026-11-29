@@ -94,7 +94,7 @@ public sealed class Mb86h47 : II2c
     private uint _chunkSequence;
     private int _chunkSlot;
 
-    /// <summary>bulk の塊の応答が時間内に来なかった。置き場の数がコア 1 とずれたかもしれないので、ボードは開き直す (<see cref="Zd1jBoard.Faulted"/>)</summary>
+    /// <summary>bulk の塊の応答が時間内に来なかった。置き場の数がコア 1 とずれたかもしれないので、ボードは開き直す (<see cref="PortOwner{TSelf}.Faulted"/>)</summary>
     public bool Dead { get; private set; }
 
     // 流し始めの準備 (9.2)。待ちの間に 1 つずつ回す

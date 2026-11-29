@@ -44,7 +44,7 @@ internal sealed class FakeCxdReceiver(byte address)
     /// <summary>J.83B の TS の状態 (T のバンク 40 の 10。bit5 が TS のロック。仕様書 7.5)。既定はロックしている</summary>
     public byte CableTs { get; set; } = 0x20;
 
-    /// <summary>T のレジスタ (バンク、番地)</summary>
+    /// <summary>T のレジスタ (バンク、アドレス)</summary>
     public Dictionary<(byte Bank, byte Register), byte> T { get; } = [];
 
     public Dictionary<byte, byte> X { get; } = [];
@@ -122,7 +122,7 @@ internal sealed class FakeCxdBus : ICxdBus
             var values = data[1..].ToArray();
             if (values.Length == 0)
             {
-                // 読む番地を決めるだけ (仕様書 1.3)
+                // 読むアドレスを決めるだけ (仕様書 1.3)
                 _pending[address] = register;
             }
             else if (_byT.TryGetValue(address, out var t))
@@ -154,7 +154,7 @@ internal sealed class FakeCxdBus : ICxdBus
     {
         lock (_gate)
         {
-            if (!_pending.Remove(address, out var register)) throw new InvalidOperationException($"0x{address:X2} の読む番地を書かずに読んだ");
+            if (!_pending.Remove(address, out var register)) throw new InvalidOperationException($"0x{address:X2} の読むアドレスを書かずに読んだ");
             if (_byT.TryGetValue(address, out var t))
             {
                 Log.Add($"{Prefix(t)}T {register:X2}?");

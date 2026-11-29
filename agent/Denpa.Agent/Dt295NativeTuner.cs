@@ -73,7 +73,7 @@ internal sealed class NativeTsFramer
 /// 実機の試験では 30 Mbps を欠けなく送れ、ホストの CPU 時間も少なかった (32 個にすると CS22 の 6 秒で 313 ms から 797 ms に増えた)。
 /// 取り込みを始めてから <see cref="InitialKickWindow"/> (600 ms) は、機材のプログラムでカードを送受信する形 (<see cref="Dt295NativeLink.CardProgram"/>) のときだけ <see cref="InitialKickPackets"/> 個 (32 KiB) にして最初の ECM の待ちを抑え、
 /// その後は同じ機材のカードが読み書きしている間 (<see cref="Dt295NativeLink.CardBusy"/>) だけ <see cref="CardKickPackets"/> 個 (64 KiB) にする。
-/// 実機 (PIX-DT295) では、地上波の切り替え直後の ECM 応答中央値が 122 ms から 92 ms に縮み、CS18・CS22 (各 20 秒の復号付き) と地上波・BS15 の切り替えで連続性の飛びは 0 回だった
+/// 実機 (PIX-DT295) では、地上波の切り替え直後の ECM の応答の中央値が 122 ms から 92 ms に縮み、CS18・CS22 (各 20 秒の復号付き) と地上波・BS15 の切り替えで連続性の飛びは 0 回だった
 /// </summary>
 internal sealed class Dt295NativeStream
 {

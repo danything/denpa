@@ -81,7 +81,7 @@ public partial class It930xConcurrencyTests
     /// 偽のブリッジが受けた I2C を、バスごとの順で確かめる。見つけた食い違いを返す (無ければ空)。
     /// <list type="bullet">
     /// <item>中継を開けてから (X <c>08</c> ← <c>01</c>) 閉じるまで、同じバスのほかの復調器 (T・X) に届いていない (チューナーは同じアドレス 0x60 なので、中継の区切りは交えない。CXD2856 の仕様書 1.4)</item>
-    /// <item>読む番地を書いた (1 バイトの書き込み) 次の同じバスの I2C は、同じ相手からの読み出し (IT930x の仕様書 4.1)</item>
+    /// <item>読むアドレスを書いた (1 バイトの書き込み) 次の同じバスの I2C は、同じ相手からの読み出し (IT930x の仕様書 4.1)</item>
     /// </list>
     /// </summary>
     private static List<string> Interleaving(FakeIt930x usb, It930xModel model)
@@ -110,7 +110,7 @@ public partial class It930xConcurrencyTests
 
                 if (select is { } pending)
                 {
-                    if (write || address != pending.Address) problems.Add($"{at}: 0x{pending.Address:X2} の読む番地を書いた ({pending.Line}) あとに、{lines[at]} が入った");
+                    if (write || address != pending.Address) problems.Add($"{at}: 0x{pending.Address:X2} の読むアドレスを書いた ({pending.Line}) あとに、{lines[at]} が入った");
                     select = null;
                 }
                 if (relay is { } open && demod is { } other && other != open) problems.Add($"{at}: 0x{open:X2} の中継を開けている間に {lines[at]} が入った");
@@ -136,13 +136,13 @@ public partial class It930xConcurrencyTests
         {
             // バス 1 の受信機 1 (0x6C) が中継を開けている間に、受信機 2 (0x64) の T に届いた
             usb.Log.AddRange(["I2C W 1 6E 0801", "I2C W 1 60 0100", "I2C W 1 64 0000", "I2C W 1 6E 0800"]);
-            // 読む番地を書いたあと、別の受信機の読み出しが入った
+            // 読むアドレスを書いたあと、別の受信機の読み出しが入った
             usb.Log.AddRange(["I2C W 1 6C FD", "I2C R 1 64 1"]);
         }
         var problems = Interleaving(usb, Pe);
         await Assert.That(problems.Count).IsEqualTo(2);
         await Assert.That(problems[0]).Contains("0x6C の中継を開けている間に I2C W 1 64 0000");
-        await Assert.That(problems[1]).Contains("0x6C の読む番地を書いた");
+        await Assert.That(problems[1]).Contains("0x6C の読むアドレスを書いた");
     }
 
     [Test]

@@ -65,7 +65,7 @@ $WakeTask = 'denpa-wake'
 $FirewallRule = 'denpa'
 # 通知領域のアイコン (tray/Denpa.Tray)。エージェントと同じ zip に入っていて、サインインしたら HKLM の Run から起きる
 $TrayExe = Join-Path $Prefix 'bin\denpa-tray.exe'
-# libwdi の wdi-simple.exe (Zadig のコマンドライン版)。エージェントと同じ zip に入っていて、-WinUsb が使う
+# libwdi の wdi-simple.exe (Zadig と同じ libwdi のコマンドラインのツール)。エージェントと同じ zip に入っていて、-WinUsb が使う
 $WdiSimple = Join-Path $Prefix 'bin\libwdi\wdi-simple.exe'
 $RunKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'denpa'

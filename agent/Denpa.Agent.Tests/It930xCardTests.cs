@@ -2,7 +2,7 @@ namespace Denpa.Agent.Tests;
 
 /*
  * IT930x の機材の内蔵カードリーダー (It930xCard.cs) を、偽のブリッジ (It930xFakes.cs の UART のモデル) で確かめる。
- * 手順と番地は ITE の SDK (api/IT9300.c の IT9300_bcas*、brRegister.h・brVariable.h) のもの。
+ * 手順とアドレスは ITE の SDK (api/IT9300.c の IT9300_bcas*、brRegister.h・brVariable.h) のもの。
  * 偽のカードの振る舞い (OVA_UART_REALSEND のあとの区切りでまとめて渡す、GPIOH14 を 1 に戻すと ATR を返す) は偽物で決めたもので、実機の値ではない。
  * 受けた数が増えなくなるまで待つことと S(IFS) は、PX-MLT5PE の実機で B-CAS を読んで決めた (It930xCard.cs)。
  */
