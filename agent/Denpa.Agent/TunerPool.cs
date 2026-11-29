@@ -641,11 +641,20 @@ public sealed class TunerPool(
 
     private void OnExit(Lease lease)
     {
+        var unsynced = lease.Error is not null && lease.Error.Contains(ITuneDevice.SyncFailed, StringComparison.Ordinal);
         lock (_gate)
         {
             if (!Forget(lease)) return;
+            if (unsynced) _unsynced[(lease.Tuner, lease.Type, lease.Channel)] = Environment.TickCount64;
             // 選局が落ちた。利用者には失敗として伝える (失敗を伝えずに終わると空ファイルになる)
             lease.Dismiss($"選局が終了しました{(lease.Error is null ? "" : $" ({lease.Error})")}");
+        }
+        if (unsynced)
+        {
+            lock (_deviceGate)
+            {
+                if (_held.TryGetValue(lease.Tuner, out var held) && held.Channel == lease.Channel) held.Channel = null;
+            }
         }
         onChange();
     }

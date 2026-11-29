@@ -30,6 +30,9 @@ public class TunerPoolTests
         /// <summary>選局すると、ロックしたのにこの受信機だけ TS が届かないと答える (同じ機材のほかの受信機には TS が届いている IT930x の機材)</summary>
         public bool Stalled { get; init; }
 
+        /// <summary>設定されていれば、その回数のパケットを返したあとに読み出しで <see cref="ITuneDevice.SyncFailed"/> を送出する</summary>
+        public int? FailReadAfterPackets { get; init; }
+
         public FakeTuner(string path, TimeSpan tune, TimeSpan read, StreamFormat format = StreamFormat.Ts, byte[]? content = null)
         {
             Path = path;
@@ -55,6 +58,7 @@ public class TunerPoolTests
         /// <summary>TS の読み出しが返すパケットの並び。くり返し 1 パケットずつ返す。null ならヌルパケット</summary>
         public byte[]? Content { get; }
         private int _at;
+        private int _reads;
         public readonly ManualResetEventSlim Tuning = new();
 
         private void Enter()
@@ -102,6 +106,10 @@ public class TunerPoolTests
                 try
                 {
                     Thread.Sleep(read);
+                    if (owner.FailReadAfterPackets is { } limit && Interlocked.Increment(ref owner._reads) > limit)
+                    {
+                        throw new IOException(ITuneDevice.SyncFailed);
+                    }
                     if (owner.Format == StreamFormat.Tlv)
                     {
                         NullTlv.CopyTo(buffer.AsSpan(offset));
@@ -848,6 +856,50 @@ public class TunerPoolTests
         public EcmAnswer Ecm(ReadOnlySpan<byte> ecm) => throw new InvalidOperationException("カードに問い合わせました");
         public int Emm(ReadOnlySpan<byte> payload) => throw new InvalidOperationException("カードに問い合わせました");
         public int Confirm(ReadOnlySpan<byte> verificationData, ushort dateMjd) => throw new InvalidOperationException("カードに問い合わせました");
+    }
+
+    /// <summary>
+    /// **TS を出したあとに受信の確認が期限切れになったとき (<see cref="ITuneDevice.SyncFailed"/>)、
+    /// 閉じて開いたまま後回しにし (<c>_unsynced</c>)、次の選局では同じ組の別チューナーを選ぶ**</summary>
+    [Test]
+    public async Task TS_を出したあとに_SyncFailed_で終わったら後回しにして次の選局で別チューナーを選ぶ(CancellationToken cancel)
+    {
+        await Task.Yield();
+        var content = Enumerable.Range(0, 8)
+            .SelectMany(_ => new B25Tests.Ts().Videos(1, null).Wire)
+            .ToArray();
+        var opened = new List<FakeTuner>();
+        var pool = new TunerPool([Spec("A", "fake:a"), Spec("B", "fake:b")], () => { }, new TuneOptions(), spec =>
+        {
+            var tuner = new FakeTuner(spec.Device!, TimeSpan.Zero, TimeSpan.FromMilliseconds(1), content: content)
+            {
+                FailReadAfterPackets = spec.Device == "fake:a" ? 4 : null,
+            };
+            lock (opened) opened.Add(tuner);
+            return tuner;
+        });
+        try
+        {
+            var first = pool.Open("GR", "T27", 3, "epg T27");
+            var chunks = 0;
+            await foreach (var _ in first.Reader.ReadAllAsync(cancel)) chunks++;
+
+            await Assert.That(chunks).IsGreaterThan(0);
+            await Assert.That(first.FailedWith).Contains(ITuneDevice.SyncFailed);
+            var a = opened.Single(t => t.Path == "fake:a");
+            await Assert.That(a.Closed).IsFalse();
+            await Assert.That(pool.Status()[0]!["channel"] is null).IsTrue();
+
+            // 次の同じチャンネルへの選局では A を後回しにし、B を選ぶ
+            var second = pool.Open("GR", "T27", 3, "epg T27");
+            await Assert.That(opened.Count(t => t.Path == "fake:b")).IsEqualTo(1);
+            await Assert.That(a.Tunes).IsEqualTo(1);
+            second.Leave();
+        }
+        finally
+        {
+            pool.CloseAll();
+        }
     }
 }
 
