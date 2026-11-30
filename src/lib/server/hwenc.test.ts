@@ -593,11 +593,7 @@ describe("Windows の QSV・AMF", () => {
       "-filter_hw_device",
       "qs",
     ]);
-    expect(args.filter).toEqual([
-      "format=nv12",
-      "hwupload=extra_hw_frames=64",
-      "format=qsv",
-    ]);
+    expect(args.filter).toEqual(["format=nv12", "hwupload", "format=qsv"]);
     expect(args.encoder).toEqual([
       "h264_qsv",
       "-preset:v",
