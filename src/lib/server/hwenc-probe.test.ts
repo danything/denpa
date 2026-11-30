@@ -136,6 +136,58 @@ test("H.264・H.265 は初めから CQP で試し、ICQ では試さない", asy
   });
 });
 
+test("H.264 の VA-API は深度 1 で通れば録画にも使う", async () => {
+  answer = (argv) =>
+    argv.includes("h264_vaapi") && argv[argv.indexOf("-b_depth") + 1] === "2"
+      ? 251
+      : 0;
+  calls.length = 0;
+  const { devices } = await probe();
+  const trials = calls.filter(
+    (argv) => argv.includes("h264_vaapi") && argv.includes("-b_depth"),
+  );
+  expect(trials.map((argv) => argv[argv.indexOf("-b_depth") + 1])).toEqual([
+    "2",
+    "1",
+  ]);
+  const [way] = hwChain("h264", {}, 0, devices);
+  expect(way).toEqual({
+    device: devices[0]!.path,
+    kind: "vaapi",
+    h264BDepth: 1,
+  });
+  expect(hwArgs(way!, "h264").encoder.join(" ")).toBe(
+    "h264_vaapi -rc_mode CQP -qp 24 -compression_level:v 1 -bf 3 -b_depth 1 -b_qfactor 1.3",
+  );
+  const live = calls.find(
+    (argv) => argv.includes("-hwaccel") && argv.includes("h264_vaapi"),
+  );
+  expect(live?.join(" ")).toContain(
+    "h264_vaapi -rc_mode CQP -qp 25 -bf 0 -async_depth 1",
+  );
+});
+
+test.each([
+  ["再試験も落ちる", "Encode failed: Input/output error.", 2],
+  ["ドライバにエンコーダが無い", "No usable encoding entrypoint found.", 1],
+] as const)(
+  "H.264 の VA-API は%sとき候補に入らない",
+  async (_name, error, attempts) => {
+    answer = (argv) => (argv.includes("h264_vaapi") ? 1 : 0);
+    failText = `[h264_vaapi @ 0x1234] [error] ${error}`;
+    calls.length = 0;
+    try {
+      const { devices } = await probe();
+      expect(hwChain("h264", {}, 0, devices)).toEqual([]);
+      expect(calls.filter((argv) => argv.includes("h264_vaapi"))).toHaveLength(
+        attempts,
+      );
+    } finally {
+      failText = "";
+    }
+  },
+);
+
 /** Mesa (AMD) らしい返事。ICQ を持たないが、AV1 も CQP ならエンコードできる */
 function mesa(argv: string[]): number {
   return argv.join(" ").includes("-rc_mode ICQ") ? 1 : 0;
