@@ -1091,7 +1091,11 @@ function readTrialLog(stderr: string): TrialLog {
         : `${line.slice(0, tag.index)}${line.slice(tag.index + tag[0].length)}`;
     const named = /VAAPI driver: (.*?)\.?$/.exec(text);
     if (named !== null) driver = named[1] ?? null;
-    if (tag === null || ["error", "fatal", "panic"].includes(tag[1] ?? ""))
+    // 中身の無い行は段にかかわらず外す (最後の数行を空で埋めないように)
+    if (
+      text.trim() !== "" &&
+      (tag === null || ["error", "fatal", "panic"].includes(tag[1] ?? ""))
+    )
       errors.push(text);
   }
   return { errors, driver };

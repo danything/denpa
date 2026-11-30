@@ -299,6 +299,7 @@ test("Windows の ffmpeg の書き方 (`Task finished with error: …`) と中�
     "[vost#0:0/av1_vaapi @ 0x5503] [error] Task finished with error: Invalid argument",
     "[vost#0:0/av1_vaapi @ 0x5503] [error] Terminating thread with error: Invalid argument",
     "[verbose] ",
+    "[error] ",
   ].join("\n");
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {
