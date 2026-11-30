@@ -131,6 +131,15 @@ export function eucCode(unit: number): number {
   return reverse().get(unit) ?? GETA;
 }
 
+/**
+ * 見ている人が打った字 (ふつうの Unicode) のうち、そのまま EUC-JP の字として持てるものか。
+ * ASCII の印字できる字と、JIS X 0208 の 1〜84 区にある字だけ (半角カナ・3 バイトの字は運用されない。私用領域は打たせない)
+ */
+export function typable(unit: number): boolean {
+  if (unit < 0x80) return unit >= 0x20 && unit < 0x7f;
+  return (unit < PUA_ADDITIONAL || unit > 0xf8ff) && reverse().has(unit);
+}
+
 /** EUC-JP の符号から中の字 (`String.fromCharCode`)。2 バイトの形でなければ符号そのまま */
 export function fromEucCode(code: number): string {
   const lead = (code >> 8) & 0xff;

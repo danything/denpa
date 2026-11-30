@@ -41,6 +41,14 @@ import { BmlDocument, type BmlElement } from "./document";
 import { Dom, type DomHost, numberAttr } from "./dom";
 import { fontIdOf, parseDrcs } from "./drcs";
 import { decodeEuc } from "./euc";
+import {
+  editable,
+  fit,
+  inputMode,
+  maxLength,
+  request,
+  type TextInputRequest,
+} from "./input";
 import { parseMng } from "./mng";
 import { NptClock } from "./npt";
 import { Nvram, type ReceiverInfo, type Store } from "./nvram";
@@ -81,6 +89,7 @@ import { type Realm, Vm } from "./vm";
 import { parseXml } from "./xml";
 
 export type { BmlIp } from "./browser";
+export type { CharacterType, TextInputRequest } from "./input";
 /** Hybridcast のアプリへ写す NVRAM を選ぶ (`DataBroadcast.svelte` がエンジンと一緒に読む) */
 export { visibleFrom } from "./nvram";
 export type { Rect } from "./render";
@@ -146,6 +155,14 @@ export interface BmlOptions {
    * 無ければ開いているものとして扱う。開いたら `open` で知らせる
    */
   opened?: () => boolean;
+  /**
+   * input の文字入力 (TR-B14 第二分冊 1.6)。**入力の画面を出すのは呼ぶ側。** 決まった字を返し、null は取消。
+   * 文書が替わるかフォーカスが外れたら `signal` で知らせ、そのあとの答えは捨てる。無ければ開かない
+   */
+  onTextInput?: (
+    request: TextInputRequest,
+    signal: AbortSignal,
+  ) => Promise<string | null>;
   log?: (message: string) => void;
   /** ページを占める長さの決まり (既定は [budget.ts](budget.ts) の DEFAULT_BUDGET。テストで縮める) */
   budget?: Partial<BudgetLimits>;
@@ -365,6 +382,10 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   private loading = false;
   private currentEvent: Value = null;
   private focusedElement: BmlElement | null = null;
+  /** 開いている文字入力 (`startInput`)。文書が替わる・フォーカスが外れたら止める */
+  private typing: AbortController | null = null;
+  /** フォーカスが来たときの input の値と、見ている人が書き換えたか (onchange は外れるときに。`leave`) */
+  private entered: { value: string; edited: boolean } | null = null;
   private hidden = true;
   private screenLocked = false;
   private readonly timers = new Map<number, Timer>();
@@ -486,6 +507,7 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   destroy(): void {
     this.destroyed = true;
     this.token++;
+    this.stopInput();
     this.queue = [];
     this.clearTimers();
     if (this.ticker !== null) clearInterval(this.ticker);
@@ -639,6 +661,8 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   /** 今の文書の残り (待っているイベント・タイマー・続き) を捨てる。文書を替える前に同期で */
   private abandon(): void {
     this.token++;
+    this.stopInput();
+    this.entered = null;
     this.queue = [];
     this.running = false;
     this.clearTimers();
@@ -1051,7 +1075,7 @@ class Engine implements DomHost, BrowserHost, RenderHost {
 
     // フォーカスは onload より前に当たるが、onfocus は onload の後 (付属 1 5.1.3)
     const first = this.navIndex(0);
-    if (first?.style().visible) {
+    if (first?.style().visible && first.attr("disabled") === null) {
       this.focusedElement = first;
       first.setState("focus");
     }
@@ -1065,8 +1089,10 @@ class Engine implements DomHost, BrowserHost, RenderHost {
       run: () => {
         for (const beitem of this.beitems("ModuleUpdated"))
           this.checkModule(beitem, true);
-        if (this.focusedElement !== null)
+        if (this.focusedElement !== null) {
           this.handle(this.focusedElement, "onfocus", { type: "focus" });
+          this.arrive(this.focusedElement);
+        }
       },
     });
     this.charge(started);
@@ -1326,20 +1352,89 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   focus(element: BmlElement): void {
     const previous = this.focusedElement;
     if (previous === element || !element.style().visible) return;
+    // disabled の input にはフォーカスを移さない (付属 1 A1-5.3.1.3)
+    if (element.tag === "input" && element.attr("disabled") !== null) return;
     if (previous !== null) {
       previous.setState("normal");
-      this.handle(previous, "onblur", { type: "blur" });
+      this.leave(previous);
     }
     this.focusedElement = element;
     element.setState("focus");
     this.handle(element, "onfocus", { type: "focus" });
+    this.arrive(element);
   }
 
   blur(element: BmlElement): void {
     if (this.focusedElement !== element) return;
     element.setState("normal");
     this.focusedElement = null;
+    this.leave(element);
+  }
+
+  /** フォーカスが来た (onfocus を積んだ後)。inputmode="direct" の欄は、ここで文字入力を開く (TR-B14 第二分冊 表 1-11) */
+  private arrive(element: BmlElement): void {
+    if (element.tag !== "input") return;
+    this.entered = { value: element.value, edited: false };
+    if (inputMode(element) === "direct")
+      this.enqueue({
+        kind: "native",
+        token: this.token,
+        run: () => this.startInput(element),
+      });
+  }
+
+  /**
+   * フォーカスが外れる。文字入力を閉じ、見ている人が値を変えていれば onchange、続けて onblur
+   * (付属 1 A1-5.3.1.3。値が同じなら onchange は起こさない)
+   */
+  private leave(element: BmlElement): void {
+    this.stopInput();
+    const entered = this.entered;
+    this.entered = null;
+    if (
+      element.tag === "input" &&
+      entered?.edited === true &&
+      entered.value !== element.value
+    )
+      this.handle(element, "onchange", { type: "change" });
     this.handle(element, "onblur", { type: "blur" });
+  }
+
+  /** 見ている人が input の値を決めた */
+  private enter(element: BmlElement, value: string): void {
+    if (value === element.value) return;
+    element.value = value;
+    if (this.entered !== null) this.entered.edited = true;
+  }
+
+  /** 文字入力を開く (`BmlOptions.onTextInput`)。答えは、まだその欄にフォーカスがあるときだけ入れる */
+  private startInput(element: BmlElement): void {
+    const ask = this.options.onTextInput;
+    if (
+      ask === undefined ||
+      this.typing !== null ||
+      this.focusedElement !== element ||
+      !editable(element)
+    )
+      return;
+    const typing = new AbortController();
+    this.typing = typing;
+    // 開いている間のキーは入力の側が受ける (TR-B14 第二分冊 1.6.1)。押したままの決定の keyup は来ない
+    this.releaseKeys();
+    const asked = request(element);
+    const done = (text: string | null): void => {
+      if (this.typing !== typing) return;
+      this.typing = null;
+      if (text === null || this.focusedElement !== element) return;
+      if (!editable(element)) return;
+      this.enter(element, fit(text, asked.characterType, asked.maxLength));
+    };
+    void ask(asked, typing.signal).then(done, () => done(null));
+  }
+
+  private stopInput(): void {
+    this.typing?.abort();
+    this.typing = null;
   }
 
   /**
@@ -2057,7 +2152,9 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   }
 
   private keyDown(code: number): void {
-    if (this.held !== null || !this.accepts(code)) return;
+    // 文字入力を開いている間のキーは文書へ渡さない (`startInput`)
+    if (this.held !== null || this.typing !== null || !this.accepts(code))
+      return;
     const held = { code, access: false };
     this.held = held;
     const token = this.token;
@@ -2132,9 +2229,25 @@ class Engine implements DomHost, BrowserHost, RenderHost {
       }
       return;
     }
+    if (focused.tag === "input" && inputMode(focused) === "none") {
+      // 数字キーは末尾に足す (STD-B24 第二編 5.4.13.4 の例。used-key-list の numeric-tuning で受けたときだけ届く)
+      const digit = code - KEY.digit0;
+      if (digit >= 0 && digit <= 9 && editable(focused))
+        this.enter(
+          focused,
+          `${focused.value}${digit}`.slice(0, maxLength(focused)),
+        );
+    }
     if (code === KEY.enter) {
       focused.setState("active");
       this.handle(focused, "onclick", { type: "click" });
+      // direct の欄も、取消のあとで開き直せるよう決定で開く
+      if (focused.tag === "input" && inputMode(focused) !== "none")
+        this.enqueue({
+          kind: "native",
+          token: this.token,
+          run: () => this.startInput(focused),
+        });
       if (focused.tag === "a") {
         const href = focused.attr("href") ?? "";
         // launchDocument と同じ確認を通す (移れない先なら今の文書のまま、通信の文書は取り直す)

@@ -7,6 +7,7 @@
  */
 
 import type { BmlDocument, BmlElement, BmlNode, BmlText } from "./document";
+import { isPassword, maxLength } from "./input";
 import { SIDES, type State } from "./style";
 import {
   JSFunction,
@@ -361,6 +362,36 @@ export class Dom {
       case "a":
         attribute("href", "href");
         break;
+      // 付属 2 の HTMLInputElement (書けるのは value・readOnly・disabled)
+      case "input": {
+        object.define(
+          "value",
+          () => element.value,
+          (value) => {
+            element.value = toStr(value);
+          },
+        );
+        object.define("defaultValue", () => element.attr("value") ?? "");
+        object.define("maxLength", () => maxLength(element));
+        object.define("type", () =>
+          isPassword(element) ? "password" : "text",
+        );
+        const flag = (name: string, attr: string, changed?: () => void) =>
+          object.define(
+            name,
+            () => element.attr(attr) !== null,
+            (value) => {
+              element.setAttr(attr, toBoolean(value) ? attr : null);
+              changed?.();
+            },
+          );
+        flag("readOnly", "readonly");
+        // フォーカスのある欄を disabled にしたら、フォーカスは外れる (付属 1 A1-5.3.1.3)
+        flag("disabled", "disabled", () => {
+          if (element.attr("disabled") !== null) host.blur(element);
+        });
+        break;
+      }
       case "object":
         object.define(
           "data",

@@ -162,3 +162,36 @@ describe("JPEG の大きさ", () => {
     expect([style.width, style.height]).toEqual(["480px", "270px"]);
   });
 });
+
+describe("input", () => {
+  test("値を枠の中に描き、type=password は伏せる。値を書き換えたら描き直す", () => {
+    const xml = parseXml(
+      `<bml><body><input id="a" value="あい"/><input id="b" type="password" value="abc"/></body></bml>`,
+    );
+    if (xml === null) throw new Error("読めない");
+    const doc = new BmlDocument(xml);
+    doc.applyRules(parseStylesheet(""));
+    const host: RenderHost = {
+      fonts: { round: "r", boldRound: "b", square: "s" },
+      clut: () => DEFAULT_CLUT,
+      resolution: () => ({ width: 960, height: 540 }),
+      image: () => null,
+      drcs: () => null,
+      finished: () => {},
+    };
+    const container = new FakeDocument().createElement("div");
+    const renderer = new Renderer(
+      container as unknown as HTMLElement,
+      doc,
+      host,
+      () => {},
+    );
+    const shown = (): string[] =>
+      spans(container).map((s) => s.children[0]?.data ?? "");
+    renderer.draw();
+    expect(shown()).toEqual(["あい", "***"]);
+    doc.getElementById("a")!.value = "う";
+    renderer.draw();
+    expect(shown()).toEqual(["う", "***"]);
+  });
+});

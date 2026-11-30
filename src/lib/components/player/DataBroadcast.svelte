@@ -39,7 +39,13 @@
   import type { ResponseMessage } from "@danything/arib/bml-protocol";
   import { onDestroy, untrack } from "svelte";
 
-  import type { Bml, BmlIp, Rect, Service } from "#lib/bml/engine.js";
+  import type {
+    Bml,
+    BmlIp,
+    Rect,
+    Service,
+    TextInputRequest,
+  } from "#lib/bml/engine.js";
   import { irdIdOf } from "#lib/bml/ird.js";
   import { type Plane, planeArea } from "#lib/bml/plane.js";
   import { fetchRelayed } from "#lib/bml/relay.js";
@@ -56,6 +62,7 @@
 
   import { dataNote, loadEngine } from "./data-load";
   import HybridcastFrame from "./HybridcastFrame.svelte";
+  import TextInputDialog from "./TextInputDialog.svelte";
 
   type Place = Extract<FrameMessage, { type: "video" }>["place"];
 
@@ -141,6 +148,16 @@
     /** 字幕を出しているか、と切り替え (Hybridcast のアプリから) */
     captions?: boolean;
     setCaptions?: ((on: boolean) => void) | null;
+    /**
+     * 文書の input の文字入力 (`BmlOptions.onTextInput`)。決めた字か、取消なら null を返す。
+     * 渡さなければこの画面のダイアログ (`TextInputDialog`) で訊く
+     */
+    textInput?:
+      | ((
+          request: TextInputRequest,
+          signal: AbortSignal,
+        ) => Promise<string | null>)
+      | null;
   }
 
   let {
@@ -168,7 +185,35 @@
     serviceName = "",
     captions = false,
     setCaptions = null,
+    textInput = null,
   }: Props = $props();
+
+  /** ダイアログで訊いている欄と、答えを返す先 */
+  let typing = $state.raw<{
+    request: TextInputRequest;
+    done: (value: string | null) => void;
+  } | null>(null);
+
+  /** 文字入力を訊く。開くまで (受信しているだけ) は訊かない。文書が替われば `signal` で閉じる */
+  function askText(
+    request: TextInputRequest,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    if (!on) return Promise.resolve(null);
+    if (textInput !== null) return textInput(request, signal);
+    return new Promise((resolve) => {
+      const entry = {
+        request,
+        done: (value: string | null) => {
+          if (typing === entry) typing = null;
+          resolve(value);
+        },
+      };
+      typing?.done(null);
+      typing = entry;
+      signal.addEventListener("abort", () => entry.done(null), { once: true });
+    });
+  }
 
   /** いま開いている Hybridcast のアプリ。開いている間は BML を隠し、キーはアプリへ渡す */
   let running = $state<HybridcastLink | null>(null);
@@ -761,6 +806,7 @@
         start: startApp,
         startFrom: startAppFrom,
       },
+      onTextInput: askText,
       log: (message) => console.warn(`[bml] ${message}`),
     });
     engine = made;
@@ -909,7 +955,8 @@
    */
   function key(event: KeyboardEvent, down: boolean): void {
     // 開くまではキーを渡さない (プレイヤーの操作のキーを奪わない。`receive`)
-    if (engine === null || toAribKey === null || !on) return;
+    // 文字入力のダイアログを開いている間も渡さない (決定のボタンの Enter が文書にも届く)
+    if (engine === null || toAribKey === null || !on || typing !== null) return;
     // 入力欄で打っている字は文書へ渡さない
     const target = event.target;
     if (
@@ -992,6 +1039,11 @@
     {/key}
   {/if}
 </div>
+
+<TextInputDialog
+  request={typing?.request ?? null}
+  ondone={(value) => typing?.done(value)}
+/>
 
 <style>
   .data {

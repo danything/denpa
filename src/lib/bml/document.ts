@@ -76,6 +76,8 @@ export class BmlElement implements Cascade {
   state: State = "normal";
   /** beitem の覚え書き (前に起きたこと) */
   memo: Record<string, unknown> = {};
+  /** input の今の値。書かれるまでは value 属性 (defaultValue) のまま */
+  private current: string | null = null;
   /** 決めた見た目 (`generation` が変わるまで使い回す) */
   private computed: Computed | null = null;
   private computedAt = -1;
@@ -116,6 +118,16 @@ export class BmlElement implements Cascade {
   setAttr(name: string, value: string | null): void {
     if (value === null) this.attrs.delete(name);
     else this.attrs.set(name, value);
+    this.document.touch();
+  }
+
+  get value(): string {
+    return this.current ?? this.attr("value") ?? "";
+  }
+
+  set value(value: string) {
+    if (value === this.value) return;
+    this.current = value;
     this.document.touch();
   }
 

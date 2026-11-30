@@ -9,7 +9,7 @@
   import { resolve } from "$app/paths";
   import { onMount } from "svelte";
 
-  import type { Service } from "#lib/bml/engine.js";
+  import type { Service, TextInputRequest } from "#lib/bml/engine.js";
   import DataBroadcast, {
     pressD,
   } from "#lib/components/player/DataBroadcast.svelte";
@@ -48,6 +48,10 @@
   /** 開く前から受信するか (アプリが決める。自動で受信する端末で、入口に自動起動の指定がある局・録画) */
   let receive = $state(false);
   let captions = $state(false);
+  /** アプリが文字入力を受けるか (`init` の `textInput`) */
+  let canType = false;
+  /** アプリに訊いている文字入力の答えを返す先 */
+  let typed: ((value: string | null) => void) | null = null;
   let cardId = $state<string | null>(null);
   let apps = $state<HybridcastLink[]>([]);
   /** 録画の変化ログを取得し終えたか */
@@ -116,6 +120,7 @@
         open = message.open;
         receive = message.receive;
         captions = message.captions;
+        canType = message.textInput;
         if (message.mode === "live") {
           mode = "live";
           service = message.service;
@@ -158,7 +163,40 @@
       case "captions":
         captions = message.on;
         return;
+      case "textInput":
+        typed?.(message.value);
+        return;
     }
+  }
+
+  /**
+   * 文書の input の文字入力をアプリに訊く。**`init` で `textInput` を受けると言ったアプリだけ。**
+   * 言っていない (古い) アプリには送らず、取消として答える (ページの中のダイアログは WebView では打てないことがある)
+   */
+  function textInput(
+    request: TextInputRequest,
+    signal: AbortSignal,
+  ): Promise<string | null> {
+    if (!canType) return Promise.resolve(null);
+    typed?.(null);
+    return new Promise((resolve) => {
+      const done = (value: string | null): void => {
+        if (typed !== done) return;
+        typed = null;
+        resolve(value);
+      };
+      typed = done;
+      signal.addEventListener(
+        "abort",
+        () => {
+          if (typed !== done) return;
+          post({ type: "textInputClose" });
+          done(null);
+        },
+        { once: true },
+      );
+      post({ type: "textInput", ...request });
+    });
   }
 
   /** 文書が別の局へ選局したい (epgTune)。一覧にある局ならアプリに選局をリクエストして true。一覧に無い局は false だけを返す (ライブの画面と同じ。文書が自分で案内する)。録画の再生中は断る */
@@ -256,6 +294,7 @@
       serviceName={current?.name ?? ""}
       {captions}
       setCaptions={(on) => post({ type: "captions", on })}
+      {textInput}
     />
   {/if}
 </div>

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import type { ResponseMessage } from "@danything/arib/bml-protocol";
 
+import type { BmlDocument } from "./document";
 import {
   aribKey,
   type Bml,
@@ -12,6 +13,7 @@ import {
   MAX_QUEUE,
   MAX_TIMERS,
   type Service,
+  type TextInputRequest,
 } from "./engine";
 import { sampleMng } from "./mng.fixture";
 import { type Plane, planeArea } from "./plane";
@@ -1945,5 +1947,90 @@ describe("キーを離す", () => {
     bml.releaseKeys();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(focused()?.state).toBe("focus");
+  });
+});
+
+describe("input の文字入力", () => {
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  /** 欄 (nav-index 0) と、下に移る先の p (nav-index 1)。onchange で Ureg[2] に値を書く */
+  async function start(attrs: string) {
+    const asked: TextInputRequest[] = [];
+    let answer: (value: string | null) => void = () => {};
+    const { bml } = open({
+      onTextInput: (request) => {
+        asked.push(request);
+        return new Promise((resolve) => (answer = resolve));
+      },
+    });
+    feedAll(bml, [
+      PROGRAM,
+      ...carousel([
+        bmlFile(
+          "startup.bml",
+          `<input id="f" ${attrs} onchange="changed();" style="left:0px;top:0px;width:200px;height:30px;nav-index:0;nav-down:1"/><p style="left:0px;top:40px;width:200px;height:30px;nav-index:1">x</p>`,
+          'function start() { browser.Ureg[1] = "ready"; } function changed() { browser.Ureg[2] = document.getElementById("f").value; }',
+        ),
+      ]),
+    ]);
+    const { done } = await watch(() => inside(bml).ureg[1] === "ready");
+    expect(done).toBe(true);
+    const press = async (code: number) => {
+      bml.key(code, true);
+      bml.key(code, false);
+      await wait();
+    };
+    const value = () =>
+      (bml as unknown as { doc: BmlDocument | null }).doc?.getElementById("f")
+        ?.value;
+    return {
+      bml,
+      asked,
+      answer: (v: string | null) => answer(v),
+      press,
+      value,
+    };
+  }
+
+  test("決定で開き、決めた字を EUC-JP の字と maxlength に合わせて入れる。onchange はフォーカスが外れるとき", async () => {
+    const { bml, asked, answer, press, value } = await start(
+      'inputmode="indirect" maxlength="5" value="ab"',
+    );
+    expect(asked).toEqual([]);
+    await press(18);
+    expect(asked).toEqual([
+      { value: "ab", maxLength: 5, characterType: "all", password: false },
+    ]);
+    answer("abあ😀xyz");
+    await wait();
+    expect(value()).toBe("abあxy");
+    expect(inside(bml).ureg[2]).toBe("");
+    await press(2);
+    expect(inside(bml).ureg[2]).toBe("abあxy");
+  });
+
+  test("取消と同じ値では onchange を起こさない", async () => {
+    const { bml, answer, press, value } = await start(
+      'inputmode="indirect" value="ab"',
+    );
+    await press(18);
+    answer(null);
+    await wait();
+    await press(18);
+    answer("ab");
+    await wait();
+    await press(2);
+    expect(value()).toBe("ab");
+    expect(inside(bml).ureg[2]).toBe("");
+  });
+
+  test("direct はフォーカスが来たら開き、readonly と inputmode の無い欄は開かない", async () => {
+    expect((await start('inputmode="direct"')).asked).toHaveLength(1);
+    const readonly = await start('inputmode="indirect" readonly="readonly"');
+    await readonly.press(18);
+    expect(readonly.asked).toEqual([]);
+    const none = await start("");
+    await none.press(18);
+    expect(none.asked).toEqual([]);
   });
 });

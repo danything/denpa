@@ -14,6 +14,7 @@ import { parseUrl } from "./css";
 import type { BmlDocument, BmlElement, BmlText } from "./document";
 import { fontIdOf } from "./drcs";
 import { isDrcs, toDisplay } from "./euc";
+import { isPassword } from "./input";
 import { visibleFrames } from "./mng";
 import type { Computed } from "./style";
 
@@ -167,6 +168,8 @@ function hole(rect: Rect): string {
 export class Renderer {
   private readonly views = new Map<BmlElement, View>();
   private readonly texts = new Map<BmlText, TextView>();
+  /** input の値を出す所 */
+  private readonly inputs = new Map<BmlElement, TextView>();
   private drawn = -1;
   /** 最後に知らせた映像の場所 (初めの描画では必ず知らせる) */
   private lastVideo: string | null = null;
@@ -191,6 +194,7 @@ export class Renderer {
     this.root.remove();
     this.views.clear();
     this.texts.clear();
+    this.inputs.clear();
   }
 
   /** 変わっていれば描き直す */
@@ -260,6 +264,16 @@ export class Renderer {
       this.apply(element, view, s, clip, containing.has(element));
     }
     for (const [node, view] of this.texts) this.text(node, view);
+    for (const [element, view] of this.inputs) {
+      // type="password" は字を伏せる (TR-B14 第二分冊 1.6.1 は伏せる形を勧める。伏せる字は決まっていない)
+      const value = element.value;
+      const text = isPassword(element)
+        ? "*".repeat(value.length)
+        : toDisplay(value);
+      if (text === view.key) continue;
+      view.key = text;
+      view.container.textContent = text;
+    }
   }
 
   private build(element: BmlElement, parent: HTMLElement): void {
@@ -286,6 +300,12 @@ export class Renderer {
           playing: null,
         });
         target = made;
+        if (element.tag === "input") {
+          const container = owner.createElement("span");
+          container.style.cssText = "white-space:pre";
+          made.appendChild(container);
+          this.inputs.set(element, { container, key: "" });
+        }
         break;
       }
       case "br":
