@@ -621,7 +621,7 @@ const QSV_ICQ: Record<HwCodec, number> = { h264: 23, hevc: 23, av1: 26 };
  * QSV に CPU のフレームを渡す映像フィルタ。`hwupload` が `-filter_hw_device` の QSV のデバイスへ転送する。
  * **`extra_hw_frames` は渡さない** (フレームを入れる領域を先に決めない。FFmpeg 7 からの QSV は、Direct3D 11 で
  * 1 フレームずつ作る)。先に 64 や 16 フレーム分を取ると、N100 では Direct3D 11 のテクスチャを作れずに
- * `Could not create the texture (80070057)` で落ち、CPU のメモリから渡す方式に倒れていた。渡さなければ通り、
+ * `Could not create the texture (80070057)` で落ち、CPU のメモリから渡す方式に切り替わっていた。渡さなければ通り、
  * 試験の映像の 1080p60 で CPU のメモリから渡す方式より 15% ほど速かった (#3364。報告者が確かめた)
  */
 const QSV_FILTER = ["format=nv12", "hwupload", "format=qsv"];
