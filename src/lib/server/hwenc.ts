@@ -1049,11 +1049,13 @@ const VAAPI_RATE = /Driver does not support (\S+|any) RC mode/;
  * 原因を持たない ffmpeg の行。エンコーダを開けないと ffmpeg 9 はこう並べ、最後の数行がこれで埋まる。
  * フィルタの側で開けずに落ちたあと、エンコードの側は開いていないまま終わりを受け取って EINVAL で終わる
  * (fftools の ffmpeg_enc.c の `Could not open encoder before EOF`)。そのため最後の行は、開けなかった本当の理由に
- * かかわらず `-22 (Invalid argument)` になる
+ * かかわらず `-22 (Invalid argument)` になる。
+ * 同梱の Windows の ffmpeg は同じ行を `Task finished with error: Invalid argument`・`Terminating thread with error: …` と書く
+ * (#3364。この 2 行が最後の数行を埋め、開けなかった理由がログから消えていた)
  */
 const GENERIC_ERRORS = [
-  /Task finished with error code/,
-  /Terminating thread with return code/,
+  /Task finished with error/,
+  /Terminating thread with (?:return code|error)/,
   /Nothing was written into output file/,
   /Could not open encoder before EOF/,
   /Error while opening encoder - maybe incorrect parameters/,
@@ -1068,8 +1070,12 @@ interface TrialLog {
   driver: string | null;
 }
 
-/** `[ctx @ 0x…] [error] message` の段の印 */
-const LEVEL_TAG = /\[(trace|debug|verbose|info|warning|error|fatal|panic)\] /;
+/**
+ * `[ctx @ 0x…] [error] message` の段の印。中身の無い行 (`[verbose]` だけ。#3364 の Windows の ffmpeg) は、
+ * 行の端の空白を落としたあとは印の後ろに空白が無いので、行の終わりも印の終わりとして読む
+ */
+const LEVEL_TAG =
+  /\[(trace|debug|verbose|info|warning|error|fatal|panic)\](?: |$)/;
 
 /** 試しのエンコードの標準エラー (`-v repeat+level+verbose`) を読む */
 function readTrialLog(stderr: string): TrialLog {
@@ -1085,7 +1091,11 @@ function readTrialLog(stderr: string): TrialLog {
         : `${line.slice(0, tag.index)}${line.slice(tag.index + tag[0].length)}`;
     const named = /VAAPI driver: (.*?)\.?$/.exec(text);
     if (named !== null) driver = named[1] ?? null;
-    if (tag === null || ["error", "fatal", "panic"].includes(tag[1] ?? ""))
+    // 中身の無い行は段にかかわらず外す (最後の数行を空で埋めないように)
+    if (
+      text.trim() !== "" &&
+      (tag === null || ["error", "fatal", "panic"].includes(tag[1] ?? ""))
+    )
       errors.push(text);
   }
   return { errors, driver };

@@ -291,6 +291,29 @@ test("ほかの理由で落ちたら警告し、原因を持たない ffmpeg の
   }
 });
 
+test("Windows の ffmpeg の書き方 (`Task finished with error: …`) と中身の無い段の行も外して、理由を出す (#3364)", async () => {
+  answer = (argv) => (argv.join(" ").includes("av1_vaapi") ? 1 : 0);
+  failText = [
+    "[av1_vaapi @ 0x5502] [error] Failed to create encode pipeline configuration: 1 (operation failed).",
+    "[vf#0:0 @ 0x5504] [error] Error while filtering: Invalid argument",
+    "[vost#0:0/av1_vaapi @ 0x5503] [error] Task finished with error: Invalid argument",
+    "[vost#0:0/av1_vaapi @ 0x5503] [error] Terminating thread with error: Invalid argument",
+    "[verbose] ",
+    "[error] ",
+  ].join("\n");
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await probe();
+    const path = join(dir, "renderD128");
+    expect(String(warn.mock.calls[0]?.[0])).toBe(
+      `[hwenc] av1_vaapi (${path}) の試しのエンコードが落ちました (終了コード 1): [av1_vaapi @ 0x5502] Failed to create encode pipeline configuration: 1 (operation failed). / [vf#0:0 @ 0x5504] Error while filtering: Invalid argument`,
+    );
+  } finally {
+    warn.mockRestore();
+    failText = "";
+  }
+});
+
 test("MPEG-2 を GPU でデコードできなければ、エンコードするところだけ GPU", async () => {
   answer = (argv) => {
     const line = argv.join(" ");
