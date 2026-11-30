@@ -1,6 +1,6 @@
 /**
  * HEVC の SPS を読み、MP4 の `hvcC` (HEVCDecoderConfigurationRecord、ISO/IEC 14496-15) を組む。
- * 4K の放送の映像を、エンコードせずに fragmented MP4 へ詰め替えるところ (`mmt.ts`) で使う。
+ * 4K の放送の映像を、エンコードせずに fragmented MP4 へ詰め替えるところ (`mmt.ts`) と、ffmpeg が `hev1` で書いた H.265 を `hvc1` にするところ (`hvc1.ts`) で使う。
  *
  * SPS から読むのは、`hvcC` に書く値 (プロファイル・レベル・色の形式・ビット深度) と、映像の大きさ (表示の窓を引いたもの) だけ
  */
@@ -14,6 +14,49 @@ export const NAL_PPS = 34;
 /** NAL ユニットの種類 (先頭 2 バイトのヘッダーの、2〜7 ビット目) */
 export function nalType(nal: Uint8Array): number {
   return ((nal[0] ?? 0) >> 1) & 0x3f;
+}
+
+/** パラメータセット (VPS・SPS・PPS) の NAL ユニットか */
+export function isParameterSet(nal: Uint8Array): boolean {
+  const type = nalType(nal);
+  return type === NAL_VPS || type === NAL_SPS || type === NAL_PPS;
+}
+
+/** 2 つのバイト列が同じか */
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+/** 長さ (4 バイト) を前に付けて並べる (MP4 のサンプルの形) */
+export function sampleData(nals: readonly Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(nals.reduce((n, nal) => n + 4 + nal.length, 0));
+  const view = new DataView(out.buffer);
+  let at = 0;
+  for (const nal of nals) {
+    view.setUint32(at, nal.length);
+    out.set(nal, at + 4);
+    at += 4 + nal.length;
+  }
+  return out;
+}
+
+/** MP4 のサンプル (長さ `lengthSize` バイトを前に付けた NAL の並び) を NAL に分ける。長さが壊れていれば null */
+export function sampleNals(
+  sample: Uint8Array,
+  lengthSize: number,
+): Uint8Array[] | null {
+  const out: Uint8Array[] = [];
+  let at = 0;
+  while (at < sample.length) {
+    if (at + lengthSize > sample.length) return null;
+    let size = 0;
+    for (let i = 0; i < lengthSize; i++) size = size * 256 + sample[at + i]!;
+    at += lengthSize;
+    if (at + size > sample.length) return null;
+    out.push(sample.subarray(at, at + size));
+    at += size;
+  }
+  return out;
 }
 
 /** SPS から読んだもの */
@@ -106,7 +149,7 @@ export function parseSps(nal: Uint8Array): HevcSps | null {
  * `hvcC` の中身 (ボックスのヘッダーを除く)。頭出しできるコマにあった VPS・SPS・PPS を全部入れる。
  *
  * **パラメータセットは `hvcC` にだけ置く** (入れ物の名前は `hvc1`。array_completeness は 1)。Safari は `hev1` を受け取らないので、
- * 放送がコマの中に送ってくる VPS・SPS・PPS は、ここに入れたものと同じならサンプルから外す (`mp4/mmt.ts`)
+ * コマの中にある VPS・SPS・PPS は、ここに入れたものと同じならサンプルから外す (`mmt.ts`・`hvc1.ts`)
  */
 export function hvcC(
   sps: HevcSps,

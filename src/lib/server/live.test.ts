@@ -703,16 +703,16 @@ describe("GPU でエンコードする", () => {
   });
 
   /*
-   * **H.265 は GPU でだけ。** 音声は H.264 と同じ AAC で、入れ物の中の名前は `hvc1` (Safari は `hev1` を受け取らない)。
+   * **H.265 は GPU でだけ。** 音声は H.264 と同じ AAC。ffmpeg には `hev1` で書かせ、サーバが `hvc1` にして配る (`mp4/hvc1.ts`)。
    * GPU が無いのにリクエストされたら例外にする (選局の指示を受けるところで H.264 にしてあるので、ふつうは来ない)
    */
-  test("H.265 は GPU でだけエンコードし、hvc1 の名前で出し、音声は AAC", () => {
+  test("H.265 は GPU でだけエンコードし、hev1 で書かせ、音声は AAC", () => {
     const args = encodeArgs(1024, stereo, "hevc", 0, {
       way: { device, kind: "vaapi" },
       full: false,
     });
     expect(args.join(" ")).toContain("-c:v hevc_vaapi");
-    expect(args.join(" ")).toContain("-g 60 -tag:v hvc1");
+    expect(args.join(" ")).toContain("-g 60 -tag:v hev1");
     expect(args.join(" ")).toContain("-c:a aac");
     expect(args).not.toContain("libx264");
     expect(codecsFor("hevc")).toBe(
@@ -1147,7 +1147,7 @@ describe("段を下げた映像の引数", () => {
       "bwdif=mode=send_frame:deint=interlaced,fps=30000/1001,scale=-2:720,format=nv12",
     );
     expect(args.encoder.join(" ")).toBe(
-      "-c:v hevc_rkmpp -rc avbr -b:v 2823529 -maxrate 3000000 -minrate 176471 -g 30 -tag:v hvc1",
+      "-c:v hevc_rkmpp -rc avbr -b:v 2823529 -maxrate 3000000 -minrate 176471 -g 30 -tag:v hev1",
     );
   });
 

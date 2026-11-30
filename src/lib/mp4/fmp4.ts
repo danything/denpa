@@ -50,7 +50,7 @@ export interface Fmp4Segment {
 }
 
 const be16 = (value: number) => [(value >> 8) & 0xff, value & 0xff];
-const be32 = (value: number) => [
+export const be32 = (value: number) => [
   (value >>> 24) & 0xff,
   (value >> 16) & 0xff,
   (value >> 8) & 0xff,
@@ -65,7 +65,7 @@ const fourcc = (type: string) => [...type].map((c) => c.charCodeAt(0));
 
 type Part = Uint8Array | number[];
 
-function box(type: string, ...parts: Part[]): Uint8Array {
+export function box(type: string, ...parts: Part[]): Uint8Array {
   const body = concatBytes(parts.map((p) => Uint8Array.from(p)));
   return concatBytes([
     Uint8Array.from([...be32(8 + body.length), ...fourcc(type)]),
@@ -73,7 +73,7 @@ function box(type: string, ...parts: Part[]): Uint8Array {
   ]);
 }
 
-function fullBox(
+export function fullBox(
   type: string,
   version: number,
   flags: number,

@@ -78,7 +78,7 @@ export function benchVideo(
       "-minrate",
       String(Math.round(target / 16)),
       ...gop,
-      ...(encoder === "hevc_rkmpp" ? ["-tag:v", "hvc1"] : []),
+      ...(encoder === "hevc_rkmpp" ? ["-tag:v", "hev1"] : []),
     ],
   };
 }

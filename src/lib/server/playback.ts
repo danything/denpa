@@ -65,6 +65,7 @@ import { encodedCodec } from "#lib/encoded-codec.js";
 import type { HwCodec } from "#lib/hw.js";
 import type { BroadcastCodec } from "#lib/live-choice.js";
 import { BROADCAST_HEVC, codecsFor, type LiveCodec } from "#lib/live.js";
+import { hvc1Stream } from "#lib/mp4/hvc1.js";
 import { LOWEST_RUNG, parseRung, type Rung } from "#lib/rungs.js";
 import { type FileSource, recordedTransport, tsPathOf } from "#lib/source.js";
 import { syncMarksStream } from "#lib/ts/fmp4-marks.js";
@@ -114,6 +115,7 @@ import {
   softwareEncodes,
   uhdVideoArgs,
   videoArgs,
+  writesHev1,
 } from "./live";
 import { sidecarPaths } from "./metadata";
 import { LEAD, type MmtsFile, mmtsFmp4, mmtsOffset, probeMmts } from "./mmts";
@@ -1186,7 +1188,12 @@ function spawnAttempt(attempt: Attempt) {
     stderr: "pipe",
   });
   const stderr = new Response(proc.stderr).text().catch(() => "");
-  const out = proc.stdout.getReader();
+  // H.265 にエンコードしたものは `hev1` を `hvc1` にして渡す (`live.HEV1`)
+  const out = (
+    writesHev1(attempt.argv)
+      ? proc.stdout.pipeThrough(hvc1Stream())
+      : proc.stdout
+  ).getReader();
   const source = attempt.input?.().getReader() ?? null;
   if (source !== null) {
     // 流し込み。**書けたことを待つ** (ffmpeg が詰まったら読むのも止まる)
