@@ -121,8 +121,9 @@ GPU の世代で決まっていて、起動のたびに同じ警告が出るだ�
 **ffmpeg 9 がエンコーダを開けずに落ちると、最後の行はいつも `-22 (Invalid argument)` になります。** フィルタの側で開けずに落ちたあと、
 エンコードの側は開いていないまま終わりを受け取り、`Could not open encoder before EOF` で EINVAL を返すためです (fftools の ffmpeg_enc.c)。
 本当の理由は、その前のエンコーダの行と、ffmpeg の終了コード (エラーの番号の下 8 ビット。218 は −38 で ENOSYS) にあります。
-そのため警告には、原因を持たない行 (`Task finished with error code`・`Terminating thread`・`Nothing was written into output file`・
-`Could not open encoder before EOF`・`Error while opening encoder - maybe incorrect parameters`・`Conversion failed!`) を外したエラーの行を出します。
+そのため警告には、原因を持たない行 (`Task finished with error`・`Terminating thread`・`Nothing was written into output file`・
+`Could not open encoder before EOF`・`Error while opening encoder - maybe incorrect parameters`・`Conversion failed!`) と中身の無い行を外したエラーの行を出します。
+同梱の Windows の ffmpeg は前の 2 つを `Task finished with error: Invalid argument` のように書くので、`error code`・`return code` の無い書き方も外します (#3364)。
 
 **AV1 の CQP は、同じ画質で ICQ より 5 割ほど大きくなります。** FFmpeg の av1_vaapi は CQP のとき CDEF を使わず
 (vaapi_encode_av1.c が `enable_cdef` を立てるのは CQP でないときだけ)、ループフィルタの強さも渡しません
