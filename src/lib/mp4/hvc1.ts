@@ -254,12 +254,12 @@ function buildMoof(parts: readonly MoofPart[], offset: number): Uint8Array {
   );
 }
 
-/**
- * fMP4 のセグメント (`ts/fmp4.ts` の `Fmp4Splitter` が割ったもの) を受けて、`hvc1` にしたものを返す (冒頭の説明)。ffmpeg ごとに作る
- */
 /** init を出さずに溜めるメディアセグメントの上限 (0.05 秒ずつなので 1 秒ぶん)。超えたら作り直しを諦める */
 const HELD_LIMIT = 20;
 
+/**
+ * fMP4 のセグメント (`ts/fmp4.ts` の `Fmp4Splitter` が割ったもの) を受けて、`hvc1` にしたものを返す (冒頭の説明)。ffmpeg ごとに作る
+ */
 export class Hvc1Fmp4 {
   private tracks: Fmp4Track[] = [];
   /** 書き換える映像のトラック。null なら何も変えない */
