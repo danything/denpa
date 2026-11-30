@@ -101,7 +101,9 @@ Windows と Mac では、利用者が tuners.json の隣の `firmware/` に置�
   2026-11-30 の 2 回目の回答では、当時の資料は残っておらず、Windows 用ドライバは Digibest (台湾) から提供を受けたとのことです。
   Digibest がファームウェアの提供元や権利者かは、PLEX では確かめられないとのことです
 - Digibest に問い合わせ、2026-11-30 に回答を受けました。Digibest は PX-W3U3・PX-W3U3 V2・PX-S3U2 などを ASICEN の ODM として製造しました。
-  ファームウェアは ASICEN が自社で持っていて、Digibest には無いとのことです。この回答から、権利は解散した ASICEN にあったと考えられます。許諾を答えられる相手は見つかっていません
+  ファームウェアは ASICEN が自社で持っていて、Digibest には無いとのことです。この回答から、権利は解散した ASICEN にあったと考えられます
+- ASICEN は Faraday Technology (智原科技、台湾) のグループの子会社で、2016 年に株主総会の決議で清算しました (Faraday の 2017 年度の年報)。
+  清算で残った財産は株主に分けられるので、権利が Faraday の側に移った可能性があります。2026-11-30 に Faraday に問い合わせ、回答を待っています
 - PLEX が以前配っていた Linux 用ドライバのモジュールには `license=GPL` の表示があり、同じファームウェアが埋め込まれています。
   それだけではファームウェア自体のライセンスは決まりません (上流の `NOTICES.md` の整理)
 - 上流が添える通知 (`licenses/VENDOR-FIRMWARE-NOTICE.txt` など) は、配布物のままイメージ (`/opt/asicen-userland/licenses/`) と APK (`assets/licenses/asicen-userland/`) に置いてあります

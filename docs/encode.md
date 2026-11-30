@@ -121,8 +121,9 @@ GPU の世代で決まっていて、起動のたびに同じ警告が出るだ�
 **ffmpeg 9 がエンコーダを開けずに落ちると、最後の行はいつも `-22 (Invalid argument)` になります。** フィルタの側で開けずに落ちたあと、
 エンコードの側は開いていないまま終わりを受け取り、`Could not open encoder before EOF` で EINVAL を返すためです (fftools の ffmpeg_enc.c)。
 本当の理由は、その前のエンコーダの行と、ffmpeg の終了コード (エラーの番号の下 8 ビット。218 は −38 で ENOSYS) にあります。
-そのため警告には、原因を持たない行 (`Task finished with error code`・`Terminating thread`・`Nothing was written into output file`・
-`Could not open encoder before EOF`・`Error while opening encoder - maybe incorrect parameters`・`Conversion failed!`) を外したエラーの行を出します。
+そのため警告には、原因を持たない行 (`Task finished with error`・`Terminating thread`・`Nothing was written into output file`・
+`Could not open encoder before EOF`・`Error while opening encoder - maybe incorrect parameters`・`Conversion failed!`) と中身の無い行を外したエラーの行を出します。
+同梱の Windows の ffmpeg は前の 2 つを `Task finished with error: Invalid argument` のように書くので、`error code`・`return code` の無い書き方も外します (#3364)。
 
 **AV1 の CQP は、同じ画質で ICQ より 5 割ほど大きくなります。** FFmpeg の av1_vaapi は CQP のとき CDEF を使わず
 (vaapi_encode_av1.c が `enable_cdef` を立てるのは CQP でないときだけ)、ループフィルタの強さも渡しません
@@ -451,7 +452,7 @@ GPU の一覧を ffmpeg に問い合わせる方法も無いので、`hwenc.prob
   h264_amf・hevc_amf・av1_amf のどれも持ちます。レート制御とビットレートは同じです。画質を取るため、古い世代向けの指定は
   高画質の指定が落ちたときだけ使います。ライブの指定 (下) は初めから古い世代も持つ値なので替えません
 - **QSV は、GPU のメモリへ移す形 (`hwupload`) で落ちたら、CPU のメモリのまま渡す形でもう一度試します** (`HwDevice.qsvSystem`。
-  設定の「エンコード」に「(CPU のメモリから渡す)」と出ます)。HD Graphics 620 (Kaby Lake、ドライバ 31.0.101.2140) では、QSV のランタイムは開けるのに
+  設定の「録画」の「エンコード」に「(CPU のメモリから渡す)」と出ます)。HD Graphics 620 (Kaby Lake、ドライバ 31.0.101.2140) では、QSV のランタイムは開けるのに
   `hwupload` が Direct3D 11 の入れ物を作れずに落ち (`Could not create the texture (80070057)`)、GPU が見つからないと報告がありました (#2342)。
   同じ PC で、フレームを CPU のメモリのまま h264_qsv に渡すとエンコードできました。GPU のメモリへ移すのはランタイムがします。
   インタレ解除と縮小は元から CPU でするので、移す所が変わるだけです。指定 (`-preset`・ICQ) は替えません
