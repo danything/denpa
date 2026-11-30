@@ -62,6 +62,7 @@ import {
   type Notice,
 } from "#lib/live.js";
 import type { Fmp4Segment } from "#lib/mp4/fmp4.js";
+import { Hvc1Fmp4 } from "#lib/mp4/hvc1.js";
 import {
   busyNote,
   encodeSlow,
@@ -485,6 +486,17 @@ export const HEVC_COPY: {
 };
 
 /**
+ * **H.265 にエンコードするときのタグ。** ffmpeg には `hev1` で書かせ、サーバが `hvc1` にして配る (`mp4/hvc1.ts`。#3377)。
+ * Safari は `hev1` を受け取らない (`#lib/live.ts` の `codecsFor`)
+ */
+export const HEV1: readonly string[] = ["-tag:v", "hev1"];
+
+/** ffmpeg の引数が `HEV1` を含むか (出力を `mp4/hvc1.ts` に通す) */
+export function writesHev1(argv: readonly string[]): boolean {
+  return argv.some((arg, i) => arg === HEV1[0] && argv[i + 1] === HEV1[1]);
+}
+
+/**
  * 映像を写すときの `-probesize` (バイト)。ffmpeg の既定と同じ 5MB。
  * 写すときは、mp4 のマルチプレクサが映像の大きさと VPS・SPS・PPS (`hvcC`) を読んでから書き始める必要がある。
  * 4K の HEVC は 1 局で約 33Mbit/s あり、エンコードするときの 100KB では 30ms ぶんにも足りず、頭出しできるコマを見ないまま
@@ -557,7 +569,7 @@ function broadcastFilters(smooth: boolean): string[] {
  *
  * **GPU でだけエンコードする** (ソフトウェアのエンコーダを組んでいない。`#lib/hw.ts` の `SOFTWARE_CODECS`)。
  * GPU が無いのにリクエストされたら例外にする。選局の指示を受けるところで H.264 に替えてあるので (`attend`)、ふつうは来ない。
- * コンテナ内のタグは `hvc1` にする。ffmpeg の既定の `hev1` は Safari が受け取らない (`#lib/live.ts` の `codecsFor`)。
+ * コンテナ内のタグは、ffmpeg には `hev1` で書かせ、サーバが `hvc1` にして配る (`HEV1`)。
  * 音声は H.264 と同じ AAC (`audioArgs`)
  *
  * ## 録画をその場で変換するときも同じエンコード方法
@@ -614,7 +626,7 @@ export function videoArgs(
         ...gpu.encoder,
         "-g",
         gop,
-        ...(codec === "hevc" ? ["-tag:v", "hvc1"] : []),
+        ...(codec === "hevc" ? HEV1 : []),
       ],
     };
   }
@@ -742,7 +754,7 @@ function rungVideo(
         "-c:v",
         ...gpu.encoder,
         ...gop,
-        ...(codec === "hevc" ? ["-tag:v", "hvc1"] : []),
+        ...(codec === "hevc" ? HEV1 : []),
       ],
     };
   }
@@ -3045,15 +3057,16 @@ class Session {
 
   /**
    * ffmpeg が出した fMP4 を割って配る。**割る道具は ffmpeg ごとに作り**、起こし直したとき
-   * (`runEncode`)、前の ffmpeg の書きかけを次へ持ち越さない
+   * (`runEncode`)、前の ffmpeg の書きかけを次へ持ち越さない。H.265 の `hev1` は `hvc1` にしてから配る (`mp4/hvc1.ts`)
    */
   private async drain(proc: ReturnType<typeof Bun.spawn>): Promise<void> {
     const splitter = new Fmp4Splitter();
+    const hvc1 = new Hvc1Fmp4();
     for await (const chunk of chunks(
       proc.stdout as ReadableStream<Uint8Array>,
     )) {
       // 起こし直したあとに届いた前の ffmpeg の残りは数えない
-      for (const segment of splitter.feed(chunk))
+      for (const segment of splitter.feed(chunk).flatMap((s) => hvc1.push(s)))
         this.deliver(segment, this.proc === proc);
     }
   }

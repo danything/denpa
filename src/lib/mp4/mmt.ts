@@ -29,34 +29,20 @@ import {
   type Mp4Sample,
   type VideoTrack,
 } from "./fmp4";
-import { hvcC, NAL_PPS, NAL_SPS, NAL_VPS, nalType, parseSps } from "./hevc";
+import {
+  hvcC,
+  isParameterSet,
+  NAL_PPS,
+  NAL_SPS,
+  NAL_VPS,
+  nalType,
+  parseSps,
+  sameBytes,
+  sampleData,
+} from "./hevc";
 
 const VIDEO_TRACK = 1;
 const AUDIO_TRACK = 2;
-
-/** 長さ (4 バイト) を前に付けて並べる (MP4 のサンプルの形) */
-function sampleData(nals: readonly Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(nals.reduce((n, nal) => n + 4 + nal.length, 0));
-  const view = new DataView(out.buffer);
-  let at = 0;
-  for (const nal of nals) {
-    view.setUint32(at, nal.length);
-    out.set(nal, at + 4);
-    at += 4 + nal.length;
-  }
-  return out;
-}
-
-/** パラメータセット (VPS・SPS・PPS) の NAL ユニットか */
-function isParameterSet(nal: Uint8Array): boolean {
-  const type = nalType(nal);
-  return type === NAL_VPS || type === NAL_SPS || type === NAL_PPS;
-}
-
-/** 2 つのバイト列が同じか */
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i]);
-}
 
 /**
  * 頭出しできるコマの VPS・SPS・PPS から、映像のトラックを作る。そろっていなければ null。

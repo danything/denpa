@@ -146,7 +146,7 @@ export interface Fmp4Sample {
   data: Uint8Array;
 }
 
-interface Box {
+export interface Box {
   type: string;
   /** 中身 (ヘッダの 8 バイトを除く) */
   body: Uint8Array;
@@ -155,7 +155,7 @@ interface Box {
 }
 
 /** `data` に並んでいるボックスを読む。**壊れていたらそこで止める** (読めたぶんだけ返す) */
-function boxes(data: Uint8Array): Box[] {
+export function boxes(data: Uint8Array): Box[] {
   const out: Box[] = [];
   let at = 0;
   while (at + HEADER <= data.length) {
