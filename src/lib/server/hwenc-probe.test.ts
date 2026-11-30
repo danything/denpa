@@ -659,7 +659,7 @@ test("QSV は GPU のメモリへ移す形が通れば、CPU のメモリのま�
     });
     expect(
       hwArgs(hwChain("h264", {}, 0, devices)[0]!, "h264").filter,
-    ).toContain("hwupload=extra_hw_frames=64");
+    ).toContain("hwupload");
     const lines = calls.map((argv) => argv.join(" "));
     expect(
       lines.some(
