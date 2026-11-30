@@ -172,6 +172,16 @@ describe("Hvc1Fmp4", () => {
     expect(out[1]!.data).toEqual(segment);
   });
 
+  test("映像のサンプルが読めないまま 20 個溜まったら、名前だけ hvc1 にして出す", () => {
+    const hvc1 = new Hvc1Fmp4();
+    hvc1.push({ kind: "init", data: hev1Init() });
+    const junk = media(new Uint8Array(16));
+    for (let i = 0; i < 19; i++) expect(hvc1.push(junk)).toEqual([]);
+    const out = hvc1.push(junk);
+    expect(out).toHaveLength(21);
+    expect(readInit(out[0]!.data)[0]!.codec.startsWith("hvc1.")).toBe(true);
+  });
+
   test("hev1 でない init のあとは何も変えない", () => {
     const hvc1 = new Hvc1Fmp4();
     const init: Fmp4Segment = { kind: "init", data: hev1Init("hvc1") };

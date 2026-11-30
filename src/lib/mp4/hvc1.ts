@@ -257,6 +257,9 @@ function buildMoof(parts: readonly MoofPart[], offset: number): Uint8Array {
 /**
  * fMP4 のセグメント (`ts/fmp4.ts` の `Fmp4Splitter` が割ったもの) を受けて、`hvc1` にしたものを返す (冒頭の説明)。ffmpeg ごとに作る
  */
+/** init を出さずに溜めるメディアセグメントの上限 (0.05 秒ずつなので 1 秒ぶん)。超えたら作り直しを諦める */
+const HELD_LIMIT = 20;
+
 export class Hvc1Fmp4 {
   private tracks: Fmp4Track[] = [];
   /** 書き換える映像のトラック。null なら何も変えない */
@@ -287,8 +290,12 @@ export class Hvc1Fmp4 {
     if (this.init !== null) {
       this.held.push(segment.data);
       const first = this.firstSample();
-      if (first === undefined) return [];
-      const init = this.start(this.init, first);
+      // 映像のサンプルが読めないまま溜まり続けないよう、HELD_LIMIT で諦めて名前だけ替えて出す
+      if (first === undefined && this.held.length < HELD_LIMIT) return [];
+      const init =
+        first === undefined
+          ? this.giveUp(this.init)
+          : this.start(this.init, first);
       this.init = null;
       const held = this.held;
       this.held = [];
@@ -301,6 +308,12 @@ export class Hvc1Fmp4 {
       ];
     }
     return [{ kind: "media", data: this.media(segment.data) }];
+  }
+
+  /** 映像のサンプルが読めないとき。元の `hvcC` のまま名前だけ `hvc1` にし、以降は何も変えない */
+  private giveUp(init: Uint8Array): Uint8Array {
+    this.video = null;
+    return hvc1Init(init, null);
   }
 
   /** 溜めているセグメントの中で、映像の最初のサンプル */
