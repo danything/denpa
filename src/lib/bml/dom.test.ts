@@ -19,6 +19,7 @@ const BML = `<?xml version="1.0" encoding="EUC-JP"?>
   <p id="msg" style="left:0px;top:0px;width:100px;height:24px;nav-index:0">はじめ</p>
 </div>
 <object id="tv" type="video/X-arib-mpeg2" data="/00" style="left:0px;top:100px;width:320px;height:180px"/>
+<input id="pw" type="password" value="ab" maxlength="8"/>
 </body></bml>`;
 
 interface Setup {
@@ -103,6 +104,28 @@ describe("BML の DOM", () => {
       "3",
       "20px",
       true,
+      null,
+    ]);
+  });
+
+  test("input の値を読み書きし、disabled にするとフォーカスが外れる", async () => {
+    const s = setup();
+    const result = await s.run(`
+            var pw = document.getElementById("pw");
+            pw.focus();
+            pw.value = "xyz";
+            pw.readOnly = true;
+            var result = [pw.value, pw.defaultValue, pw.maxLength, pw.type, pw.readOnly, pw.disabled];
+            pw.disabled = true;
+            result.push(document.currentFocus);
+        `);
+    expect(items(result)).toEqual([
+      "xyz",
+      "ab",
+      8,
+      "password",
+      true,
+      false,
       null,
     ]);
   });

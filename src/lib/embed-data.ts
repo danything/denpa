@@ -7,6 +7,7 @@
 
 import type { ResponseMessage } from "@danything/arib/bml-protocol";
 
+import type { TextInputRequest } from "#lib/bml/input.js";
 import type { VideoPlace } from "#lib/components/player/DataBroadcast.svelte";
 import type { HybridcastLink } from "#lib/live.js";
 
@@ -23,6 +24,8 @@ export type Incoming =
       open: boolean;
       receive: boolean;
       captions: boolean;
+      /** 文書の input の文字入力をアプリが受けるか (`textInput`)。false なら文字入力は開かない */
+      textInput: boolean;
     }
   | {
       type: "init";
@@ -32,7 +35,10 @@ export type Incoming =
       open: boolean;
       receive: boolean;
       captions: boolean;
+      textInput: boolean;
     }
+  /** 文字入力の答え。null は取消 */
+  | { type: "textInput"; value: string | null }
   | { type: "data"; message: ResponseMessage }
   | { type: "notice"; message: Record<string, unknown> }
   | {
@@ -65,7 +71,11 @@ export type Outgoing =
   | { type: "audio"; index: number | null }
   | { type: "captions"; on: boolean }
   | { type: "note"; text: string }
-  | { type: "toast"; text: string };
+  | { type: "toast"; text: string }
+  /** 文書の input で文字入力を開く (`init` の `textInput` が true のときだけ)。字の数と種類は `bml/input.ts` */
+  | ({ type: "textInput" } & TextInputRequest)
+  /** 開いた文字入力を閉じる (文書が替わった・フォーカスが外れた)。答えは要らない */
+  | { type: "textInputClose" };
 
 /**
  * **最初のポートを受けてよいメッセージか。** アプリの WebView (`postWebMessage`) から来たもの (送り元のウィンドウが無い) か、
@@ -113,6 +123,7 @@ export function readIncoming(data: unknown): Incoming | null {
         open: flag("open"),
         receive: flag("receive"),
         captions: flag("captions"),
+        textInput: flag("textInput"),
       };
       if (value["mode"] === "live" && isNumber(value["service"]))
         return { ...common, mode: "live", service: value["service"] };
@@ -167,6 +178,12 @@ export function readIncoming(data: unknown): Incoming | null {
       return isBoolean(value["on"])
         ? { type: "captions", on: value["on"] }
         : null;
+    case "textInput": {
+      const text = value["value"];
+      return text === null || typeof text === "string"
+        ? { type: "textInput", value: text }
+        : null;
+    }
     default:
       return null;
   }

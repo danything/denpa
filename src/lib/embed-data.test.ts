@@ -87,6 +87,7 @@ describe("readIncoming", () => {
       open: true,
       receive: false,
       captions: false,
+      textInput: false,
     });
     expect(
       readIncoming({ type: "init", mode: "recording", recording: 8 }),
@@ -101,6 +102,19 @@ describe("readIncoming", () => {
       rate: 1,
       paused: false,
     });
+  });
+
+  test("文字入力の答えは字か null だけ受ける", () => {
+    expect(readIncoming({ type: "textInput", value: "あ" })).toEqual({
+      type: "textInput",
+      value: "あ",
+    });
+    expect(readIncoming({ type: "textInput", value: null })).toEqual({
+      type: "textInput",
+      value: null,
+    });
+    expect(readIncoming({ type: "textInput", value: 1 })).toBeNull();
+    expect(readIncoming({ type: "textInput" })).toBeNull();
   });
 
   test("形の合わないものは捨てる", () => {
