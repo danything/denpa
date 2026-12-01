@@ -46,8 +46,8 @@ export const LIVE_CODECS: { id: LiveCodec; label: string }[] = [
  *
  * - `avc1.640029` … High profile / Level 4.1。1080p60 まで
  * - `av01.0.08M.08` … Main profile / Level 4.0 / 8 ビット。同じく 1080p60 まで
- * - `hvc1.1.6.L123.B0` … Main profile / Level 4.1。同じく 1080p60 まで。入れ物の中の名前も `hvc1` にする
- *   (`server/live.ts` の `videoArgs`。ffmpeg の既定の `hev1` は Safari が受け取らない)
+ * - `hvc1.1.6.L123.B0` … Main profile / Level 4.1。同じく 1080p60 まで。入れ物の中の名前は `hvc1` で配る
+ *   (`server/live.ts` の `HEV1` と `mp4/hvc1.ts`。Safari は `hev1` を受け取らない)
  * - `Opus` … MP4 での Opus の名前 (中の箱の名前と同じく大文字の O)。Safari は小文字の `opus` を断る。
  *   **Chromium は `Opus` を受け取ると答えても、流すと断ることがある** (Android の Chrome 133。`mseType` で小文字に替える)。
  *   入れ物が WebM なら小文字が正しいので、エンコード済みのファイルは `opus` のまま
