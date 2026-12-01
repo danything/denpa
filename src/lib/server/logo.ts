@@ -402,6 +402,7 @@ function watch(networkId: number, carousel?: Carousel): Feed {
   let broken = false;
   /** 同じものを何度も書きに行かない。ロゴは滅多に変わらない */
   const written = carousel?.written ?? new Set<string>();
+  let stored = 0;
 
   const feed = (chunk: Uint8Array) => {
     if (broken) return;
@@ -420,6 +421,7 @@ function watch(networkId: number, carousel?: Carousel): Feed {
         written.add(key);
         saved += store(network, serviceIds, logo.logoType, logo.data);
       }
+      stored += saved;
       if (saved > 0) emit("services");
     } catch (error) {
       console.error(`[logo] 取り込みに失敗しました: ${error}`);
@@ -432,6 +434,7 @@ function watch(networkId: number, carousel?: Carousel): Feed {
     carouselRead: { get: () => collector.satelliteCarouselRead },
     counts: { get: () => collector.satelliteCounts },
     cdtSections: { get: () => collector.cdtSections },
+    stored: { get: () => stored },
   });
   return feed as Feed;
 }
@@ -446,6 +449,8 @@ interface Feed {
   readonly counts: Readonly<CarouselCounts>;
   /** この回に受け取った CDT のセクションの数 (`markNoCdt`) */
   readonly cdtSections: number;
+  /** この回に書いたロゴの数。増えたときだけ揃ったかを数え直す (`collect`) */
+  readonly stored: number;
 }
 
 /**
@@ -880,6 +885,8 @@ async function collect(
     opened = true;
     openedAt = Date.now();
     feed = watch(target.network_id, carousel);
+    /** 揃ったかを最後に数えたときの、書いたロゴの数。最初の塊では必ず数える (開く前に揃っていることもある) */
+    let counted = -1;
     for await (const chunk of chunks(stream)) {
       feed(chunk);
       /*
@@ -903,10 +910,17 @@ async function collect(
           stop = expire(config.logoCarouselWait - (Date.now() - startedAt));
         }
       }
-      // 全部揃ったら、これ以上開けておく理由がない
-      if (remaining() === 0) {
-        ended = "done";
-        break;
+      /*
+       * 全部揃ったら、これ以上開けておく理由がない。**数え直すのはロゴを書いたときだけ。** `remaining` は局の一覧を DB から引き、
+       * 局ごとにロゴのファイルを読むので、塊ごとに数えると、N100 の Windows ではライブのエンコードが追いつかなくなるほど
+       * CPU を使っていた (#3364。プロファイルの 3 割近く)
+       */
+      if (feed.stored !== counted) {
+        counted = feed.stored;
+        if (remaining() === 0) {
+          ended = "done";
+          break;
+        }
       }
       /*
        * 衛星は揃いきらないことがある (カルーセルに載っていない局がある)。
