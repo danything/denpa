@@ -68,8 +68,10 @@ const LEVELS = {
 } as const satisfies Record<string, LogLevel>;
 
 /**
- * `console` の 1 つを包む。`util.format` で字にしてから、先頭に時刻を付けて元の出し方で出し、写しにも残す。
- * 字にできないとき (`toString` が投げるオブジェクトなど) は、時刻を付けずに元のまま出す
+ * `console` の 1 つを包む。先頭に時刻を付けて元の出し方で出し、`util.format` で文字列にしたものを写しに残す。
+ * 最初の引数が文字列なら、時刻をその前に足す (`%s` などの書式は元のまま効き、Bun の色付きの表示とエラーの表示も残る)。
+ * 時刻は `TZ` (`Asia/Tokyo`) の時刻で、付くのは 1 回の呼び出しの最初の行だけ (スタックトレースの続きの行には付かない)。
+ * 写しが取れなくても、出すほうは止めない
  */
 export function stamped(
   original: (...args: unknown[]) => void,
@@ -78,16 +80,15 @@ export function stamped(
   now: () => number = Date.now,
 ): (...args: unknown[]) => void {
   return (...args) => {
-    let text: string;
-    try {
-      text = format(...args);
-    } catch {
-      original(...args);
-      return;
-    }
     const at = now();
-    original(`${stamp(at)} ${text}`);
-    ring.push(level, text, at);
+    const [first, ...rest] = args;
+    if (typeof first === "string") original(`${stamp(at)} ${first}`, ...rest);
+    else original(stamp(at), ...args);
+    try {
+      ring.push(level, format(...args), at);
+    } catch {
+      // 文字列にできない引数 (`toString` が投げるオブジェクトなど) は写さない
+    }
   };
 }
 

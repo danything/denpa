@@ -14,7 +14,7 @@ describe("サーバのログの写し", () => {
     ]);
   });
 
-  test("出す行の先頭に時刻を付け、写しには時刻を付けずに残す", () => {
+  test("出す行の先頭に時刻を付け (書式は元の console が読む)、写しには時刻を付けずに残す", () => {
     const out: unknown[][] = [];
     const ring = new LogRing(3);
     const at = new Date(2026, 11, 1, 11, 59, 4).getTime();
@@ -24,12 +24,12 @@ describe("サーバのログの写し", () => {
       ring,
       () => at,
     )("警告 %d 件", 3);
-    expect(out).toEqual([[`${stamp(at)} 警告 3 件`]]);
+    expect(out).toEqual([[`${stamp(at)} 警告 %d 件`, 3]]);
     expect(stamp(at)).toBe("2026-12-01 11:59:04");
     expect(ring.lines()).toEqual([{ at, level: "warn", text: "警告 3 件" }]);
   });
 
-  test("字にできない引数は、時刻を付けずに元のまま出す", () => {
+  test("最初の引数が文字列でなくても時刻を付けて出し、文字列にできないものは写さない", () => {
     const out: unknown[][] = [];
     const ring = new LogRing(3);
     const bad = {
@@ -37,8 +37,13 @@ describe("サーバのログの写し", () => {
         throw new Error("x");
       },
     };
-    stamped((...args) => out.push(args), "info", ring)(bad);
-    expect(out).toEqual([[bad]]);
+    stamped(
+      (...args) => out.push(args),
+      "info",
+      ring,
+      () => 0,
+    )(bad);
+    expect(out).toEqual([[stamp(0), bad]]);
     expect(ring.lines()).toEqual([]);
   });
 
