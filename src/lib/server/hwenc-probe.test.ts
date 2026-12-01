@@ -100,7 +100,7 @@ test("H.264・H.265 は初めから CQP で試し、ICQ では試さない", asy
   // CQP の印は AV1 が ICQ から落ちたときだけ。H.264・H.265 はいつも CQP なので付けない
   expect(device.cqp).toEqual([]);
   const lines = calls.map((argv) => argv.join(" "));
-  // 録画と同じ引数 (品質寄りの段と B フレームのピラミッドも) で試す。どれもドライバが持たなくても落ちない
+  // 録画と同じ引数 (品質寄りの段と B フレームのピラミッドも) で試す
   for (const [codec, factor] of [
     ["hevc", "1.4"],
     ["h264", "1.3"],
@@ -135,6 +135,52 @@ test("H.264・H.265 は初めから CQP で試し、ICQ では試さない", asy
     full: true,
   });
 });
+
+test("B フレームを L1 の参照にできないドライバでは、H.264・H.265 を深度 1 で試し、録画にも使う", async () => {
+  answer = (argv) => (argv[argv.indexOf("-b_depth") + 1] === "2" ? 251 : 0);
+  failText = "VCN - B-frame as L1 reference not supported";
+  calls.length = 0;
+  try {
+    const { devices } = await probe();
+    for (const codec of ["h264", "hevc"] as const) {
+      expect(
+        calls
+          .filter(
+            (argv) =>
+              argv.includes(`${codec}_vaapi`) && argv.includes("-b_depth"),
+          )
+          .map((argv) => argv[argv.indexOf("-b_depth") + 1]),
+      ).toEqual(["2", "1"]);
+      expect(
+        hwArgs(hwChain(codec, {}, 0, devices)[0]!, codec).encoder.join(" "),
+      ).toContain("-b_depth 1");
+    }
+  } finally {
+    failText = "";
+  }
+});
+
+test.each([
+  ["深度 1 でも落ちる", "VCN - B-frame as L1 reference not supported", 2],
+  ["ほかの理由で落ちる", "Encode failed: Input/output error.", 1],
+  ["ドライバにエンコーダが無い", "No usable encoding entrypoint found.", 1],
+] as const)(
+  "H.264 の VA-API は%sとき候補に入らない",
+  async (_name, error, attempts) => {
+    answer = (argv) => (argv.includes("h264_vaapi") ? 1 : 0);
+    failText = `[h264_vaapi @ 0x1234] [error] ${error}`;
+    calls.length = 0;
+    try {
+      const { devices } = await probe();
+      expect(hwChain("h264", {}, 0, devices)).toEqual([]);
+      expect(calls.filter((argv) => argv.includes("h264_vaapi"))).toHaveLength(
+        attempts,
+      );
+    } finally {
+      failText = "";
+    }
+  },
+);
 
 /** Mesa (AMD) らしい返事。ICQ を持たないが、AV1 も CQP ならエンコードできる */
 function mesa(argv: string[]): number {

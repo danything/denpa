@@ -30,6 +30,7 @@ const A: HwDevice = {
   cqp: [],
   amfTranscoding: [],
   qsvSystem: [],
+  bDepth1: [],
   full: [],
 };
 const B: HwDevice = {
@@ -45,6 +46,7 @@ const B: HwDevice = {
   cqp: [],
   amfTranscoding: [],
   qsvSystem: [],
+  bDepth1: [],
   full: [],
 };
 
@@ -180,6 +182,7 @@ describe("ICQ を持たないドライバの AV1 (i965・Mesa)", () => {
     cqp: ["av1"],
     amfTranscoding: [],
     qsvSystem: [],
+    bDepth1: [],
   };
 
   test("AV1 が CQP でだけエンコードできた VA-API には印を付けて渡す", () => {
@@ -317,6 +320,7 @@ describe("Rockchip MPP", () => {
     cqp: [],
     amfTranscoding: [],
     qsvSystem: [],
+    bDepth1: [],
     full: [],
   };
 
@@ -430,6 +434,7 @@ describe("NVIDIA NVENC", () => {
     cqp: [],
     amfTranscoding: [],
     qsvSystem: [],
+    bDepth1: [],
     full: [],
   };
   const N1: HwDevice = {
@@ -681,6 +686,7 @@ describe("Windows の QSV・AMF", () => {
       cqp: [],
       amfTranscoding: [],
       qsvSystem: [],
+      bDepth1: [],
       full: [],
     };
     expect(liveHw("h264", {}, 0, [gpu])).toEqual({ way: Q, full: false });
@@ -861,6 +867,7 @@ describe("H.265 (GPU でだけ)", () => {
     cqp: [],
     amfTranscoding: [],
     qsvSystem: [],
+    bDepth1: [],
     full: [],
   };
   const N: HwDevice = {
