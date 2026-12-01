@@ -98,8 +98,8 @@ export interface HwDevice {
    * i965・Mesa は ICQ を持たない (`hwArgs`)。H.264・H.265 はいつも CQP なので入らない
    */
   cqp: HwCodec[];
-  /** VA-API の H.264 が B フレームの参照深度を 1 にしたときだけ通った (`probeLinux`) */
-  h264BDepth?: 1;
+  /** VA-API で `-b_depth 2` が落ち、`-b_depth 1` でだけエンコードできたコーデック (`probeLinux`)。今は H.264 だけが入る */
+  bDepth1: HwCodec[];
   /**
    * AMF の高画質の指定 (`-usage high_quality -quality high_quality`) が通らず、**古い世代向けの指定
    * (`-usage transcoding -quality quality`) でだけエンコードできた**コーデック (`probeWindows`)。
@@ -134,8 +134,8 @@ export interface HwWay {
   kind: HwKind;
   /** VA-API の AV1 を ICQ ではなく CQP で指定する (`HwDevice.cqp`)。試しのエンコードの結果から `hwChain` が付ける */
   cqp?: true;
-  /** VA-API の H.264 の録画で使う B フレームの参照深度 (`HwDevice.h264BDepth`) */
-  h264BDepth?: 1;
+  /** VA-API に `-b_depth 1` を渡す (`HwDevice.bDepth1`)。試しのエンコードの結果から `hwChain` が付ける */
+  bDepth1?: true;
   /** AMF を古い世代向けの指定でエンコードする (`HwDevice.amfTranscoding`)。試しのエンコードの結果から `hwChain` が付ける */
   amfTranscoding?: true;
   /** QSV に CPU のメモリのままフレームを渡す (`HwDevice.qsvSystem`)。試しのエンコードの結果から `hwChain` が付ける */
@@ -186,7 +186,7 @@ export function hwChain(
  * そのデバイスでの方式。AV1 の ICQ が通らなかった VA-API には CQP の印を付ける (`HwDevice.cqp`)。
  * NVENC・QSV・AMF には GPU の番号を添え、高画質の指定が通らなかった AMF には古い世代向けの印を付ける
  * (`HwDevice.amfTranscoding`)。GPU のメモリへ移せなかった QSV には CPU のメモリのまま渡す印を付ける (`HwDevice.qsvSystem`)。
- * MediaCodec にはエンコーダの名前を添える (`HwDevice.mediacodecNames`)
+ * `-b_depth 2` が落ちた VA-API には `-b_depth 1` の印を付ける (`HwDevice.bDepth1`)。MediaCodec にはエンコーダの名前を添える (`HwDevice.mediacodecNames`)
  */
 function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
   if (kind === "mediacodec") {
@@ -209,8 +209,8 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
     device.gpu !== undefined
   )
     return { device: device.path, kind, gpu: device.gpu };
-  if (kind === "vaapi" && codec === "h264" && device.h264BDepth !== undefined)
-    return { device: device.path, kind, h264BDepth: device.h264BDepth };
+  if (kind === "vaapi" && device.bDepth1.includes(codec))
+    return { device: device.path, kind, bDepth1: true };
   return kind === "vaapi" && device.cqp.includes(codec)
     ? { device: device.path, kind, cqp: true }
     : { device: device.path, kind };
@@ -248,12 +248,12 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  *   14〜35 dB に落ちた) ので使わない。AV1 は B フレームの数や GOP の長さを変えると、大きくなるか
  *   場所によって良し悪しが割れたので既定のまま
  *
- * **どれもドライバが持たなくても落ちない指定なので、試しのエンコード (`probeOnce`) はこのまま試す。**
+ * **`-b_depth 2` のほかは、ドライバが持たなくても落ちない指定なので、試しのエンコード (`probeOnce`) はこのまま試す。**
  * FFmpeg は `-compression_level` を、ドライバが段を持たなければ警告して無視し、段より大きければ丸める
- * (vaapi_encode.c の `vaapi_encode_init_quality`)。B フレームを持たないドライバでは `-bf` を捨てて I と P だけにし、
- * `-b_depth` は B の枚数から決まる深さで頭打ちにする (hw_base_encode.c の `ff_hw_base_init_gop_structure`)。
+ * (vaapi_encode.c の `vaapi_encode_init_quality`)。B フレームを持たないドライバでは `-bf` を捨てて I と P だけにする。
  * 落ちうるのは段の問い合わせ (`vaGetConfigAttributes`) そのものが失敗したときだけで、同じ問い合わせは
  * レート制御を決めるときにもするので、それが通るドライバなら通る。
+ * `-b_depth 2` は B フレームを L1 の参照にできないドライバ (Radeon 610M の Mesa 25.3.6) で落ちるので、H.264 は `-b_depth 1` でも試す (`probeLinux`)。
  *
  * ## ICQ を持たないドライバの AV1 は CQP で指定する
  *
@@ -447,11 +447,7 @@ export function hwArgs(
     encoder: [
       `${codec}_vaapi`,
       ...vaapiQuality(way, codec, VAAPI_QP),
-      ...(codec === "h264" && way.h264BDepth === 1
-        ? VAAPI_SLOW.h264.map((arg, i, args) =>
-            args[i - 1] === "-b_depth" ? "1" : arg,
-          )
-        : VAAPI_SLOW[codec]),
+      ...VAAPI_SLOW(way)[codec],
     ],
   };
 }
@@ -479,14 +475,14 @@ const LIVE_QP: Record<Exclude<HwCodec, "av1">, number> = {
  * `-b_qfactor` はコーデックごとに、qp 24 で目標の内でいちばん小さくなる値 (H.264 は 1.3、H.265 は 1.4。
  * 比べた値は docs/encode.md「GPU でエンコードする (VA-API)」)
  */
-const VAAPI_SLOW: Record<HwCodec, readonly string[]> = {
+const VAAPI_SLOW = (way: HwWay): Record<HwCodec, readonly string[]> => ({
   h264: [
     "-compression_level:v",
     "1",
     "-bf",
     "3",
     "-b_depth",
-    "2",
+    way.bDepth1 === true ? "1" : "2",
     "-b_qfactor",
     "1.3",
   ],
@@ -496,12 +492,12 @@ const VAAPI_SLOW: Record<HwCodec, readonly string[]> = {
     "-bf",
     "3",
     "-b_depth",
-    "2",
+    way.bDepth1 === true ? "1" : "2",
     "-b_qfactor",
     "1.4",
   ],
   av1: ["-compression_level:v", "1"],
-};
+});
 
 /** VA-API の AV1 の ICQ の値。AV1 は CQP より ICQ のほうがはっきり良い (`hwArgs` の説明) */
 const AV1_ICQ = 26;
@@ -1256,6 +1252,7 @@ function emptyDevice(path: string, label: string): HwDevice {
     cqp: [],
     amfTranscoding: [],
     qsvSystem: [],
+    bDepth1: [],
     full: [],
   };
 }
@@ -1421,29 +1418,20 @@ async function probeLinux(): Promise<HwDevice[]> {
         device.vaapi.push(codec);
         continue;
       }
-      if (codec === "h264" && first === "failed") {
-        // Radeon 610M (Mesa 25.3.6) は B フレームを L1 の参照にできず、深度 2 の指定が落ちる。
-        // 深度を 1 にすれば B フレームの枚数は保てる。
-        if (
-          await tryWay({ device: path, kind: "vaapi", h264BDepth: 1 }, codec)
-        ) {
-          device.vaapi.push(codec);
-          device.h264BDepth = 1;
-          console.log(
-            `[hwenc] h264_vaapi (${path}) は -b_depth 1 でエンコードできました。録画にはこの指定を使います`,
-          );
-        }
-        continue;
-      }
-      // ドライバに AV1 のエンコードが無ければ (Arc より前の Intel など)、CQP でも開けないので試さない
-      if (codec !== "av1" || first === "missing") continue;
-      if (await tryWay({ device: path, kind: "vaapi", cqp: true }, codec)) {
-        // ICQ を持たないドライバ (i965・Mesa)。AV1 を CQP でエンコードする
+      // ドライバにそのコーデックのエンコードが無ければ (Arc より前の Intel の AV1 など)、指定を変えても開けないので試さない
+      if (codec === "hevc" || first === "missing") continue;
+      // ICQ を持たないドライバ (i965・Mesa) の AV1 は CQP で、H.264 は -b_depth 1 で試し直す (docs/encode.md)
+      const way: HwWay =
+        codec === "av1"
+          ? { device: path, kind: "vaapi", cqp: true }
+          : { device: path, kind: "vaapi", bDepth1: true };
+      if (await tryWay(way, codec)) {
+        const note = wayNote(way).slice(1);
         console.log(
-          `[hwenc] av1_vaapi (${path}) は CQP でエンコードできました。CQP で使います`,
+          `[hwenc] ${codec}_vaapi (${path}) は ${note} でエンコードできました。${note} で使います`,
         );
         device.vaapi.push(codec);
-        device.cqp.push(codec);
+        device[codec === "av1" ? "cqp" : "bDepth1"].push(codec);
       }
     }
     devices.push(device);
@@ -1505,7 +1493,7 @@ function tryWayFor(way: HwWay, codec: HwCodec): Promise<Trial> {
 /** ログに添える、試した指定の違い */
 function wayNote(way: HwWay): string {
   if (way.cqp === true) return "、CQP";
-  if (way.h264BDepth !== undefined) return `、-b_depth ${way.h264BDepth}`;
+  if (way.bDepth1 === true) return "、-b_depth 1";
   if (way.amfTranscoding === true) return "、古い世代向けの指定";
   if (way.qsvSystem === true) return "、CPU のメモリから渡す";
   if (way.codecName !== undefined) return `、${way.codecName}`;
@@ -1582,7 +1570,7 @@ async function probeFull(devices: HwDevice[]): Promise<void> {
 /**
  * デバイスごとの一言。「VA-API: AV1 (CQP) / H.264」か「GPU でエンコードできません」。
  * ICQ を持たないドライバで AV1 を CQP に落としたときだけ (CQP) を、AMF を古い世代向けの指定にしたときは
- * (古い世代向けの指定) を、QSV で CPU のメモリから渡すもの (`qsvSystem`) は (CPU のメモリから渡す) を添え
+ * (古い世代向けの指定) を、QSV で CPU のメモリから渡すもの (`qsvSystem`) は (CPU のメモリから渡す) を、`-b_depth 1` にしたものは (-b_depth 1) を添え
  * (H.264・H.265 はいつも CQP)、デコードから GPU で
  * 通せるもの (ライブで使う) は最後に分けて書く
  */
@@ -1597,7 +1585,9 @@ export function describeDevice(device: HwDevice): string {
               ? `${CODEC_LABEL[c]} (古い世代向けの指定)`
               : kind === "qsv" && device.qsvSystem.includes(c)
                 ? `${CODEC_LABEL[c]} (CPU のメモリから渡す)`
-                : CODEC_LABEL[c],
+                : kind === "vaapi" && device.bDepth1.includes(c)
+                  ? `${CODEC_LABEL[c]} (-b_depth 1)`
+                  : CODEC_LABEL[c],
         )
         .join(" / ")}`,
   );

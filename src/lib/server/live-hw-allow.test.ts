@@ -48,6 +48,7 @@ const A: HwDevice = {
   cqp: [],
   amfTranscoding: [],
   qsvSystem: [],
+  bDepth1: [],
   full: [],
 };
 const B: HwDevice = { ...A, path: "/dev/dri/renderD129", label: "B" };
