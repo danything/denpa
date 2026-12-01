@@ -276,7 +276,7 @@ function buildMoof(parts: readonly MoofPart[], offset: number): Uint8Array {
 
 /**
  * init を出さずに溜めるメディアセグメントの上限。ライブ (0.05 秒ずつ) で 1 秒、録画の変換 (1 秒ずつ) で 20 秒ぶん。
- * 超えたら `hvcC` を作り直さず、名前だけ替えて出す
+ * 達したら `hvcC` を作り直さず、名前だけ替えて出す
  */
 const HELD_LIMIT = 20;
 
@@ -313,7 +313,7 @@ export class Hvc1Fmp4 {
     if (this.init !== null) {
       this.held.push(segment.data);
       const first = this.firstSample();
-      // 映像のサンプルが読めないまま溜まり続けないよう、HELD_LIMIT を超えたら名前だけ替えて出す
+      // 映像のサンプルが読めないまま溜まり続けないよう、HELD_LIMIT に達したら名前だけ替えて出す
       if (first === undefined && this.held.length < HELD_LIMIT) return [];
       const init =
         first === undefined
