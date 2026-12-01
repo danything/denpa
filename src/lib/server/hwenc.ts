@@ -985,7 +985,7 @@ interface RungCap {
  * - `rate` … ドライバにそのレート制御が無い (i965・Mesa の ICQ)
  * - `failed` … それ以外で落ちた
  */
-type Trial = "ok" | "missing" | "rate" | "failed";
+type Trial = "ok" | "missing" | "rate" | "l1" | "failed";
 
 /** 1 本だけ試しにエンコードして、通ったかを返す (`trial`) */
 async function tryEncode(args: string[], label: string): Promise<boolean> {
@@ -1036,6 +1036,13 @@ async function trial(args: string[], label: string): Promise<Trial> {
     );
     return "rate";
   }
+  const l1 = log.errors.find((line) => VAAPI_L1.test(line));
+  if (l1 !== undefined) {
+    console.log(
+      `[hwenc] ${label} は -b_depth 2 では使えません: ${l1}${driver}`,
+    );
+    return "l1";
+  }
   console.warn(
     `[hwenc] ${label} の試しのエンコードが落ちました (終了コード ${result.code}): ${errorTail(log.errors)}${driver}`,
   );
@@ -1053,6 +1060,9 @@ const VAAPI_MISSING = /No usable encoding (profile|entrypoint) found/;
  * `vaapi_encode_init_rate_control`。ドライバが持つものを `supported modes: …` に並べる)
  */
 const VAAPI_RATE = /Driver does not support (\S+|any) RC mode/;
+
+/** B フレームを L1 の参照にできないドライバのエラー (Mesa の radeonsi。`-b_depth 2` で落ちる。#3376) */
+const VAAPI_L1 = /B-frame as L1 reference not supported/;
 
 /**
  * 原因を持たない ffmpeg の行。エンコーダを開けないと ffmpeg 9 はこう並べ、最後の数行がこれで埋まる。
@@ -1418,13 +1428,14 @@ async function probeLinux(): Promise<HwDevice[]> {
         device.vaapi.push(codec);
         continue;
       }
-      // ドライバにそのコーデックのエンコードが無ければ (Arc より前の Intel の AV1 など)、指定を変えても開けないので試さない
-      if (codec === "hevc" || first === "missing") continue;
-      // ICQ を持たないドライバ (i965・Mesa) の AV1 は CQP で、H.264 は -b_depth 1 で試し直す (docs/encode.md)
-      const way: HwWay =
-        codec === "av1"
+      // AV1 はエンコードがあれば CQP で、B フレームを L1 の参照にできないドライバの H.264・H.265 は -b_depth 1 で試し直す (docs/encode.md)
+      const way: HwWay | null =
+        codec === "av1" && first !== "missing"
           ? { device: path, kind: "vaapi", cqp: true }
-          : { device: path, kind: "vaapi", bDepth1: true };
+          : first === "l1"
+            ? { device: path, kind: "vaapi", bDepth1: true }
+            : null;
+      if (way === null) continue;
       if (await tryWay(way, codec)) {
         const note = wayNote(way).slice(1);
         console.log(
@@ -1586,7 +1597,7 @@ export function describeDevice(device: HwDevice): string {
               : kind === "qsv" && device.qsvSystem.includes(c)
                 ? `${CODEC_LABEL[c]} (CPU のメモリから渡す)`
                 : kind === "vaapi" && device.bDepth1.includes(c)
-                  ? `${CODEC_LABEL[c]} (-b_depth 1)`
+                  ? `${CODEC_LABEL[c]} (B フレームの参照を 1 段に)`
                   : CODEC_LABEL[c],
         )
         .join(" / ")}`,

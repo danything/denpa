@@ -136,27 +136,33 @@ test("H.264・H.265 は初めから CQP で試し、ICQ では試さない", asy
   });
 });
 
-test("H.264 の VA-API は深度 1 で通れば録画にも使う", async () => {
-  answer = (argv) =>
-    argv.includes("h264_vaapi") && argv[argv.indexOf("-b_depth") + 1] === "2"
-      ? 251
-      : 0;
+test("B フレームを L1 の参照にできないドライバでは、H.264・H.265 を深度 1 で試し、録画にも使う", async () => {
+  answer = (argv) => (argv[argv.indexOf("-b_depth") + 1] === "2" ? 251 : 0);
+  failText = "VCN - B-frame as L1 reference not supported";
   calls.length = 0;
-  const { devices } = await probe();
-  expect(
-    calls
-      .filter(
-        (argv) => argv.includes("h264_vaapi") && argv.includes("-b_depth"),
-      )
-      .map((argv) => argv[argv.indexOf("-b_depth") + 1]),
-  ).toEqual(["2", "1"]);
-  expect(
-    hwArgs(hwChain("h264", {}, 0, devices)[0]!, "h264").encoder.join(" "),
-  ).toContain("-b_depth 1");
+  try {
+    const { devices } = await probe();
+    for (const codec of ["h264", "hevc"] as const) {
+      expect(
+        calls
+          .filter(
+            (argv) =>
+              argv.includes(`${codec}_vaapi`) && argv.includes("-b_depth"),
+          )
+          .map((argv) => argv[argv.indexOf("-b_depth") + 1]),
+      ).toEqual(["2", "1"]);
+      expect(
+        hwArgs(hwChain(codec, {}, 0, devices)[0]!, codec).encoder.join(" "),
+      ).toContain("-b_depth 1");
+    }
+  } finally {
+    failText = "";
+  }
 });
 
 test.each([
-  ["深度 1 でも落ちる", "Encode failed: Input/output error.", 2],
+  ["深度 1 でも落ちる", "VCN - B-frame as L1 reference not supported", 2],
+  ["ほかの理由で落ちる", "Encode failed: Input/output error.", 1],
   ["ドライバにエンコーダが無い", "No usable encoding entrypoint found.", 1],
 ] as const)(
   "H.264 の VA-API は%sとき候補に入らない",
