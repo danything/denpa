@@ -1,6 +1,6 @@
 import { format } from "node:util";
 
-import { cut, type LogLevel, type LogLine } from "../issue-report";
+import { cut, type LogLevel, type LogLine, stamp } from "../issue-report";
 
 /**
  * **サーバのログの最後の 2000 行を、メモリに持っておく** (設定の「その他」の「ログ」に出し、Issue に貼る)。
@@ -8,8 +8,9 @@ import { cut, type LogLevel, type LogLine } from "../issue-report";
  * 本番のイメージにはシェルが無く (distroless)、Mac と Windows ではログがファイルに出るので、
  * 「ログを貼ってください」と言われても集めにくかった。画面から読めるように、`console` を包んで写しを取る。
  *
- * - **出し方は変えない。** 元の `console.log` などをそのまま呼んでから写す
- * - **メモリだけ。** ファイルにも DB にも書かない。再起動すれば消える
+ * - **出す行の先頭に時刻を付ける** (`2026-10-25 12:34:56`)。Windows と Mac は標準出力をそのままファイル (`denpa.log`) に
+ *   足していくので、時刻が無いと、どこで止まったかをファイルから探せない
+ * - **写しはメモリだけ。** ファイルにも DB にも書かない。再起動すれば消える
  * - 1 行は `util.format` で `console` と同じ字にする (`%s` やオブジェクトの中身も同じに出る)
  *
  * 包むのは 1 回だけ。`hooks.server.ts` の先頭で読む (起動のログから写す。`server.js` がアプリを読む前に
@@ -66,6 +67,30 @@ const LEVELS = {
   error: "error",
 } as const satisfies Record<string, LogLevel>;
 
+/**
+ * `console` の 1 つを包む。`util.format` で字にしてから、先頭に時刻を付けて元の出し方で出し、写しにも残す。
+ * 字にできないとき (`toString` が投げるオブジェクトなど) は、時刻を付けずに元のまま出す
+ */
+export function stamped(
+  original: (...args: unknown[]) => void,
+  level: LogLevel,
+  ring: LogRing,
+  now: () => number = Date.now,
+): (...args: unknown[]) => void {
+  return (...args) => {
+    let text: string;
+    try {
+      text = format(...args);
+    } catch {
+      original(...args);
+      return;
+    }
+    const at = now();
+    original(`${stamp(at)} ${text}`);
+    ring.push(level, text, at);
+  };
+}
+
 /** 写しを取り始める。2 回目からは何もしない */
 function installLogBuffer(): void {
   const holder = globalThis as Holder;
@@ -76,15 +101,7 @@ function installLogBuffer(): void {
     keyof typeof LEVELS,
     LogLevel,
   ][]) {
-    const original = console[method].bind(console);
-    console[method] = (...args: unknown[]) => {
-      original(...args);
-      try {
-        ring.push(level, format(...args));
-      } catch {
-        // 写しが取れなくても、出すほうは止めない
-      }
-    };
+    console[method] = stamped(console[method].bind(console), level, ring);
   }
 }
 
