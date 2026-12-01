@@ -146,7 +146,7 @@ export interface Fmp4Sample {
   data: Uint8Array;
 }
 
-export interface Box {
+interface Box {
   type: string;
   /** 中身 (ヘッダの 8 バイトを除く) */
   body: Uint8Array;

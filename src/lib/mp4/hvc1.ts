@@ -106,6 +106,12 @@ interface Run {
   samples: RunSample[];
 }
 
+/** メディアセグメントを読んだもの。`head` は moof より前のボックス (moof・mdat を除く) のバイト列 */
+interface Media {
+  head: Uint8Array[];
+  parts: MoofPart[];
+}
+
 /**
  * メディアセグメント (`moof` + `mdat`) を読み、`edit` で映像のサンプルを書き換えて組み直す。読めなければ null。
  * サンプルの大きさとデータの位置は trun に書き直す (データは trun の順に mdat に並べる)
@@ -116,6 +122,34 @@ function editMedia(
   video: number,
   edit: (sample: Uint8Array) => Uint8Array,
 ): Uint8Array | null {
+  const media = readMedia(data, tracks, video, edit);
+  if (media === null) return null;
+  const { head, parts } = media;
+  // moof の大きさはデータの位置に依らないので、仮に組んで測る (`fmp4.mediaSegment` と同じ)
+  const size = buildMoof(parts, 0).length;
+  const payload = concatBytes(
+    parts.flatMap((p) =>
+      p instanceof Uint8Array
+        ? []
+        : p.traf.flatMap((r) =>
+            r instanceof Uint8Array ? [] : r.samples.map((s) => s.data),
+          ),
+    ),
+  );
+  return concatBytes([
+    ...head,
+    buildMoof(parts, size + 8),
+    box("mdat", payload),
+  ]);
+}
+
+/** メディアセグメントを読み、映像のサンプルを `edit` に通す (組み直さない)。読めなければ null */
+function readMedia(
+  data: Uint8Array,
+  tracks: readonly Fmp4Track[],
+  video: number,
+  edit: (sample: Uint8Array) => Uint8Array,
+): Media | null {
   const top = boxes(data);
   const moof = top.find((b) => b.type === "moof");
   if (moof === undefined || !top.some((b) => b.type === "mdat")) return null;
@@ -157,26 +191,12 @@ function editMedia(
     }
     parts.push({ traf: items });
   }
-  // moof の大きさはデータの位置に依らないので、仮に組んで測る (`fmp4.mediaSegment` と同じ)
-  const size = buildMoof(parts, 0).length;
-  const payload = concatBytes(
-    parts.flatMap((p) =>
-      p instanceof Uint8Array
-        ? []
-        : p.traf.flatMap((r) =>
-            r instanceof Uint8Array ? [] : r.samples.map((s) => s.data),
-          ),
-    ),
-  );
-  return concatBytes([
-    ...top
-      .filter(
-        (b) => b.type !== "moof" && b.type !== "mdat" && b.start < moof.start,
-      )
-      .map((b) => data.subarray(b.start, b.start + 8 + b.body.length)),
-    buildMoof(parts, size + 8),
-    box("mdat", payload),
-  ]);
+  const head = top
+    .filter(
+      (b) => b.type !== "moof" && b.type !== "mdat" && b.start < moof.start,
+    )
+    .map((b) => data.subarray(b.start, b.start + 8 + b.body.length));
+  return { head, parts };
 }
 
 /** trun を読む。データの位置が無い・範囲の外なら null */
@@ -254,7 +274,10 @@ function buildMoof(parts: readonly MoofPart[], offset: number): Uint8Array {
   );
 }
 
-/** init を出さずに溜めるメディアセグメントの上限 (0.05 秒ずつなので 1 秒ぶん)。超えたら作り直しを諦める */
+/**
+ * init を出さずに溜めるメディアセグメントの上限。ライブ (0.05 秒ずつ) で 1 秒、録画の変換 (1 秒ずつ) で 20 秒ぶん。
+ * 達したら `hvcC` を作り直さず、名前だけ替えて出す
+ */
 const HELD_LIMIT = 20;
 
 /**
@@ -290,7 +313,7 @@ export class Hvc1Fmp4 {
     if (this.init !== null) {
       this.held.push(segment.data);
       const first = this.firstSample();
-      // 映像のサンプルが読めないまま溜まり続けないよう、HELD_LIMIT で諦めて名前だけ替えて出す
+      // 映像のサンプルが読めないまま溜まり続けないよう、HELD_LIMIT に達したら名前だけ替えて出す
       if (first === undefined && this.held.length < HELD_LIMIT) return [];
       const init =
         first === undefined
@@ -310,7 +333,7 @@ export class Hvc1Fmp4 {
     return [{ kind: "media", data: this.media(segment.data) }];
   }
 
-  /** 映像のサンプルが読めないとき。元の `hvcC` のまま名前だけ `hvc1` にし、以降は何も変えない */
+  /** `hvcC` を作り直せないとき (映像のサンプルが読めない、パラメータセットがそろっていない)。元の `hvcC` のまま名前だけ `hvc1` にし、以降は何も変えない */
   private giveUp(init: Uint8Array): Uint8Array {
     this.video = null;
     return hvc1Init(init, null);
@@ -320,7 +343,7 @@ export class Hvc1Fmp4 {
   private firstSample(): Uint8Array | undefined {
     let found: Uint8Array | undefined;
     for (const data of this.held) {
-      editMedia(data, this.tracks, this.video!.id, (sample) => {
+      readMedia(data, this.tracks, this.video!.id, (sample) => {
         found ??= sample;
         return sample;
       });
@@ -337,10 +360,8 @@ export class Hvc1Fmp4 {
     const sps = all(NAL_SPS);
     const pps = all(NAL_PPS);
     const info = sps[0] === undefined ? null : parseSps(sps[0]);
-    if (info === null || vps.length === 0 || pps.length === 0) {
-      this.video = null;
-      return hvc1Init(init, null);
-    }
+    if (info === null || vps.length === 0 || pps.length === 0)
+      return this.giveUp(init);
     this.known = [...vps, ...sps, ...pps];
     return hvc1Init(init, hvcC(info, { vps, sps, pps }));
   }
