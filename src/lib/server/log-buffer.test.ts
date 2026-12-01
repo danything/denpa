@@ -14,7 +14,7 @@ describe("サーバのログの写し", () => {
     ]);
   });
 
-  test("出す行の先頭に時刻を付け (書式は元の console が読む)、写しには時刻を付けずに残す", () => {
+  test("出す行の先頭に時刻を付けて書式は元の console に渡し、写しには時刻を付けずに残す", () => {
     const out: unknown[][] = [];
     const ring = new LogRing(3);
     const at = new Date(2026, 11, 1, 11, 59, 4).getTime();

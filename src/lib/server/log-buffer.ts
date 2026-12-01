@@ -69,8 +69,8 @@ const LEVELS = {
 
 /**
  * `console` の 1 つを包む。先頭に時刻を付けて元の出し方で出し、`util.format` で文字列にしたものを写しに残す。
- * 最初の引数が文字列なら、時刻をその前に足す (`%s` などの書式は元のまま効き、Bun の色付きの表示とエラーの表示も残る)。
- * 時刻は `TZ` (`Asia/Tokyo`) の時刻で、付くのは 1 回の呼び出しの最初の行だけ (スタックトレースの続きの行には付かない)。
+ * 最初の引数が文字列なら、時刻をその前に足す。`%s` などの書式は元のまま効き、Bun の色付きの表示とエラーの表示も残る。
+ * 引数が無いときは、今までどおり空の行を出す。時刻は `TZ` (イメージと `denpa.env` の雛形が持つ `Asia/Tokyo`) の時刻で、付くのは 1 回の呼び出しの最初の行だけ (スタックトレースの続きの行には付かない)。
  * 写しが取れなくても、出すほうは止めない
  */
 export function stamped(
@@ -80,6 +80,10 @@ export function stamped(
   now: () => number = Date.now,
 ): (...args: unknown[]) => void {
   return (...args) => {
+    if (args.length === 0) {
+      original();
+      return;
+    }
     const at = now();
     const [first, ...rest] = args;
     if (typeof first === "string") original(`${stamp(at)} ${first}`, ...rest);
