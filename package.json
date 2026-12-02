@@ -16,7 +16,7 @@
     "drizzle-kit": "0.31.11",
     "drizzle-orm": "^0.45.4",
     "oxlint": "^1.96.0",
-    "svelte": "^5.59.2",
+    "svelte": "^5.60.0",
     "svelte-check": "^4.7.9",
     "typescript": "^6.0.3",
     "unplugin-icons": "^24.0.0",
