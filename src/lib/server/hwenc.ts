@@ -809,7 +809,8 @@ export function liveHw(
  * 59.94p) に通して、そのままエンコードする。**CPU のフィルタは 1 つも挟めない。** 挟むなら
  * `hwdownload` が要り、CPU へ移したぶんだけ遅くなる。ライブの映像のフィルタはインタレ解除だけ
  * なので挟むものは無い (`-fpsmax` はコマを間引くだけでフィルタではなく、字幕と音声は
- * 別のストリーム)。インタレ解除の映像は bwdif と変わる (BENCH_VAAPI)。
+ * 別のストリーム)。インタレ解除の映像は bwdif と少し変わる (Arc A310 で
+ * bwdif との XPSNR が 47 dB。docs/encode.md の実測の表)。
  *
  * **QSV (Windows) も同じ形にする。** 違うのは 2 つ。
  *
@@ -819,7 +820,8 @@ export function liveHw(
  * - **インタレ解除は `vpp_qsv=deinterlace=advanced`。** `deinterlace_qsv` はいつもフィールドごとに 1 コマで出し、
  *   30 コマ (`half`・段を下げた変換) にできない。`vpp_qsv` は `rate=field|frame` を持ち、縮めるのも同じフィルタでできる
  *   (`w=-1:h=<段の高さ>`。幅は縦横比から決まる)。`advanced` は動きを見てフィールドを補う方式で、
- *   `deinterlace_vaapi` の既定 (ドライバが持ついちばん良い方式) が Intel の GPU で選ぶものと同じ。BENCH_QSV
+ *   `deinterlace_vaapi` の既定 (ドライバが持ついちばん良い方式) が Intel の GPU で選ぶものと同じ。
+ *   Arc A310 では、`deinterlace_vaapi` と同じ映像を出した (bwdif との XPSNR がどちらも 47.06 dB)
  *
  * `filter` は「デコードのあとに通すもの全部」。`full` でなければインタレ解除は含まないので、
  * 呼ぶ側が CPU の bwdif を前に足す
