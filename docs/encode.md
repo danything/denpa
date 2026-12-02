@@ -612,8 +612,10 @@ services:
   Raspberry Pi 5 にはハードウェアのエンコーダがありません
 - **インタレ解除と引き伸ばしは CPU のまま** (bwdif・scale)。フレームは yuv420p で渡します。FFmpeg はドライバが受ける形式のうち渡したものと同じ形式を選び、
   無ければ開けずに落ちます。bwdif が出すのは yuv420p なので、nv12 に直す手間が 1 つ減ります
-- **Jetson は FFmpeg の v4l2m2m の側で直す方針で、denpa は Jetson を区別しません。** FFmpeg は `/dev/video*` だけを探すので、
-  エンコーダがそこに見えない機種では見つかりません (推定)
+- **Jetson Nano (L4T R32) では使えません。** エンコーダが `/dev/video*` ではなく `/dev/nvhost-msenc` にあり、NVIDIA の libv4l2 のプラグイン経由でしか開けません。
+  FFmpeg の v4l2m2m は `/dev/video*` だけを探すので「Could not find a valid device」で落ち、GPU でエンコードする方式に並びません
+  (L4T R32.7.6 の実機で確かめた報告。[#3412](https://github.com/danything/denpa/issues/3412))。
+  Jetson Nano ではソフトウェアでエンコードします
 
 **画質の指定はビットレートです。** FFmpeg の v4l2m2m がドライバに渡すのは、ビットレート・キーフレームの間隔・H.264 のプロファイル・qp の上下限・コマ数だけで、
 画質での指定もレート制御の方式 (VBR・CBR) も上限もありません。方式はドライバの既定に任せます。
