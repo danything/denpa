@@ -184,6 +184,7 @@ AMF の資料が書く AV1 の大きさは幅 256〜8192・高さ 128〜4352 で
   Media SDK は 2023 年に開発が止まり、配布物からも外れています。VA-API のドライバは Broadwell まで受け持ちます。
 - **Arc A310 では QSV の H.265・AV1 が落ちました** (`hevc_qsv` は `Invalid FrameType:0`、`av1_qsv` は mkv に書けない)。H.264 は通りましたが、
   同じ素材・同じ ICQ 24 で VA-API のほうが少し画質が上でした (Y の PSNR で 44.87 dB と 44.48 dB)。
+  2026-12-02 に linuxserver/ffmpeg 9.0.2 でライブの引数を測ったときは、H.265・AV1 もエンコードできました ([下の表](#ライブは別に選んだエンコーダで-gpu-に載る))。
 
 **Intel のドライバは Debian の non-free のパッケージです。** free のパッケージはソースの無いシェーダを抜いてあり、シェーダを使うエンコード
 (Skylake〜Comet Lake の H.265、Broadwell のエンコード全部) ができないためです。
@@ -201,7 +202,7 @@ AMF の資料が書く AV1 の大きさは幅 256〜8192・高さ 128〜4352 で
 -hwaccel_output_format vaapi` + `deinterlace_vaapi=rate=field`。Windows の QSV も同じ形で、[Windows の節](#windows-でエンコードする))。エンコードするところだけ GPU に移しても、CPU に残るデコード・
 bwdif・nv12 への変換で非力な機材は 3 本同時に間に合わないためです (issue #417 の実測。Celeron J4125 で 3 本同時、
 エンコードするだけ GPU が 0.76x、全部 GPU が 1.2x)。使えるかは試しのエンコードで、その場で作ったインタレの MPEG-2 を GPU でデコードして
-解除してエンコードして確かめます (`hwenc.probeFull`。GPU でデコードできないとフレームが GPU に無いので必ず落ち、通った = GPU でデコードできた)。
+解除してエンコードして確かめます (`hwenc.probeFull`)。GPU でデコードできないと、VA-API はフレームが GPU に無いため、QSV はデコーダ (`mpeg2_qsv`) を開けないため必ず落ちます。通れば GPU でデコードできたと読めます。
 設定画面の「詳しく」には「ライブはデコードから GPU: H.264」と出ます。
 
 **Arc A310 では、デコードから QSV に通しても画質は落ちません** (2026-12-02 の実測。本番機の Linux で、地上波 1440x1080i の 60 秒を
@@ -522,7 +523,7 @@ GPU の一覧を ffmpeg に問い合わせる方法も無いので、`hwenc.prob
 - **試しのエンコードが落ちたら、ffmpeg のエラーの最後の 3 行をログに出します** (`[hwenc] h264_amf (amf0) の試しのエンコードが落ちました …`)。原因を持たない行は外します ([VA-API の節](#gpu-でエンコードする-va-api))。
   GPU があるのに使えないときは、ここで落ちた理由 (ドライバが無い・オプションを受け付けない・時間切れ) を読めます
 - **Linux で QSV を使わない理由 ([上](#qsv-を使わない理由)) は Windows に当てはまりません。** Windows の Intel の GPU で使えるのは QSV で、
-  VA-API は無いためです。H.265・AV1 の QSV が Arc で落ちたのは Linux で、Windows のドライバでは確かめていません。
+  VA-API は無いためです。H.265・AV1 の QSV が Arc で落ちたのは Linux で (2026-12-02 の測定では通った)、Windows のドライバでは確かめていません。
   通らなければ、その GPU のそのコーデックは試しのエンコードで外れます
 - **ライブは低遅延の速い段にします** (`hwenc.liveHwArgs`)。QSV は `-preset veryfast -bf 0 -async_depth 1` (ICQ は録画と同じ値。回線に合わせて
   段を下げたときは `-b:v` と `-maxrate` に段の値)、AMF は `-usage ultralowlatency -quality speed -rc vbr_latency -async_depth 1`。
@@ -726,7 +727,7 @@ services:
   AV1・H.264 も 8bit にしている ([下](#10bit-では出しません-実測して-8bit-へ)) のと同じです
 - 字幕 (`-c:s copy`)・チャプター・デュアルモノの音声の分け方は AV1・H.264 と同じです
 
-**実機で確かめていないこと** (手元に GPU がありません): どの GPU でも試しのエンコードが本当に通るか、上の値で見た目が
+**実機で確かめていないこと**: どの GPU でも試しのエンコードが本当に通るか、上の値で見た目が
 H.264 と揃うか・どれだけ小さくなるか、`hvc1` に詰め替えたものを Safari や Android の MSE が受け取るか。
 
 ## 字幕は放送の ARIB 字幕をそのまま
