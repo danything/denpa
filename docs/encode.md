@@ -197,12 +197,14 @@ AMF の資料が書く AV1 の大きさは幅 256〜8192・高さ 128〜4352 で
 (マイグレーション `0026_live-hw-allow` が `hwAllow` を写す)。低遅延のために録画とは引数を変えています (`hwenc.liveHwArgs`: `-bf 0`、
 `-async_depth 1`。NVENC は別の言い方で、[NVIDIA の節](#nvidia-でエンコードする))。
 
-**MPEG-2 を GPU でデコードできるデバイスでは、デコードとインタレ解除も GPU に寄せます** (VA-API だけ。`-hwaccel vaapi
--hwaccel_output_format vaapi` + `deinterlace_vaapi=rate=field`)。エンコードするところだけ GPU に移しても、CPU に残るデコード・
+**MPEG-2 を GPU でデコードできるデバイスでは、デコードとインタレ解除も GPU に寄せます** (VA-API は `-hwaccel vaapi
+-hwaccel_output_format vaapi` + `deinterlace_vaapi=rate=field`。Windows の QSV も同じ形で、[Windows の節](#windows-でエンコードする))。エンコードするところだけ GPU に移しても、CPU に残るデコード・
 bwdif・nv12 への変換で非力な機材は 3 本同時に間に合わないためです (issue #417 の実測。Celeron J4125 で 3 本同時、
 エンコードするだけ GPU が 0.76x、全部 GPU が 1.2x)。使えるかは試しのエンコードで、その場で作ったインタレの MPEG-2 を GPU でデコードして
 解除してエンコードして確かめます (`hwenc.probeFull`。GPU でデコードできないとフレームが GPU に無いので必ず落ち、通った = GPU でデコードできた)。
 設定画面の「詳しく」には「ライブはデコードから GPU: H.264」と出ます。
+
+BENCH_DOC
 
 **映像を 1 つも出さないうちに GPU の ffmpeg が失敗して終了したら、ソフトウェアで再エンコードします** (`live.ts` の `Session.runEncode`。H.265 は除く。[下](#h265-は-gpu-でだけ))。
 ソフトウェアで映像が出たら GPU のせいだったと決めて、画面に一行出し、その方式を 15 分覚えてその間はソフトウェアで
@@ -257,7 +259,7 @@ Helm は既定で `/dev/dri` を hostPath で渡してあります (`denpa.gpu.h
 | NVENC        | 今の VBR (`hwenc.vbrRate`)。`-b:v`・`-maxrate`・`-bufsize` に段の値                              | CPU                                                                                       |
 | AMF          | 今の VBR (`-rc vbr_latency`)。`-b:v` と `-maxrate` に段の値                                      | CPU                                                                                       |
 | VA-API       | CQP をやめて VBR (`-b:v` と `-maxrate:v` に段の値)                                               | デコードから GPU なら GPU (`deinterlace_vaapi=rate=frame,scale_vaapi`)、ほかは CPU        |
-| QSV          | ICQ をやめて `-b:v` と `-maxrate` に段の値 (qsvenc.c は 2 つが同じだと CBR)                      | CPU                                                                                       |
+| QSV          | ICQ をやめて `-b:v` と `-maxrate` に段の値 (qsvenc.c は 2 つが同じだと CBR)                      | デコードから GPU なら GPU (`vpp_qsv=deinterlace=advanced:rate=frame:w=-1:h=<高さ>`)、ほかは CPU |
 | VideoToolbox | `-b:v` と `-maxrate` に段の値                                                                    | CPU                                                                                       |
 | MediaCodec   | CBR (`-bitrate_mode cbr`) で `-b:v` に段の値。上限の指定を持たない                               | CPU                                                                                       |
 
@@ -474,22 +476,29 @@ GPU の一覧を ffmpeg に問い合わせる方法も無いので、`hwenc.prob
   VA-API は無いためです。H.265・AV1 の QSV が Arc で落ちたのは Linux で、Windows のドライバでは確かめていません。
   通らなければ、その GPU のそのコーデックは試しのエンコードで外れます
 - **ライブは低遅延の速い段にします** (`hwenc.liveHwArgs`)。QSV は `-preset veryfast -bf 0 -async_depth 1` (ICQ は録画と同じ値。回線に合わせて
-  段を下げたときは `-b:v` と `-maxrate` に段の値)、AMF は `-usage ultralowlatency -quality speed -rc vbr_latency -async_depth 1`。デコードとインタレ解除は CPU のままです
-  (GPU に寄せるのは VA-API だけ)。映像が出る前に失敗すれば、Linux と同じくソフトウェアでエンコードし直し、その方式を 15 分外します
+  段を下げたときは `-b:v` と `-maxrate` に段の値)、AMF は `-usage ultralowlatency -quality speed -rc vbr_latency -async_depth 1`。
+  映像が出る前に失敗すれば、Linux と同じくソフトウェアでエンコードし直し、その方式を 15 分外します
+- **QSV は、MPEG-2 を GPU でデコードできればデコードとインタレ解除も GPU に寄せます** (VA-API と同じ考え。[上](#ライブは別に選んだエンコーダで-gpu-に載る))。
+  QSV のデコーダを名指しし (`-hwaccel qsv -hwaccel_output_format qsv -c:v mpeg2_qsv`)、`vpp_qsv=deinterlace=advanced:rate=field` でインタレ解除して、
+  フレームを GPU に置いたまま QSV でエンコードします。遅れたときの 30 コマは `rate=frame`、段を下げたときは同じフィルタで縮めます (`w=-1:h=<高さ>`)。
+  `deinterlace_qsv` を使わないのは、いつも 59.94 コマで出し、30 コマにできないためです。使えるかは起動時の試しのエンコードで確かめ、
+  通ったものだけ設定の「詳しく」に「ライブはデコードから GPU」と出ます。AMF は CPU のデコードのままです。
+  N100 では、CPU のデコードと bwdif のままだと 1 本でも実時間の 0.85 倍しか出ませんでした (#3364)
 - **QSV は GPU を `-init_hw_device qsv=…,child_device=<番号>,child_device_type=d3d11va` で選び**、CPU で作ったフレームを `hwupload` で渡します (通らない GPU は CPU のメモリのまま。上)。
   **AMF は `-init_hw_device d3d11va=…:<番号>` で開いたデバイスを使います**
 
-**CI** (test.yml の `server-windows`) は GPU の無いランナーで、`tests/native-smoke.ts` が次の 3 つを確かめます。
+**CI** (test.yml の `server-windows`) は GPU の無いランナーで、`tests/native-smoke.ts` が次の 4 つを確かめます。
 `ffmpeg -encoders` に h264・hevc・av1 の `_nvenc`・`_qsv`・`_amf` の 9 つが出ること、denpa が渡すオプションを各エンコーダが持つこと
-(AMF は `-usage`・`-quality`・`-rc` に渡す値が選択肢にあることも)、試しのエンコードが全部落ちて GPU の方式が 0 になること
+(AMF は `-usage`・`-quality`・`-rc` に渡す値が選択肢にあることも)、ライブでデコードから QSV に載せる `mpeg2_qsv` と `vpp_qsv` (`deinterlace`・`rate`・`w`・`h`) があること、試しのエンコードが全部落ちて GPU の方式が 0 になること
 (録画もライブもソフトウェアに戻る)。単体テストは `hwenc-probe.test.ts` が Windows の探し方 (GPU 無し・NVIDIA と Intel の 2 枚・
-高画質の指定だけ落ちる AMD) を偽の ffmpeg の返事で流します。
+高画質の指定だけ落ちる AMD・デコードから GPU で通せる QSV) を偽の ffmpeg の返事で流します。
 
 **実機で確かめていないこと** (手元の Windows に NVIDIA・Intel・AMD の GPU がありません): どの GPU でも試しのエンコードが通るか、上の値で見た目が今の
 H.264 と揃うか・どれだけ小さくなるか、同梱の libvpl の DLL が Intel のランタイムを見つけるか、2 枚挿しや Intel + NVIDIA の
 ノート PC でアダプタの番号が使いたい GPU に当たるか (libvpl が渡したアダプタ以外の Intel のランタイムを選ぶと、同じ GPU が `qsv0` と `qsv1` の 2 行に出ます)、
 AMF が開いてある Direct3D 11 のデバイスを使うか (FFmpeg の amfenc.c の読みで、実機では見ていない)、ライブの低遅延の指定、
-VCN 1.0 で落ちていたのが `high_quality` の指定だったか (報告から推定。古い世代向けの指定で通るかも、画質の差も見ていない)。
+VCN 1.0 で落ちていたのが `high_quality` の指定だったか (報告から推定。古い世代向けの指定で通るかも、画質の差も見ていない)、
+Windows の QSV でデコードから GPU に載せたときに試しのエンコードが通るか・どれだけ速くなるか (同じフィルタとデコーダを Linux の Arc A310 で測ったのが[上](#ライブは別に選んだエンコーダで-gpu-に載る)の表)。
 
 ## Mac でエンコードする
 
@@ -515,7 +524,7 @@ VideoToolbox が選ぶので、番号もデバイスファイルもありませ�
 | 録画   | `-prio_speed 0 -bf 2`、H.264 は `-profile:v high`。Rockchip MPP・NVENC と同じ表のビットレート (上限は 2 倍) | `-prio_speed 0` は速さより画質を取る (macOS 13 から)。`-bf` は B フレームを使わせる (FFmpeg は枚数を渡さず、使うかだけを渡す。既定の 0 では使わない)。画質での指定 (`-q:v`) は値と画質の対応を測れていない |
 | ライブ | `-realtime 1 -prio_speed 1 -bf 0`。同じ表の、いちばん重い映像の値                                           | 実時間でエンコードさせ、B フレームの待ちを作らない。段を下げたときは平均も上限も段の値                                                                                                                     |
 
-- デコードとインタレ解除は CPU のままです (GPU に寄せるのは VA-API だけ)。映像が出る前に失敗すれば、Linux と同じくソフトウェアでエンコードし直し、
+- デコードとインタレ解除は CPU のままです (GPU に寄せるのは VA-API と QSV だけ)。映像が出る前に失敗すれば、Linux と同じくソフトウェアでエンコードし直し、
   その方式を 15 分外します
 
 **CI** (test.yml の `server-macos`) は `tests/native-smoke.ts` で、`ffmpeg -encoders` に `h264_videotoolbox`・`hevc_videotoolbox` が出ること、
