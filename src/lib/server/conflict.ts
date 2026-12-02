@@ -1125,3 +1125,52 @@ function judge(moment: Moment, capacity: Capacity): Worst[] {
     return n > 0 ? [{ o, size: n, at: moment.at, types, mask }] : [];
   });
 }
+
+/** ホームの「競合」の絞り込みに並べる 1 件 (`contenders`) */
+export interface Involved {
+  id: number;
+  /** 局の種別 */
+  type: string;
+  /** 競合 (チューナーが足りずに録れない予約) か。偽なら、チューナーを使う予約か録画中の予約 */
+  conflict: boolean;
+  /** チューナーを使う区間 (マージン込み。譲った予約は譲ったあとの区間) */
+  from: number;
+  to: number;
+}
+
+/**
+ * **競合している予約と、それとチューナーを取り合っている予約・録画中の予約** (ID の集合)。
+ * ホームの「競合」の絞り込みで、録れない予約と一緒に、どれを取り消せば録れるかの候補を並べるため。
+ *
+ * 取り合っているとみなすのは、競合の予約と**区間が重なり**、**両方の種別を受けられる組が 1 つでもある**もの。
+ * `assign` のなぞり直しはしない近似で、次の 2 つは数えない。
+ *
+ * - どのエージェントで受けられるか (カードの契約や、エージェントごとのチャンネル)。組は全部のエージェントのものを見る
+ * - 選局の共有。同じチャンネルの相手も取り合いに入れる
+ *
+ * なので、取り消しても競合が解けない相手が混ざることはあるが、解ける相手を落とすことは無い
+ * (`assign` が競合にするのは、受けられるチューナーを区間のどこかで使っている相手がいるときだけ)。
+ * 台数が分からないとき (`capacity` が空) は、種別が同じか、どちらも衛星 (BS・CS) なら取り合うとみなす
+ */
+export function contenders(
+  items: readonly Involved[],
+  capacity: Capacity,
+): Set<number> {
+  const shares = (a: string, b: string) =>
+    capacity.length === 0
+      ? poolOf(a) === poolOf(b)
+      : capacity.some((g) => g.types.has(a) && g.types.has(b));
+  const conflicts = items.filter((i) => i.conflict);
+  const out = new Set(conflicts.map((c) => c.id));
+  for (const item of items) {
+    if (item.conflict || item.to <= item.from) continue;
+    if (
+      conflicts.some(
+        (c) =>
+          c.from < item.to && item.from < c.to && shares(c.type, item.type),
+      )
+    )
+      out.add(item.id);
+  }
+  return out;
+}

@@ -66,7 +66,10 @@ export interface Traits {
   failed: boolean;
   /** 録り逃し (始まらないまま放送が終わった予約) */
   missed?: boolean;
-  /** チューナーが足りずに録れない予約 (競合) */
+  /**
+   * 競合に関わる予約。チューナーが足りずに録れない予約 (競合) と、それとチューナーを取り合っている予約・録画中の予約
+   * (`conflict.contenders`)。録れない予約だけを並べても、どれを取り消せば録れるかが分からないため
+   */
   conflict?: boolean;
   /** 局ロゴで CM を判定できなかった録画 (無音だけで判定) */
   cmlogo?: boolean;
@@ -119,7 +122,7 @@ export function passes(
     case "missed":
       return item.zone === "past" && traits.missed === true;
     case "conflict":
-      return item.zone === "future" && traits.conflict === true;
+      return item.zone !== "past" && traits.conflict === true;
     case "cmlogo":
       return item.zone === "past" && traits.cmlogo === true;
   }

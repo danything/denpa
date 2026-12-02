@@ -12,6 +12,7 @@ import {
   type Assignable,
   type Capacity,
   capacityOf,
+  contenders,
   contentions,
   type Occupant,
   placements,
@@ -1089,5 +1090,85 @@ describe("チューナーの取り合い (プレビュー、兼用のチュー�
     // 誰も使っていない瞬間なら、そこから
     expect(settled(list, NO_MARGIN, at(25))).toBe(at(25));
     expect(settled(list, NO_MARGIN, at(20))).toBe(at(20));
+  });
+});
+
+describe("競合に関わる予約 (ホームの「競合」の絞り込み)", () => {
+  const item = (
+    id: number,
+    type: string,
+    from: number,
+    to: number,
+    conflict = false,
+  ) => ({ id, type, from, to, conflict });
+  const sorted = (set: Set<number>) => [...set].sort((a, b) => a - b);
+
+  test("競合の予約と、区間が重なってチューナーを取り合うものを返す", () => {
+    const involved = contenders(
+      [
+        item(1, "GR", 0, 60, true),
+        item(2, "GR", 30, 90),
+        // 区間が重ならない
+        item(3, "GR", 60, 120),
+        // 受けるチューナーが別 (地上波専用と衛星専用)
+        item(4, "BS", 0, 60),
+      ],
+      tuners("GR", "BS+CS"),
+    );
+    expect(sorted(involved)).toEqual([1, 2]);
+  });
+
+  test("兼用のチューナーがあれば、地上波と衛星も取り合う (#668)", () => {
+    const involved = contenders(
+      [item(1, "BS", 0, 60, true), item(2, "GR", 0, 60)],
+      tuners("GR+BS+CS"),
+    );
+    expect(sorted(involved)).toEqual([1, 2]);
+  });
+
+  test("台数が分からないときは、種別が同じか、どちらも衛星なら取り合うとみなす", () => {
+    const involved = contenders(
+      [item(1, "BS", 0, 60, true), item(2, "CS", 0, 60), item(3, "GR", 0, 60)],
+      [],
+    );
+    expect(sorted(involved)).toEqual([1, 2]);
+  });
+
+  test("競合が無ければ何も返さない", () => {
+    expect(
+      contenders([item(1, "GR", 0, 60), item(2, "GR", 0, 60)], GR2).size,
+    ).toBe(0);
+  });
+
+  test("割り振りで競合になった予約の相手は、全部入る", () => {
+    const capacity = tuners("GR", "GR");
+    const { accepted, rejected } = assign(
+      [
+        res({ id: 1, channel: "T16", priority: 3 }),
+        res({ id: 2, channel: "T20", priority: 2 }),
+        res({ id: 3, channel: "T22", priority: 1 }),
+        res({ id: 4, channel: "T24", start_at: 120, end_at: 180 }),
+      ],
+      capacity,
+    );
+    expect(rejected.map((r) => r.reservation.id)).toEqual([3]);
+    const involved = contenders(
+      [
+        ...accepted.map((a) =>
+          item(a.reservation.id, a.reservation.type, a.from, a.to),
+        ),
+        ...rejected.map((r) =>
+          item(
+            r.reservation.id,
+            r.reservation.type,
+            r.reservation.start_at,
+            r.reservation.end_at,
+            true,
+          ),
+        ),
+      ],
+      capacity,
+    );
+    expect(sorted(involved)).toEqual([1, 2, 3]);
   });
 });
