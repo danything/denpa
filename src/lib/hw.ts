@@ -18,7 +18,8 @@ export type HwCodec = (typeof HW_CODECS)[number];
  * エンコーダで、どちらもデバイスが VA-API と別 (`/dev/mpp_service`・`/dev/nvidia0`。server/hwenc.ts)。
  * `qsv` (Intel) と `amf` (AMD) は Windows だけ。Windows には VA-API が無いので、GPU の作り手ごとのエンコーダを使う。
  * `videotoolbox` は Mac だけ (Apple の VideoToolbox。H.264 と H.265)。
- * `mediacodec` は Android のアプリだけ (MediaCodec のハードウェアのエンコーダ。アプリが名前を渡したコーデックだけ)
+ * `mediacodec` は Android のアプリだけ (MediaCodec のハードウェアのエンコーダ。アプリが名前を渡したコーデックだけ)。
+ * `v4l2m2m` は Linux の V4L2 mem2mem のエンコーダ (Raspberry Pi 4 などの SBC。H.264 と H.265。デバイスは FFmpeg が `/dev/video*` から選ぶ)
  */
 export const HW_KINDS = [
   "vaapi",
@@ -28,6 +29,7 @@ export const HW_KINDS = [
   "amf",
   "videotoolbox",
   "mediacodec",
+  "v4l2m2m",
 ] as const;
 export type HwKind = (typeof HW_KINDS)[number];
 
@@ -39,6 +41,7 @@ export const HW_KIND_LABEL: Record<HwKind, string> = {
   amf: "AMF",
   videotoolbox: "VideoToolbox",
   mediacodec: "MediaCodec",
+  v4l2m2m: "V4L2 M2M",
 };
 export const CODEC_LABEL: Record<HwCodec, string> = {
   av1: "AV1",

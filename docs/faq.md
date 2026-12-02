@@ -22,8 +22,8 @@ Apple Silicon の Mac と x64 の Windows で動きます。どちらも denpa �
 ### arm64 でも動きますか
 
 Linux の arm64 で動きます。イメージは amd64 と arm64 を同じタグにまとめてあり、自分のアーキテクチャのものを取得します。
-arm64 には VA-API のドライバを入れていないので、ふつうはソフトウェアでエンコードします。Rockchip (RK3588) なら MPP でハードウェアエンコードします。
-[install.md](install.md#用意するもの)・[encode.md](encode.md#gpu-でエンコードする-va-api)・[Rockchip](encode.md#rockchip-rk3588-でエンコードする)。
+arm64 には VA-API のドライバを入れていないので、ふつうはソフトウェアでエンコードします。Rockchip (RK3588) なら MPP で、Raspberry Pi 4 などは V4L2 M2M でハードウェアエンコードします (V4L2 M2M は実機では確かめていません)。
+[install.md](install.md#用意するもの)・[encode.md](encode.md#gpu-でエンコードする-va-api)・[Rockchip](encode.md#rockchip-rk3588-でエンコードする)・[V4L2 M2M](encode.md#v4l2-m2m-でエンコードする)。
 
 ### GPU が無くても使えますか
 

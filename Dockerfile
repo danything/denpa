@@ -189,6 +189,12 @@ ENV CURL="curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-time
 # GPU が無ければ試しのエンコードが落ちて使わないだけなのは VA-API と同じ。
 # デコードとインタレ解除は CPU でするので、NVIDIA のデコーダ (nvdec) と CUDA のフィルタは組まない
 # (GPU に寄せるときは `--enable-nvdec`・`--enable-cuda-llvm` と clang を足す。docs/encode.md「NVIDIA でエンコードする」)
+#
+# **V4L2 mem2mem (h264_v4l2m2m・hevc_v4l2m2m) は両方の arch。** Raspberry Pi 4 などの SBC のエンコーダを使う
+# (docs/encode.md「V4L2 M2M でエンコードする」)。要るのはカーネルのヘッダ (linux/videodev2.h。build-essential の
+# libc6-dev が連れてくる linux-libc-dev) だけで、ライブラリは足さない。configure は自分で見つけるが、
+# 見つからないまま組み上がらないよう `--enable-v4l2-m2m` で求め、組んだあとにエンコーダがあるかも見る。
+# /dev/video* が無ければ試さないだけ
 ENV DEV="curl ca-certificates build-essential cmake pkg-config nasm patch zlib1g-dev libx264-dev libdav1d-dev libva-dev libzimg-dev"
 
 # renovate: datasource=github-tags depName=FFmpeg/FFmpeg extractVersion=^n(?<version>.*)$
@@ -292,10 +298,11 @@ RUN case "${TARGETARCH}" in \
       --enable-libzimg \
       --enable-vaapi \
       $arch_flags \
+      --enable-v4l2-m2m \
       --disable-everything \
       --disable-network \
       --enable-decoder=mpeg2video,h264,aac,opus,libdav1d,png,mjpeg,webp,hevc,ac3,eac3,mp2,aac_latm,wrapped_avframe,pcm_s16le \
-      --enable-encoder=libsvtav1,libx264,libopus,aac,h264_vaapi,av1_vaapi,hevc_vaapi,h264_nvenc,av1_nvenc,hevc_nvenc,h264_rkmpp,hevc_rkmpp,mpeg2video,mjpeg,rawvideo,wrapped_avframe,pcm_s16le \
+      --enable-encoder=libsvtav1,libx264,libopus,aac,h264_vaapi,av1_vaapi,hevc_vaapi,h264_nvenc,av1_nvenc,hevc_nvenc,h264_rkmpp,hevc_rkmpp,h264_v4l2m2m,hevc_v4l2m2m,mpeg2video,mjpeg,rawvideo,wrapped_avframe,pcm_s16le \
       --enable-hwaccel=mpeg2_vaapi,h264_vaapi \
       --enable-demuxer=mpegts,matroska,mov,ffmetadata,image2,png_pipe,jpeg_pipe,webp_pipe \
       --enable-muxer=matroska,mp4,adts,avif,rawvideo,null,image2,mpegts \
@@ -306,11 +313,11 @@ RUN case "${TARGETARCH}" in \
       --enable-protocol=file,pipe \
     && \
     make -j$(nproc) && make install && \
-    if [ "${TARGETARCH}" = arm64 ]; then \
-      for e in h264_rkmpp hevc_rkmpp; do \
-        /usr/local/bin/ffmpeg -hide_banner -encoders | grep -qw "$e" || { echo "ffmpeg に $e が組み込まれていません" >&2; exit 1; }; \
-      done; \
-    fi && \
+    want="h264_v4l2m2m hevc_v4l2m2m" && \
+    if [ "${TARGETARCH}" = arm64 ]; then want="$want h264_rkmpp hevc_rkmpp"; fi && \
+    for e in $want; do \
+      /usr/local/bin/ffmpeg -hide_banner -encoders | grep -qw "$e" || { echo "ffmpeg に $e が組み込まれていません" >&2; exit 1; }; \
+    done && \
     mkdir -p /out/bin /out/lib /out/doc && \
     cp /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /out/bin/ && \
     for lib in /usr/local/lib/lib*.so.*; do \

@@ -159,9 +159,9 @@ export function parseCodecs(value: string | undefined): HwCodec[] {
 }
 
 /**
- * `hwAllow`・`liveHwAllow` を読む。壊れていれば空 (= 全部よい)。デバイスごとに `{ vaapi: [...], rkmpp: [...], nvenc: [...], qsv: [...], amf: [...], videotoolbox: [...], mediacodec: [...] }`。
+ * `hwAllow`・`liveHwAllow` を読む。壊れていれば空 (= 全部よい)。デバイスごとに `{ vaapi: [...], rkmpp: [...], nvenc: [...], qsv: [...], amf: [...], videotoolbox: [...], mediacodec: [...], v4l2m2m: [...] }`。
  * 書かれていない方式は空。方式はデバイスごとに決まっていて (`/dev/dri/*` は VA-API、
- * `/dev/mpp_service` は Rockchip MPP、`/dev/nvidia0` などは NVENC、Windows の `qsv0` は QSV、`amf0` は AMF、Mac の `videotoolbox` は VideoToolbox、Android の `mediacodec` は MediaCodec)、そのデバイスで使えない方式の印は何にも効かない
+ * `/dev/mpp_service` は Rockchip MPP、`/dev/nvidia0` などは NVENC、Windows の `qsv0` は QSV、`amf0` は AMF、Mac の `videotoolbox` は VideoToolbox、Android の `mediacodec` は MediaCodec、Linux の `v4l2m2m` は V4L2 M2M)、そのデバイスで使えない方式の印は何にも効かない
  */
 function parseHwAllow(value: string | undefined): HwAllow {
   if (value === undefined || value === "") return {};

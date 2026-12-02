@@ -52,11 +52,17 @@ const nvidiaDirBefore = config.nvidiaDir;
 const nvidiaDir = join(dir, "nvidia");
 mkdirSync(nvidiaDir);
 config.nvidiaDir = nvidiaDir;
+// V4L2 のデバイスファイルも、下のテストが置くまで無い (本物の /dev は見ない)
+const v4l2DirBefore = config.v4l2Dir;
+const v4l2Dir = join(dir, "v4l2");
+mkdirSync(v4l2Dir);
+config.v4l2Dir = v4l2Dir;
 afterAll(() => {
   answer = null;
   config.hwDevices = devicesBefore;
   config.rkmppDevice = rkmppBefore;
   config.nvidiaDir = nvidiaDirBefore;
+  config.v4l2Dir = v4l2DirBefore;
 });
 
 const { probe, describeDevice, liveHw, hwArgs, hwChain, hwReady, hwEncode } =
@@ -405,6 +411,7 @@ test("/dev/mpp_service があれば、別の行で H.264 と H.265 だけ MPP �
       amf: [],
       videotoolbox: [],
       mediacodec: [],
+      v4l2m2m: [],
       full: [],
     });
     const tried = calls.filter((argv) =>
@@ -425,6 +432,67 @@ test("/dev/mpp_service があれば、別の行で H.264 と H.265 だけ MPP �
   } finally {
     rmSync(mppService, { force: true });
   }
+});
+
+test("/dev/video* があれば、V4L2 M2M の 1 行で H.264 と H.265 だけ試し、通ったものだけ使う", async () => {
+  writeFileSync(join(v4l2Dir, "video11"), "");
+  try {
+    // H.265 のエンコーダが無い (Raspberry Pi 4)。FFmpeg は /dev/video* のどれも使えないと言う
+    failText = "[h264_v4l2m2m @ 0x1] [error] Could not find a valid device";
+    const warn = spyOn(console, "warn");
+    answer = (argv) => (argv.includes("hevc_v4l2m2m") ? 1 : 0);
+    calls.length = 0;
+    const { devices } = await probe();
+    expect(devices.map((d) => d.path)).toEqual([
+      join(dir, "renderD128"),
+      "v4l2m2m",
+    ]);
+    const v4l2 = devices[1]!;
+    expect(v4l2).toMatchObject({
+      label: "v4l2m2m (V4L2)",
+      vaapi: [],
+      v4l2m2m: ["h264"],
+      full: [],
+    });
+    // renderD* では V4L2 M2M を試さない。試すのは録画と同じ引数で、デバイスは渡さない (FFmpeg が選ぶ)
+    expect(devices[0]!.v4l2m2m).toEqual([]);
+    const tried = calls
+      .map((argv) => argv.join(" "))
+      .filter((line) => line.includes("_v4l2m2m"));
+    expect(tried).toHaveLength(2);
+    expect(tried[0]).toContain(
+      "-vf format=yuv420p -c:v hevc_v4l2m2m -b:v 10500000 -g 250",
+    );
+    expect(tried[1]).toContain(
+      "-vf format=yuv420p -c:v h264_v4l2m2m -profile:v high -b:v 10500000 -g 250",
+    );
+    // エンコーダが無いだけなので警告にしない (起動のたびに同じ警告が出るだけになる)
+    expect(
+      warn.mock.calls.some((c) => String(c[0]).includes("hevc_v4l2m2m")),
+    ).toBe(false);
+    warn.mockRestore();
+    expect(describeDevice(v4l2)).toBe("V4L2 M2M: H.264");
+    expect(hwChain("h264", {}, 0, [v4l2])).toEqual([
+      { device: "v4l2m2m", kind: "v4l2m2m" },
+    ]);
+
+    // カメラだけ (どれもエンコーダでない) なら行を作らない
+    answer = (argv) => (argv.some((a) => a.endsWith("_v4l2m2m")) ? 1 : 0);
+    const again = await probe();
+    expect(again.devices.map((d) => d.path)).toEqual([join(dir, "renderD128")]);
+  } finally {
+    failText = "";
+    rmSync(join(v4l2Dir, "video11"), { force: true });
+  }
+});
+
+test("/dev/video* が無ければ V4L2 M2M は試さない", async () => {
+  answer = () => 0;
+  calls.length = 0;
+  await probe();
+  expect(calls.some((argv) => argv.some((a) => a.endsWith("_v4l2m2m")))).toBe(
+    false,
+  );
 });
 
 test("NVIDIA の GPU は 1 枚ずつ別の行で NVENC を試し、GPU の番号で選ぶ", async () => {
@@ -457,6 +525,7 @@ test("NVIDIA の GPU は 1 枚ずつ別の行で NVENC を試し、GPU の番号
       amf: [],
       videotoolbox: [],
       mediacodec: [],
+      v4l2m2m: [],
       full: [],
     });
     expect(n1).toMatchObject({
@@ -466,6 +535,7 @@ test("NVIDIA の GPU は 1 枚ずつ別の行で NVENC を試し、GPU の番号
       amf: [],
       videotoolbox: [],
       mediacodec: [],
+      v4l2m2m: [],
     });
     // GPU の番号はデバイスファイルの並びの位置。デバイスファイルは ffmpeg に渡さない
     const tried = calls.filter((argv) =>
@@ -539,6 +609,7 @@ test("Windows は NVENC・QSV・AMF を番号ごとに試し、通った番号�
     amf: [],
     videotoolbox: [],
     mediacodec: [],
+    v4l2m2m: [],
   });
   expect(devices[1]).toMatchObject({
     label: "qsv1 (Intel)",
@@ -837,6 +908,7 @@ test("Mac は VideoToolbox の 1 行で、通ったコーデックだけ使う",
     label: "videotoolbox (Apple)",
     videotoolbox: ["h264"],
     mediacodec: [],
+    v4l2m2m: [],
     vaapi: [],
   });
   expect(describeDevice(devices[0]!)).toBe("VideoToolbox: H.264");
@@ -905,6 +977,7 @@ test("Android は名前のあるコーデックだけを名前で試し、通っ
     path: "mediacodec",
     label: "mediacodec (Android)",
     mediacodec: ["h264"],
+    v4l2m2m: [],
     mediacodecNames: { h264: "c2.qti.avc.encoder" },
     vaapi: [],
   });
