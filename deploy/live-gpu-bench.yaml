@@ -116,7 +116,6 @@ data:
         va) echo "$IN_VA" ;;
         qs) echo "$IN_QS" ;;
         up) echo "$IN_UP" ;;
-        cpu) echo "" ;;
       esac
     }
     ref_of() {
@@ -164,16 +163,14 @@ data:
     echo "== which mode deinterlace_vaapi chose"
     for m in default bob motion_adaptive motion_compensated; do
       $FF -v verbose $IN_VA -i "$W/s.ts" -vf "deinterlace_vaapi=mode=$m:rate=frame" -an -frames:v 2 -f null - 2>"$W/m.log"
-      echo "mode $m: $(grep -iE 'deinterlac' "$W/m.log" | grep -viE 'media/|input #|stream #' | head -2 | tr '\n' ' ' | cut -c1-200) rc ok=$(grep -c 'frame=' "$W/m.log")"
+      echo "mode $m: $(grep -iE 'deinterlac' "$W/m.log" | grep -viE 'media/|input #|stream #' | head -2 | tr '\n' ' ' | cut -c1-200) frames_seen=$(grep -c 'frame=' "$W/m.log")"
     done
     echo "first_pts ref half $(ffmpeg -hide_banner -nostdin -copyts -i "$W/s.ts" -vf "$(ref_of half),showinfo" -an -frames:v 4 -f null - 2>&1 | grep -o 'pts_time:[0-9.]*' | head -4 | cut -d: -f2 | tr '\n' ' ')"
 
     echo "== deinterlace only (vs bwdif)"
-    declare -A SHIFT
     for v in "${VARIANTS[@]}"; do
       IFS='|' read -r name mode way filter <<<"$v"
       r=$(shifted "$filter,hwdownload,format=nv12" "$(ref_of $mode)" $mode $(in_of $way) -i "$W/s.ts" -i "$W/s.ts")
-      SHIFT[$name]=$(sed -nE 's/^[^ ]+ shift (-?[0-9]+) .*/\1/p' <<<"$r")
       echo "deint $name $mode best $r | $(frames_of $way "$filter")"
     done
 
