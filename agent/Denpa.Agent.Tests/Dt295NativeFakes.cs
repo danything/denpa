@@ -109,18 +109,7 @@ internal sealed class Dt295Fake : IUsbDevice
 
     public Dt295Fake()
     {
-        Put(0xEA3D8, 4, 0x00F00000);
-        Put(0xE9EBC, 4, 0x00F00000);
-        for (var i = 0; i < 8; i++) Bytes[Dt295NativePrograms.Hook + (uint)i] = Dt295NativePrograms.OriginalHook[i];
-        Put(0x1600000, 4, 0x000200FF);
-        Put(0x1600004, 4, 0x01000000);
-        Put(0xF001F0, 4, 0);                  // 実機は設定の前に 0
-        Put(0xF10118, 4, 0x90000000);
-        Put(0xF1011C, 4, 0x479F0000);
-        Put(0xF10004, 4, 0x8A010000);       // 実機の読み値。16 ビットの 0x8A01 は、4 の倍数のアドレスでは上半分
-        Put(0xF10014, 4, 0x00800000);
-        Put(0xFDBC14, 4, 0x84);
-        Put(0xFD814C, 4, 0xF);
+        PowerOn();
         // 受信できる状態: T 復調は 0x96 に階層 A・B・C、0x81 の bit4。S 復調は 0xC3 が 0、0xC5 の bit1、TSID の表
         Terrestrial.Regs[0x96] = 0xE0;
         Terrestrial.Regs[0x81] = 0x10;
@@ -138,6 +127,38 @@ internal sealed class Dt295Fake : IUsbDevice
             Satellite.Regs[0xCE + 2 * i] = (byte)(entry >> 8);
             Satellite.Regs[0xCE + 2 * i + 1] = (byte)entry;
         }
+    }
+
+    /// <summary>
+    /// 開いたままの機材が初期化された様子 (OS のスリープからの復帰で、USB のハンドルは残ったまま機材がリセットされた)。
+    /// 取り込みのリングより前のメモリーとレジスタは起動直後の値に戻り、置いたプログラムは動かない。カードの電源も切れ、受けたバイトは消える。
+    /// 復調とチューナーのレジスタ (I2C の先) はそのまま
+    /// </summary>
+    public void Reboot()
+    {
+        foreach (var address in Bytes.Keys.Where(address => address < RingBase).ToList()) Bytes.Remove(address);
+        PowerOn();
+        _cardPower = false;
+        _cardTx.Clear();
+        CardRx.Clear();
+        CaptureStarted = false;
+    }
+
+    /// <summary>起動直後のメモリーとレジスタの読み値</summary>
+    private void PowerOn()
+    {
+        Put(0xEA3D8, 4, 0x00F00000);
+        Put(0xE9EBC, 4, 0x00F00000);
+        for (var i = 0; i < 8; i++) Bytes[Dt295NativePrograms.Hook + (uint)i] = Dt295NativePrograms.OriginalHook[i];
+        Put(0x1600000, 4, 0x000200FF);
+        Put(0x1600004, 4, 0x01000000);
+        Put(0xF001F0, 4, 0);                  // 実機は設定の前に 0
+        Put(0xF10118, 4, 0x90000000);
+        Put(0xF1011C, 4, 0x479F0000);
+        Put(0xF10004, 4, 0x8A010000);       // 実機の読み値。16 ビットの 0x8A01 は、4 の倍数のアドレスでは上半分
+        Put(0xF10014, 4, 0x00800000);
+        Put(0xFDBC14, 4, 0x84);
+        Put(0xFD814C, 4, 0xF);
     }
 
     public string Name => "fake DT295";

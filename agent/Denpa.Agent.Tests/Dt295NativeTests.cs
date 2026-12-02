@@ -577,6 +577,35 @@ public class Dt295NativeTests
     }
 
     [Test]
+    public async Task スリープからの復帰で機材が初期化されていたら_次の選局で機材を開き直して_1_回で選局が通る()
+    {
+        var fake = Rig();
+        var current = fake;
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => current, null, _ => { }, 2000), () => Dt295NativeDevice.CloseIfIdle(port));
+        try
+        {
+            tuner.Tune(ChannelTable.Parse("T25")!);
+            var first = tuner.Device!;
+
+            // 開いていたハンドルの先の機材が初期化された。開き直すと新しいハンドル (偽物では取り込みのリングを詰め直したもの) になる
+            fake.Reboot();
+            current = Rig();
+            tuner.Tune(ChannelTable.Parse("T26")!);
+
+            await Assert.That(first.Faulted).IsTrue();
+            await Assert.That(tuner.Device).IsNotSameReferenceAs(first);
+            await Assert.That(tuner.Device!.Faulted).IsFalse();
+            // 新しいハンドルの機材に、プログラムを置き直している
+            await Assert.That(current.Get(Dt295NativePrograms.Hook, 4)).IsNotEqualTo(0xC46D02B0u);
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [Test]
     public async Task 同じ種別の選局し直しは先頭の手順を省き_衛星へ替わるときは先に_T_側を待機させる()
     {
         var fake = Rig();

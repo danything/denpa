@@ -10,6 +10,12 @@ public class Dt295NativeException(string message) : IOException(message);
 public sealed class Dt295NativeWarmException(string message) : Dt295NativeException(message);
 
 /// <summary>
+/// 機材に置いたプログラムが動いていない。要求がそのまま 0xC4620 に書かれ、応答が要求と同じ 64 バイトで返った。
+/// 開いたあとで機材が初期化された (OS のスリープからの復帰で、USB のポートの電源が切れた・リセットされた) とみなす。開き直すと使える
+/// </summary>
+public sealed class Dt295NativeLostException(string message) : Dt295NativeException(message);
+
+/// <summary>
 /// PIX-DT295 (dt295:) との制御転送。節の番号は仕様書 (dt295-resident/spec.md) のもの。
 /// ベンダー要求 0xBC で 24 ビットのアドレスを読み書きする (仕様書 3.1)。
 ///
@@ -136,8 +142,17 @@ public sealed class Dt295NativeLink
         }
     }
 
-    /// <summary>制御転送が失敗した (時間切れなど)。USB の制御が止まったとみなし、後始末の書き込みを省くのに使う</summary>
+    /// <summary>
+    /// 制御転送が失敗した (時間切れなど)、または機材のプログラムが動いていない (<see cref="Dt295NativeLostException"/>)。
+    /// USB の制御が止まったか機材が初期化されたとみなし、後始末の書き込みを省くのに使う
+    /// </summary>
     public bool Dead { get; private set; }
+
+    /// <summary>
+    /// 開くときの確認 (<see cref="ProbeI2cSequencer"/>・<see cref="ProbeCardProgram"/>) の間は true。
+    /// 確認では、プログラムが動かないことを「使えない」(false) として扱い、<see cref="Dead"/> にしない
+    /// </summary>
+    private bool _probing;
 
     /// <summary>範囲を読む。64 バイトずつ。0x1000000 以上は窓を通し、バンクの境目をまたぐ所で区切る</summary>
     public byte[] ReadBytes(uint address, int length)
@@ -397,6 +412,7 @@ public sealed class Dt295NativeLink
     /// </summary>
     public bool ProbeI2cSequencer()
     {
+        _probing = true;
         try
         {
             var empty = RunI2c([], 0, 0);
@@ -408,6 +424,10 @@ public sealed class Dt295NativeLink
         catch (Dt295NativeException)
         {
             return false;
+        }
+        finally
+        {
+            _probing = false;
         }
     }
 
@@ -426,6 +446,13 @@ public sealed class Dt295NativeLink
         }
         var reply = new byte[64];
         DirectRead(Dt295NativePrograms.Staging, reply);
+        // プログラムは応答の +4 に結果を書く。要求と同じ 64 バイトのままなら、hook が動かずに boot0 が要求をそのまま書いた。
+        // 操作 1 の「待つ回数の限度」の応答は、送った数が要求の数より少ないので、要求と同じにならない
+        if (!_probing && reply.AsSpan().SequenceEqual(request))
+        {
+            Dead = true;
+            throw new Dt295NativeLostException("機材のプログラムが応答しません。機材が初期化されたため (OS のスリープからの復帰など)、開き直します");
+        }
         return reply;
     }
 
@@ -504,6 +531,7 @@ public sealed class Dt295NativeLink
     /// </summary>
     public bool ProbeCardProgram()
     {
+        _probing = true;
         try
         {
             using (Enter())
@@ -520,6 +548,10 @@ public sealed class Dt295NativeLink
         catch (Dt295NativeException)
         {
             return false;
+        }
+        finally
+        {
+            _probing = false;
         }
     }
 }

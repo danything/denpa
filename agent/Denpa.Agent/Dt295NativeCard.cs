@@ -127,9 +127,19 @@ public sealed class Dt295NativeCard : ICardLink
     {
         lock (_session)
         {
-            if (_t1 is not null && _atr is { } ready && Present()) return ready;
+            if (_t1 is not null && _atr is { } ready && ProgramAlive() && Present()) return ready;
             return _atr = ResetCore();
         }
+    }
+
+    /// <summary>
+    /// 機材のプログラムで送受信しているなら、上限 0 の受け (受けたバイトは読まない) でプログラムが動いているかを確かめる。
+    /// 動いていなければ <see cref="Dt295NativeLostException"/>。準備した ATR をそのまま返す前に呼ぶ (スリープからの復帰で機材が初期化されていると、UART のレジスタだけでは分からない)
+    /// </summary>
+    private bool ProgramAlive()
+    {
+        if (Link.CardProgram) Link.CardReceive(0);
+        return true;
     }
 
     private byte[] ResetCore()
@@ -251,29 +261,45 @@ public sealed class Dt295NativeCard : ICardLink
 
 /// <summary>
 /// 機材 1 台のカード (<see cref="Dt295NativeDevice.Card"/>) を、カードリーダーの並び (CardLinks) に出す入れ物。
-/// カードは機材を開いている間は電源が入ったままで (選局と並べて準備するため)、これを閉じても電源は切らない。機材を閉じるときに切る
+/// カードは機材を開いている間は電源が入ったままで (選局と並べて準備するため)、これを閉じても電源は切らない。機材を閉じるときに切る。
+/// **電源を入れるとき (<see cref="Reset"/>) に機材が初期化されていたら (<see cref="Dt295NativeLostException"/>)、機材を開き直して 1 回だけ入れ直す**
+/// (OS のスリープからの復帰。送受信の途中なら、呼ぶ側の BCas が繋ぎ直す)
 /// </summary>
-public sealed class Dt295NativeCardHandle(string name, Dt295NativeDevice device) : ICardLink
+public sealed class Dt295NativeCardHandle : ICardLink
 {
+    private readonly Func<Dt295NativeDevice> _acquire;
+    private Dt295NativeDevice _device;
     private int _disposed;
 
-    public string Name { get; } = name;
+    public string Name { get; }
+
+    /// <param name="acquire">機材を取る (<see cref="Dt295NativeDevice.Acquire(string, Dt295Timeline?, Action{string}?)"/>)。ここで 1 回取り、開き直すときにもう 1 回取る</param>
+    public Dt295NativeCardHandle(string name, Func<Dt295NativeDevice> acquire)
+    {
+        Name = name;
+        _acquire = acquire;
+        _device = acquire();
+    }
 
     public byte[] Reset()
     {
         try
         {
-            return device.Card.Reset();
+            return Run(device => device.Card.Reset());
         }
-        catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException)
+        catch (Dt295NativeLostException)
         {
-            device.Fail(error);
-            throw;
+            // 使えなくなった機材 (Dead) を返す前に取り直すので、Acquire は古いものを閉じて開き直す
+            var lost = _device;
+            _device = _acquire();
+            lost.Release();
+            return Run(device => device.Card.Reset());
         }
     }
 
     public byte[] Transmit(ReadOnlySpan<byte> apdu)
     {
+        var device = _device;
         try
         {
             return device.Card.Transmit(apdu);
@@ -285,8 +311,22 @@ public sealed class Dt295NativeCardHandle(string name, Dt295NativeDevice device)
         }
     }
 
+    private byte[] Run(Func<Dt295NativeDevice, byte[]> action)
+    {
+        var device = _device;
+        try
+        {
+            return action(device);
+        }
+        catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException)
+        {
+            device.Fail(error);
+            throw;
+        }
+    }
+
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0) device.Release();
+        if (Interlocked.Exchange(ref _disposed, 1) == 0) _device.Release();
     }
 }

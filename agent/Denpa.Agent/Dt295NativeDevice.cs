@@ -91,7 +91,7 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
         Timeline = timeline;
     }
 
-    /// <summary>制御転送が通らなくなった (<see cref="PortOwner{TSelf}.Faulted"/> の印の 1 つ)</summary>
+    /// <summary>制御転送が通らなくなった、または機材のプログラムが動いていない (<see cref="PortOwner{TSelf}.Faulted"/> の印の 1 つ)</summary>
     private protected override bool Dead => Link.Dead;
 
     /// <summary>
@@ -118,7 +118,12 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
                 stale = current;
                 Owners.Remove(port);
             }
-            stale?.Close();
+            if (stale is not null)
+            {
+                // 使えなくなった機材 (USB が抜けた・制御転送が通らない・機材が初期化された) は、まだ使っている側がいても閉じて開き直す
+                Log.Write($"[{Dt295.Model} {port}] 使えなくなったため、開き直します");
+                stale.Close();
+            }
             Dt295NativeDevice device;
             try
             {
