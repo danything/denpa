@@ -537,7 +537,7 @@ denpa が渡すオプション (`profile`・`prio_speed`・`realtime`) を持つ
 - 組むのは CI で、NDK (API 29) で Dockerfile の `ffmpeg` 段と同じバージョンと部品を組みます (`.github/ffmpeg-android.sh`)。
   MediaCodec のエンコーダ `h264_mediacodec`・`hevc_mediacodec`・`av1_mediacodec` と、デコーダ (H.264・H.265・AV1・MPEG-2) はここで足します。
   bsf の `h264_metadata`・`hevc_metadata` も足します。MediaCodec のエンコーダは高さを 16 の倍数に切り上げて (1080 は 1088) エンコードし、はみ出した分を切り落とす印をこの bsf で付けるためで、無いと 1080 の映像でエンコーダを開けません
-- **libav* は共有ライブラリにし、ffmpeg と ffprobe が共有します** (Linux のイメージと同じ)。Mac・Windows のように libav* を静的に繋いで ffprobe を読む部品だけで別に組むと、
+- **libav\* は共有ライブラリにし、ffmpeg と ffprobe が共有します** (Linux のイメージと同じ)。Mac・Windows のように libav* を静的に繋いで ffprobe を読む部品だけで別に組むと、
   arm64 で 19.8 MB (圧縮して 9.4 MB) になり、共有ライブラリの 14.0 MB (圧縮して 6.7 MB) より大きいためです (2026-11-12 に両方を組んで測った)。
   実行ファイルは RUNPATH の `$ORIGIN` で、同じ置き場 (アプリの nativeLibraryDir) の libav* を読みます
 - MediaCodec は JVM の無いプロセス (bun から起動した ffmpeg) からも使えます。FFmpeg は JVM が無ければ NDK の AMediaCodec を使い (`-ndk_codec`)、binder のスレッドも自分で立てます。
@@ -612,8 +612,10 @@ services:
   Raspberry Pi 5 にはハードウェアのエンコーダがありません
 - **インタレ解除と引き伸ばしは CPU のまま** (bwdif・scale)。フレームは yuv420p で渡します。FFmpeg はドライバが受ける形式のうち渡したものと同じ形式を選び、
   無ければ開けずに落ちます。bwdif が出すのは yuv420p なので、nv12 に直す手間が 1 つ減ります
-- **Jetson は FFmpeg の v4l2m2m の側で直す方針で、denpa は Jetson を区別しません。** FFmpeg は `/dev/video*` だけを探すので、
-  エンコーダがそこに見えない機種では見つかりません (推定)
+- **Jetson Nano (L4T R32) では使えません。** エンコーダが `/dev/video*` ではなく `/dev/nvhost-msenc` にあり、NVIDIA の libv4l2 のプラグイン経由でしか開けません。
+  FFmpeg の v4l2m2m は `/dev/video*` だけを探すので「Could not find a valid device」で落ちます。`/dev/video*` が 1 つも無いので、denpa は起動時に v4l2m2m を試さず、使える方式の一覧にも入れません
+  (L4T R32.7.6 の実機で確かめた報告。[#3412](https://github.com/danything/denpa/issues/3412))。
+  そのため Jetson Nano では、denpa が自動でソフトウェアのエンコードを使います
 
 **画質の指定はビットレートです。** FFmpeg の v4l2m2m がドライバに渡すのは、ビットレート・キーフレームの間隔・H.264 のプロファイル・qp の上下限・コマ数だけで、
 画質での指定もレート制御の方式 (VBR・CBR) も上限もありません。方式はドライバの既定に任せます。
