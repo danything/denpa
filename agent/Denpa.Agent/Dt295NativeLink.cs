@@ -150,7 +150,8 @@ public sealed class Dt295NativeLink
 
     /// <summary>
     /// 開くときの確認 (<see cref="ProbeI2cSequencer"/>・<see cref="ProbeCardProgram"/>) の間は true。
-    /// 確認では、プログラムが動かないことを「使えない」(false) として扱い、<see cref="Dead"/> にしない
+    /// 確認では、プログラムが動かないことを「使えない」(false) として扱い、<see cref="Dead"/> にしない。
+    /// 確認は機材を開く途中 (チューナーとカードに渡す前) に 1 つのスレッドから呼ぶので、ロックの外で触ってよい
     /// </summary>
     private bool _probing;
 
@@ -447,7 +448,8 @@ public sealed class Dt295NativeLink
         var reply = new byte[64];
         DirectRead(Dt295NativePrograms.Staging, reply);
         // プログラムは応答の +4 に結果を書く。要求と同じ 64 バイトのままなら、hook が動かずに boot0 が要求をそのまま書いた。
-        // 操作 1 の「待つ回数の限度」の応答は、送った数が要求の数より少ないので、要求と同じにならない
+        // 操作 1 の「待つ回数の限度」の応答は、送った数が要求の数より少ないので、要求と同じにならない。
+        // 操作 2 の結果 2 (I2cBusError) は +8 が止まった転送の番号で、要求の +8 (操作列のアドレス) と違う。操作 3・4 の結果は 0 だけ
         if (!_probing && reply.AsSpan().SequenceEqual(request))
         {
             Dead = true;

@@ -127,7 +127,11 @@ public sealed class Dt295NativeCard : ICardLink
     {
         lock (_session)
         {
-            if (_t1 is not null && _atr is { } ready && ProgramAlive() && Present()) return ready;
+            if (_t1 is not null && _atr is { } ready)
+            {
+                EnsureProgram();
+                if (Present()) return ready;
+            }
             return _atr = ResetCore();
         }
     }
@@ -136,10 +140,9 @@ public sealed class Dt295NativeCard : ICardLink
     /// 機材のプログラムで送受信しているなら、上限 0 の受け (受けたバイトは読まない) でプログラムが動いているかを確かめる。
     /// 動いていなければ <see cref="Dt295NativeLostException"/>。準備した ATR をそのまま返す前に呼ぶ (スリープからの復帰で機材が初期化されていると、UART のレジスタだけでは分からない)
     /// </summary>
-    private bool ProgramAlive()
+    private void EnsureProgram()
     {
         if (Link.CardProgram) Link.CardReceive(0);
-        return true;
     }
 
     private byte[] ResetCore()
@@ -268,8 +271,12 @@ public sealed class Dt295NativeCard : ICardLink
 public sealed class Dt295NativeCardHandle : ICardLink
 {
     private readonly Func<Dt295NativeDevice> _acquire;
+
+    /// <summary><see cref="_device"/> を差し替える (<see cref="Reset"/>) 間、ほかのスレッドの <see cref="Transmit"/>・<see cref="Dispose"/> に古い機材を使わせない</summary>
+    private readonly Lock _gate = new();
+
     private Dt295NativeDevice _device;
-    private int _disposed;
+    private bool _disposed;
 
     public string Name { get; }
 
@@ -283,31 +290,38 @@ public sealed class Dt295NativeCardHandle : ICardLink
 
     public byte[] Reset()
     {
-        try
+        lock (_gate)
         {
-            return Run(device => device.Card.Reset());
-        }
-        catch (Dt295NativeLostException)
-        {
-            // 使えなくなった機材 (Dead) を返す前に取り直すので、Acquire は古いものを閉じて開き直す
-            var lost = _device;
-            _device = _acquire();
-            lost.Release();
-            return Run(device => device.Card.Reset());
+            try
+            {
+                return Run(device => device.Card.Reset());
+            }
+            catch (Dt295NativeLostException)
+            {
+                // 使えなくなった機材 (Dead) を返す前に取り直すので、Acquire は古いものを閉じて開き直す。
+                // 取り直せなければ古い機材を持ったままで、次の Reset がもう一度取り直す (Dispose が返すのは持っている 1 台だけ)
+                var lost = _device;
+                _device = _acquire();
+                lost.Release();
+                return Run(device => device.Card.Reset());
+            }
         }
     }
 
     public byte[] Transmit(ReadOnlySpan<byte> apdu)
     {
-        var device = _device;
-        try
+        lock (_gate)
         {
-            return device.Card.Transmit(apdu);
-        }
-        catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException)
-        {
-            device.Fail(error);
-            throw;
+            var device = _device;
+            try
+            {
+                return device.Card.Transmit(apdu);
+            }
+            catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException)
+            {
+                device.Fail(error);
+                throw;
+            }
         }
     }
 
@@ -327,6 +341,11 @@ public sealed class Dt295NativeCardHandle : ICardLink
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0) _device.Release();
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _device.Release();
+        }
     }
 }
