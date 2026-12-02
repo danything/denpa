@@ -212,7 +212,7 @@ data:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: live-gpu-bench-1
+  name: live-gpu-bench-2
   namespace: denpa
 spec:
   backoffLimit: 0
@@ -249,11 +249,11 @@ spec:
         - name: bench
           configMap:
             name: live-gpu-bench
-        # denpa と同じノードなので、RWO の PVC を読むだけで付けられる
+        # denpa と同じノードなので、RWO の PVC も付けられる。PVC は denpa と同じく読み書きで付け、コンテナの中だけ読み取りにする
+        # (PVC を読み取りで付けると、denpa が読み書きで付けている同じ xfs を ro で付け直せずに落ちた。`would change RO state`)
         - name: raw
           persistentVolumeClaim:
             claimName: denpa-raw
-            readOnly: true
         - name: work
           emptyDir:
             sizeLimit: 2Gi
