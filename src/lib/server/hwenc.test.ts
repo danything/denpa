@@ -566,7 +566,7 @@ describe("NVIDIA NVENC", () => {
     expect(line).toEndWith("-bf 0 -zerolatency 1 -delay 0");
     expect(live.encoder).not.toContain("-async_depth");
     expect(live.encoder).not.toContain("-g");
-    // デコードから GPU は VA-API だけ (NVENC は実機で確かめてから)
+    // デコードから GPU は VA-API と QSV だけ (NVENC は実機で確かめてから)
     expect(liveHw("h264", {}, 0, [N0])).toEqual({
       way: { device: N0.path, kind: "nvenc", gpu: 0 },
       full: false,
