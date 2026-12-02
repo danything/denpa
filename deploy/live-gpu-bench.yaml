@@ -1,7 +1,8 @@
 # **一度だけ動かす測定。** ライブの GPU の経路 (CPU のデコードと bwdif + GPU のエンコード・デコードから VA-API・デコードから QSV) の
-# 画質 (XPSNR)・ビットレート・速さを、本番機の Arc A310 と録った放送 (元の TS の 60 秒) で測る。結果はログに数だけを出す
-# (ファイル名・番組・映像は出さない。素材は Pod の /work に切り出し、Pod と一緒に消える)。
-# 元の TS は録画のあとに消える設定なので、置き場に無ければ録画が始まって 7 分ほど録れるまで待つ (録っている途中のものは読むだけ)。
+# 画質 (XPSNR)・ビットレート・速さを、本番機の Arc A310 と地上波の放送 (60 秒) で測る。結果はログに数だけを出す
+# (局・番組・映像は出さない)。素材は tuner-agent から 6 分ほど直に受けて Pod の /work に置き、終わるときに消す。
+# 録画の置き場には元の TS が残らず、録画も来なかったため (live-gpu-bench-4 は 3 時間半待って素材が見つからなかった)。
+# 選局は取り合いの順 0 で出すので、空いているチューナーだけを使い、録画・ライブ・番組表の取得が来れば譲る。
 # 測り終えたらこのファイルを消す PR で Job ごと消す (ArgoCD の prune)。Job の中身は変えられないので、測り直すときは名前を替える。
 # CPU は録画とライブに譲るように、ffmpeg は nice 19 で 1 本ずつ動かす。GPU は同じ Arc A310 を取り合うので、録画もライブも少ないときに動かす。
 # イメージは QSV (libvpl) と xpsnr を持つ linuxserver/ffmpeg
@@ -17,15 +18,13 @@ data:
     # ライブの GPU の経路ごとの画質と速さを測る。出すのは数だけ (ファイル名や中身は出さない)
     set -u
     DEV=${DEV:-$(ls /dev/dri/renderD* 2>/dev/null | head -1)}
-    # 元の TS の置き場と、エンコードしない設定で録画を写した先 (エンコードした録画の置き場。.m2ts のまま置かれる)
-    RAW=${RAW:-/media/raw /media/encoded}
+    # 受けるエージェントと、試す地上波のチャンネル (前から順に、CAPTURE 秒ぶん受けられたところで止める)
+    AGENT=${AGENT:-tuner-agent:25252}
+    CHANNELS=${CHANNELS:-T27 T25 T24 T23 T13}
+    CAPTURE=${CAPTURE:-360}
     W=${W:-/work}
     SECS=${SECS:-60}
-    AT=${AT:-300}
-    MINSIZE=${MINSIZE:-+300M}
-    MINDUR=${MINDUR:-400}
-    WAIT=${WAIT:-14400}
-    POLL=${POLL:-300}
+    AT=${AT:-240}
     export LIBVA_DRIVER_NAME=${LIBVA_DRIVER_NAME:-iHD}
     N="nice -n 19"
     FF="$N ffmpeg -hide_banner -nostdin -y"
@@ -40,43 +39,47 @@ data:
     nproc | sed "s/^/nproc /"
     echo "device $(basename "$DEV")"
 
-    # 素材: 放送の 1080i の MPEG-2。録っている途中のものも、切り出す所 (AT 秒から SECS 秒) まで録れていれば読むだけなので使う。
-    # 無ければ録画が始まるのを待つ (POLL 秒ごと、WAIT 秒まで)。外した理由ごとの数だけを出す
+    # 素材: tuner-agent から地上波を 1 局ぶん直に受ける (録画の置き場に元の TS が残らないため)。
+    # denpa と同じ手順で組み (docs/agent.md「denpa とは TLS で組む」)、取り合いの順は 0 (どの利用者にも譲る) で選局するので、
+    # 空いているチューナーにだけ入り、録画・ライブ・番組表の取得が要れば切られる。組んだ登録は終わるときに消す (DELETE /denpa/pair)。
+    # 受けた TS と切り出した素材は Pod の /work に置き、終わるときに消す
     echo "== source"
-    pick() {
-      local f info d n
-      declare -A why_n=()
-      local all=0
-      while IFS= read -r f; do
-        all=$((all + 1))
-        info=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,field_order -show_entries format=duration -of default=nw=1 "$f" 2>/dev/null)
-        grep -q '^codec_name=mpeg2video' <<<"$info" || { why_n[codec]=$((${why_n[codec]:-0} + 1)); continue; }
-        grep -q '^height=1080' <<<"$info" || { why_n[height]=$((${why_n[height]:-0} + 1)); continue; }
-        grep -Eq '^field_order=(tt|bb|tb|bt)' <<<"$info" || { why_n[field]=$((${why_n[field]:-0} + 1)); continue; }
-        d=$(sed -n 's/^duration=//p' <<<"$info" | cut -d. -f1)
-        [ "${d:-0}" -ge "$MINDUR" ] || { why_n[short]=$((${why_n[short]:-0} + 1)); continue; }
-        # 復号できていないものを外す (デコードできたコマを数える)
-        n=$(ffmpeg -hide_banner -nostdin -v error -ss "$AT" -i "$f" -map 0:v:0 -t 2 -f null - -progress pipe:1 2>/dev/null | sed -n 's/^frame=//p' | tail -1)
-        [ "${n:-0}" -ge 50 ] || { why_n[decode]=$((${why_n[decode]:-0} + 1)); continue; }
-        SRC=$f
-        break
-      done < <(find $RAW -type f \( -name '*.m2ts' -o -name '*.ts' \) -size "$MINSIZE" -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
-      local s="files $(find $RAW -type f \( -name '*.m2ts' -o -name '*.ts' \) 2>/dev/null | wc -l) large $all"
-      for k in "${!why_n[@]}"; do s="$s $k=${why_n[$k]}"; done
-      echo "$s"
+    T=$W/tls
+    mkdir -p "$T"
+    b64url() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
+    hmac() { printf 'denpa-pair/%s\n%s\n%s' "$1" "$A" "$D" | openssl dgst -sha256 -hmac "$AGENT_PAIR_TOKEN" -binary | b64url; }
+    agent() { curl -sk --cert "$T/c.pem" --key "$T/k.pem" "$@"; }
+    cleanup() {
+      agent -X DELETE -o /dev/null -w "unpair %{http_code}\n" "https://$AGENT/denpa/pair"
+      rm -rf "$W"/*
     }
-    SRC=
-    waited=0
-    while :; do
-      pick
-      [ -n "$SRC" ] && break
-      [ "$waited" -ge "$WAIT" ] && { echo "no source"; exit 1; }
-      sleep "$POLL"
-      waited=$((waited + POLL))
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$T/k.pem" -out "$T/c.pem" -days 2 \
+      -subj /CN=denpa-bench -addext extendedKeyUsage=clientAuth 2>/dev/null || { echo "cert failed"; exit 1; }
+    D=$(openssl x509 -in "$T/c.pem" -outform DER | sha256sum | cut -d' ' -f1)
+    A=$(openssl s_client -connect "$AGENT" -cert "$T/c.pem" -key "$T/k.pem" </dev/null 2>/dev/null | openssl x509 -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)
+    answer=$(agent -X POST -H 'content-type: application/json' --data "{\"client\":\"$D\",\"proof\":\"$(hmac client)\"}" "https://$AGENT/denpa/pair")
+    # エージェントが返す proof も確かめる (合言葉を知っている相手か)
+    grep -q "\"proof\":\"$(hmac agent)\"" <<<"$answer" || { echo "pair failed"; rm -rf "$W"/*; exit 1; }
+    trap cleanup EXIT
+    # Job の期限で止められたときも登録を消す (bash は TERM で終わると EXIT の trap を通らない)
+    trap 'exit 143' TERM
+    echo "paired"
+    got=
+    for ch in $CHANNELS; do
+      code=$(timeout "$CAPTURE" curl -sk --cert "$T/c.pem" --key "$T/k.pem" -o "$W/cap.ts" -w '%{http_code}' \
+        "https://$AGENT/denpa/stream?type=GR&channel=$ch&priority=0&use=bench-gpu")
+      size=$(stat -c %s "$W/cap.ts" 2>/dev/null || echo 0)
+      echo "capture $ch http ${code:-none} bytes $size"
+      # 映像が 1080i の MPEG-2 のストリームを探す (サブチャンネルの SD を外す)
+      idx=$(ffprobe -v error -show_entries stream=index,codec_name,height,field_order -of compact=p=0 "$W/cap.ts" 2>/dev/null |
+        grep -E 'codec_name=mpeg2video\|.*height=1080\|.*field_order=(tt|bb|tb|bt)' | head -1 | sed -n 's/^index=\([0-9]*\)|.*/\1/p')
+      d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$W/cap.ts" 2>/dev/null | cut -d. -f1)
+      if [ -n "$idx" ] && [ "${d:-0}" -ge $((AT + SECS + 2)) ]; then got=$ch; break; fi
+      rm -f "$W/cap.ts"
     done
-    echo "waited_seconds $waited"
-    ffmpeg -hide_banner -nostdin -y -v error -ss "$AT" -i "$SRC" -map 0:v:0 -c copy -t "$SECS" -f mpegts "$W/s.ts" || { echo "cut failed"; exit 1; }
-    unset SRC
+    [ -n "$got" ] || { echo "no source"; exit 1; }
+    ffmpeg -hide_banner -nostdin -y -v error -ss "$AT" -i "$W/cap.ts" -map "0:$idx" -c copy -t "$SECS" -f mpegts "$W/s.ts" || { echo "cut failed"; exit 1; }
+    rm -f "$W/cap.ts"
     ffprobe -v error -select_streams v:0 -show_entries stream=width,height,field_order,sample_aspect_ratio,r_frame_rate -of default=nw=1 "$W/s.ts" | sort -u
     # 比べる区間。最初の I フレームから 1 秒あとを、コマの間隔の 1/4 ずらした所から (pts で切って両方で同じコマが先頭になる)
     I0=$(ffprobe -v error -select_streams v:0 -show_entries frame=pts_time,pict_type -of csv=p=0 -read_intervals '%+5' "$W/s.ts" | awk -F, '$2=="I"{print $1; exit}')
@@ -233,11 +236,11 @@ data:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: live-gpu-bench-4
+  name: live-gpu-bench-5
   namespace: denpa
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 21600
+  activeDeadlineSeconds: 7200
   template:
     spec:
       restartPolicy: Never
@@ -247,6 +250,11 @@ spec:
         - name: bench
           image: docker.io/linuxserver/ffmpeg:9.0.2-cli-ls91
           command: ["/bin/bash", "/bench/bench.sh"]
+          env:
+            # エージェントと組む合言葉 (denpa と同じ Secret)。ログには出さない
+            - name: AGENT_PAIR_TOKEN
+              valueFrom:
+                secretKeyRef: { name: denpa-agent-pair, key: token }
           # /dev/dri を開けるのは privileged だけ (denpa と同じ)
           securityContext:
             privileged: true
@@ -259,12 +267,6 @@ spec:
           volumeMounts:
             - name: bench
               mountPath: /bench
-            - name: raw
-              mountPath: /media/raw
-              readOnly: true
-            - name: encoded
-              mountPath: /media/encoded
-              readOnly: true
             - name: work
               mountPath: /work
             - name: dri
@@ -273,17 +275,10 @@ spec:
         - name: bench
           configMap:
             name: live-gpu-bench
-        # denpa と同じノードなので、RWO の PVC も付けられる。PVC は denpa と同じく読み書きで付け、コンテナの中だけ読み取りにする
-        # (PVC を読み取りで付けると、denpa が読み書きで付けている同じ xfs を ro で付け直せずに落ちた。`would change RO state`)
-        - name: raw
-          persistentVolumeClaim:
-            claimName: denpa-raw
-        - name: encoded
-          persistentVolumeClaim:
-            claimName: denpa-encoded
+        # 受けた 6 分の TS (地上波でおよそ 800 MB) と切り出した 60 秒、エンコードした出力
         - name: work
           emptyDir:
-            sizeLimit: 2Gi
+            sizeLimit: 3Gi
         - name: dri
           hostPath:
             path: /dev/dri
