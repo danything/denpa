@@ -60,8 +60,9 @@ spec:
     moverResources:
       { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 4Gi } }
     # 1Gi で OOMKilled になった mover がロックを残し、forget が「repository is already locked」で止まった (2026-11-20)。
+    # 2026-11-29 19:15 の mover も forget の途中で止まってロックを残し、11-30 から毎回 forget で落ちていた (止まった理由は Pod が消えていて分からない)。
     # 値を変えると、次の回の始めに restic unlock を 1 回だけ走らせる (更新の止まった古いロックだけを外す)。また要るときは別の値にする
-    unlock: "2026-11-20-oom"
+    unlock: "2026-11-29-stale"
 ---
 # 戻す側 (populator)。PVC agent-config の dataSourceRef がこれを指すので、PVC を新しく作ると、ここが最後に戻した中身 (入れ直したクラスタなら R2 の最新) で埋めてから渡す
 # (入れ直したクラスタ・PVC を消して作り直したとき)。今ある PVC には効かない。作られたときと trigger.manual を変えたときに 1 回だけ戻す
