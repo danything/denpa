@@ -113,8 +113,9 @@ export interface HwDevice {
    */
   qsvSystem: HwCodec[];
   /**
-   * VA-API のうち、**放送の MPEG-2 を GPU でデコードして、GPU でインタレ解除してエンコードできる**と
-   * 確かめられたコーデック (`probeFull`)。ライブはこれなら CPU へフレームを移さない (`liveHwArgs`)
+   * VA-API・QSV のうち、**放送の MPEG-2 を GPU でデコードして、GPU でインタレ解除してエンコードできる**と
+   * 確かめられたコーデック (`probeFull`)。ライブはこれなら CPU へフレームを移さない (`liveHwArgs`)。
+   * 1 つのデバイスは VA-API (Linux) か QSV (Windows) のどちらかなので、どちらの方式のものかはデバイスで決まる
    */
   full: HwCodec[];
 }
@@ -645,11 +646,14 @@ const QSV_SYSTEM_FILTER = ["format=nv12"];
 function qsvDevice(way: HwWay): string[] {
   return [
     "-init_hw_device",
-    `qsv=qs,child_device=${way.gpu ?? 0},child_device_type=d3d11va`,
+    `qsv=${QSV_NAME},child_device=${way.gpu ?? 0},child_device_type=d3d11va`,
     "-filter_hw_device",
-    "qs",
+    QSV_NAME,
   ];
 }
+
+/** ffmpeg の中で QSV のデバイスに付ける名前 (`qsvDevice`)。デコードから GPU のときは `-hwaccel_device` にも渡す */
+const QSV_NAME = "qs";
 
 /**
  * AMF のデバイスを開ける引数。AMF のエンコーダは、開いてある Direct3D 11 のデバイスを使う
@@ -755,7 +759,7 @@ export function liveHw(
   const chain = hwChain(codec, allow, turn, devices);
   const full = chain.find(
     (way) =>
-      way.kind === "vaapi" &&
+      (way.kind === "vaapi" || way.kind === "qsv") &&
       devices.some((d) => d.path === way.device && d.full.includes(codec)),
   );
   if (full !== undefined) return { way: full, full: true };
@@ -782,10 +786,11 @@ export function liveHw(
  * `-async_depth` は持たず (渡すと失敗する)、代わりに `-delay 0` (出来たコマを溜めずにすぐ出す。既定は
  * 作業用の面の数 − 1 コマぶん溜める)。`-tune ll` (低遅延向けの調整)、`-zerolatency 1` (並べ替えの待ちを作らない)、
  * `-bf 0`。preset は `p2` (7 段の速いほうから 2 つ目)。**どれも実機では見ていない**。
- * デコードとインタレ解除を GPU に寄せる (`full`) のは VA-API だけで、NVENC は実機で確かめてから
+ * デコードとインタレ解除を GPU に寄せる (`full`) のは VA-API と QSV だけで、NVENC は実機で確かめてから
  *
- * **QSV・AMF (Windows) は低遅延の速い段で、CPU のデコードのまま。** QSV は `-preset veryfast -bf 0 -async_depth 1` (ICQ は録画と同じ値、
- * 段を下げたときは `-b:v` と `-maxrate` に段の値。2 つが同じなので CBR)、AMF は `-usage ultralowlatency -quality speed -rc vbr_latency -async_depth 1`。**どちらも実機では見ていない。**
+ * **QSV・AMF (Windows) は低遅延の速い段で。** QSV は `-preset veryfast -bf 0 -async_depth 1` (ICQ は録画と同じ値、
+ * 段を下げたときは `-b:v` と `-maxrate` に段の値。2 つが同じなので CBR)、AMF は `-usage ultralowlatency -quality speed -rc vbr_latency -async_depth 1`。**どちらも Windows の実機では見ていない。**
+ * AMF は CPU のデコードのまま。QSV はデコードから GPU で通せればそうする (下の「`full`」)。
  * AMF のライブの指定は `high_quality` の無い頃からある値なので、録画が古い世代向けの指定になった GPU (`HwWay.amfTranscoding`) にも同じものを渡す。
  * 落ちればソフトウェアでエンコードし直し、その方式を 15 分外す (`live.ts` の `blameLiveHw`)
  *
@@ -797,14 +802,24 @@ export function liveHw(
  * B フレームは録画と同じく作らない。MediaCodec には上限の指定が無いので、**段を下げたときは CBR** (`-bitrate_mode cbr`) にして段の値を渡す。
  * 低遅延の指定 (MediaCodec の `latency`・`priority`) は FFmpeg が渡さない。**実機では見ていない**
  *
- * ## `full`: デコードとインタレ解除も GPU (VA-API だけ)
+ * ## `full`: デコードとインタレ解除も GPU (VA-API・QSV)
  *
  * `-hwaccel vaapi -hwaccel_output_format vaapi` で放送の MPEG-2 を GPU でデコードし、フレームを GPU に
  * 置いたまま `deinterlace_vaapi=rate=field` (フィールドごとに 1 コマ。bwdif の既定と同じ
  * 59.94p) に通して、そのままエンコードする。**CPU のフィルタは 1 つも挟めない。** 挟むなら
  * `hwdownload` が要り、CPU へ移したぶんだけ遅くなる。ライブの映像のフィルタはインタレ解除だけ
  * なので挟むものは無い (`-fpsmax` はコマを間引くだけでフィルタではなく、字幕と音声は
- * 別のストリーム)。インタレ解除の映像は bwdif と変わる (**まだ見比べていない**)。
+ * 別のストリーム)。インタレ解除の映像は bwdif と変わる (BENCH_VAAPI)。
+ *
+ * **QSV (Windows) も同じ形にする。** 違うのは 2 つ。
+ *
+ * - **デコーダを名指しする** (`-c:v mpeg2_qsv`)。QSV のデコードは `-hwaccel qsv` だけでは選ばれない。
+ *   名指しするのは MPEG-2 だけで足りる。デコードから GPU に載せるのは MPEG-2 の局だけ (4K の局の HEVC は
+ *   CPU でデコードする。`live.ts` の `uhdVideoArgs`)。デバイスは録画と同じ (`qsvDevice`) で、`-hwaccel_device` に同じ名前を渡す
+ * - **インタレ解除は `vpp_qsv=deinterlace=advanced`。** `deinterlace_qsv` はいつもフィールドごとに 1 コマで出し、
+ *   30 コマ (`half`・段を下げた変換) にできない。`vpp_qsv` は `rate=field|frame` を持ち、縮めるのも同じフィルタでできる
+ *   (`w=-1:h=<段の高さ>`。幅は縦横比から決まる)。`advanced` は動きを見てフィールドを補う方式で、
+ *   `deinterlace_vaapi` の既定 (ドライバが持ついちばん良い方式) が Intel の GPU で選ぶものと同じ。BENCH_QSV
  *
  * `filter` は「デコードのあとに通すもの全部」。`full` でなければインタレ解除は含まないので、
  * 呼ぶ側が CPU の bwdif を前に足す
@@ -822,8 +837,8 @@ export function liveHw(
  * - VA-API は CQP をやめて **VBR で上限を決める** (`-b:v` と `-maxrate:v` に同じ値)。CQP は量を場面に任せるので、回線に収まる保証が無い
  * - VideoToolbox も `-b:v` と `-maxrate` に段の値を渡す
  * - MediaCodec は上限を持たないので、CBR で段の値を渡す
- * - `full` なら GPU の上でインタレ解除して 30 コマにし (`rate=frame`)、そのまま `scale_vaapi` で縮める。フレームを CPU へ移さない。
- *   `full` でなければ、縮めるのは呼ぶ側の CPU の `scale` (`live.ts` の `rungVideo`)
+ * - `full` なら GPU の上でインタレ解除して 30 コマにし (`rate=frame`)、そのまま `scale_vaapi` (QSV は `vpp_qsv` の `w`・`h`) で縮める。
+ *   フレームを CPU へ移さない。`full` でなければ、縮めるのは呼ぶ側の CPU の `scale` (`live.ts` の `rungVideo`)
  *
  * `half` はエンコードが遅れたときの 30 コマ (`live.ts` の `videoArgs`)。`full` なら GPU のインタレ解除を `rate=frame` にする
  */
@@ -850,21 +865,38 @@ export function liveHwArgs(
   }
   if (way.kind === "qsv") {
     // 録画の遅くても画質を取る指定 (`-preset veryslow`) はやめ、速い段にして先積みを止める。ICQ は録画と同じ値
+    const encoder = [
+      `${codec}_qsv`,
+      "-preset:v",
+      "veryfast",
+      ...(cap === null
+        ? ["-global_quality:v", String(QSV_ICQ[codec])]
+        : ["-b:v", String(bps), "-maxrate", String(peak)]),
+      "-bf",
+      "0",
+      "-async_depth",
+      "1",
+    ];
+    if (!hw.full) return { input: base.device, filter: base.filter, encoder };
     return {
-      input: base.device,
-      filter: base.filter,
-      encoder: [
-        `${codec}_qsv`,
-        "-preset:v",
-        "veryfast",
-        ...(cap === null
-          ? ["-global_quality:v", String(QSV_ICQ[codec])]
-          : ["-b:v", String(bps), "-maxrate", String(peak)]),
-        "-bf",
-        "0",
-        "-async_depth",
-        "1",
+      // 録画と同じデバイス (`qsvDevice`) で、QSV のデコーダを名指しする (下の「`full`」)
+      input: [
+        ...base.device,
+        "-hwaccel",
+        "qsv",
+        "-hwaccel_output_format",
+        "qsv",
+        "-hwaccel_device",
+        QSV_NAME,
+        "-c:v",
+        "mpeg2_qsv",
       ],
+      filter: [
+        cap === null
+          ? `vpp_qsv=deinterlace=advanced:rate=${half ? "frame" : "field"}`
+          : `vpp_qsv=deinterlace=advanced:rate=frame:w=-1:h=${cap.height}`,
+      ],
+      encoder,
     };
   }
   if (way.kind === "amf") {
@@ -1512,19 +1544,24 @@ function wayNote(way: HwWay): string {
   return "";
 }
 
+/** デコードから GPU で通せるかを確かめる方式 (`probeFull`) */
+const FULL_KINDS = ["vaapi", "qsv"] as const;
+
 /**
- * **デコードから GPU で通せるか** (`HwDevice.full`)。VA-API でエンコードできたコーデックだけ確かめる。
+ * **デコードから GPU で通せるか** (`HwDevice.full`)。VA-API・QSV でエンコードできたコーデックだけ確かめる。
  *
  * 素材は放送と同じ **インタレの MPEG-2** を、その場で CPU で作る (`nullsrc` を
  * `mpeg2video` で。一時ファイルに置くのは、`run` が標準入力を渡さないため)。
  * それをライブと同じ引数 (`liveHwArgs` の `full`) でデコードして、インタレ解除して、エンコードする。
  *
- * **GPU でデコードできなかったら必ず落ちる。** ffmpeg は `-hwaccel` が使えないとエラーにせず CPU で
+ * **GPU でデコードできなかったら必ず落ちる。** VA-API は、ffmpeg が `-hwaccel` を使えないとエラーにせず CPU で
  * デコードするが、そのフレームは GPU に無いので `deinterlace_vaapi` が受け取れずに失敗する。
- * 「通った = GPU でデコードできた」と読んでよい
+ * QSV はデコーダ (`mpeg2_qsv`) を名指しするので、GPU で開けなければデコーダが開けずに失敗する。
+ * どちらも「通った = GPU でデコードできた」と読んでよい
  */
 async function probeFull(devices: HwDevice[]): Promise<void> {
-  if (!devices.some((d) => d.vaapi.length > 0)) return;
+  if (!devices.some((d) => FULL_KINDS.some((kind) => d[kind].length > 0)))
+    return;
   const dir = mkdtempSync(join(tmpdir(), "denpa-hw-"));
   try {
     const sample = join(dir, "mpeg2.ts");
@@ -1556,22 +1593,24 @@ async function probeFull(devices: HwDevice[]): Promise<void> {
       return;
     }
     for (const device of devices) {
-      for (const codec of device.vaapi) {
-        const way = wayOf(device, "vaapi", codec);
-        const hw = liveHwArgs({ way, full: true }, codec);
-        const ok = await tryEncode(
-          [
-            ...hw.input,
-            "-i",
-            sample,
-            "-vf",
-            hw.filter.join(","),
-            "-c:v",
-            ...hw.encoder,
-          ],
-          `${hw.encoder[0]} (${device.path}、デコードから GPU)`,
-        );
-        if (ok) device.full.push(codec);
+      for (const kind of FULL_KINDS) {
+        for (const codec of device[kind]) {
+          const way = wayOf(device, kind, codec);
+          const hw = liveHwArgs({ way, full: true }, codec);
+          const ok = await tryEncode(
+            [
+              ...hw.input,
+              "-i",
+              sample,
+              "-vf",
+              hw.filter.join(","),
+              "-c:v",
+              ...hw.encoder,
+            ],
+            `${hw.encoder[0]} (${device.path}、デコードから GPU)`,
+          );
+          if (ok) device.full.push(codec);
+        }
       }
     }
   } finally {

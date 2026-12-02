@@ -671,7 +671,7 @@ describe("Windows の QSV・AMF", () => {
         bps: 2_000_000,
       }).encoder.join(" "),
     ).toContain("-b:v 2000000 -maxrate 2000000");
-    // デコードから GPU は VA-API だけ
+    // デコードから GPU で通せると確かめていない QSV は、エンコードするところだけ
     const gpu: HwDevice = {
       path: "qsv1",
       label: "qsv1 (Intel)",
@@ -690,6 +690,41 @@ describe("Windows の QSV・AMF", () => {
       full: [],
     };
     expect(liveHw("h264", {}, 0, [gpu])).toEqual({ way: Q, full: false });
+    expect(liveHw("h264", {}, 0, [{ ...gpu, full: ["h264"] }])).toEqual({
+      way: Q,
+      full: true,
+    });
+  });
+
+  test("QSV もデコードから GPU なら、QSV のデコーダと vpp_qsv でインタレ解除して、フレームを GPU に置いたままエンコードする", () => {
+    const full = liveHwArgs({ way: Q, full: true }, "h264");
+    expect(full.input.join(" ")).toBe(
+      "-init_hw_device qsv=qs,child_device=1,child_device_type=d3d11va -filter_hw_device qs -hwaccel qsv -hwaccel_output_format qsv -hwaccel_device qs -c:v mpeg2_qsv",
+    );
+    // CPU のフィルタ (format / hwupload) は挟まない。CPU のメモリから渡す印があっても同じ
+    expect(full.filter).toEqual(["vpp_qsv=deinterlace=advanced:rate=field"]);
+    expect(
+      liveHwArgs({ way: { ...Q, qsvSystem: true }, full: true }, "h264").filter,
+    ).toEqual(full.filter);
+    // エンコーダの引数はエンコードするところだけのときと同じ
+    expect(full.encoder).toEqual(
+      liveHwArgs({ way: Q, full: false }, "h264").encoder,
+    );
+    // 遅れたときの 30 コマは、フレームごとに 1 コマ
+    expect(
+      liveHwArgs({ way: Q, full: true }, "h264", null, true).filter,
+    ).toEqual(["vpp_qsv=deinterlace=advanced:rate=frame"]);
+    // 段を下げたら、同じフィルタで 30 コマにして縮める
+    const capped = liveHwArgs({ way: Q, full: true }, "hevc", {
+      height: 720,
+      bps: 3_000_000,
+    });
+    expect(capped.filter).toEqual([
+      "vpp_qsv=deinterlace=advanced:rate=frame:w=-1:h=720",
+    ]);
+    expect(capped.encoder.join(" ")).toBe(
+      "hevc_qsv -preset:v veryfast -b:v 3000000 -maxrate 3000000 -bf 0 -async_depth 1",
+    );
   });
 });
 

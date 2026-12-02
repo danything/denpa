@@ -340,6 +340,49 @@ for (const name of gpuEncoders) {
   }
 }
 /*
+ * Windows: ライブでデコードとインタレ解除も QSV に載せる部品 (hwenc.liveHwArgs の `full`)。GPU が無いと
+ * デバイスを開くところで落ち、デコーダとフィルタの名前までは確かめられないので、一覧とヘルプで見る
+ */
+if (windows) {
+  const decoders = Bun.spawnSync([
+    ffmpeg,
+    "-hide_banner",
+    "-decoders",
+  ]).stdout.toString();
+  if (!/\bmpeg2_qsv\b/.test(decoders))
+    throw new Error("デコーダがありません: mpeg2_qsv");
+  const help = Bun.spawnSync([
+    ffmpeg,
+    "-hide_banner",
+    "-h",
+    "filter=vpp_qsv",
+  ]).stdout.toString();
+  for (const option of ["deinterlace", "rate", "w", "h"]) {
+    if (!new RegExp(`^\\s+${option}\\s`, "m").test(help))
+      throw new Error(`vpp_qsv にオプション ${option} がありません`);
+  }
+  for (const [option, values] of [
+    ["deinterlace", ["advanced"]],
+    ["rate", ["field", "frame"]],
+  ] as const) {
+    const lines = help.split(/\r?\n/);
+    const start = lines.findIndex((line) =>
+      new RegExp(`^\\s+${option}\\s`).test(line),
+    );
+    // フィルタのオプションは 3 文字、選択肢は 5 文字下げて並ぶ
+    const names: string[] = [];
+    for (const line of lines.slice(start + 1)) {
+      if (!/^\s{5,}\S/.test(line)) break;
+      names.push(line.trim().split(/\s+/)[0]!);
+    }
+    for (const value of values) {
+      if (!names.includes(value))
+        throw new Error(`vpp_qsv の ${option} に ${value} がありません`);
+    }
+  }
+  console.log("mpeg2_qsv / vpp_qsv: ok");
+}
+/*
  * Android: MediaCodec のエンコーダを NDK で (JVM の無いこのプロセスから) 1 秒ずつ流す。エミュレータにもソフトウェアの
  * c2.android のエンコーダがあるので通る。端末によって無いコーデックがある (AV1 は Android 14 から) ので、通らなくても止めず、
  * H.264 が通らないときだけ止める
