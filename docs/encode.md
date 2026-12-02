@@ -252,16 +252,16 @@ Helm は既定で `/dev/dri` を hostPath で渡してあります (`denpa.gpu.h
 
 **どのエンコーダも、ピーク (`-maxrate`) を段の値で止めます。** 段の値は回線に収まる量で、段 0 のように平均の 2 倍まで許すと、動きの多い場面で回線を超えるためです。
 
-| エンコーダ   | レート制御                                                                                       | 縮める所                                                                                  |
-| ------------ | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
-| x264         | `veryfast`・`-crf 23 -maxrate <上限> -bufsize <上限>` (上限つき crf)                             | CPU (`bwdif=mode=send_frame:deint=interlaced,fps=30000/1001` か `fps`、`scale=-2:<高さ>`) |
-| Rockchip MPP | 今の AVBR (`hwenc.rkmppRate`)。上限 (`-maxrate`) が段の値になるよう、目標を段の値の 16/17 にする | CPU                                                                                       |
-| NVENC        | 今の VBR (`hwenc.vbrRate`)。`-b:v`・`-maxrate`・`-bufsize` に段の値                              | CPU                                                                                       |
-| AMF          | 今の VBR (`-rc vbr_latency`)。`-b:v` と `-maxrate` に段の値                                      | CPU                                                                                       |
-| VA-API       | CQP をやめて VBR (`-b:v` と `-maxrate:v` に段の値)                                               | デコードから GPU なら GPU (`deinterlace_vaapi=rate=frame,scale_vaapi`)、ほかは CPU        |
+| エンコーダ   | レート制御                                                                                       | 縮める所                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| x264         | `veryfast`・`-crf 23 -maxrate <上限> -bufsize <上限>` (上限つき crf)                             | CPU (`bwdif=mode=send_frame:deint=interlaced,fps=30000/1001` か `fps`、`scale=-2:<高さ>`)       |
+| Rockchip MPP | 今の AVBR (`hwenc.rkmppRate`)。上限 (`-maxrate`) が段の値になるよう、目標を段の値の 16/17 にする | CPU                                                                                             |
+| NVENC        | 今の VBR (`hwenc.vbrRate`)。`-b:v`・`-maxrate`・`-bufsize` に段の値                              | CPU                                                                                             |
+| AMF          | 今の VBR (`-rc vbr_latency`)。`-b:v` と `-maxrate` に段の値                                      | CPU                                                                                             |
+| VA-API       | CQP をやめて VBR (`-b:v` と `-maxrate:v` に段の値)                                               | デコードから GPU なら GPU (`deinterlace_vaapi=rate=frame,scale_vaapi`)、ほかは CPU              |
 | QSV          | ICQ をやめて `-b:v` と `-maxrate` に段の値 (qsvenc.c は 2 つが同じだと CBR)                      | デコードから GPU なら GPU (`vpp_qsv=deinterlace=advanced:rate=frame:w=-1:h=<高さ>`)、ほかは CPU |
-| VideoToolbox | `-b:v` と `-maxrate` に段の値                                                                    | CPU                                                                                       |
-| MediaCodec   | CBR (`-bitrate_mode cbr`) で `-b:v` に段の値。上限の指定を持たない                               | CPU                                                                                       |
+| VideoToolbox | `-b:v` と `-maxrate` に段の値                                                                    | CPU                                                                                             |
+| MediaCodec   | CBR (`-bitrate_mode cbr`) で `-b:v` に段の値。上限の指定を持たない                               | CPU                                                                                             |
 
 - x264 は `ultrafast` にしません。CABAC とデブロックを切るので、低いビットレートでは粗さが目立ちます。静かな場面は crf のぶんだけ小さく、動きの多い場面は上限で抑えます
 - 段 1〜3 の音声は 96k です (256k は 2.4 Mbit/s の回線の 1 割を使う)
