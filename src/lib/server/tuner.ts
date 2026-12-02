@@ -344,6 +344,14 @@ export async function tunersOf(
  */
 const lastLists = new Map<number, AgentTuner[]>();
 
+/**
+ * 全部のエージェントの、最後に返した一覧。**エージェントには訊かない** (ホームを開くたびに待たせないため)。
+ * 予約の割り振り (`scheduler.resolveConflicts`) が割り振るたびに訊く。起動してから一度も返していなければ空
+ */
+export function lastTuners(): AgentTuner[] {
+  return [...lastLists.values()].flat();
+}
+
 /** 1 台のエージェントに一覧を訊いた結果。返さなければ `tuners` が null */
 interface Asked {
   agent: Agent;

@@ -398,7 +398,10 @@
         item.kind === "rec" &&
         (item.rec.state === "failed" || (item.rec.encode_error ?? "") !== ""),
       missed: item.kind === "missed",
-      conflict: item.kind === "res" && item.res.state === "conflict",
+      // 録れない予約と、それとチューナーを取り合っている予約・録画中の予約 (`+page.server.ts` の `contends`)
+      conflict:
+        item.kind === "res" &&
+        (item.res.state === "conflict" || item.res.contends),
       cmlogo:
         item.kind === "rec" &&
         item.rec.deleted_at === null &&

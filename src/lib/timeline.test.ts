@@ -452,10 +452,13 @@ describe("絞り込み", () => {
     });
   });
 
-  test("見てほしいこと: 競合は予約だけ、失敗・録り逃し・CM の判定は録れたものだけ", () => {
+  test("見てほしいこと: 競合は予約と録画中だけ、失敗・録り逃し・CM の判定は録れたものだけ", () => {
     const conflict = { unfinished: false, failed: false, conflict: true };
     const cmlogo = { unfinished: false, failed: false, cmlogo: true };
     expect(passes("conflict", items[0]!, conflict)).toBe(true);
+    // 競合の予約とチューナーを取り合っている録画中の予約も入る (どれを取り消すかを選べるように)
+    expect(passes("conflict", items[1]!, conflict)).toBe(true);
+    expect(passes("conflict", items[1]!, plain)).toBe(false);
     // 競合は予約だけ (録れたものに付いていても数えない)
     expect(passes("conflict", items[2]!, conflict)).toBe(false);
     expect(passes("cmlogo", items[2]!, cmlogo)).toBe(true);
