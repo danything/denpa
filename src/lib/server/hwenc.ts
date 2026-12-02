@@ -903,6 +903,10 @@ export function liveHw(
  *   フレームを CPU へ移さない。`full` でなければ、縮めるのは呼ぶ側の CPU の `scale` (`live.ts` の `rungVideo`)
  *
  * `half` はエンコードが遅れたときの 30 コマ (`live.ts` の `videoArgs`)。`full` なら GPU のインタレ解除を `rate=frame` にする
+ *
+ * VA-API の `rate=frame` は、QSV の `rate=frame` と bwdif より 1 フィールド (16.7 ms) 前の瞬間を出す (Arc A310 の実測。
+ * 59.94p にしたものの偶数番目と同じコマ)。1 コマの映像は同じなので、インタレ解除が倍になる `rate=field` と `fps` には変えない
+ * (docs/encode.md「デコードから VA-API の 29.97p が低く出るのは」)
  */
 export function liveHwArgs(
   hw: LiveHw,
