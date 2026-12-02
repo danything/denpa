@@ -1,6 +1,7 @@
 # **一度だけ動かす測定。** ライブの GPU の経路 (CPU のデコードと bwdif + GPU のエンコード・デコードから VA-API・デコードから QSV) の
 # 画質 (XPSNR)・ビットレート・速さを、本番機の Arc A310 と録った放送 (元の TS の 60 秒) で測る。結果はログに数だけを出す
 # (ファイル名・番組・映像は出さない。素材は Pod の /work に切り出し、Pod と一緒に消える)。
+# 元の TS は録画のあとに消える設定なので、置き場に無ければ録画が始まって 7 分ほど録れるまで待つ (録っている途中のものは読むだけ)。
 # 測り終えたらこのファイルを消す PR で Job ごと消す (ArgoCD の prune)。Job の中身は変えられないので、測り直すときは名前を替える。
 # CPU は録画とライブに譲るように、ffmpeg は nice 19 で 1 本ずつ動かす。GPU は同じ Arc A310 を取り合うので、録画もライブも少ないときに動かす。
 # イメージは QSV (libvpl) と xpsnr を持つ linuxserver/ffmpeg
@@ -19,10 +20,11 @@ data:
     RAW=${RAW:-/media/raw}
     W=${W:-/work}
     SECS=${SECS:-60}
-    AT=${AT:-600}
-    MINSIZE=${MINSIZE:-+1G}
-    MINDUR=${MINDUR:-900}
-    MINAGE=${MINAGE:-+10}
+    AT=${AT:-300}
+    MINSIZE=${MINSIZE:-+300M}
+    MINDUR=${MINDUR:-400}
+    WAIT=${WAIT:-14400}
+    POLL=${POLL:-300}
     export LIBVA_DRIVER_NAME=${LIBVA_DRIVER_NAME:-iHD}
     N="nice -n 19"
     FF="$N ffmpeg -hide_banner -nostdin -y"
@@ -37,25 +39,43 @@ data:
     nproc | sed "s/^/nproc /"
     echo "device $(basename "$DEV")"
 
-    # 素材: 放送の 1080i の MPEG-2。録っている途中のもの (10 分以内に書き換わったもの) は外し、新しいものから
+    # 素材: 放送の 1080i の MPEG-2。録っている途中のものも、切り出す所 (AT 秒から SECS 秒) まで録れていれば読むだけなので使う。
+    # 無ければ録画が始まるのを待つ (POLL 秒ごと、WAIT 秒まで)。外した理由ごとの数だけを出す
     echo "== source"
-    src=
-    while IFS= read -r f; do
-      info=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,field_order -show_entries format=duration -of default=nw=1 "$f" 2>/dev/null)
-      grep -q '^codec_name=mpeg2video' <<<"$info" || continue
-      grep -q '^height=1080' <<<"$info" || continue
-      grep -Eq '^field_order=(tt|bb|tb|bt)' <<<"$info" || continue
-      d=$(sed -n 's/^duration=//p' <<<"$info" | cut -d. -f1)
-      [ "${d:-0}" -ge $MINDUR ] || continue
-      # 復号できていないものを外す (デコードできたコマを数える)
-      n=$(ffmpeg -hide_banner -nostdin -v error -ss $AT -i "$f" -map 0:v:0 -t 2 -f null - -progress pipe:1 2>/dev/null | sed -n 's/^frame=//p' | tail -1)
-      [ "${n:-0}" -ge 50 ] || continue
-      src=$f
-      break
-    done < <(find "$RAW" -type f \( -name '*.m2ts' -o -name '*.ts' \) -size $MINSIZE -mmin $MINAGE -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
-    if [ -z "$src" ]; then echo "no source"; exit 1; fi
-    ffmpeg -hide_banner -nostdin -y -v error -ss $AT -i "$src" -map 0:v:0 -c copy -t "$SECS" -f mpegts "$W/s.ts" || { echo "cut failed"; exit 1; }
-    unset src
+    pick() {
+      local f info d n
+      declare -A why_n=()
+      local all=0
+      while IFS= read -r f; do
+        all=$((all + 1))
+        info=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,field_order -show_entries format=duration -of default=nw=1 "$f" 2>/dev/null)
+        grep -q '^codec_name=mpeg2video' <<<"$info" || { why_n[codec]=$((${why_n[codec]:-0} + 1)); continue; }
+        grep -q '^height=1080' <<<"$info" || { why_n[height]=$((${why_n[height]:-0} + 1)); continue; }
+        grep -Eq '^field_order=(tt|bb|tb|bt)' <<<"$info" || { why_n[field]=$((${why_n[field]:-0} + 1)); continue; }
+        d=$(sed -n 's/^duration=//p' <<<"$info" | cut -d. -f1)
+        [ "${d:-0}" -ge "$MINDUR" ] || { why_n[short]=$((${why_n[short]:-0} + 1)); continue; }
+        # 復号できていないものを外す (デコードできたコマを数える)
+        n=$(ffmpeg -hide_banner -nostdin -v error -ss "$AT" -i "$f" -map 0:v:0 -t 2 -f null - -progress pipe:1 2>/dev/null | sed -n 's/^frame=//p' | tail -1)
+        [ "${n:-0}" -ge 50 ] || { why_n[decode]=$((${why_n[decode]:-0} + 1)); continue; }
+        SRC=$f
+        break
+      done < <(find "$RAW" -type f \( -name '*.m2ts' -o -name '*.ts' \) -size "$MINSIZE" -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
+      local s="files $(find "$RAW" -type f \( -name '*.m2ts' -o -name '*.ts' \) 2>/dev/null | wc -l) large $all"
+      for k in "${!why_n[@]}"; do s="$s $k=${why_n[$k]}"; done
+      echo "$s"
+    }
+    SRC=
+    waited=0
+    while :; do
+      pick
+      [ -n "$SRC" ] && break
+      [ "$waited" -ge "$WAIT" ] && { echo "no source"; exit 1; }
+      sleep "$POLL"
+      waited=$((waited + POLL))
+    done
+    echo "waited_seconds $waited"
+    ffmpeg -hide_banner -nostdin -y -v error -ss "$AT" -i "$SRC" -map 0:v:0 -c copy -t "$SECS" -f mpegts "$W/s.ts" || { echo "cut failed"; exit 1; }
+    unset SRC
     ffprobe -v error -select_streams v:0 -show_entries stream=width,height,field_order,sample_aspect_ratio,r_frame_rate -of default=nw=1 "$W/s.ts" | sort -u
     # 比べる区間。最初の I フレームから 1 秒あとを、コマの間隔の 1/4 ずらした所から (pts で切って両方で同じコマが先頭になる)
     I0=$(ffprobe -v error -select_streams v:0 -show_entries frame=pts_time,pict_type -of csv=p=0 -read_intervals '%+5' "$W/s.ts" | awk -F, '$2=="I"{print $1; exit}')
@@ -212,11 +232,11 @@ data:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: live-gpu-bench-2
+  name: live-gpu-bench-3
   namespace: denpa
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 14400
+  activeDeadlineSeconds: 21600
   template:
     spec:
       restartPolicy: Never
