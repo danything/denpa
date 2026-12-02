@@ -91,7 +91,7 @@
       "allowedVersions": "/^v\\d+\\.\\d+$/"
     },
     {
-      "description": "OpenSSL (.github/openssl-android.sh。Android 向けのエージェントに静的に入れる) は 3.5 系 (LTS) に留める。スクリプトにはアーカイブの SHA-256 も固定してあり、バージョンだけ上げると組めない。SHA-256 を人が入れ替えるので、自動ではマージせず、別の PR に分ける (Android の CI は必須チェックではないので、落ちても自動マージは止まらない)",
+      "description": "OpenSSL (.github/openssl-android.sh。Android 向けのエージェントに静的に入れる) は 3.5 系 (LTS) に留める。アーカイブはリリースの署名で確かめるので、バージョンだけ上げれば組める。Android の CI は必須チェックではなく、落ちても自動マージは止まらないので、自動ではマージせず、別の PR に分けて CI を見てからマージする",
       "matchDatasources": ["github-releases"],
       "matchPackageNames": ["openssl/openssl"],
       "allowedVersions": "<3.6",
