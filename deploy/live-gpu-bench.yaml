@@ -17,7 +17,8 @@ data:
     # ライブの GPU の経路ごとの画質と速さを測る。出すのは数だけ (ファイル名や中身は出さない)
     set -u
     DEV=${DEV:-$(ls /dev/dri/renderD* 2>/dev/null | head -1)}
-    RAW=${RAW:-/media/raw}
+    # 元の TS の置き場と、エンコードしない設定で録画を写した先 (エンコードした録画の置き場。.m2ts のまま置かれる)
+    RAW=${RAW:-/media/raw /media/encoded}
     W=${W:-/work}
     SECS=${SECS:-60}
     AT=${AT:-300}
@@ -30,7 +31,7 @@ data:
     FF="$N ffmpeg -hide_banner -nostdin -y"
 
     # 失敗の理由 (最後の 2 行)。パスは /work のものだけなので、そのまま出す
-    why() { grep -v '^\s*$' "$1" | grep -vi 'media/raw' | tail -n 2 | tr '\n' ' ' | cut -c1-300; }
+    why() { grep -v '^\s*$' "$1" | grep -vi 'media/' | tail -n 2 | tr '\n' ' ' | cut -c1-300; }
 
     echo "== ffmpeg"
     ffmpeg -hide_banner -version | head -1 | cut -d' ' -f1-3
@@ -59,8 +60,8 @@ data:
         [ "${n:-0}" -ge 50 ] || { why_n[decode]=$((${why_n[decode]:-0} + 1)); continue; }
         SRC=$f
         break
-      done < <(find "$RAW" -type f \( -name '*.m2ts' -o -name '*.ts' \) -size "$MINSIZE" -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
-      local s="files $(find "$RAW" -type f \( -name '*.m2ts' -o -name '*.ts' \) 2>/dev/null | wc -l) large $all"
+      done < <(find $RAW -type f \( -name '*.m2ts' -o -name '*.ts' \) -size "$MINSIZE" -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2-)
+      local s="files $(find $RAW -type f \( -name '*.m2ts' -o -name '*.ts' \) 2>/dev/null | wc -l) large $all"
       for k in "${!why_n[@]}"; do s="$s $k=${why_n[$k]}"; done
       echo "$s"
     }
@@ -232,7 +233,7 @@ data:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: live-gpu-bench-3
+  name: live-gpu-bench-4
   namespace: denpa
 spec:
   backoffLimit: 0
@@ -261,6 +262,9 @@ spec:
             - name: raw
               mountPath: /media/raw
               readOnly: true
+            - name: encoded
+              mountPath: /media/encoded
+              readOnly: true
             - name: work
               mountPath: /work
             - name: dri
@@ -274,6 +278,9 @@ spec:
         - name: raw
           persistentVolumeClaim:
             claimName: denpa-raw
+        - name: encoded
+          persistentVolumeClaim:
+            claimName: denpa-encoded
         - name: work
           emptyDir:
             sizeLimit: 2Gi
