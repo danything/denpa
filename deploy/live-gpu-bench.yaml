@@ -139,8 +139,8 @@ data:
       rm -f "$log"
       sed -E 's/.*y: *([0-9.inf]+).*\(minimum: *([0-9.inf]+)\).*/y=\1 min=\2/' <<<"$line"
     }
-    # 同時に走らせる変種の数 (1 つの変種はずらし方の 5 本を同時に走らせる)
-    P=${P:-4}
+    # 同時に走らせる変種の数 (1 つの変種はずらし方の 5 本を同時に走らせる)。GPU のデコードが 10 本までになるように 2
+    P=${P:-2}
     gate() { while [ "$(jobs -rp | wc -l)" -ge "$1" ]; do wait -n; done; }
     # -2〜+2 コマずらしたものを同時に測り、一番近いものを採る。結果は "best shift 全部"
     shifted() {
@@ -181,7 +181,7 @@ data:
       ) &
     done
     wait
-    for j in $(seq 1 $i); do cat "$W/d.$j"; done
+    for j in $(seq 1 $i); do cat "$W/d.$j" 2>/dev/null || echo "deint #$j none"; done
 
     # 1 本エンコードして (H.264。ライブと同じ引数)、速さ・ビットレートを出す。エンコードは速さを比べるので 1 本ずつ、
     # bwdif との XPSNR はあとで同時に測る
@@ -245,7 +245,7 @@ data:
       fi
     done
     wait
-    for j in $(seq 1 $i); do cat "$W/m.$j"; done
+    for j in $(seq 1 $i); do cat "$W/m.$j" 2>/dev/null || echo "enc #$j none"; done
     echo "== done"
 ---
 apiVersion: batch/v1
@@ -278,7 +278,7 @@ spec:
               cpu: 100m
               memory: 256Mi
             limits:
-              memory: 2Gi
+              memory: 6Gi
           volumeMounts:
             - name: bench
               mountPath: /bench
