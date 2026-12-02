@@ -613,9 +613,9 @@ services:
 - **インタレ解除と引き伸ばしは CPU のまま** (bwdif・scale)。フレームは yuv420p で渡します。FFmpeg はドライバが受ける形式のうち渡したものと同じ形式を選び、
   無ければ開けずに落ちます。bwdif が出すのは yuv420p なので、nv12 に直す手間が 1 つ減ります
 - **Jetson Nano (L4T R32) では使えません。** エンコーダが `/dev/video*` ではなく `/dev/nvhost-msenc` にあり、NVIDIA の libv4l2 のプラグイン経由でしか開けません。
-  FFmpeg の v4l2m2m は `/dev/video*` だけを探すので「Could not find a valid device」で落ち、GPU でエンコードする方式に並びません
+  FFmpeg の v4l2m2m は `/dev/video*` だけを探すので「Could not find a valid device」で落ちます。`/dev/video*` が 1 つも無いので、denpa は起動時に v4l2m2m を試さず、使える方式の一覧にも入れません
   (L4T R32.7.6 の実機で確かめた報告。[#3412](https://github.com/danything/denpa/issues/3412))。
-  Jetson Nano ではソフトウェアでエンコードします
+  そのため Jetson Nano では、denpa が自動でソフトウェアのエンコードを使います
 
 **画質の指定はビットレートです。** FFmpeg の v4l2m2m がドライバに渡すのは、ビットレート・キーフレームの間隔・H.264 のプロファイル・qp の上下限・コマ数だけで、
 画質での指定もレート制御の方式 (VBR・CBR) も上限もありません。方式はドライバの既定に任せます。
