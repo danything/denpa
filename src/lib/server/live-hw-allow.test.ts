@@ -45,6 +45,7 @@ const A: HwDevice = {
   amf: [],
   videotoolbox: [],
   mediacodec: [],
+  v4l2m2m: [],
   cqp: [],
   amfTranscoding: [],
   qsvSystem: [],
@@ -60,6 +61,7 @@ const only = (codecs: ("av1" | "hevc" | "h264")[]) => ({
   amf: [],
   videotoolbox: [],
   mediacodec: [],
+  v4l2m2m: [],
 });
 
 test("ライブは録画と別の GPU を使える。録画の印は見ない", () => {

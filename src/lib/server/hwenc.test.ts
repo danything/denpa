@@ -6,11 +6,13 @@ import { join } from "node:path";
 import {
   findDevices,
   findNvidia,
+  findV4l2,
   hwArgs,
   hwBitrate,
   hwChain,
   type HwDevice,
   type HwWay,
+  lacksExtradata,
   liveHw,
   liveHwArgs,
   nvencBusy,
@@ -27,6 +29,7 @@ const A: HwDevice = {
   amf: [],
   videotoolbox: [],
   mediacodec: [],
+  v4l2m2m: [],
   cqp: [],
   amfTranscoding: [],
   qsvSystem: [],
@@ -43,6 +46,7 @@ const B: HwDevice = {
   amf: [],
   videotoolbox: [],
   mediacodec: [],
+  v4l2m2m: [],
   cqp: [],
   amfTranscoding: [],
   qsvSystem: [],
@@ -74,6 +78,7 @@ describe("GPU の方式の選び方", () => {
         amf: [],
         videotoolbox: [],
         mediacodec: [],
+        v4l2m2m: [],
       },
       [B.path]: {
         vaapi: ["h264" as const],
@@ -83,6 +88,7 @@ describe("GPU の方式の選び方", () => {
         amf: [],
         videotoolbox: [],
         mediacodec: [],
+        v4l2m2m: [],
       },
     };
     expect(hwChain("h264", allow, 0, [A, B])).toEqual([
@@ -104,6 +110,7 @@ describe("GPU の方式の選び方", () => {
             amf: [],
             videotoolbox: [],
             mediacodec: [],
+            v4l2m2m: [],
           },
         },
         0,
@@ -233,6 +240,7 @@ describe("ライブを GPU でエンコードする経路", () => {
             amf: [],
             videotoolbox: [],
             mediacodec: [],
+            v4l2m2m: [],
           },
         },
         0,
@@ -317,6 +325,7 @@ describe("Rockchip MPP", () => {
     amf: [],
     videotoolbox: [],
     mediacodec: [],
+    v4l2m2m: [],
     cqp: [],
     amfTranscoding: [],
     qsvSystem: [],
@@ -347,6 +356,7 @@ describe("Rockchip MPP", () => {
             amf: [],
             videotoolbox: [],
             mediacodec: [],
+            v4l2m2m: [],
           },
         },
         0,
@@ -430,6 +440,7 @@ describe("NVIDIA NVENC", () => {
     amf: [],
     videotoolbox: [],
     mediacodec: [],
+    v4l2m2m: [],
     gpu: 0,
     cqp: [],
     amfTranscoding: [],
@@ -445,6 +456,7 @@ describe("NVIDIA NVENC", () => {
     amf: [],
     videotoolbox: [],
     mediacodec: [],
+    v4l2m2m: [],
     gpu: 1,
   };
 
@@ -488,6 +500,7 @@ describe("NVIDIA NVENC", () => {
             amf: [],
             videotoolbox: [],
             mediacodec: [],
+            v4l2m2m: [],
           },
         },
         0,
@@ -682,6 +695,7 @@ describe("Windows の QSV・AMF", () => {
       amf: [],
       videotoolbox: [],
       mediacodec: [],
+      v4l2m2m: [],
       gpu: 1,
       cqp: [],
       amfTranscoding: [],
@@ -848,6 +862,7 @@ describe("Android の MediaCodec", () => {
       label: "mediacodec (Android)",
       vaapi: [],
       mediacodec: ["hevc", "h264"],
+      v4l2m2m: [],
       mediacodecNames: {
         hevc: "c2.exynos.hevc.encoder",
         h264: "c2.exynos.h264.encoder",
@@ -884,6 +899,61 @@ describe("Android の MediaCodec", () => {
   });
 });
 
+describe("V4L2 M2M", () => {
+  const L: HwWay = { device: "v4l2m2m", kind: "v4l2m2m" };
+  const picture = { height: 720, smooth: false };
+
+  test("録画はデバイスを開かず、yuv420p のフレームに表のビットレートを渡す。H.264 は High", () => {
+    const args = hwArgs(L, "h264", picture);
+    expect(args.device).toEqual([]);
+    expect(args.filter).toEqual(["format=yuv420p"]);
+    expect(args.encoder).toEqual([
+      "h264_v4l2m2m",
+      "-profile:v",
+      "high",
+      "-b:v",
+      String(hwBitrate("h264", picture)),
+      "-g",
+      "250",
+    ]);
+    expect(hwArgs(L, "hevc", picture).encoder.join(" ")).toBe(
+      `hevc_v4l2m2m -b:v ${hwBitrate("hevc", picture)} -g 250`,
+    );
+  });
+
+  test("ライブはいちばん重い映像の値、段を下げたら段の値を -b:v に (上限は FFmpeg が渡さない)", () => {
+    const bps = hwBitrate("h264", { height: 1080, smooth: true });
+    const live = liveHwArgs({ way: L, full: false }, "h264");
+    expect(live.input).toEqual([]);
+    expect(live.filter).toEqual(["format=yuv420p"]);
+    expect(live.encoder.join(" ")).toBe(
+      `h264_v4l2m2m -profile:v high -b:v ${bps}`,
+    );
+    const capped = liveHwArgs({ way: L, full: false }, "hevc", {
+      height: 540,
+      bps: 2_000_000,
+    });
+    expect(capped.encoder.join(" ")).toBe("hevc_v4l2m2m -b:v 2000000");
+  });
+
+  test("SPS・PPS を extradata に出さない方式は V4L2 M2M だけ", () => {
+    expect(lacksExtradata(L)).toBe(true);
+    expect(lacksExtradata({ device: "/dev/mpp_service", kind: "rkmpp" })).toBe(
+      false,
+    );
+    expect(lacksExtradata(null)).toBe(false);
+    expect(lacksExtradata(undefined)).toBe(false);
+  });
+
+  test("デバイスファイルは video で始まるものを名前順に", () => {
+    const dir = mkdtempSync(join(tmpdir(), "v4l2-"));
+    for (const name of ["video11", "video0", "media0", "dri"])
+      writeFileSync(join(dir, name), "");
+    expect(findV4l2(dir)).toEqual([`${dir}/video0`, `${dir}/video11`]);
+    expect(findV4l2(join(dir, "none"))).toEqual([]);
+  });
+});
+
 describe("H.265 (GPU でだけ)", () => {
   const H: HwDevice = {
     ...A,
@@ -899,6 +969,7 @@ describe("H.265 (GPU でだけ)", () => {
     amf: [],
     videotoolbox: [],
     mediacodec: [],
+    v4l2m2m: [],
     cqp: [],
     amfTranscoding: [],
     qsvSystem: [],
@@ -915,6 +986,7 @@ describe("H.265 (GPU でだけ)", () => {
     amf: [],
     videotoolbox: [],
     mediacodec: [],
+    v4l2m2m: [],
     gpu: 0,
   };
 

@@ -34,6 +34,7 @@ import {
 import { sinceHead } from "#lib/ts/seek.js";
 
 import { mkvFromClip, notStartable } from "../../../tests/fake/mkv-clip";
+import type { LiveHw } from "./hwenc";
 
 /**
  * **録画の観方を決めて流す** (`server/playback.ts`)。ffprobe は偽物 (ファイル名で中身を答える)、
@@ -536,6 +537,26 @@ describe("ffmpeg の引数", () => {
     const h264 = tsTranscodeArgs(1024, track, "h264", null, 0, 1, "hevc");
     expect(h264[h264.indexOf("-vf") + 1]).toContain("tonemap");
     expect(h264.join(" ")).not.toContain("bwdif");
+  });
+
+  test("V4L2 M2M で変換するときは moov を最初の塊のあとに書く (SPS・PPS を extradata に出さない)", () => {
+    const v4l2: LiveHw = {
+      way: { device: "v4l2m2m", kind: "v4l2m2m" },
+      full: false,
+    };
+    const track = { id: "0", stream: 0, side: "both" as const, label: "音声" };
+    const movflags = (args: string[]) => args[args.indexOf("-movflags") + 1];
+    for (const args of [
+      fileTranscodeArgs("/m/a.mkv", 0, 0, "h264", v4l2),
+      tsTranscodeArgs(1024, track, "h264", v4l2, 0),
+      mmtsTranscodeArgs("h264", v4l2),
+    ]) {
+      expect(args.join(" ")).toContain("_v4l2m2m");
+      expect(movflags(args)).toContain("+delay_moov");
+    }
+    expect(
+      movflags(fileTranscodeArgs("/m/a.mkv", 0, 0, "h264", null)),
+    ).not.toContain("delay_moov");
   });
 
   test("段を下げた変換: 30 コマにして縮め、音声は 96k。時刻の運び方は同じ", () => {

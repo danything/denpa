@@ -54,6 +54,11 @@ import { run } from "./stream";
  * `MediaCodecList` で集めたハードウェアのエンコーダの名前 (`config.mediacodecEncoders`) があるコーデックだけを、
  * その名前を指定して 1 コマ試す (docs/encode.md「Android でエンコードする」)。
  *
+ * **V4L2 M2M (Raspberry Pi 4 などの SBC) も 1 つの方式で 1 行** (`v4l2m2m`)。`/dev/video*` が 1 つでもあれば H.264 と H.265 を 1 コマずつ試す。
+ * FFmpeg の h264_v4l2m2m・hevc_v4l2m2m は、`/dev` の `video*` を自分で順に開いて、そのコーデックをエンコードできる最初のデバイスを使う
+ * (デバイスを指定する引数が無い)。通ったものが無ければ行を作らない (カメラなど、エンコーダでない `/dev/video*` しか無い機械のため。
+ * docs/encode.md「V4L2 M2M でエンコードする」)。
+ *
  * **H.265 (`hevc`) は GPU でだけエンコードする。** 試しのエンコードは AV1・H.264 と同じく方式ごとに 1 コマ試す。
  * ソフトウェアのエンコーダは無いので、ライブはライブのエンコーダが GPU のときだけ H.265 を出す (`live.liveHevc`)。
  * 追っかけ・その場の変換は H.265 を出さない (回線に合わせて段を下げるときは、GPU があれば出す。`live.rungCodec`)。
@@ -83,6 +88,8 @@ export interface HwDevice {
   videotoolbox: HwCodec[];
   /** MediaCodec でエンコードできたコーデック (Android の `mediacodec` のときだけ) */
   mediacodec: HwCodec[];
+  /** V4L2 M2M でエンコードできたコーデック (Linux の `v4l2m2m` のときだけ。H.264 と H.265 だけ試す) */
+  v4l2m2m: HwCodec[];
   /**
    * MediaCodec のエンコーダの名前 (`c2.qti.avc.encoder` など)。試しのエンコードが通ったコーデックだけ。
    * Android の `mediacodec` のときだけある (`probeAndroid`)
@@ -123,7 +130,7 @@ export interface HwDevice {
 export interface HwEncode {
   /** 一度でも確かめ終わったか。false のうちは画面が `probe()` を待つ (settings/recording/+page.server.ts) */
   probed: boolean;
-  /** 見つかったデバイス、Linux では `HW_DEVICES` に当たった順 (そのあとに NVIDIA の GPU、Rockchip MPP は最後)。Windows・Mac・Android は `probeWindows`・`probeMac`・`probeAndroid` が並べた順。空なら GPU が見えていない */
+  /** 見つかったデバイス、Linux では `HW_DEVICES` に当たった順 (そのあとに NVIDIA の GPU、Rockchip MPP、V4L2 M2M は最後)。Windows・Mac・Android は `probeWindows`・`probeMac`・`probeAndroid` が並べた順。空なら GPU が見えていない */
   devices: HwDevice[];
   /** 画面に出す一言。何が使えて、使えないなら何が理由か */
   message: string;
@@ -342,6 +349,23 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * - `-g 250` は FFmpeg が秒に直して `i-frame-interval` に渡す (30 コマなら 8 秒)
  * - デバイスは開かない。CPU で作ったフレームを nv12 で渡す (MediaCodec の `COLOR_FormatYUV420SemiPlanar`。yuv420p を受けない端末がある)。
  *   **画質と大きさは測っていない** (実機で試していない)
+ *
+ * ## V4L2 M2M もビットレートで指定する
+ *
+ * FFmpeg の v4l2m2m のエンコーダ (v4l2_m2m_enc.c) がドライバに渡すのは、ビットレート (`-b:v`)・キーフレームの間隔 (`-g`)・
+ * H.264 のプロファイル・qp の上下限・コマ数だけで、画質での指定もレート制御の方式 (VBR・CBR) も上限も渡さない。
+ * そこで NVENC と同じ表のビットレートを平均として渡し、方式はドライバの既定に任せる。
+ *
+ * - **`-b:v` は必ず渡す。** 渡さないと libavcodec の既定の 200 kbit/s がそのままドライバに渡る
+ * - **フレームは yuv420p で渡す** (`format=yuv420p`)。FFmpeg はドライバが受ける形式のうち、こちらが渡す形式と同じものを選び、
+ *   無ければ開けずに落ちる (`Encoder requires … pixel format`)。Raspberry Pi 4 の bcm2835-codec は yuv420p と nv12 のどちらも受ける
+ *   (推定)。放送の MPEG-2 のデコードと bwdif が出すのは yuv420p なので、nv12 にするより CPU の変換が 1 つ減る
+ * - H.264 は `-profile:v high` (VideoToolbox と同じ理由)。ドライバが受けなければ FFmpeg は警告するだけでエンコードは続く
+ *   (v4l2_m2m_enc.c の `v4l2_set_ext_ctrl` は、コントロールを置けなくても警告を出して戻るだけ)
+ * - B フレームは作らない。FFmpeg は B フレームの時刻を組めず、ドライバが B フレームを作ると開けずに落ちる (`-bf` の既定 0 のまま)
+ * - `-g 250` は MPP と同じ
+ * - デバイスは開かない (FFmpeg が `/dev/video*` から選ぶ)。**SPS・PPS を extradata に出さない** (`lacksExtradata`)。
+ *   **実機では確かめていない**
  */
 export function hwArgs(
   way: HwWay,
@@ -430,6 +454,20 @@ export function hwArgs(
         ...highProfile(codec),
         "-bitrate_mode",
         "vbr",
+        "-b:v",
+        String(hwBitrate(codec, picture)),
+        "-g",
+        "250",
+      ],
+    };
+  }
+  if (way.kind === "v4l2m2m") {
+    return {
+      device: [],
+      filter: ["format=yuv420p"],
+      encoder: [
+        `${codec}_v4l2m2m`,
+        ...highProfile(codec),
         "-b:v",
         String(hwBitrate(codec, picture)),
         "-g",
@@ -526,7 +564,7 @@ function vaapiQuality(
 }
 
 /**
- * 出す映像の大きさとコマ数。Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec のビットレートを決める (`hwBitrate`)。
+ * 出す映像の大きさとコマ数。Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M のビットレートを決める (`hwBitrate`)。
  * VA-API・QSV は画質で指定するので見ない
  */
 interface Picture {
@@ -544,7 +582,7 @@ interface Picture {
 const LARGEST: Picture = { height: 1080, smooth: true };
 
 /**
- * **Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec に渡すビットレート (bit/s)。** H.264 は、今の CPU の H.264 (libx264 medium crf 23) と
+ * **Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M に渡すビットレート (bit/s)。** H.264 は、今の CPU の H.264 (libx264 medium crf 23) と
  * 同じくらいの画質になる値を、放送を使わずに公開のテスト映像で測って決めた。測り方と測った値は
  * docs/encode.md「画質はビットレートで決める」。**実機の h264_rkmpp・h264_nvenc では測っていない。**
  *
@@ -670,9 +708,26 @@ function amfPreset(way: HwWay): string[] {
     : ["-usage", "high_quality", "-quality", "high_quality"];
 }
 
-/** VideoToolbox と MediaCodec の H.264 は High にする (`hwArgs` の説明)。H.265 と AV1 はエンコーダの既定のまま */
+/** VideoToolbox・MediaCodec・V4L2 M2M の H.264 は High にする (`hwArgs` の説明)。H.265 と AV1 はエンコーダの既定のまま */
 function highProfile(codec: HwCodec): string[] {
   return codec === "h264" ? ["-profile:v", "high"] : [];
+}
+
+/**
+ * **エンコーダが SPS・PPS (H.265 は VPS も) を extradata に出さない方式か。** いまは V4L2 M2M だけ。
+ *
+ * FFmpeg の v4l2m2m のエンコーダは、ドライバに SPS・PPS を別のバッファで出させ (`HEADER_MODE_SEPARATE`)、それをパケットとして
+ * そのまま流す。extradata には入れず、入れ物の求めるグローバルヘッダ (`AV_CODEC_FLAG_GLOBAL_HEADER`) も見ない。そのため
+ *
+ * - **fMP4** (ライブ・その場の変換) は moov を先に書くと avcC・hvcC が空になる。mp4 の muxer は extradata が無ければ最初のパケットから
+ *   avcC・hvcC を作るので、`delay_moov` で moov を最初の塊のあとに書かせる (`live.encodeArgs`・`playback`)
+ * - **録画の Matroska** は CodecPrivate が空になり、NAL も長さ付きでなく開始コードのまま入る。エンコードし終えたら `-c copy` で
+ *   書き直す (`encoder.ts` の `finish`)。読む側の ffmpeg がストリームから extradata を取り出し、muxer が avcC・hvcC と長さ付きの NAL に直す
+ *
+ * どちらも実機では確かめていない。FFmpeg の v4l2m2m がグローバルヘッダを出すようになれば要らなくなる
+ */
+export function lacksExtradata(way: HwWay | null | undefined): boolean {
+  return way?.kind === "v4l2m2m";
 }
 
 /**
@@ -802,6 +857,9 @@ export function liveHw(
  * B フレームは録画と同じく作らない。MediaCodec には上限の指定が無いので、**段を下げたときは CBR** (`-bitrate_mode cbr`) にして段の値を渡す。
  * 低遅延の指定 (MediaCodec の `latency`・`priority`) は FFmpeg が渡さない。**実機では見ていない**
  *
+ * **V4L2 M2M も CPU のデコードのまま。** 録画と同じプロファイルとフレームの形式で、ビットレートは同じ表の、いちばん重い映像の値。
+ * 低遅延の指定も B フレームの指定も FFmpeg に無い (B フレームは録画と同じく作らない)。**実機では見ていない**
+ *
  * ## `full`: デコードとインタレ解除も GPU (VA-API・QSV)
  *
  * `-hwaccel vaapi -hwaccel_output_format vaapi` で放送の MPEG-2 を GPU でデコードし、フレームを GPU に
@@ -831,7 +889,8 @@ export function liveHw(
  * 回線に合わせて下げた段 (`#lib/rungs.ts`) では、`cap` に段の高さとビットレートの上限を渡す。
  *
  * **どの GPU も、ピーク (`-maxrate`) を段の値で止める** (x264 の `-maxrate`・`-bufsize` と同じ)。段の値は回線に収まる量なので、
- * 2 倍まで許すと動きの多い場面で回線を超える。平均 (`-b:v`) も段の値にする (MPP だけは下のとおり 16/17)
+ * 2 倍まで許すと動きの多い場面で回線を超える。平均 (`-b:v`) も段の値にする (MPP だけは下のとおり 16/17)。
+ * 例外は V4L2 M2M で、FFmpeg が上限もレート制御の方式も渡さないので平均だけを段の値にする
  *
  * - NVENC・AMF は同じ VBR のまま、平均と上限に段の値を渡す (`vbrRate` の `peak`)
  * - Rockchip MPP は上限 (`rc:bps_max`) を目指すので、上限が段の値になるように目標を 16/17 にする (`rkmppRate`)
@@ -839,6 +898,7 @@ export function liveHw(
  * - VA-API は CQP をやめて **VBR で上限を決める** (`-b:v` と `-maxrate:v` に同じ値)。CQP は量を場面に任せるので、回線に収まる保証が無い
  * - VideoToolbox も `-b:v` と `-maxrate` に段の値を渡す
  * - MediaCodec は上限を持たないので、CBR で段の値を渡す
+ * - V4L2 M2M は `-b:v` に段の値を渡すだけ (上のとおり)
  * - `full` なら GPU の上でインタレ解除して 30 コマにし (`rate=frame`)、そのまま `scale_vaapi` (QSV は `vpp_qsv` の `w`・`h`) で縮める。
  *   フレームを CPU へ移さない。`full` でなければ、縮めるのは呼ぶ側の CPU の `scale` (`live.ts` の `rungVideo`)
  *
@@ -954,6 +1014,13 @@ export function liveHwArgs(
       ],
     };
   }
+  if (way.kind === "v4l2m2m") {
+    return {
+      input: base.device,
+      filter: base.filter,
+      encoder: [`${codec}_v4l2m2m`, ...highProfile(codec), "-b:v", String(bps)],
+    };
+  }
   if (way.kind === "nvenc") {
     return {
       input: base.device,
@@ -1057,6 +1124,13 @@ async function trial(args: string[], label: string): Promise<Trial> {
   if (result.code === 0) return "ok";
   const log = readTrialLog(result.stderr);
   const driver = log.driver === null ? "" : ` (ドライバ: ${log.driver})`;
+  const none = log.errors.find((line) => V4L2_NONE.test(line));
+  if (none !== undefined) {
+    console.log(
+      `[hwenc] ${label} は使えません。このコーデックをエンコードできる V4L2 のデバイスが見つかりません (開く権限が無いときも同じ): ${none}`,
+    );
+    return "missing";
+  }
   const missing = log.errors.find((line) => VAAPI_MISSING.test(line));
   if (missing !== undefined) {
     console.log(
@@ -1095,6 +1169,13 @@ const VAAPI_MISSING = /No usable encoding (profile|entrypoint) found/;
  * `vaapi_encode_init_rate_control`。ドライバが持つものを `supported modes: …` に並べる)
  */
 const VAAPI_RATE = /Driver does not support (\S+|any) RC mode/;
+
+/**
+ * V4L2 M2M で、そのコーデックをエンコードできるデバイスが `/dev/video*` に無いときの FFmpeg のエラー (v4l2_m2m.c の
+ * `ff_v4l2_m2m_codec_init`)。カメラなどエンコーダでないデバイスしか無い機械と、H.265 を持たないエンコーダ (Raspberry Pi 4) でこうなる。
+ * 機械で決まっているので、起動のたびに警告しない
+ */
+const V4L2_NONE = /Could not find a valid device/;
 
 /** B フレームを L1 の参照にできないドライバのエラー (Mesa の radeonsi。`-b_depth 2` で落ちる。#3376) */
 const VAAPI_L1 = /B-frame as L1 reference not supported/;
@@ -1294,6 +1375,7 @@ function emptyDevice(path: string, label: string): HwDevice {
     amf: [],
     videotoolbox: [],
     mediacodec: [],
+    v4l2m2m: [],
     cqp: [],
     amfTranscoding: [],
     qsvSystem: [],
@@ -1307,6 +1389,9 @@ const RKMPP_CODECS = ["hevc", "h264"] as const;
 
 /** VideoToolbox で試すコーデック。VideoToolbox に AV1 のエンコーダは無い (並びは HW_CODECS と同じ) */
 const VIDEOTOOLBOX_CODECS = ["hevc", "h264"] as const;
+
+/** V4L2 M2M で試すコーデック。FFmpeg に AV1 の v4l2m2m のエンコーダは無い (並びは HW_CODECS と同じ) */
+const V4L2_CODECS = ["hevc", "h264"] as const;
 
 async function probeOnce(): Promise<HwEncode> {
   const devices =
@@ -1512,7 +1597,38 @@ async function probeLinux(): Promise<HwDevice[]> {
     }
     devices.push(device);
   }
+  /*
+   * **V4L2 M2M は `/dev/video*` があるときだけ、H.264 と H.265 だけ試す。** 行は `v4l2m2m` の 1 つだけ
+   * (どのデバイスを使うかは FFmpeg が選ぶ。Mac の `videotoolbox` と同じ持ち方)。
+   * どれも落ちたら行を作らない。カメラやキャプチャのように、エンコーダでない `/dev/video*` はよくあるため
+   */
+  if (findV4l2().length > 0) {
+    const path = "v4l2m2m";
+    const device = emptyDevice(path, `${path} (V4L2)`);
+    for (const codec of V4L2_CODECS) {
+      if (await tryWay({ device: path, kind: "v4l2m2m" }, codec))
+        device.v4l2m2m.push(codec);
+    }
+    if (device.v4l2m2m.length > 0) devices.push(device);
+  }
   return devices;
+}
+
+/**
+ * **V4L2 のデバイスファイル** (`video0`・`video11` …)。FFmpeg の v4l2m2m が探すのと同じ名前 (`video` で始まるもの) を数える。
+ * 1 つも無ければ V4L2 M2M は試さない (ffmpeg を起動するまでもなく落ちるため)
+ */
+export function findV4l2(dir = config.v4l2Dir): string[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((entry) => entry.startsWith("video"))
+    .sort()
+    .map((entry) => `${dir}/${entry}`);
 }
 
 /** 録画と同じ引数で 1 コマエンコードしてみて、通ったかを返す */
@@ -1665,7 +1781,7 @@ function describe(devices: HwDevice[]): string {
         .length === 0
         ? "MediaCodec のハードウェアのエンコーダが見つかりません。ソフトウェアでエンコードします"
         : "MediaCodec のハードウェアのエンコーダでエンコードできません。ソフトウェアでエンコードします";
-    return `GPU が見つかりません (${config.hwDevices} に該当するデバイスも、NVIDIA の GPU (${config.nvidiaDir}/nvidia0 など) も、${config.rkmppDevice} もありません)。ソフトウェアでエンコードします`;
+    return `GPU が見つかりません (${config.hwDevices} に該当するデバイスも、NVIDIA の GPU (${config.nvidiaDir}/nvidia0 など) も、${config.rkmppDevice} も、V4L2 M2M のエンコーダもありません)。ソフトウェアでエンコードします`;
   }
   const usable = devices.filter((d) =>
     HW_KINDS.some((kind) => d[kind].length > 0),

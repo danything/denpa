@@ -92,6 +92,22 @@
     };
   }
 
+  /**
+   * 競合している予約とチューナーを取り合っている予約・録画中の予約 (`contends`)。「競合」で絞ったときに、
+   * 録れない予約と並ぶ理由を見せる。取り消すかどうかを選ぶのは人なので、問題の色にはしない
+   */
+  function contendLine(res: Res): RowStatus[] {
+    return res.contends && res.state !== "conflict"
+      ? [
+          {
+            kind: "contends",
+            tone: "neutral",
+            label: "競合している予約とチューナーを取り合っています",
+          },
+        ]
+      : [];
+  }
+
   /** 予約の行の段。見てほしい状態 (競合・失敗・録画しない・取り消し済み) は理由と 1 段に */
   function resLines(res: Res, live: boolean): RowStatus[] {
     if (live)
@@ -103,7 +119,7 @@
             "reservation-state",
           ),
         ],
-        clipLine(res),
+        [...clipLine(res), ...contendLine(res)],
       );
     const problems: RowStatus[] = quietState(res.state)
       ? []
@@ -116,7 +132,10 @@
             testid: "reservation-state",
           },
         ];
-    return statusLines([], [...problems, ...clipLine(res)]);
+    return statusLines(
+      [],
+      [...problems, ...clipLine(res), ...contendLine(res)],
+    );
   }
 
   /**

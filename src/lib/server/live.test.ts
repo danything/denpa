@@ -1617,6 +1617,21 @@ describe("TS で送る 4K の局のライブ", () => {
     expect(plain().join(" ")).not.toContain("delay_moov");
   });
 
+  test("SPS・PPS を extradata に出さない V4L2 M2M は、moov を最初の塊のあとに書く", () => {
+    const v4l2: LiveHw = {
+      way: { device: "v4l2m2m", kind: "v4l2m2m" },
+      full: false,
+    };
+    const movflags = (args: string[]) => args[args.indexOf("-movflags") + 1];
+    const args = encodeArgs(1024, stereo, "h264", 0, v4l2);
+    expect(args.join(" ")).toContain("-c:v h264_v4l2m2m");
+    expect(movflags(args)).toBe("+empty_moov+default_base_moof+delay_moov");
+    // 音声だけなら映像をエンコードしないので待たない
+    expect(movflags(encodeArgs(1024, stereo, "audio", 0, v4l2))).toBe(
+      "+empty_moov+default_base_moof",
+    );
+  });
+
   test("ffmpeg で写すのは、TS の HEVC を hevc でリクエストしたときだけ", () => {
     expect(copiesVideo("ts", "hevc", "hevc")).toBe(true);
     expect(copiesVideo("ts", "mpeg2", "hevc")).toBe(false);

@@ -74,6 +74,7 @@ const GPU: HwDevice = {
   amf: [],
   videotoolbox: [],
   mediacodec: [],
+  v4l2m2m: [],
   cqp: [],
   amfTranscoding: [],
   qsvSystem: [],

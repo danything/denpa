@@ -24,6 +24,7 @@ describe("サーバの機材", () => {
       amf: [],
       videotoolbox: [],
       mediacodec: [],
+      v4l2m2m: [],
       cqp: [],
       amfTranscoding: [],
       qsvSystem: [],

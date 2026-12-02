@@ -23,6 +23,8 @@ import { GROUPED_COOKIE, storedGrouped } from "#lib/grouping.js";
 import { parseId } from "#lib/id.js";
 import { agentCount } from "#lib/server/agents.js";
 import { clipCountsByRecording } from "#lib/server/clips.js";
+import { config } from "#lib/server/config.js";
+import { capacityOf, contenders } from "#lib/server/conflict.js";
 import { now, orm } from "#lib/server/db.js";
 import { capacity } from "#lib/server/disk.js";
 import {
@@ -55,6 +57,7 @@ import {
 import { seriesName } from "#lib/server/series-heads.js";
 import { settings } from "#lib/server/settings.js";
 import { sanitizeFileName } from "#lib/server/title.js";
+import { lastTuners } from "#lib/server/tuner.js";
 import { cmRedo, reencodeState } from "#lib/source.js";
 import { REVERSED_COOKIE, storedReversed } from "#lib/timeline.js";
 import type {
@@ -172,6 +175,11 @@ interface ReservationRow extends Omit<Reservation, "state"> {
   recording_id: number | null;
   /** 録画の行が 1 本でもあるか (消したものも含む)。終わった予約を録画の行にまとめる (`mergeRecorded`) */
   recorded: boolean;
+  /**
+   * 競合している予約か、それとチューナーを取り合っている予約・録画中の予約か (`conflict.contenders`)。
+   * ホームの「競合」の絞り込みに入れる
+   */
+  contends: boolean;
   /** 「まとめて表示」でまとめるキーと見出し。録画の行と同じ決め方 (`seriesGroup`) */
   group_key: string;
   group_name: string;
@@ -209,10 +217,11 @@ export function load({ url, cookies }) {
         and(eq(r.state, "skipped"), gt(r.end_at, now())),
         eq(rec.state, "recording"),
       );
-  const reservations: ReservationRow[] = orm()
+  const rows = orm()
     .select({
       ...getTableColumns(r),
       service_name: services.name,
+      service_type: services.type,
       has_logo: services.has_logo,
       rule_name: ruleTable.name,
       state: reservationState(r, rec),
@@ -233,9 +242,36 @@ export function load({ url, cookies }) {
     .where(pending)
     .orderBy(desc(sql`${rec.state} = 'recording'`), asc(r.start_at))
     .limit(300)
-    .all()
+    .all();
+  const involved = contenders(
+    rows.flatMap((row) => {
+      // チューナーを使うのは、これから録る予約と録画中のものだけ (録画しない予約や終わった予約は取り合わない)
+      if (
+        row.state !== "conflict" &&
+        row.state !== "scheduled" &&
+        row.state !== "recording"
+      )
+        return [];
+      return [
+        {
+          id: row.id,
+          type: row.service_type,
+          conflict: row.state === "conflict",
+          // 割り振りと同じ物差し (`scheduler.resolveConflicts`)。譲った予約は譲ったあとの区間
+          from: row.record_from ?? row.start_at - config.startMargin,
+          to: row.record_to ?? row.end_at + config.endMargin,
+        },
+      ];
+    }),
+    capacityOf(lastTuners()),
+  );
+  const reservations: ReservationRow[] = rows
     // まとめて表示のキー。予約はシリーズ名を持たないので、番組名から切り出す (録るときと同じ)
-    .map((row) => ({ ...row, ...seriesGroup(row.name) }));
+    .map((row) => ({
+      ...row,
+      ...seriesGroup(row.name),
+      contends: involved.has(row.id),
+    }));
 
   // エンコードは録画の行の状態として出す。別のカードにすると、増えるたびに一覧が下へずれる
   const res = alias(reservationTable, "res");

@@ -99,7 +99,7 @@ import { chapterList } from "./cm";
 import { config } from "./config";
 import { aribServiceId, programSpan } from "./encoder";
 import { keepNewest } from "./expiring";
-import { type LiveHw, nvencBusy } from "./hwenc";
+import { lacksExtradata, type LiveHw, nvencBusy } from "./hwenc";
 import { type EncodedColumns, encodedFile, encodedFiles } from "./library";
 import {
   audioArgs,
@@ -661,6 +661,18 @@ const FMP4_OUT = [
 ];
 
 /**
+ * 変換の出力 (`FMP4_OUT`)。`delay` なら moov を最初の塊のあとに書く (`delay_moov`)。映像を写すとき (`tsTranscodeArgs`) と、
+ * SPS・PPS を extradata に出さないエンコーダ (V4L2 M2M。`hwenc.lacksExtradata`) のとき
+ */
+function fmp4Out(delay: boolean): string[] {
+  return delay
+    ? FMP4_OUT.map((flag) =>
+        flag.startsWith("+empty_moov") ? `${flag}+delay_moov` : flag,
+      )
+    : FMP4_OUT;
+}
+
+/**
  * **エンコード済みを詰め替える引数** (映像は写すだけ。音声は H.264・H.265 なら AAC、AV1 なら Opus。`streamAudio`)。
  * H.265 は `hvc1` と名乗らせる。mp4 の muxer の既定は `hev1` で、Safari は `hev1` を受け取らない。
  * `hvc1` は「パラメータセットは入れ物の先頭に」の印で、GPU のエンコーダがキーフレームごとに中にも
@@ -757,7 +769,7 @@ export function fileTranscodeArgs(
     ...audioArgs(codec, rung),
     "-avoid_negative_ts",
     "make_non_negative",
-    ...FMP4_OUT,
+    ...fmp4Out(lacksExtradata(hw?.way)),
   ];
 }
 
@@ -857,11 +869,7 @@ export function tsTranscodeArgs(
      * 映像を写すときは、moov を最初の映像のパケットを見てから書く (ライブの `HEVC_COPY_PROBE` と同じ理由)。
      * 飛び先から流し込むので、探りの間に VPS・SPS・PPS を読み切れないことがある (推定)
      */
-    ...(copy
-      ? FMP4_OUT.map((flag) =>
-          flag.startsWith("+empty_moov") ? `${flag}+delay_moov` : flag,
-        )
-      : FMP4_OUT),
+    ...fmp4Out(copy || lacksExtradata(hw?.way)),
   ];
 }
 
@@ -897,7 +905,7 @@ export function mmtsTranscodeArgs(
     ...audioArgs(codec, rung),
     "-avoid_negative_ts",
     "make_non_negative",
-    ...FMP4_OUT,
+    ...fmp4Out(lacksExtradata(hw?.way)),
   ];
 }
 

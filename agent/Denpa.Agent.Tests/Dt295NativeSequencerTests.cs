@@ -134,7 +134,10 @@ public class Dt295NativeSequencerTests
         await Assert.That(withBody.Link.ProbeI2cSequencer()).IsTrue();
 
         var bare = new Dt295Fake();
-        await Assert.That(new Dt295NativeLink(bare).ProbeI2cSequencer()).IsFalse();
+        var link = new Dt295NativeLink(bare);
+        await Assert.That(link.ProbeI2cSequencer()).IsFalse();
+        // 確認では、プログラムが動かないことを使えない印 (Dead) にしない
+        await Assert.That(link.Dead).IsFalse();
     }
 
     [Test]

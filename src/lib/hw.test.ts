@@ -23,6 +23,7 @@ const A: HwUsable = {
   amf: [],
   videotoolbox: [],
   mediacodec: [],
+  v4l2m2m: [],
 };
 /** AV1 をエンコードできない (Arc より前) */
 const B: HwUsable = {
@@ -34,6 +35,7 @@ const B: HwUsable = {
   amf: [],
   videotoolbox: [],
   mediacodec: [],
+  v4l2m2m: [],
 };
 /** Rockchip MPP (`/dev/mpp_service`)。H.264 だけ */
 const R: HwUsable = {
@@ -45,6 +47,7 @@ const R: HwUsable = {
   amf: [],
   videotoolbox: [],
   mediacodec: [],
+  v4l2m2m: [],
 };
 
 describe("エンコーダの選択", () => {
@@ -68,6 +71,7 @@ describe("エンコーダの選択", () => {
       amf: ["av1", "hevc", "h264"],
       videotoolbox: ["av1", "hevc", "h264"],
       mediacodec: ["av1", "hevc", "h264"],
+      v4l2m2m: ["av1", "hevc", "h264"],
     });
   });
 
@@ -89,6 +93,7 @@ describe("エンコーダの選択", () => {
       amf: ["av1", "hevc", "h264"],
       videotoolbox: ["av1", "hevc", "h264"],
       mediacodec: ["av1", "hevc", "h264"],
+      v4l2m2m: ["av1", "hevc", "h264"],
     });
   });
 
@@ -103,6 +108,7 @@ describe("エンコーダの選択", () => {
         amf: [],
         videotoolbox: [],
         mediacodec: [],
+        v4l2m2m: [],
       },
     };
     const C: HwUsable = {
@@ -126,6 +132,7 @@ describe("エンコーダの選択", () => {
       amf: [],
       videotoolbox: [],
       mediacodec: [],
+      v4l2m2m: [],
     });
   });
 
@@ -139,6 +146,7 @@ describe("エンコーダの選択", () => {
         amf: [],
         videotoolbox: [],
         mediacodec: [],
+        v4l2m2m: [],
       },
     };
     expect(hwChoice(allow, [A], "av1")).toBe(A.path);
@@ -155,6 +163,7 @@ describe("エンコーダの選択", () => {
         amf: [],
         videotoolbox: [],
         mediacodec: [],
+        v4l2m2m: [],
       },
     };
     expect(
@@ -167,6 +176,7 @@ describe("エンコーダの選択", () => {
       amf: [],
       videotoolbox: [],
       mediacodec: [],
+      v4l2m2m: [],
     });
   });
 });
