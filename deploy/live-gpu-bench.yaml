@@ -50,19 +50,20 @@ data:
     hmac() { printf 'denpa-pair/%s\n%s\n%s' "$1" "$A" "$D" | openssl dgst -sha256 -hmac "$AGENT_PAIR_TOKEN" -binary | b64url; }
     agent() { curl -sk --cert "$T/c.pem" --key "$T/k.pem" "$@"; }
     cleanup() {
-      agent -X DELETE -o /dev/null -w "unpair %{http_code}\n" "https://$AGENT/denpa/pair"
+      agent -m 10 -X DELETE -o /dev/null -w "unpair %{http_code}\n" "https://$AGENT/denpa/pair"
       rm -rf "$W"/*
     }
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$T/k.pem" -out "$T/c.pem" -days 2 \
       -subj /CN=denpa-bench -addext extendedKeyUsage=clientAuth 2>/dev/null || { echo "cert failed"; exit 1; }
     D=$(openssl x509 -in "$T/c.pem" -outform DER | sha256sum | cut -d' ' -f1)
     A=$(openssl s_client -connect "$AGENT" -cert "$T/c.pem" -key "$T/k.pem" </dev/null 2>/dev/null | openssl x509 -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)
+    # 組む前に登録を消す trap を置く (proof が合わずに止めても、エージェントの側に登録を残さない)。
+    # Job の期限で止められたときも消す (bash は TERM で終わると EXIT の trap を通らない)
+    trap cleanup EXIT
+    trap 'exit 143' TERM
     answer=$(agent -X POST -H 'content-type: application/json' --data "{\"client\":\"$D\",\"proof\":\"$(hmac client)\"}" "https://$AGENT/denpa/pair")
     # エージェントが返す proof も確かめる (合言葉を知っている相手か)
-    grep -q "\"proof\":\"$(hmac agent)\"" <<<"$answer" || { echo "pair failed"; rm -rf "$W"/*; exit 1; }
-    trap cleanup EXIT
-    # Job の期限で止められたときも登録を消す (bash は TERM で終わると EXIT の trap を通らない)
-    trap 'exit 143' TERM
+    grep -q "\"proof\":\"$(hmac agent)\"" <<<"$answer" || { echo "pair failed"; exit 1; }
     echo "paired"
     got=
     for ch in $CHANNELS; do
