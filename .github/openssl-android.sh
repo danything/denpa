@@ -16,8 +16,11 @@ set -euo pipefail
 
 # renovate: datasource=github-releases depName=openssl/openssl extractVersion=^openssl-(?<version>.+)$
 OPENSSL_VERSION=3.5.10
-# リリースのアーカイブの SHA-256 (上流の openssl-<バージョン>.tar.gz.sha256 と同じ値)。バージョンを上げるときは一緒に入れ替える
-OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+# アーカイブはリリースの署名 (.asc) で確かめる。信じるのはこのフィンガープリントの主鍵だけで、鍵の束は毎回上流
+# (https://openssl-library.org/source/pubkeys.asc) から取る。署名する副鍵は 1 年ごとに替わるが、この主鍵が認めた副鍵なら通る。
+# バージョンを上げるときは何も入れ替えない。主鍵が替わったら (今のものは 2031-05-26 まで)、上のページと
+# openssl/openssl の doc/fingerprints.txt で新しい値を確かめて入れ替える
+OPENSSL_SIGNER=B146647E45A7B33947AB226B2A2C87D161692D40
 
 abi=$1
 out=$2
@@ -34,9 +37,23 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 archive="openssl-$OPENSSL_VERSION.tar.gz"
-curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$work/$archive" \
-  "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/$archive"
-echo "$OPENSSL_SHA256  $work/$archive" | sha256sum -c -
+fetch() {
+  curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$2" "$1"
+}
+release="https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION"
+fetch "$release/$archive" "$work/$archive"
+fetch "$release/$archive.asc" "$work/$archive.asc"
+fetch https://openssl-library.org/source/pubkeys.asc "$work/pubkeys.asc"
+export GNUPGHOME="$work/gnupg"
+mkdir -m 700 "$GNUPGHOME"
+gpg --batch --quiet --import "$work/pubkeys.asc"
+# GOODSIG (期限切れでも失効でもない鍵で合っている) と、VALIDSIG の最後の欄 (署名した副鍵の主鍵) を見る
+status=$(gpg --batch --status-fd 1 --verify "$work/$archive.asc" "$work/$archive" 2>/dev/null || true)
+if ! grep -q '^\[GNUPG:\] GOODSIG ' <<<"$status" ||
+  ! grep -Eq "^\[GNUPG:\] VALIDSIG .* $OPENSSL_SIGNER\$" <<<"$status"; then
+  echo "::error::$archive の署名を確かめられません (主鍵 $OPENSSL_SIGNER)" >&2
+  exit 1
+fi
 mkdir "$work/src"
 tar -xzf "$work/$archive" -C "$work/src" --strip-components=1
 
