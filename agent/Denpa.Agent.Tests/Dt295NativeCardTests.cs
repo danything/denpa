@@ -122,8 +122,63 @@ public class Dt295NativeCardTests
         await Assert.That(withBody.CardRx.Count).IsEqualTo(1);
 
         var bare = new Dt295Fake();
-        await Assert.That(new Dt295NativeLink(bare).ProbeCardProgram()).IsFalse();
+        var bareLink = new Dt295NativeLink(bare);
+        await Assert.That(bareLink.ProbeCardProgram()).IsFalse();
         await Assert.That(bare.Stores.Any(s => Uart(s.Address))).IsFalse();
+        // 確認では、プログラムが動かないことを使えない印 (Dead) にしない
+        await Assert.That(bareLink.Dead).IsFalse();
+    }
+
+    [Test]
+    public async Task 機材のプログラムが動かず応答が要求のままなら_初期化されたとみなして例外にし_使えない印を付ける()
+    {
+        var (fake, link) = ProgramRig(program: true);
+        await Assert.That(link.CardReceive(4)).IsEmpty();
+        await Assert.That(link.Dead).IsFalse();
+
+        fake.Reboot();
+
+        var error = Assert.Throws<Dt295NativeLostException>(() => link.CardReceive(33));
+        await Assert.That(error.Message).Contains("機材のプログラムが応答しません");
+        await Assert.That(link.Dead).IsTrue();
+    }
+
+    [Test]
+    public async Task スリープからの復帰で機材が初期化されていたら_カードリーダーは機材を開き直して電源を入れ直し_切り替えずに使える()
+    {
+        var fake = new Dt295Fake { CardAtr = BcasAtr, CardResponder = Respond };
+        var port = $"test-{Guid.NewGuid():N}";
+        Dt295NativeDevice Acquire() => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000);
+        try
+        {
+            using var handle = new Dt295NativeCardHandle("DT295", Acquire);
+            await Assert.That(handle.Reset()).IsEquivalentTo(BcasAtr);
+            var first = Acquire();
+            first.Release();
+            await Assert.That(first.Link.CardProgram).IsTrue();
+
+            // T=1 の取り決めが済んだあと (準備した ATR をそのまま返す道) でも、初期化に気付く
+            fake.Reboot();
+            await Assert.That(handle.Reset()).IsEquivalentTo(BcasAtr);
+            await Assert.That(first.Faulted).IsTrue();
+            await Assert.That(handle.Transmit([0x90, 0x32, 0x00, 0x00, 0x00])).IsEquivalentTo(new byte[] { 0x90, 0x00 });
+            var second = Acquire();
+            second.Release();
+            await Assert.That(second).IsNotSameReferenceAs(first);
+            await Assert.That(second.Faulted).IsFalse();
+
+            // 電源を入れる途中 (ATR を受ける) で気付いたときも同じ
+            fake.Reboot();
+            Assert.Throws<Dt295NativeLostException>(() => handle.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]));
+            await Assert.That(handle.Reset()).IsEquivalentTo(BcasAtr);
+            var third = Acquire();
+            third.Release();
+            await Assert.That(third).IsNotSameReferenceAs(second);
+        }
+        finally
+        {
+            Dt295NativeDevice.CloseIfIdle(port);
+        }
     }
 
     [Test]
@@ -146,7 +201,7 @@ public class Dt295NativeCardTests
         try
         {
             await Assert.That(device.Link.CardProgram).IsEqualTo(works);
-            using var handle = new Dt295NativeCardHandle("DT295", device);
+            using var handle = new Dt295NativeCardHandle("DT295", () => device);
             await Assert.That(handle.Reset()).IsEquivalentTo(BcasAtr);
             await Assert.That(handle.Transmit([0x90, 0x32, 0x00, 0x00, 0x00])).IsEquivalentTo(new byte[] { 0x90, 0x00 });
         }
@@ -297,7 +352,7 @@ public class Dt295NativeCardTests
         // カードは準備済みで、開いてからの時間が残る。ID の読み出しの Reset は電源を入れ直さない
         await Assert.That(device.CardReadyMs).IsGreaterThanOrEqualTo(0);
         var before = fake.Stores.Count(s => s.Address is >= 0xFEA000 and <= 0xFEA03F);
-        using var handle = new Dt295NativeCardHandle("DT295", device);
+        using var handle = new Dt295NativeCardHandle("DT295", () => device);
         await Assert.That(handle.Reset()).IsEquivalentTo(BcasAtr);
         await Assert.That(fake.Stores.Count(s => s.Address is >= 0xFEA000 and <= 0xFEA03F)).IsEqualTo(before);
         tuner.Dispose();

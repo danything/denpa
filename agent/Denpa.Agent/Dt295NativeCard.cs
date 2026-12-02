@@ -127,9 +127,22 @@ public sealed class Dt295NativeCard : ICardLink
     {
         lock (_session)
         {
-            if (_t1 is not null && _atr is { } ready && Present()) return ready;
+            if (_t1 is not null && _atr is { } ready)
+            {
+                EnsureProgram();
+                if (Present()) return ready;
+            }
             return _atr = ResetCore();
         }
+    }
+
+    /// <summary>
+    /// 機材のプログラムで送受信しているなら、上限 0 の受け (受けたバイトは読まない) でプログラムが動いているかを確かめる。
+    /// 動いていなければ <see cref="Dt295NativeLostException"/>。準備した ATR をそのまま返す前に呼ぶ (スリープからの復帰で機材が初期化されていると、UART のレジスタだけでは分からない)
+    /// </summary>
+    private void EnsureProgram()
+    {
+        if (Link.CardProgram) Link.CardReceive(0);
     }
 
     private byte[] ResetCore()
@@ -251,32 +264,73 @@ public sealed class Dt295NativeCard : ICardLink
 
 /// <summary>
 /// 機材 1 台のカード (<see cref="Dt295NativeDevice.Card"/>) を、カードリーダーの並び (CardLinks) に出す入れ物。
-/// カードは機材を開いている間は電源が入ったままで (選局と並べて準備するため)、これを閉じても電源は切らない。機材を閉じるときに切る
+/// カードは機材を開いている間は電源が入ったままで (選局と並べて準備するため)、これを閉じても電源は切らない。機材を閉じるときに切る。
+/// **電源を入れるとき (<see cref="Reset"/>) に機材が初期化されていたら (<see cref="Dt295NativeLostException"/>)、機材を開き直して 1 回だけ入れ直す**
+/// (OS のスリープからの復帰。送受信の途中なら、呼ぶ側の BCas が繋ぎ直す)
 /// </summary>
-public sealed class Dt295NativeCardHandle(string name, Dt295NativeDevice device) : ICardLink
+public sealed class Dt295NativeCardHandle : ICardLink
 {
-    private int _disposed;
+    private readonly Func<Dt295NativeDevice> _acquire;
 
-    public string Name { get; } = name;
+    /// <summary><see cref="_device"/> を差し替える (<see cref="Reset"/>) 間、ほかのスレッドの <see cref="Transmit"/>・<see cref="Dispose"/> に古い機材を使わせない</summary>
+    private readonly Lock _gate = new();
+
+    private Dt295NativeDevice _device;
+    private bool _disposed;
+
+    public string Name { get; }
+
+    /// <param name="acquire">機材を取る (<see cref="Dt295NativeDevice.Acquire(string, Dt295Timeline?, Action{string}?)"/>)。ここで 1 回取り、開き直すときにもう 1 回取る</param>
+    public Dt295NativeCardHandle(string name, Func<Dt295NativeDevice> acquire)
+    {
+        Name = name;
+        _acquire = acquire;
+        _device = acquire();
+    }
 
     public byte[] Reset()
     {
-        try
+        lock (_gate)
         {
-            return device.Card.Reset();
-        }
-        catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException)
-        {
-            device.Fail(error);
-            throw;
+            try
+            {
+                return Run(device => device.Card.Reset());
+            }
+            catch (Dt295NativeLostException)
+            {
+                // 使えなくなった機材 (Dead) を返す前に取り直すので、Acquire は古いものを閉じて開き直す。
+                // 取り直せなければ古い機材を持ったままで、次の Reset がもう一度取り直す (Dispose が返すのは持っている 1 台だけ)
+                var lost = _device;
+                _device = _acquire();
+                lost.Release();
+                return Run(device => device.Card.Reset());
+            }
         }
     }
 
     public byte[] Transmit(ReadOnlySpan<byte> apdu)
     {
+        lock (_gate)
+        {
+            var device = _device;
+            try
+            {
+                return device.Card.Transmit(apdu);
+            }
+            catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException)
+            {
+                device.Fail(error);
+                throw;
+            }
+        }
+    }
+
+    private byte[] Run(Func<Dt295NativeDevice, byte[]> action)
+    {
+        var device = _device;
         try
         {
-            return device.Card.Transmit(apdu);
+            return action(device);
         }
         catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException)
         {
@@ -287,6 +341,11 @@ public sealed class Dt295NativeCardHandle(string name, Dt295NativeDevice device)
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) == 0) device.Release();
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _device.Release();
+        }
     }
 }
