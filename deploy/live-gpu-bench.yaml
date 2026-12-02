@@ -2,7 +2,8 @@
 # 画質 (XPSNR)・ビットレート・速さを、本番機の Arc A310 と録った放送 (元の TS の 60 秒) で測る。結果はログに数だけを出す
 # (ファイル名・番組・映像は出さない。素材は Pod の /work に切り出し、Pod と一緒に消える)。
 # 測り終えたらこのファイルを消す PR で Job ごと消す (ArgoCD の prune)。Job の中身は変えられないので、測り直すときは名前を替える。
-# 録画とライブを邪魔しないように、ffmpeg は nice 19 で 1 本ずつ動かす。イメージは QSV (libvpl) と xpsnr を持つ linuxserver/ffmpeg
+# CPU は録画とライブに譲るように、ffmpeg は nice 19 で 1 本ずつ動かす。GPU は同じ Arc A310 を取り合うので、録画もライブも少ないときに動かす。
+# イメージは QSV (libvpl) と xpsnr を持つ linuxserver/ffmpeg
 # (denpa のイメージは Linux で QSV を組まない。docs/encode.md「QSV を使わない理由」)
 apiVersion: v1
 kind: ConfigMap
@@ -26,7 +27,7 @@ data:
     N="nice -n 19"
     FF="$N ffmpeg -hide_banner -nostdin -y"
 
-    # 失敗の理由の最後の行。パスは /work のものだけなので、そのまま出す
+    # 失敗の理由 (最後の 2 行)。パスは /work のものだけなので、そのまま出す
     why() { grep -v '^\s*$' "$1" | grep -vi 'media/raw' | tail -n 2 | tr '\n' ' ' | cut -c1-300; }
 
     echo "== ffmpeg"
