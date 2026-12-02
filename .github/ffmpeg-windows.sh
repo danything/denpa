@@ -32,7 +32,8 @@
 # 実行時に読むので、配布物には足さない。ヘッダとライブラリは MSYS2 のパッケージで、ライセンスは GPL-3.0-or-later のままにできるもの
 # (nonfree にしない): nv-codec-headers (MIT。ffnvcodec-headers)、AMF のヘッダ (MIT。amf-headers)、libvpl (MIT。DLL)。
 # QSV は Direct3D 11 のデバイスを子にして開くので `--enable-d3d11va` も要る。QSV と AMF のエンコーダは Dockerfile の
-# 一覧に無い (Linux は組まない) ので、ここで足す
+# 一覧に無い (Linux は組まない) ので、ここで足す。ライブでデコードとインタレ解除も GPU に載せるための QSV のデコーダ (`mpeg2_qsv`) と
+# フィルタ (`vpp_qsv`) も同じ理由でここで足す (`hwenc.liveHwArgs` の `full`)
 #
 # 出力先には ffmpeg.exe・ffprobe.exe・それらが読む DLL と、licenses/ (同梱したもののライセンスの文書と、
 # MSYS2 のパッケージのバージョンの一覧) を置く。DLL は実行ファイルの取り込み表 (objdump) から辿り、
@@ -59,9 +60,11 @@ gpu=(
   --enable-d3d11va
   --enable-amf
 )
-# エンコーダは `--disable-everything` より後ろに置く (前に置くと、その場で全部外れる)
-gpu_encoders=(
+# エンコーダ・デコーダ・フィルタは `--disable-everything` より後ろに置く (前に置くと、その場で全部外れる)
+gpu_components=(
   --enable-encoder=h264_qsv,hevc_qsv,av1_qsv,h264_amf,hevc_amf,av1_amf
+  --enable-decoder=mpeg2_qsv
+  --enable-filter=vpp_qsv
 )
 for name in FFMPEG_VERSION SVT_AV1_VERSION OPUS_VERSION; do
   if [ -z "${!name}" ]; then echo "Dockerfile の ffmpeg 段に $name がありません" >&2; exit 1; fi
@@ -154,17 +157,20 @@ mkdir "$work/build-ffmpeg" && cd "$work/build-ffmpeg"
   --disable-network \
   --disable-doc \
   "${components[@]}" \
-  "${gpu_encoders[@]}"
+  "${gpu_components[@]}"
 make -j"$jobs"
 make install
-# GPU のエンコーダが組み込まれているか (GPU が無いランナーでも `-encoders` には載る)。無ければ configure が黙って外している
+# GPU のエンコーダ・デコーダが組み込まれているか (GPU が無いランナーでも一覧には載る)。無ければ configure が黙って外している
 encoders=$("$prefix/bin/ffmpeg.exe" -hide_banner -encoders)
 for e in h264_nvenc hevc_nvenc av1_nvenc h264_qsv hevc_qsv av1_qsv h264_amf hevc_amf av1_amf; do
   grep -qw "$e" <<< "$encoders" || { echo "ffmpeg に $e が組み込まれていません" >&2; exit 1; }
 done
-# 4K の局の HLG を SDR に直すフィルタ (uhd.HLG_TO_SDR)。zscale は libzimg が無いと configure が黙って外す
+decoders=$("$prefix/bin/ffmpeg.exe" -hide_banner -decoders)
+grep -qw mpeg2_qsv <<< "$decoders" || { echo "ffmpeg に mpeg2_qsv が組み込まれていません" >&2; exit 1; }
+# 4K の局の HLG を SDR に直すフィルタ (uhd.HLG_TO_SDR。zscale は libzimg が無いと configure が黙って外す) と、
+# QSV のインタレ解除と縮小 (vpp_qsv。libvpl が無いと外れる)
 filters=$("$prefix/bin/ffmpeg.exe" -hide_banner -filters)
-for f in setparams zscale tonemap; do
+for f in setparams zscale tonemap vpp_qsv; do
   grep -qw "$f" <<< "$filters" || { echo "ffmpeg に $f が組み込まれていません" >&2; exit 1; }
 done
 mkdir -p "$out/licenses/ffmpeg" && cp "$src/COPYING.GPLv3" "$src/LICENSE.md" "$out/licenses/ffmpeg/"
@@ -195,10 +201,11 @@ make -j"$jobs"
 make install
 # ffprobe が読める部品が ffmpeg と同じか (configure は、組めない部品を黙って外す)。デコーダとデマクサは行ごと比べる
 # (名前・説明・印が同じになる)。lavfi は ffmpeg の入力の装置 (libavdevice) で、`-demuxers` に載るが ffprobe には組まない。
+# mpeg2_qsv はライブで GPU からデコードするためだけのデコーダで、ffprobe は使わないので組まない (上の `gpu_components`)。
 # bsf は、ffmpeg にはマクサとエンコーダが自分で足すもの (mpegts の hevc_mp4toannexb など) も載るので、Dockerfile の一覧にあるものだけを見る
 for kind in decoders demuxers; do
   missing=$(comm -23 <("$prefix/bin/ffmpeg.exe" -hide_banner "-$kind" | tr -d '\r' | LC_ALL=C sort) \
-    <("$probe_prefix/bin/ffprobe.exe" -hide_banner "-$kind" | tr -d '\r' | LC_ALL=C sort) | grep -vw lavfi || true)
+    <("$probe_prefix/bin/ffprobe.exe" -hide_banner "-$kind" | tr -d '\r' | LC_ALL=C sort) | grep -vw -e lavfi -e mpeg2_qsv || true)
   if [ -n "$missing" ]; then
     echo "ffprobe に、ffmpeg にある $kind がありません:" >&2
     echo "$missing" >&2

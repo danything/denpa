@@ -791,6 +791,45 @@ test("QSV は GPU のメモリへ移す形が通れば、CPU のメモリのま�
   }
 });
 
+test("QSV もデコードから GPU で通せるかを試し、通ったコーデックはライブでデコードから GPU に載せる", async () => {
+  // N100 らしい返事。アダプタ 0 の Intel で、H.264・H.265 は QSV のデコーダからエンコードまで通り、AV1 はデコードから GPU だけ落ちる
+  answer = (argv) => {
+    const line = argv.join(" ");
+    if (line.includes("-f mpegts")) return 0; // 試し素材を作る (CPU)
+    if (!line.includes("child_device=0,") || !line.includes("_qsv")) return 1;
+    return line.includes("mpeg2_qsv") && line.includes("av1_qsv") ? 1 : 0;
+  };
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  calls.length = 0;
+  try {
+    const { devices } = await onWindows(() => probe());
+    expect(devices.map((d) => d.path)).toEqual(["qsv0"]);
+    const device = devices[0]!;
+    expect(device.qsv).toEqual(["av1", "hevc", "h264"]);
+    expect(device.full).toEqual(["hevc", "h264"]);
+    expect(describeDevice(device)).toBe(
+      "QSV: AV1 / H.265 / H.264、ライブはデコードから GPU: H.265 / H.264",
+    );
+    expect(liveHw("h264", {}, 0, devices)).toEqual({
+      way: { device: "qsv0", kind: "qsv", gpu: 0 },
+      full: true,
+    });
+    expect(liveHw("av1", {}, 0, devices)?.full).toBe(false);
+    // ライブと同じ引数で、試し素材を QSV のデコーダで読み、vpp_qsv でインタレ解除してエンコードする
+    const full = calls
+      .map((argv) => argv.join(" "))
+      .find((l) => l.includes("h264_qsv") && l.includes("mpeg2_qsv"));
+    expect(full).toContain(
+      "-hwaccel qsv -hwaccel_output_format qsv -hwaccel_device qs -c:v mpeg2_qsv -i ",
+    );
+    expect(full).toContain(
+      "-vf vpp_qsv=deinterlace=advanced:rate=field -c:v h264_qsv -preset:v veryfast",
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 test("AMF は高画質の指定が通れば、古い世代向けの指定を試さない", async () => {
   answer = (argv) => {
     const line = argv.join(" ");

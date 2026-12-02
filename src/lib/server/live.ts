@@ -588,7 +588,7 @@ function broadcastFilters(smooth: boolean): string[] {
  * ## エンコードが遅れたときの 30 コマ (`half`)
  *
  * サーバのエンコードが実時間に追いつかないとき、段 0 の放送を 60 コマではなく 30 コマにする (`Session` の `lighten`)。
- * インタレ解除を 1 コマずつの出し方 (`bwdif=mode=send_frame`・`deinterlace_vaapi=rate=frame`) にするだけで、
+ * インタレ解除を 1 コマずつの出し方 (`bwdif=mode=send_frame`・`deinterlace_vaapi=rate=frame`・`vpp_qsv` の `rate=frame`) にするだけで、
  * エンコードするコマが半分になる。キーフレームは 1 秒ごとのまま (`-g 30`)。段 1〜3 はもともと 30 コマなので効かない
  *
  * @param fps 元のコマ数 (エンコード済みを ffprobe で読んだもの)。分からなければ null。段を下げるときだけ使う
@@ -718,7 +718,7 @@ function softwareArgs(codec: Exclude<LiveCodec, "hevc">, gop = "60"): string[] {
  * - **x264 は上限つきの crf** (`-crf 23 -maxrate T -bufsize T`。T は段のビットレート)。静かな場面は crf のぶんだけ小さく、
  *   動きの多い場面は回線に収まるように上限で抑える。preset は `veryfast`。`ultrafast` は CABAC とデブロックを切るので、
  *   低いビットレートでは粗さが目立つ。`-tune zerolatency` は段 0 と同じ (B フレームを作らない)
- * - **GPU** は段の上限を渡す (`hwenc.liveHwArgs` の `cap`)。デコードから GPU に載せる VA-API は GPU の上で縮め (`scale_vaapi`)、
+ * - **GPU** は段の上限を渡す (`hwenc.liveHwArgs` の `cap`)。デコードから GPU に載せる VA-API・QSV は GPU の上で縮め (`scale_vaapi`・`vpp_qsv`)、
  *   それ以外は CPU で縮めてから渡す
  * - **ソフトウェアでエンコードするのは H.264 だけ。** SVT-AV1 は段を下げても重く、H.265 はソフトウェアのエンコーダを組んでいない。
  *   コーデックの選び方は `rungCodec`
