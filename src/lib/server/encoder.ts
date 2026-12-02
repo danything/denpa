@@ -2006,10 +2006,15 @@ async function runJob(jobId: number): Promise<void> {
       renameSync(output, working);
       return;
     }
+    // 書き直せなかったら、エンコードしたものをそのまま置く (書き直す前と同じ中身。録画は失敗にしない)
     removeIfExists(output);
     if (chapters !== null)
       console.error(
         "[cm] チャプターを書き足せませんでした。チャプター無しで置きます",
+      );
+    else if (late.length === 0)
+      console.error(
+        "[encode] 入れ物を書き直せませんでした。CodecPrivate の無いまま置きます",
       );
   };
 

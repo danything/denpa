@@ -360,6 +360,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  *   無ければ開けずに落ちる (`Encoder requires … pixel format`)。Raspberry Pi 4 の bcm2835-codec は yuv420p と nv12 のどちらも受ける
  *   (推定)。放送の MPEG-2 のデコードと bwdif が出すのは yuv420p なので、nv12 にするより CPU の変換が 1 つ減る
  * - H.264 は `-profile:v high` (VideoToolbox と同じ理由)。ドライバが受けなければ FFmpeg は警告するだけでエンコードは続く
+ *   (v4l2_m2m_enc.c の `v4l2_set_ext_ctrl` は、コントロールを置けなくても警告を出して戻るだけ)
  * - B フレームは作らない。FFmpeg は B フレームの時刻を組めず、ドライバが B フレームを作ると開けずに落ちる (`-bf` の既定 0 のまま)
  * - `-g 250` は MPP と同じ
  * - デバイスは開かない (FFmpeg が `/dev/video*` から選ぶ)。**SPS・PPS を extradata に出さない** (`lacksExtradata`)。
