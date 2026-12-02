@@ -15,6 +15,8 @@ Mac と Windows の入れ方の中身は [install-mac.md](install-mac.md) と [i
   NVENC でエンコードします (amd64。[encode.md](encode.md#nvidia-でエンコードする))
 - **Rockchip (RK3588 / RK3588S)**: BSP カーネルの上で `/dev/mpp_service` と `/dev/dma_heap` を渡せば、H.264 と H.265 を
   ハードウェアでエンコードします (arm64。[encode.md](encode.md#rockchip-rk3588-でエンコードする))
+- **Raspberry Pi 4 などの SBC**: エンコーダのデバイス (`/dev/video11` など) を渡せば、V4L2 M2M で H.264 (エンコーダが持てば H.265 も) を
+  ハードウェアでエンコードします。実機では確かめていません ([encode.md](encode.md#v4l2-m2m-でエンコードする))
 
 ## 1 行で入れる
 

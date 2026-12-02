@@ -122,6 +122,7 @@ describe("録画とライブのエンコーダ", () => {
           amf: [],
           videotoolbox: [],
           mediacodec: [],
+          v4l2m2m: [],
         },
       },
     });
@@ -135,6 +136,7 @@ describe("録画とライブのエンコーダ", () => {
           amf: [],
           videotoolbox: [],
           mediacodec: [],
+          v4l2m2m: [],
         },
       },
     });

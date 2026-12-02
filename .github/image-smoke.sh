@@ -78,7 +78,7 @@ denpa)
     '
 
     encoders=$(run /usr/local/bin/ffmpeg -hide_banner -encoders)
-    want="libx264 libsvtav1 libopus aac mjpeg h264_vaapi av1_vaapi hevc_vaapi"
+    want="libx264 libsvtav1 libopus aac mjpeg h264_vaapi av1_vaapi hevc_vaapi h264_v4l2m2m hevc_v4l2m2m"
     arch=$(docker image inspect -f '{{.Architecture}}' "$image")
     # NVIDIA の NVENC は amd64、Rockchip の MPP は arm64 だけ (Dockerfile の ffmpeg 段)。MPP の .so は上の ld.so の確かめに入る。
     # NVENC のドライバのライブラリはホストから差し込まれるもので、イメージには無い (ld.so の確かめにも入らない)

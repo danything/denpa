@@ -131,6 +131,7 @@ import { pruneExpired } from "./expiring";
 import {
   type HwDevice,
   hwEncode,
+  lacksExtradata,
   type LiveHw,
   liveHw,
   liveHwArgs,
@@ -405,8 +406,9 @@ export function encodeArgs(
     "-f",
     "mp4",
     "-movflags",
-    // 映像を写すときは、moov を最初の映像のパケットを見てから書く (`HEVC_COPY_PROBE`)
-    copy
+    // 映像を写すときは、moov を最初の映像のパケットを見てから書く (`HEVC_COPY_PROBE`)。
+    // SPS・PPS を extradata に出さないエンコーダ (V4L2 M2M) も同じ (`hwenc.lacksExtradata`)
+    copy || (picture !== null && lacksExtradata(hw?.way))
       ? "+empty_moov+default_base_moof+delay_moov"
       : "+empty_moov+default_base_moof",
     // 0.05 秒ぶんずつ。これ以上細かくすると音声の入らない塊が出る (上の説明)

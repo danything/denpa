@@ -188,6 +188,11 @@ export const config = {
    */
   nvidiaDir: str("NVIDIA_DIR", "/dev"),
   /**
+   * V4L2 のデバイスファイル (`video0`・`video11` …) を探すフォルダ。1 つでもあれば h264_v4l2m2m・hevc_v4l2m2m を試す
+   * (server/hwenc.ts)。FFmpeg は `/dev` の `video*` を自分で探してエンコーダを選ぶので、環境変数では変えない。変えるのはテスト (偽のデバイス) だけ
+   */
+  v4l2Dir: "/dev",
+  /**
    * Android のアプリが渡す、MediaCodec のハードウェアのエンコーダの名前 (`h264=c2.qti.avc.encoder,hevc=…`)。
    * 名前のあるコーデックだけを `mediacodec` で試す (server/hwenc.ts の `probeAndroid`)。アプリが `MediaCodecList` で集めて毎回書くので、
    * `denpa.env` に書いても効かない

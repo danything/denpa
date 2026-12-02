@@ -74,7 +74,7 @@ import {
   windowLabel,
 } from "./fps";
 import { fileSize, pruneEmptyDirs, removeIfExists, scratchBase } from "./fsx";
-import { hwArgs, hwChain, hwReady, type HwWay } from "./hwenc";
+import { hwArgs, hwChain, hwReady, type HwWay, lacksExtradata } from "./hwenc";
 import {
   encodeLateAudio,
   findLateAudio,
@@ -263,9 +263,9 @@ function videoArgs(
     : [deinterlace(smooth), ...(scale === null ? [] : [scale])];
   if (hardware !== null) {
     /*
-     * **GPU (VA-API・NVENC・QSV・AMF・VideoToolbox・MediaCodec・Rockchip MPP)。** インタレ解除も引き伸ばしも CPU のフィルタで
+     * **GPU (VA-API・NVENC・QSV・AMF・VideoToolbox・MediaCodec・Rockchip MPP・V4L2 M2M)。** インタレ解除も引き伸ばしも CPU のフィルタで
      * 済ませ、エンコードするところだけ GPU に渡す。引数と画質の決め方は hwenc.hwArgs
-     * (Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec は出す高さとコマ数でビットレートを決める)。
+     * (Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M は出す高さとコマ数でビットレートを決める)。
      * 使うかどうかは `hwChain` (起動時の試しのエンコードと設定)。**落ちたら次の方式か
      * ソフトウェアで再エンコードする** (runJob) ので、ここで保険はかけない
      */
@@ -373,7 +373,7 @@ interface EncodeOptions {
   displaySize?: { width: number; height: number };
   /**
    * 映像の高さ (`probeVideo`。引き伸ばすのは横だけなので、出すものも同じ高さ)。
-   * Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec のビットレートを決めるのに使う (`hwenc.hwBitrate`)。測れなければ 1080 の値
+   * Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M のビットレートを決めるのに使う (`hwenc.hwBitrate`)。測れなければ 1080 の値
    */
   height?: number;
   /** 音声トラックの名前。**番組表と同じ言い方** (`arib.audioTitles`) */
@@ -386,7 +386,7 @@ interface EncodeOptions {
   /** 入れ物 (mkv) の title に埋め込む番組名 (`title.displayTitle`) */
   mediaTitle?: string;
   /**
-   * GPU でエンコードする経路 (どのデバイスを `vaapi` / `rkmpp` / `nvenc` / `qsv` / `amf` / `videotoolbox` / `mediacodec` のどれで)。使えるかどうかは
+   * GPU でエンコードする経路 (どのデバイスを `vaapi` / `rkmpp` / `nvenc` / `qsv` / `amf` / `videotoolbox` / `mediacodec` / `v4l2m2m` のどれで)。使えるかどうかは
    * `hwenc.hwChain` が決めていて、runJob がその順に渡す。落ちたら次、
    * 最後はソフトウェア (undefined)
    */
@@ -1846,6 +1846,8 @@ async function runJob(jobId: number): Promise<void> {
     let result = { code: -1, stderrTail: "", outTimeUs: 0 };
     let found: Scan | null = null;
     let skip = 0;
+    /** 最後に起動した ffmpeg の方式 (GPU でなければ undefined)。仕上げで入れ物を書き直すかを決める (`finish`) */
+    let hardware: HwWay | undefined;
     for (const [i, attempt] of attempts.entries()) {
       if (i > 0) {
         if (canceled.has(jobId)) break;
@@ -1864,6 +1866,7 @@ async function runJob(jobId: number): Promise<void> {
         }
       }
       skip = inputSkip(attempt.seek, encodeOptions.videoStart);
+      hardware = attempt.hardware;
       // ロゴの点は読むたびに一から数える (落ちた回の途中までを持ち越さない)
       const want = extra.analysis ? reading?.want() : undefined;
       const reader = want === undefined ? undefined : scanReader(want);
@@ -1908,6 +1911,7 @@ async function runJob(jobId: number): Promise<void> {
     ) {
       setStep(jobId, `CM を探さずにエンコードし直します (${codec})`);
       skip = inputSkip(null, encodeOptions.videoStart);
+      hardware = plain;
       result = await runFfmpeg(
         jobId,
         report,
@@ -1932,7 +1936,7 @@ async function runJob(jobId: number): Promise<void> {
         video = false;
       }
     }
-    return { result, found, skip, video };
+    return { result, found, skip, video, hardware };
   };
 
   /**
@@ -2030,10 +2034,21 @@ async function runJob(jobId: number): Promise<void> {
     return done;
   };
 
-  /** 仕上げる。CM があればチャプターを、途中から現れる音声があればその音声を書き足す */
-  const finish = async (made: Made): Promise<Made | null> => {
+  /**
+   * 仕上げる。CM があればチャプターを、途中から現れる音声があればその音声を書き足す。
+   * SPS・PPS を extradata に出さないエンコーダ (V4L2 M2M。`hwenc.lacksExtradata`) でエンコードしたものは、どちらも無くても
+   * `-c copy` で書き直し、CodecPrivate (avcC・hvcC) を入れて NAL を長さ付きにする
+   */
+  const finish = async (
+    made: Made,
+    hardware: HwWay | undefined,
+  ): Promise<Made | null> => {
     const late = await lateTracks(made.skip);
-    if ((detection === null || detection.cm.length === 0) && late.length === 0)
+    if (
+      (detection === null || detection.cm.length === 0) &&
+      late.length === 0 &&
+      !lacksExtradata(hardware)
+    )
       return made;
     await addChapters(made.working, made.skip, late);
     return canceled.has(jobId) ? null : made;
@@ -2128,23 +2143,29 @@ async function runJob(jobId: number): Promise<void> {
       setStep(jobId, `CM ${detection.cm.length} 箇所 (${detection.note})`);
     }
     if (canceled.has(jobId)) return null;
-    return finish({
-      codec: lead,
-      working: workingOf(lead),
-      skip: done.skip,
-      outTimeUs: done.result.outTimeUs,
-    });
+    return finish(
+      {
+        codec: lead,
+        working: workingOf(lead),
+        skip: done.skip,
+        outTimeUs: done.result.outTimeUs,
+      },
+      done.hardware,
+    );
   })();
   const otherTasks = rest.map(async (codec): Promise<Made | null> => {
     const done = await encodeCodec(codec, false);
     await firstTask;
     if (done === null || canceled.has(jobId)) return null;
-    return finish({
-      codec,
-      working: workingOf(codec),
-      skip: done.skip,
-      outTimeUs: done.result.outTimeUs,
-    });
+    return finish(
+      {
+        codec,
+        working: workingOf(codec),
+        skip: done.skip,
+        outTimeUs: done.result.outTimeUs,
+      },
+      done.hardware,
+    );
   });
   // 1 本が例外になっても、ほかが終わるまで待ってから後始末する (動いている ffmpeg と作業ファイルを残さない)
   const settledTasks = await Promise.allSettled([firstTask, ...otherTasks]);
