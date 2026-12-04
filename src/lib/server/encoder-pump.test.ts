@@ -25,7 +25,7 @@ config.encodeMaxAttempts = 5;
 
 const { orm } = await import("./db");
 const { encodeJobs, recordings } = await import("./schema");
-const { cancel, isCanceling, pump, requeueOrphanedJobs } =
+const { cancel, isCanceling, pendingEncodes, pump, requeueOrphanedJobs } =
   await import("./encoder");
 
 const now = Date.now();
@@ -137,4 +137,19 @@ test("落ちた時点で動いていたジョブは、前の回の進み具合�
     log: "",
     started_at: null,
   });
+});
+
+/*
+ * **待っているジョブがあるうちは、スリープさせない** (`power.ts` が見る数)。
+ * 録り終えて待ち行列に入れてから次の `pump` が動かすまでの間に定期チェックが来ると、走っているジョブが 0 本なので
+ * スリープの抑止が外れ、エンコードが始まる前に PC がスリープした (issue #3440)
+ */
+test("残っているエンコードの本数には、待ち行列で待っているジョブも入る", async () => {
+  reset();
+  expect(pendingEncodes()).toBe(0);
+  const jobId = seedJob(0);
+  expect(pendingEncodes()).toBe(1);
+  await cancel(jobId);
+  // 終わったジョブ (中止・失敗・完了) は数えない
+  expect(pendingEncodes()).toBe(0);
 });

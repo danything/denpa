@@ -620,11 +620,26 @@ export function buildArgs(
 }
 
 /**
- * いま走っているエンコード (CM 検出のやり直しも) の本数。Windows と Mac をスリープさせないか (`power.ts`) と、
- * 通知領域・メニューバーのアプリが更新の前に確かめるとき (`/api/health`) に使う
+ * いま走っているエンコード (CM 検出のやり直しも) の本数。通知領域・メニューバーのアプリが更新の前に確かめるとき (`/api/health`) に使う。
+ * スリープさせないかは、待っているものも数える `pendingEncodes` で見る
  */
 export function runningEncodes(): number {
   return runningJobs.size;
+}
+
+/**
+ * まだ終わっていないエンコード (CM 検出のやり直しも) の本数。走っているものと、待ち行列で待っているもの。
+ * **Windows と Mac をスリープさせないか (`power.ts`) はこちらで見る。** 録り終えてから待ち行列に入ったジョブが動き出すまで
+ * (次の `pump` まで) と、枠が空くのを待つ間も、スリープさせないため (issue #3440。録画のあとエンコードが始まる前にスリープした)
+ */
+export function pendingEncodes(): number {
+  const queued =
+    orm()
+      .select({ n: sql<number>`count(*)` })
+      .from(encodeJobs)
+      .where(eq(encodeJobs.state, "queued"))
+      .get()?.n ?? 0;
+  return runningJobs.size + queued;
 }
 
 /** その録画で今生きているジョブ (待ち・実行中) の id。無ければ undefined */

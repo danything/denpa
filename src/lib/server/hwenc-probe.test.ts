@@ -823,7 +823,7 @@ test("QSV もデコードから GPU で通せるかを試し、通ったコー�
       "-hwaccel qsv -hwaccel_output_format qsv -hwaccel_device qs -c:v mpeg2_qsv -i ",
     );
     expect(full).toContain(
-      "-vf vpp_qsv=deinterlace=advanced:rate=field -c:v h264_qsv -preset:v veryfast",
+      "-vf vpp_qsv=deinterlace=advanced:rate=field,setsar=16*h/(9*w) -c:v h264_qsv -preset:v veryfast",
     );
   } finally {
     warn.mockRestore();

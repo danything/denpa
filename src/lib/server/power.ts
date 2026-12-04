@@ -1,5 +1,5 @@
 /**
- * **Windows と Mac のスリープ。** 録画・ライブ視聴・エンコードの間はスリープさせず (`awake.ts`)、
+ * **Windows と Mac のスリープ。** 録画・ライブ視聴・エンコード (待ち行列で待っている間も) の間はスリープさせず (`awake.ts`)、
  * 次の録画の少し前にスリープから起こす。ほかの OS では何もしない (Linux はサーバとして動かす前提)。
  *
  * - Windows は、denpa 本体 (install.ps1 を流したユーザーか SYSTEM のタスク) が kernel32 の待機可能タイマーを
@@ -30,7 +30,7 @@ import {
 } from "./awake";
 import { config } from "./config";
 import { orm } from "./db";
-import { runningEncodes } from "./encoder";
+import { pendingEncodes } from "./encoder";
 import { hasLiveViewers } from "./live";
 import { activeRecordingIds } from "./recorder";
 import { plannedStartSql } from "./recording";
@@ -68,7 +68,7 @@ function nextRecording(at: number): number | null {
 }
 
 /**
- * スリープさせないか。録画中・エンコード中・ライブを観ている人がいる、か次の録画が近い (`HOLD_BEFORE`)
+ * スリープさせないか。録画中・エンコードが残っている (待ち行列で待っているものも)・ライブを観ている人がいる、か次の録画が近い (`HOLD_BEFORE`)
  */
 export function shouldHold(o: {
   recording: boolean;
@@ -250,7 +250,7 @@ export async function checkPower(now = Date.now()): Promise<void> {
   await holdAwake(
     shouldHold({
       recording: activeRecordingIds().length > 0,
-      encoding: runningEncodes() > 0,
+      encoding: pendingEncodes() > 0,
       watching: hasLiveViewers(),
       next,
       now,
