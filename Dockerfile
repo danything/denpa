@@ -36,7 +36,7 @@ RUN bun install
 # - **ローダーは ES の module にして、ワーカーの中からだけ読む** (`ENVIRONMENT=worker`)。
 #   ファイルの読み書き (`FILESYSTEM`) は使わないので外す。それだけで 40 KB ほど縮む
 # ---------------------------------------------------------------------------
-FROM docker.io/emscripten/emsdk:7.0.1@sha256:73aece2e0ab748487945ad117b79fc4d277e9f656e54fc800a9b1a0a6562715b AS mpeg2wasm
+FROM docker.io/emscripten/emsdk:7.0.2@sha256:9f78217316c4aab1c0aaf1f610d179a3a8da739f0afc17869f832bd53e57a392 AS mpeg2wasm
 # renovate: datasource=github-tags depName=FFmpeg/FFmpeg extractVersion=^n(?<version>.*)$
 ARG FFMPEG_VERSION=9.1
 COPY wasm/decoder.c /src/decoder.c
