@@ -1895,7 +1895,13 @@ d を待つ文書なので、データ放送が閉じたように見える。DII
 - **時刻指定 (time_mode 2) のものは、サーバが NPT を求めて、達したら「すぐ起きるもの」に直して配ります** (`bml.ts` の `dueEvents`)。
   NPT は PCR と NPT 参照記述子から求めます (TR-B14 第二分冊の NPT 値の算出。使う参照の選び方は [NPT](#npt))。
   放送は同じストリーム記述子を繰り返し送るので、達したあとに届いた回で起きます。ライブはサーバが受け取った時刻、録画は変化ログの時刻 (TDT の粒度) で起きます
-- 同じ `message_id` と `message_version` は 1 回だけ起こします (`beitem` ごと。`subscribe` し直すと、起こした記録を消す)
+- 同じ `message_id` と `message_version` は 1 回だけ起こします (`beitem` ごと。`subscribe` し直すと、起こした記録を消す)。
+  覚えるのは、`message_id` ごとに、最後に届いたストリーム記述子に並んでいたバージョンの組です (`bml/event-messages.ts`)。
+  1 つのストリーム記述子に同じ `message_id` のバージョン違いが並んでも、送り直されるたびに起こし直しません。バージョンを 0 と 1 で行き来させる送り方では、替わるたびに起こします
+- 1 つのストリーム記述子に並んだものは、届いた順に起こします
+- エンジンは、イベントメッセージを起こしたか、起こさなかった理由 (部品・グループ・回・`message_id` が beitem と違う、など) を、
+  ブラウザのコンソールへ `[bml] イベントメッセージ (部品 /41・グループ 0・…) を起こしました` の形で出力します。
+  同じメッセージは、扱いが変わったときだけ出力します。番組に合わせた表示が出ないときは、ここで届いているかと、どこで絞られたかが分かります
 
 ### NPT
 
@@ -2160,7 +2166,7 @@ denpa の中で開くのは、データ放送が `startAITControlledApp` で起�
 
 - 渡すのはすぐ起きるもの (time_mode 0) だけ。時刻指定 (NPT) のものは、NPT が達するとサーバがすぐ起きるものに直して送る
 - 放送は同じメッセージを繰り返し送るので、ES・message_group_id・message_id・message_version が同じものはページごとに 1 回だけ渡す
-  (`hybridcast/app.ts` の `EventMessagePicker`)。ページを読み込んでいる間に来たものは渡さない
+  (`hybridcast/app.ts` の `EventMessagePicker`。数え方はデータ放送と同じで、[イベントメッセージ](#イベントメッセージ) にある)。ページを読み込んでいる間に来たものは渡さない
 - リスナーには `es_ref` (`/40` の形)・`message_group_id`・`message_id`・`message_version`・`private_data_byte` (Uint8Array)・
   `private_data` (EUC-JP として読んだ文字) を持つものを渡す。データ放送の `EventMessageFired` と同じ名前 (`esRef`・`messageId` など) でも読める
 - 引数は、関数をリスナー、`/40`・`0x40` の形の文字を ES の指定、整数を message_group_id として受け、渡された分だけで絞る (ほかの形の文字では絞らない)。

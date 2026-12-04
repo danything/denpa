@@ -41,6 +41,7 @@ import { BmlDocument, type BmlElement } from "./document";
 import { Dom, type DomHost, numberAttr } from "./dom";
 import { fontIdOf, parseDrcs } from "./drcs";
 import { decodeEuc } from "./euc";
+import { FiredEventMessages } from "./event-messages";
 import {
   editable,
   fit,
@@ -417,6 +418,8 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   private receiver: ReceiverInfo = { zipcode: "", prefecture: 255 };
   /** 扱えない名前だと知らせたもの (同じものを何度も知らせない) */
   private readonly reported = new Set<string>();
+  /** イベントメッセージごとに、最後に出力した扱い (`noteEvent`) */
+  private readonly notedEvents = new Map<string, string>();
   private ticker: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly options: BmlOptions) {
@@ -771,52 +774,112 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     message: Extract<ResponseMessage, { type: "esEventUpdated" }>,
   ): void {
     const component = this.component();
-    for (const beitem of this.beitems("EventMessageFired")) {
-      if (this.esTarget(beitem, component) !== message.componentId) continue;
-      // 読めない値は DOM の messageId などと同じく既定 (255 は何でも合う)
-      const group = numberAttr(beitem, "message_group_id", 0);
-      const wantId = numberAttr(beitem, "message_id", 255);
-      const wantVersion = numberAttr(beitem, "message_version", 255);
-      for (const event of message.events) {
-        // 起こすのはすぐ起きるものだけ。時刻指定 (NPT) のものは、NPT が達するとサーバが直して送る (`@danything/arib` の `dueEvents`)
-        if (
-          event.type !== "immediateEvent" ||
-          event.eventMessageGroupId !== group
-        )
-          continue;
-        /*
-         * **message_group_id 0 は、今の文書のカルーセルの回 (data_event_id) と同じときだけ起こす。** 比べるのは
-         * 今の文書の部品の DII。イベントメッセージは運用では文書とは別の部品 (`es_ref`) で送られ、その部品には DII が無い。
-         * イベントの部品の DII と比べていた頃は、別の部品で送られたものが 1 つも起きなかった
-         */
-        if (
-          group === 0 &&
-          (component === null ||
-            this.resources.dii.get(component)?.dataEventId !==
-              message.dataEventId)
-        )
-          continue;
-        const id = event.eventMessageId >> 8;
-        const version = event.eventMessageId & 0xff;
-        if (
-          (wantId !== 255 && wantId !== id) ||
-          (wantVersion !== 255 && wantVersion !== version)
-        )
-          continue;
-        beitem.memo["messages"] ??= {};
-        const seen = beitem.memo["messages"] as Record<number, number>;
-        if (seen[id] === version) continue;
-        seen[id] = version;
-        this.handle(beitem, "onoccur", {
-          type: "EventMessageFired",
-          privateData: decodeEuc(Uint8Array.from(event.privateDataByte)),
-          esRef: beitem.attr("es_ref") ?? `/${hex(message.componentId, 2)}`,
-          messageId: id,
-          messageVersion: version,
-          messageGroupId: event.eventMessageGroupId,
+    const beitems = this.beitems("EventMessageFired");
+    // 起こすのはすぐ起きるものだけ。時刻指定 (NPT) のものは、NPT が達するとサーバが直して送る (`@danything/arib` の `dueEvents`)
+    const immediate = message.events.filter(
+      (event) => event.type === "immediateEvent",
+    );
+    /** すぐ起きるものごとに、どれかの beitem が受けたか・受けなかった理由 */
+    const outcomes = new Map(
+      immediate.map((event) => [
+        event,
+        { taken: false, reasons: new Set<string>() },
+      ]),
+    );
+    if (beitems.length === 0)
+      for (const outcome of outcomes.values())
+        outcome.reasons.add(
+          "文書が EventMessageFired の beitem を subscribe していません",
+        );
+    // 読み込んでいる間はハンドラを動かさない (`handle`)。起こした印も付けない
+    else if (this.preparing)
+      for (const outcome of outcomes.values())
+        outcome.reasons.add("文書を読み込んでいる間でした");
+    else
+      for (const beitem of beitems) {
+        const taken = immediate.filter((event) => {
+          const outcome = outcomes.get(event)!;
+          const miss = this.eventMiss(beitem, component, message, event);
+          if (miss !== null) outcome.reasons.add(miss);
+          else outcome.taken = true;
+          return miss === null;
         });
+        beitem.memo["messages"] ??= new FiredEventMessages();
+        const fired = beitem.memo["messages"] as FiredEventMessages;
+        for (const event of fired.pick(taken, (e) =>
+          String(e.eventMessageId >> 8),
+        ))
+          this.handle(beitem, "onoccur", {
+            type: "EventMessageFired",
+            privateData: decodeEuc(Uint8Array.from(event.privateDataByte)),
+            esRef: beitem.attr("es_ref") ?? `/${hex(message.componentId, 2)}`,
+            messageId: event.eventMessageId >> 8,
+            messageVersion: event.eventMessageId & 0xff,
+            messageGroupId: event.eventMessageGroupId,
+          });
       }
+    for (const event of message.events) {
+      if (event.type === "nptReference") continue;
+      const label = `部品 /${hex(message.componentId, 2)}・グループ ${event.eventMessageGroupId}・message_id ${event.eventMessageId >> 8}・message_version ${event.eventMessageId & 0xff}・回 ${message.dataEventId}`;
+      const outcome = event.type === "immediateEvent" && outcomes.get(event);
+      this.noteEvent(
+        label,
+        !outcome
+          ? `時刻指定のイベントメッセージ (${label}) を受け取りました。NPT が達するまで起こしません`
+          : outcome.taken
+            ? `イベントメッセージ (${label}) を起こしました`
+            : `イベントメッセージ (${label}) を起こしませんでした: ${[...outcome.reasons].join("、")}`,
+      );
     }
+  }
+
+  /**
+   * beitem がそのイベントメッセージを起こさない理由。起こすなら null (起こし済みかは見ない)。
+   * 読めない属性の値は、DOM の messageId などと同じく既定にする (255 は何でも合う)
+   */
+  private eventMiss(
+    beitem: BmlElement,
+    component: number | null,
+    message: Extract<ResponseMessage, { type: "esEventUpdated" }>,
+    event: { eventMessageGroupId: number; eventMessageId: number },
+  ): string | null {
+    const target = this.esTarget(beitem, component);
+    if (target !== message.componentId)
+      return `部品が beitem (${target === null ? "不明" : `/${hex(target, 2)}`}) と違います`;
+    const group = numberAttr(beitem, "message_group_id", 0);
+    if (event.eventMessageGroupId !== group)
+      return `グループが beitem (${group}) と違います`;
+    /*
+     * **message_group_id 0 は、今の文書のカルーセルの回 (data_event_id) と同じときだけ起こす。** 比べるのは
+     * 今の文書の部品の DII。イベントメッセージは運用では文書とは別の部品 (`es_ref`) で送られ、その部品には DII が無い。
+     * イベントの部品の DII と比べていた頃は、別の部品で送られたものが 1 つも起きなかった
+     */
+    if (group === 0) {
+      if (component === null) return "今の文書が放送の文書ではありません";
+      const current = this.resources.dii.get(component)?.dataEventId;
+      if (current === undefined) return "今の文書の回が分かりません";
+      if (current !== message.dataEventId)
+        return `回が今の文書 (${current}) と違います`;
+    }
+    const wantId = numberAttr(beitem, "message_id", 255);
+    if (wantId !== 255 && wantId !== event.eventMessageId >> 8)
+      return `message_id が beitem (${wantId}) と違います`;
+    const wantVersion = numberAttr(beitem, "message_version", 255);
+    if (wantVersion !== 255 && wantVersion !== (event.eventMessageId & 0xff))
+      return `message_version が beitem (${wantVersion}) と違います`;
+    return null;
+  }
+
+  /**
+   * イベントメッセージをどう扱ったかを、ブラウザのコンソールへ出力する。**同じメッセージは、扱いが変わったときだけ出力する**
+   * (放送は同じストリーム記述子を繰り返し送る)。番組に合わせた表示が出ないとき、届いているか・どこで絞られたかの手がかりにする
+   */
+  private noteEvent(label: string, text: string): void {
+    if (this.notedEvents.get(label) === text) return;
+    // 長い番組ではメッセージが数百になりうる。覚えすぎないよう、溢れたら忘れる (忘れたものはもう一度出力するだけ)
+    if (this.notedEvents.size >= MAX_REPORTED) this.notedEvents.clear();
+    this.notedEvents.set(label, text);
+    this.log(text);
   }
 
   /** 1 秒ごと。時刻指定の TimerFired (absolute・origAbsolute・NPT) */
