@@ -35,9 +35,10 @@ export function keepPlace<T>(
     });
   });
   afterNavigate(({ from, to, type }) => {
+    // 印は着いたらどの移動でも消す (戻る・読み直しで着いたときに残すと、次のリンクを戻ってきたと取り違える)
+    const viaReturn = to !== null && returnTo === to.url.pathname;
+    returnTo = null;
     if (to === null || (type !== "link" && type !== "goto")) return;
-    const viaReturn = returnTo === to.url.pathname;
-    if (viaReturn) returnTo = null;
     const kept = left.get(id);
     if (!cameBack(kept, from?.url.pathname ?? null, to.url.pathname, viaReturn))
       return;
