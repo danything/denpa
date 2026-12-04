@@ -18,6 +18,7 @@
 import type { ESEventUpdatedMessage } from "@danything/arib/bml-protocol";
 
 import { decodeEuc } from "../bml/euc";
+import { FiredEventMessages } from "../bml/event-messages";
 import { rewriteLocation } from "./location";
 import { shim, type ShimInit } from "./shim";
 
@@ -309,31 +310,30 @@ export interface HcEventMessage {
  * - 渡すのはすぐ起きるもの (time_mode 0) だけ。時刻指定 (NPT) のものは、NPT が達するとサーバがすぐ起きるものに直して送る
  *   (`@danything/arib` の `dueEvents`)
  * - 放送は同じメッセージを繰り返し送るので、部品・グループ・ID・バージョンが同じものは 1 回だけ渡す
- *   (データ放送の `EventMessageFired` と同じ数え方。`bml/engine.ts` の `esEvents`)
+ *   (データ放送の `EventMessageFired` と同じ数え方。`bml/event-messages.ts`)
  * - message_group_id 0 を今の文書の data_event_id と比べる決まりは、データ放送の文書のものなので見ない
  */
 export class EventMessagePicker {
-  private readonly seen = new Map<string, number>();
+  private readonly fired = new FiredEventMessages();
 
   pick(message: ESEventUpdatedMessage): HcEventMessage[] {
-    const picked: HcEventMessage[] = [];
-    for (const event of message.events) {
-      if (event.type !== "immediateEvent") continue;
-      const messageId = event.eventMessageId >> 8;
-      const messageVersion = event.eventMessageId & 0xff;
-      const key = `${message.componentId}:${event.eventMessageGroupId}:${messageId}`;
-      if (this.seen.get(key) === messageVersion) continue;
-      this.seen.set(key, messageVersion);
-      picked.push({
+    const immediate = message.events.filter(
+      (event) => event.type === "immediateEvent",
+    );
+    return this.fired
+      .pick(
+        immediate,
+        (event) =>
+          `${message.componentId}:${event.eventMessageGroupId}:${event.eventMessageId >> 8}`,
+      )
+      .map((event) => ({
         esRef: `/${message.componentId.toString(16).padStart(2, "0")}`,
         componentTag: message.componentId,
         messageGroupId: event.eventMessageGroupId,
-        messageId,
-        messageVersion,
+        messageId: event.eventMessageId >> 8,
+        messageVersion: event.eventMessageId & 0xff,
         privateDataByte: [...event.privateDataByte],
         privateData: decodeEuc(Uint8Array.from(event.privateDataByte)),
-      });
-    }
-    return picked;
+      }));
   }
 }

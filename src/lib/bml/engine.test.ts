@@ -1208,10 +1208,17 @@ describe("イベントメッセージ (EventMessageFired)", () => {
         function fired() {
             var e = document.currentEvent;
             browser.Ureg[2] = e.privateData + "|" + e.esRef + "|" + e.messageId + "|" + e.messageGroupId;
+            browser.Ureg[3] = browser.Ureg[3] + "|" + e.messageId + "." + e.messageVersion;
         }`;
   /** 文書を開き、`ready` になるまで待つ */
   async function opening(beitem: string): Promise<Bml> {
-    const { bml } = open();
+    return (await openingLogged(beitem)).bml;
+  }
+  /** `opening` と同じ。エンジンが出力したものも返す */
+  async function openingLogged(
+    beitem: string,
+  ): Promise<{ bml: Bml; logs: string[] }> {
+    const { bml, logs } = open();
     feedAll(
       bml,
       carousel([
@@ -1223,8 +1230,11 @@ describe("イベントメッセージ (EventMessageFired)", () => {
     );
     const { done } = await watch(() => inside(bml).ureg[1] === "ready");
     expect(done).toBe(true);
-    return bml;
+    return { bml, logs };
   }
+  /** イベントメッセージの出力だけ */
+  const eventLogs = (logs: string[]) =>
+    logs.filter((line) => line.includes("イベントメッセージ"));
 
   test("文書と別の部品 (DII の無い部品) で送られたものも、今の文書の回と同じなら起こす", async () => {
     const bml = await opening('es_ref="/41"');
@@ -1254,6 +1264,78 @@ describe("イベントメッセージ (EventMessageFired)", () => {
     bml.feed(eventOn(0x42));
     await watch(() => false, 200);
     expect(inside(bml).ureg[2]).toBe("");
+  });
+
+  test("1 つのストリーム記述子に並んだものを、届いた順にどれも起こす。送り直されたものは起こさない", async () => {
+    const bml = await opening('es_ref="/41" message_group_id="1"');
+    const section: ResponseMessage = {
+      type: "esEventUpdated",
+      componentId: 0x41,
+      dataEventId: 1,
+      events: [
+        [1, 7],
+        [2, 4],
+        [1, 8],
+      ].map(([id, version]) => ({
+        type: "immediateEvent" as const,
+        eventMessageGroupId: 1,
+        timeMode: 0 as const,
+        eventMessageType: 0,
+        eventMessageId: (id! << 8) | version!,
+        privateDataByte: [],
+      })),
+    };
+    bml.feed(section);
+    bml.feed(section);
+    const { done } = await watch(
+      () => inside(bml).ureg[3]!.split("|").length > 3,
+      2_000,
+    );
+    expect(done).toBe(true);
+    await watch(() => false, 200);
+    // 同じ message_id のバージョン違い (1.7 と 1.8) も、送り直されたときに起こし直さない
+    expect(inside(bml).ureg[3]).toBe("|1.7|2.4|1.8");
+  });
+
+  test("起こしたか、起こさなかった理由を、扱いが変わったときだけ出力する", async () => {
+    const { bml, logs } = await openingLogged('es_ref="/41"');
+    bml.feed(eventOn(0x41, { dataEventId: 2 }));
+    bml.feed(eventOn(0x41, { dataEventId: 2 }));
+    bml.feed(eventOn(0x42));
+    bml.feed(eventOn(0x41, { group: 1 }));
+    bml.feed(eventOn(0x41));
+    bml.feed(eventOn(0x41));
+    expect(eventLogs(logs)).toEqual([
+      "イベントメッセージ (部品 /41・グループ 0・message_id 3・message_version 1・回 2) を起こしませんでした: 回が今の文書 (1) と違います",
+      "イベントメッセージ (部品 /42・グループ 0・message_id 3・message_version 1・回 1) を起こしませんでした: 部品が beitem (/41) と違います",
+      "イベントメッセージ (部品 /41・グループ 1・message_id 3・message_version 1・回 1) を起こしませんでした: グループが beitem (0) と違います",
+      "イベントメッセージ (部品 /41・グループ 0・message_id 3・message_version 1・回 1) を起こしました",
+    ]);
+  });
+
+  test("時刻指定のものは、受け取ったことを出力して起こさない", async () => {
+    const { bml, logs } = await openingLogged('es_ref="/41"');
+    bml.feed({
+      type: "esEventUpdated",
+      componentId: 0x41,
+      dataEventId: 1,
+      events: [
+        {
+          type: "nptEvent",
+          eventMessageGroupId: 0,
+          timeMode: 2,
+          eventMessageType: 0,
+          eventMessageNPT: 90_000,
+          eventMessageId: 0x0301,
+          privateDataByte: [],
+        },
+      ],
+    });
+    await watch(() => false, 200);
+    expect(inside(bml).ureg[2]).toBe("");
+    expect(eventLogs(logs)).toEqual([
+      "時刻指定のイベントメッセージ (部品 /41・グループ 0・message_id 3・message_version 1・回 1) を受け取りました。NPT が達するまで起こしません",
+    ]);
   });
 });
 
