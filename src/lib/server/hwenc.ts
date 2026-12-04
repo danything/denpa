@@ -889,6 +889,8 @@ export function liveHw(
  * - **最後に `setsar=16*h/(9*w)` を付ける** (`QSV_SAR`)。`mpeg2_qsv` は画素の縦横比 (SAR) をコマに付けない (FFmpeg の qsvdec.c は
  *   `sample_aspect_ratio` に何も書かない)。ffmpeg は入力の解析で読んだ SAR で補うが、ライブは `-probesize` を削ってあり、
  *   補われないことがある。地上波の 1440x1080 (SAR 4:3) が SAR 無しのままエンコードされ、4:3 で表示された (issue #3440)。
+ *   Arc A310 (Linux の QSV) で地上波を GOP の途中から 6 か所読むと、先頭の 100 KB にシーケンスヘッダが無かった 4 か所で SAR 1:1 (DAR 4:3) になり、
+ *   これを付けると 6 か所とも SAR 4:3 (DAR 16:9) になった (段を下げた 960x720 も同じ)。
  *   VA-API はデコーダが FFmpeg の mpeg2video なので、SAR はコマに付いて `scale_vaapi` まで通る
  *
  *   ISDB の HD (1440x1080・1920x1080) はいつも 16:9 なので、表示の縦横比を 16:9 と決め、SAR を (16/9) ÷ (幅/高さ) にする
