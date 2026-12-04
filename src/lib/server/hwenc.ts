@@ -694,6 +694,12 @@ function qsvDevice(way: HwWay): string[] {
 const QSV_NAME = "qs";
 
 /**
+ * デコードから QSV のライブで、表示の縦横比を 16:9 にするフィルタ (`liveHwArgs` の「`full`」)。
+ * `mpeg2_qsv` が SAR をコマに付けないので、ここで付ける
+ */
+const QSV_SAR = "setsar=16*h/(9*w)";
+
+/**
  * AMF のデバイスを開ける引数。AMF のエンコーダは、開いてある Direct3D 11 のデバイスを使う
  * (ffmpeg が `-init_hw_device` で開いたデバイスを、エンコーダが対応する型から選ぶ)。アダプタの番号は `HwWay.gpu`
  */
@@ -870,7 +876,7 @@ export function liveHw(
  * 別のストリーム)。インタレ解除の映像は bwdif と少し変わる (Arc A310 で
  * bwdif との XPSNR が 47 dB。docs/encode.md の実測の表)。
  *
- * **QSV (Windows) も同じ形にする。** 違うのは 2 つ。
+ * **QSV (Windows) も同じ形にする。** 違うのは 3 つ。
  *
  * - **デコーダを名指しする** (`-c:v mpeg2_qsv`)。QSV のデコードは `-hwaccel qsv` だけでは選ばれない。
  *   名指しするのは MPEG-2 だけで足りる。デコードから GPU に載せるのは MPEG-2 の局だけ (4K の局の HEVC は
@@ -880,7 +886,17 @@ export function liveHw(
  *   (`w=-1:h=<段の高さ>`。幅は縦横比から決まる)。`advanced` は動きを見てフィールドを補う方式で、
  *   `deinterlace_vaapi` の既定 (ドライバが持ついちばん良い方式) が Intel の GPU で選ぶものと同じ。
  *   Arc A310 では、`deinterlace_vaapi` と同じ映像を出した (bwdif との XPSNR がどちらも 47.06 dB)
+ * - **最後に `setsar=16*h/(9*w)` を付ける** (`QSV_SAR`)。`mpeg2_qsv` は画素の縦横比 (SAR) をコマに付けない (FFmpeg の qsvdec.c は
+ *   `sample_aspect_ratio` に何も書かない)。ffmpeg は入力の解析で読んだ SAR で補うが、ライブは `-probesize` を削ってあり、
+ *   補われないことがある。地上波の 1440x1080 (SAR 4:3) が SAR 無しのままエンコードされ、4:3 で表示された (issue #3440)。
+ *   VA-API はデコーダが FFmpeg の mpeg2video なので、SAR はコマに付いて `scale_vaapi` まで通る
  *
+ *   ISDB の HD (1440x1080・1920x1080) はいつも 16:9 なので、表示の縦横比を 16:9 と決め、SAR を (16/9) ÷ (幅/高さ) にする
+ *   (1440x1080 は 4:3、1920x1080 は 1:1、縮めた 960x720 は 4:3)。`setsar` は SAR を書き換えるだけでフレームに触らないので、
+ *   GPU のフレームのまま通る。`setdar=16/9` でないのは、組んでいるフィルタが `setsar` だけのため (Dockerfile の `--enable-filter`)。
+ *   SD (720x480) の局も 16:9 として扱う。4:3 の SD の放送は横に伸びて表示される
+ *
+
  * `filter` は「デコードのあとに通すもの全部」。`full` でなければインタレ解除は含まないので、
  * 呼ぶ側が CPU の bwdif を前に足す
  *
@@ -961,6 +977,8 @@ export function liveHwArgs(
         cap === null
           ? `vpp_qsv=deinterlace=advanced:rate=${half ? "frame" : "field"}`
           : `vpp_qsv=deinterlace=advanced:rate=frame:w=-1:h=${cap.height}`,
+        // mpeg2_qsv は画素の縦横比を出さない。16:9 で表示させる (下の「`full`」)
+        QSV_SAR,
       ],
       encoder,
     };

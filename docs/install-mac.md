@@ -105,7 +105,7 @@ root でないと書けないので、`sudo nano "/Library/Application Support/d
 
 **録画・ライブ視聴・エンコードの間は、本体が Mac をスリープさせません** (IOKit の `PreventUserIdleSystemSleep`。src/lib/server/awake.ts)。
 止めるのは操作が無いことによるスリープだけで、画面は消えてかまいません。蓋を閉じる・メニューの「スリープ」は止めません。
-録画を始める 5 分前からもスリープさせません。`pmset -g assertions` に `denpa: recording, live viewing or encoding` として出ます (pmset が ASCII でない名前を出さないので英語)。
+録画を始める 5 分前からもスリープさせません。エンコードは、待ち行列で待っている間もスリープさせません (録画が終わってからエンコードが始まるまでも含む)。`pmset -g assertions` に `denpa: recording, live viewing or encoding` として出ます (pmset が ASCII でない名前を出さないので英語)。
 
 **次の録画の 3 分前に、スリープから起こします。** 本体が IOKit の `IOPMSchedulePowerEvent` で起こす予約を 1 つ置き、
 次の録画が変わるたびに置き直します (録画が無ければ取り消す)。予約は `pmset -g sched` に `denpa` の名前で出ます。

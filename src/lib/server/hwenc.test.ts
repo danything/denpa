@@ -715,8 +715,12 @@ describe("Windows の QSV・AMF", () => {
     expect(full.input.join(" ")).toBe(
       "-init_hw_device qsv=qs,child_device=1,child_device_type=d3d11va -filter_hw_device qs -hwaccel qsv -hwaccel_output_format qsv -hwaccel_device qs -c:v mpeg2_qsv",
     );
-    // CPU のフィルタ (format / hwupload) は挟まない。CPU のメモリから渡す印があっても同じ
-    expect(full.filter).toEqual(["vpp_qsv=deinterlace=advanced:rate=field"]);
+    // CPU のフィルタ (format / hwupload) は挟まない。CPU のメモリから渡す印があっても同じ。
+    // mpeg2_qsv は SAR をコマに付けないので、最後に 16:9 と決める (issue #3440。1440x1080 が 4:3 で表示された)
+    expect(full.filter).toEqual([
+      "vpp_qsv=deinterlace=advanced:rate=field",
+      "setsar=16*h/(9*w)",
+    ]);
     expect(
       liveHwArgs({ way: { ...Q, qsvSystem: true }, full: true }, "h264").filter,
     ).toEqual(full.filter);
@@ -727,7 +731,7 @@ describe("Windows の QSV・AMF", () => {
     // 遅れたときの 30 コマは、フレームごとに 1 コマ
     expect(
       liveHwArgs({ way: Q, full: true }, "h264", null, true).filter,
-    ).toEqual(["vpp_qsv=deinterlace=advanced:rate=frame"]);
+    ).toEqual(["vpp_qsv=deinterlace=advanced:rate=frame", "setsar=16*h/(9*w)"]);
     // 段を下げたら、同じフィルタで 30 コマにして縮める
     const capped = liveHwArgs({ way: Q, full: true }, "hevc", {
       height: 720,
@@ -735,6 +739,7 @@ describe("Windows の QSV・AMF", () => {
     });
     expect(capped.filter).toEqual([
       "vpp_qsv=deinterlace=advanced:rate=frame:w=-1:h=720",
+      "setsar=16*h/(9*w)",
     ]);
     expect(capped.encoder.join(" ")).toBe(
       "hevc_qsv -preset:v veryfast -b:v 3000000 -maxrate 3000000 -bf 0 -async_depth 1",
