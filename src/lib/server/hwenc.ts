@@ -896,7 +896,6 @@ export function liveHw(
  *   GPU のフレームのまま通る。`setdar=16/9` でないのは、組んでいるフィルタが `setsar` だけのため (Dockerfile の `--enable-filter`)。
  *   SD (720x480) の局も 16:9 として扱う。4:3 の SD の放送は横に伸びて表示される
  *
-
  * `filter` は「デコードのあとに通すもの全部」。`full` でなければインタレ解除は含まないので、
  * 呼ぶ側が CPU の bwdif を前に足す
  *
