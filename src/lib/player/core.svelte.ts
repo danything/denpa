@@ -294,7 +294,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
    * 消音の自動再生も断られて止めている (`play`)。押されたら、ライブは放送の今から鳴らす (`toggle`)。
    * まだ何も映していないので、止めた所から見せるものが無い
    */
-  let refused = false;
+  let autoplayRefused = false;
   /**
    * 止めている間に抱えきれなくなって、受け取ったぶんを捨てたか。そのまま再生しても数秒で
    * 行き止まりになるので、押されたら取り直す (`toggle`)
@@ -1492,7 +1492,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (result !== "refused" || mine !== feedRun || element !== video || paused)
       return;
     paused = true;
-    refused = true;
+    autoplayRefused = true;
   }
 
   /** 音を出す。**押されて呼ばれる**。ここまで来ればブラウザは断らない */
@@ -1502,7 +1502,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (element === null || canvas) return;
     element.muted = false;
     // 自動再生を断られて止めていた。押されたので、再生ボタンと同じく鳴らし始める
-    if (refused) {
+    if (autoplayRefused) {
       toggle();
       return;
     }
@@ -1521,7 +1521,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
   /**
    * 止める・再開する。止めても受け取りは続き、止めた時点で追っかけに入る (再開しても放送の今へ飛ばない。
    * 戻りたいときは `goLive`)。
-   * 自動再生を断られて止めていたライブ (`refused`) だけは、再開すると放送の今へ飛ぶ
+   * 自動再生を断られて止めていたライブ (`autoplayRefused`) だけは、再開すると放送の今へ飛ぶ
    */
   function toggle(): void {
     if (element === null) return;
@@ -1542,9 +1542,12 @@ export function playbackCore(options: PlaybackCoreOptions) {
     }
     if (paused) {
       paused = false;
-      // 自動再生を断られて止めていた。まだ何も見ていないので、ライブは放送の今から鳴らす
-      if (refused) {
-        refused = false;
+      /*
+       * 自動再生を断られて止めていた。まだ何も見ていないので、ライブは放送の今から鳴らす。
+       * 追っかけは開いた位置 (選んだ場面) のまま鳴らす。止めている間は先へ進めていないので、そこが観ようとした所
+       */
+      if (autoplayRefused) {
+        autoplayRefused = false;
         if (chase === null) toLive(element);
       }
       // 抱えきれずに受け取りを止めていた (`starved`。追っかけだけ)。止めた所から読み直す
@@ -1717,7 +1720,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     running = false;
     delay = null;
     paused = false;
-    refused = false;
+    autoplayRefused = false;
     // 取り直すのだから、捨てたことは持ち越さない
     starved = false;
     live = true;
