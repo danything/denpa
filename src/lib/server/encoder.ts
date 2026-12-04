@@ -100,7 +100,7 @@ import { recordedBroadcast, recordedMedia } from "./recorded-broadcast";
 import { recordingSummary, tsHeadOf } from "./recording";
 import { recordingInput, verifyRecording } from "./recording-io";
 import { encodeJobs, programs, recordings, services } from "./schema";
-import { descramble, isDecoded, isScrambled } from "./scramble";
+import { descramble, isDecoded, isScrambled, scrambledBody } from "./scramble";
 import { settings } from "./settings";
 import { chunks, lines, lowerPriority, run, sideOutput } from "./stream";
 import { displayTitle } from "./title";
@@ -1586,7 +1586,21 @@ async function runJob(jobId: number): Promise<void> {
     setPhase(jobId, "descramble", "スクランブルを復号しています");
     const target = decodedPath(input);
     const result = await descramble(input, target, signal);
-    if (!result.ok) {
+    if (!result.ok && !canceled.has(jobId) && !scrambledBody(input)) {
+      /*
+       * **掛かっているのが先頭だけなら、復号できなくても元の TS をエンコードする。** エージェントが鍵をそろえる前に流した
+       * 数秒 (#3431) のために、残りの復号できている番組まで失敗にしない (再エンコードしても毎回同じ失敗になる)。
+       * 掛かったままの先頭の数秒は映像・音声として読めないので、エンコードしたものからは欠ける見込み (実機では確かめていない)。
+       * 画面には出さず、記録に残すだけにする。録画の詳細に出す理由は「失敗した理由」だけで、ここは失敗にしていない。
+       * 復号できなかった理由 (エージェントに繋がらない・断られた) は問わない。どれでも番組の大半は読めるので、エンコードを止めない。
+       * 見るのは中ほどの 20000 パケットだけで、後半だけ掛かったままの TS は見分けない
+       * (先頭が掛かっていなければ、前から復号に回さずにエンコードしていた。`isScrambled` も先頭だけを見る)
+       */
+      removeIfExists(target);
+      console.warn(
+        `[encode] 先頭のスクランブルを復号できなかったため、そのままエンコードします (録画 ${recording.id}): ${result.error}`,
+      );
+    } else if (!result.ok) {
       removeIfExists(target);
       // 中止で切ったときは失敗にしない。下の後始末で canceled として終える
       if (canceled.has(jobId)) return finishCanceled(jobId, target);
@@ -1599,17 +1613,18 @@ async function runJob(jobId: number): Promise<void> {
         `スクランブルを復号できませんでした: ${result.error}`,
       );
       return;
-    }
-    // 元の TS を残すかは録画ごとではなく全体設定 (settings.keepOriginal)
-    decodedBy = result.agent ?? null;
-    // 取り込んだ TS (ユーザーのファイル) は置き換えない (`source.ownsTs`)。取り込みは掛かったままの TS を入れないので、ここへは来ない
-    if (settings().keepOriginal && ownsTs(recording)) {
-      // 元の TS を残す設定なら、残すのは復号できたほうだけにする。
-      // 掛かったままの TS を取っておいても、あとから復号できる保証は無い
-      renameSync(target, input);
     } else {
-      decoded = target;
-      sourceTs = target;
+      // 元の TS を残すかは録画ごとではなく全体設定 (settings.keepOriginal)
+      decodedBy = result.agent ?? null;
+      // 取り込んだ TS (ユーザーのファイル) は置き換えない (`source.ownsTs`)。取り込みは掛かったままの TS を入れないので、ここへは来ない
+      if (settings().keepOriginal && ownsTs(recording)) {
+        // 元の TS を残す設定なら、残すのは復号できたほうだけにする。
+        // 掛かったままの TS を取っておいても、あとから復号できる保証は無い
+        renameSync(target, input);
+      } else {
+        decoded = target;
+        sourceTs = target;
+      }
     }
   }
   /*

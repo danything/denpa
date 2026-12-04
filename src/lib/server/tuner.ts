@@ -580,8 +580,8 @@ export async function openChannelStream(
   /** デバッグ用の名指し。このチューナーだけで選局し、ほかへ振り替えない (docs/agent.md「デバッグ用の名指し」) */
   pin: string | null = null,
   /**
-   * 観る局 (放送の service_id)。1 局だけを観るとき (ライブ) に渡す。エージェントは選局の先頭で、この局の PMT と鍵がそろえば
-   * ほかの局を待たずに流し始める (docs/agent.md「B25 の復号もカードリーダーも自前」)。TS をまるごと使う録画は渡さない
+   * 観る局 (放送の service_id)。1 局だけを使うとき (ライブ・録画) に渡す。エージェントは選局の先頭で、この局の PMT と鍵がそろえば
+   * ほかの局を待たずに流し始める (docs/agent.md「B25 の復号もカードリーダーも自前」)。同じチャンネルの局をまとめて確かめる契約の復号テストは渡さない
    */
   service: number | null = null,
   /** 答え (レスポンスヘッダ) を待つ上限 (ms)。`openChannel` の `answerWithin` */

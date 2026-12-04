@@ -21,6 +21,8 @@ const actualTuner = await import("./tuner");
  */
 const realOpenChannel = actualTuner.openChannel;
 let faking = true;
+/** 録画が選局に渡した観る局 (`openChannel` の `service`) */
+const tunedServices: (number | null | undefined)[] = [];
 afterAll(() => {
   faking = false;
 });
@@ -28,6 +30,7 @@ mock.module("./tuner", () => ({
   ...actualTuner,
   openChannel: async (...args: Parameters<typeof realOpenChannel>) => {
     if (!faking) return realOpenChannel(...args);
+    tunedServices.push(args[7]);
     const signal = args[2];
     const av = new SynthMmtAv({
       serviceId: SERVICE_ID,
@@ -146,5 +149,7 @@ describe("4K の局の録画", () => {
     );
     expect(file).not.toBeNull();
     expect(file!.duration).toBeGreaterThan(0);
+    // 録る局を選局に渡す。エージェントはこの局の PAT・PMT と鍵だけをそろえて流し始める (#3431)
+    expect(tunedServices).toContain(SERVICE_ID);
   });
 });

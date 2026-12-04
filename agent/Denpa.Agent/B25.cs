@@ -41,9 +41,9 @@ namespace Denpa.Agent;
 /// </para>
 ///
 /// <para>
-/// **観る局が決まっていれば、その局の PMT と ECM の答えがそろった時点で溜めるのをやめる** (<paramref name="services"/>)。ライブは 1 局しか観ないので、
+/// **観る局が決まっていれば、その局の PMT と ECM の答えがそろった時点で溜めるのをやめる** (<paramref name="services"/>)。ライブも録画も 1 局しか使わないので、
 /// ワンセグやデータ放送の局の PMT を待たない。まだ PMT か ECM の答えが無い局のスクランブルされたパケットは、そろうまで捨てる (<see cref="Drops"/>)。
-/// 局を決めない利用者 (録画) がいれば、今までどおり PAT の全部の局を待つ。
+/// 局を決めない利用者 (契約の復号テスト・局を渡さない古い denpa の録画) がいれば、今までどおり PAT の全部の局を待つ。
 /// </para>
 ///
 /// <para>
@@ -83,7 +83,9 @@ public sealed class Descrambler(
     /// <summary>
     /// 先頭で溜める上限。**超えたら揃うのを待たずに流し始める。** PAT・PMT・ECM はどれも 0.1 秒ほどの
     /// 間隔で来るので普通は 1 MB も溜まらない。揃わないのはカードに合わない局か壊れた TS で、
-    /// 待ち続けると何も出てこなくなる。8 MB は衛星の中継器まるごと (6 MB/秒ほど) でも 1 秒ちょっと
+    /// 待ち続けると何も出てこなくなる。8 MB は衛星の中継器まるごと (6 MB/秒ほど) でも 1 秒ちょっと。
+    /// **カードの応答が遅くても、この上限には届かない。** 応答を待つ間は次のパケットへ進まない (<see cref="Ask"/>) ので、溜めたぶんは増えず、
+    /// 読み出しのキュー (TunerPool.cs) に積まれる。上限に届くのは、待っている PAT・PMT・ECM のどれかが来ないとき
     /// </summary>
     public const int HoldLimit = 8 * 1024 * 1024;
 
@@ -226,6 +228,9 @@ public sealed class Descrambler(
 
     /// <summary>復号したパケットの数</summary>
     public long Decoded => Volatile.Read(ref _decoded);
+
+    /// <summary>読んだパケットの数 (スクランブルされていなかったものも含む)</summary>
+    public long Packets => Volatile.Read(ref _packets);
 
     /// <summary>
     /// スクランブルされていたのに鍵が無い・鍵が合わないので**そのまま流した**パケットの数 (契約の無いものは数えない)。
@@ -440,9 +445,11 @@ public sealed class Descrambler(
 
     /// <summary>
     /// 録れたものを丸ごと復号して書く (<c>/denpa/decode</c> と <c>--decode-file</c>)。書いたバイト数を返す。
-    /// <paramref name="read"/> は読んだそのままの塊を受け取る (復号する前にスクランブルされていたパケットを数える)
+    /// <paramref name="read"/> は読んだそのままの塊を受け取る (復号する前にスクランブルされていたパケットを数える)。
+    /// <paramref name="cancel"/> が立ったら、塊の切れ目で <see cref="OperationCanceledException"/> を送出する
+    /// (denpa が復号のリクエストを切ったら、数 GB を最後まで読まない)
     /// </summary>
-    public long DecodeAll(Stream input, Stream output, Action<ReadOnlySpan<byte>>? read = null)
+    public long DecodeAll(Stream input, Stream output, Action<ReadOnlySpan<byte>>? read = null, CancellationToken cancel = default)
     {
         var buffer = new byte[PacketSize * 1024];
         var decoded = new ArrayBufferWriter<byte>();
@@ -450,6 +457,7 @@ public sealed class Descrambler(
         int count;
         while ((count = input.Read(buffer)) > 0)
         {
+            cancel.ThrowIfCancellationRequested();
             read?.Invoke(buffer.AsSpan(0, count));
             decoded.ResetWrittenCount();
             Decode(buffer.AsSpan(0, count), decoded);
@@ -676,8 +684,8 @@ public sealed class Descrambler(
     }
 
     /// <summary>
-    /// 溜めるのをやめてよい PAT・PMT か (<see cref="TablesReady"/>)。**全部の局を待つ (録画がいる) なら、覚えたものでは流し始めない。**
-    /// 覚えた PAT・PMT を使うのは観る局だけで溜めるのをやめるときに限る。録画は本物の PAT・PMT がそろうのを待つ
+    /// 溜めるのをやめてよい PAT・PMT か (<see cref="TablesReady"/>)。**全部の局を待つ (局を決めない利用者がいる) なら、覚えたものでは流し始めない。**
+    /// 覚えた PAT・PMT を使うのは観る局だけで溜めるのをやめるときに限る。全部の局を待つときは本物の PAT・PMT がそろうのを待つ
     /// </summary>
     private bool TablesSettle() => TablesReady() && (Narrowed() is not null || !Unconfirmed());
 

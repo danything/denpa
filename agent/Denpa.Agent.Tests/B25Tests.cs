@@ -865,7 +865,7 @@ public class B25Tests
         await Assert.That(Generations(cards)).IsEqualTo("1,9");
     }
 
-    /// <summary>**局を決めない利用者 (録画) は、今までどおり PAT の全部の局の PMT と ECM を待つ。** TS をまるごと残すので、先頭も全部の局を復号する</summary>
+    /// <summary>**局を決めない利用者 (契約の復号テスト・局を渡さない古い denpa の録画) は、今までどおり PAT の全部の局の PMT と ECM を待つ。** 先頭も全部の局を復号する</summary>
     [Test]
     public async Task 局を決めなければ全部の局の_PMT_を待つ()
     {
@@ -1704,7 +1704,7 @@ public class B25Tests
     }
 
     /// <summary>
-    /// **局を決めない利用者 (録画) がいれば、覚えたものがあっても使わない。** 溜めている間に録画が入ったときも、本物の PAT・PMT を待ち、先頭に差し込まない
+    /// **局を決めない利用者 (契約の復号テストなど) がいれば、覚えたものがあっても使わない。** 溜めている間にそういう利用者が入ったときも、本物の PAT・PMT を待ち、先頭に差し込まない
     /// </summary>
     [Test]
     [Arguments(false)]

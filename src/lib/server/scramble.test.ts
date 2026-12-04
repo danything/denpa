@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,6 +10,7 @@ import {
   mediaPids,
   readCardStatus,
   ScrambleCount,
+  scrambledBody,
   scrambledRatio,
 } from "./scramble";
 
@@ -63,6 +64,31 @@ describe("スクランブルの検出", () => {
 
   test("無いファイルは 0", () => {
     expect(scrambledRatio("/tmp/denpa-does-not-exist.ts")).toBe(0);
+  });
+
+  /**
+   * **先頭だけ掛かったまま録れた TS と、全部掛かったまま録れた TS を見分ける** (`scrambledBody`)。
+   * #3431 では、エージェントが鍵をそろえる前に流した先頭の 2.3 秒だけが掛かったままで、先頭だけを見る `isScrambled` は true だった
+   */
+  test("中ほどが掛かっているかで、先頭だけ掛かった TS を見分ける", () => {
+    const headOnly = makeTs(100_000, 0.15);
+    expect(isScrambled(headOnly)).toBe(true);
+    expect(scrambledBody(headOnly)).toBe(false);
+    expect(scrambledBody(makeTs(100_000, 0.99))).toBe(true);
+    // 小さいファイルは先頭から見る
+    expect(scrambledBody(makeTs(2000, 0.99))).toBe(true);
+    // 確かめられないファイルは、掛かったままとみなす (復号の失敗を見逃さない)
+    expect(scrambledBody("/tmp/denpa-does-not-exist.ts")).toBe(true);
+  });
+
+  test("中ほどがパケットの切れ目でなくても、同期を取り直して数える", () => {
+    const path = makeTs(100_000, 0.99);
+    // 先頭に 100 バイト足して、半分の位置をパケットの途中にする
+    writeFileSync(
+      path,
+      Buffer.concat([Buffer.alloc(100, 0xff), readFileSync(path)]),
+    );
+    expect(scrambledBody(path)).toBe(true);
   });
 
   test("復号できていると言えるのは、掛かっていないパケットが 20000 個以上あるときだけ", () => {

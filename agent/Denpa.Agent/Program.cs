@@ -744,7 +744,9 @@ app.MapPost("/denpa/decode", async (HttpContext http) =>
     // 数 GB を復号するので、要求のスレッドを塞がないよう別のスレッドで復号する (/denpa/card と同じ)
     var input = body?["input"]?.GetValue<string>();
     var output = body?["output"]?.GetValue<string>();
-    var result = await Task.Run(() => Scramble.Decode(recorded, input, output));
+    // denpa がリクエストを切ったら (中止・denpa の再起動) 読むのをやめ、書きかけを消す
+    var result = await Task.Run(() => Scramble.Decode(recorded, input, output, http.RequestAborted));
+    if (http.RequestAborted.IsCancellationRequested) return;
     await Respond.Write(http, result, result["ok"]!.GetValue<bool>() ? 200 : 500);
 });
 
