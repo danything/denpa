@@ -88,16 +88,25 @@ export function text(body: number[], language = 1): Uint8Array {
 }
 
 /**
- * 1 バイト DRCS (DRCS-1 の面) の定義。`rows` は '#' を点にした図 (白黒)
+ * 1 バイト DRCS (DRCS-1 の面) の定義。`rows` は図で、白黒 (`levels` が 2) なら '#' が点。
+ * 4 階調なら '.' が 0、'1'〜'3' がその濃さ ('#' は 3)
  *
  * @param code 符号 (0x21〜0x7E)。呼び出すときは `ESC ( 0x20 0x41` で G0 に載せて、この符号を書く
  */
-export function drcsUnit(code: number, rows: string[]): number[] {
+export function drcsUnit(
+  code: number,
+  rows: string[],
+  levels: 2 | 4 = 2,
+): number[] {
   const height = rows.length;
   const width = rows[0]?.length ?? 0;
+  const size = levels === 2 ? 1 : 2;
   const bits: number[] = [];
   for (const row of rows)
-    for (const cell of row) bits.push(cell === "#" ? 1 : 0);
+    for (const cell of row) {
+      const value = cell === "#" ? levels - 1 : cell === "." ? 0 : Number(cell);
+      for (let b = size - 1; b >= 0; b--) bits.push((value >> b) & 1);
+    }
   const bytes: number[] = [];
   for (let i = 0; i < bits.length; i += 8) {
     let byte = 0;
@@ -109,8 +118,8 @@ export function drcsUnit(code: number, rows: string[]): number[] {
     0x41, // 文字符号の上位 (DRCS-1 の面)
     code, // 文字符号の下位
     1, // 字体の数
-    0x00, // 字体番号 0 / 方式 0000 (2 階調)
-    0, // 階調 - 2
+    levels === 2 ? 0x00 : 0x01, // 字体番号 0 / 方式 0000 (2 階調) か 0001 (多階調)
+    levels - 2, // 階調 - 2
     width,
     height,
     ...bytes,
