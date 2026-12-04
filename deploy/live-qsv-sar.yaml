@@ -1,6 +1,8 @@
 # **一度だけ動かす測定。** デコードから QSV のライブ (`hwenc.liveHwArgs` の `full`。Windows の経路) が、地上波の 1440x1080 (SAR 4:3) を
 # 4:3 で出した (issue #3440) 原因と直し方を、本番機の Arc A310 で確かめる。Linux の QSV は VA-API の上で開く (Windows は Direct3D 11)。
 # ライブと同じ `-probesize 100000` でパイプから読み、`mpeg2_qsv` + `vpp_qsv` でエンコードした出力の SAR・DAR を ffprobe で読む。
+# live-qsv-sar-1 は切り出した先頭 (キーフレームの前のシーケンスヘッダ) から読み、入力の解析で SAR が補われたので、どの経路も 4:3 の SAR を出した。
+# -2 は TS のパケットの数でずらして、ライブと同じく GOP の途中から読む
 # 比べるのは今の引数、`setsar=16*h/(9*w)` を足した引数、デコードから VA-API、CPU (bwdif + x264)。地上波と、受けられれば BS も。
 # 結果はログに数だけを出す (局・番組・映像は出さない)。素材は tuner-agent から直に受けて Pod の /work に置き、終わるときに消す。
 # 組んだ登録も受け終えたらすぐ消す。選局は取り合いの順 0 で出すので、空いているチューナーだけを使い、録画・ライブ・番組表の取得が来れば譲る。
@@ -19,7 +21,7 @@ data:
     DEV=${DEV:-$(ls /dev/dri/renderD* 2>/dev/null | head -1)}
     AGENT=${AGENT:-tuner-agent:25252}
     GR=${GR:-T27 T25 T24 T23 T13}
-    BS=${BS:-BS15_0 BS01_0 BS03_1 BS13_0 BS01_1}
+    BS=${BS:-BS15_0 BS01_0}
     CAPTURE=${CAPTURE:-20}
     W=${W:-/work}
     export LIBVA_DRIVER_NAME=${LIBVA_DRIVER_NAME:-iHD}
@@ -85,29 +87,32 @@ data:
     VARIANTS=(
       "qsv-field|$IN_QS|vpp_qsv=deinterlace=advanced:rate=field|h264_qsv $QSV_ENC"
       "qsv-field-sar|$IN_QS|vpp_qsv=deinterlace=advanced:rate=field,$SAR|h264_qsv $QSV_ENC"
-      "qsv-half-sar|$IN_QS|vpp_qsv=deinterlace=advanced:rate=frame,$SAR|h264_qsv $QSV_ENC"
       "qsv-r720|$IN_QS|vpp_qsv=deinterlace=advanced:rate=frame:w=-1:h=720|h264_qsv $QSV_RUNG"
       "qsv-r720-sar|$IN_QS|vpp_qsv=deinterlace=advanced:rate=frame:w=-1:h=720,$SAR|h264_qsv $QSV_RUNG"
-      "qsv-hevc-sar|$IN_QS|vpp_qsv=deinterlace=advanced:rate=field,$SAR|hevc_qsv $QSV_ENC"
       "va-field|$IN_VA|deinterlace_vaapi=rate=field|h264_vaapi -rc_mode CQP -qp 25 -bf 0 -async_depth 1 -g 60"
       "cpu|$VA|bwdif=mode=send_field:deint=interlaced|libx264 -preset ultrafast -tune zerolatency -g 60"
     )
+    # -1 は SAR を出した live-qsv-sar-1 と同じく、切り出した先頭 (キーフレームの前) から読んだ。ライブは GOP の途中から始まり、
+    # 先頭の 100 KB にシーケンスヘッダが無いことが多い。TS のパケット (188 バイト) の数でずらして、GOP の途中から読む
     for s in $srcs; do
       echo "== $s"
       echo "source $(ffprobe -v error -select_streams v:0 -show_entries stream=width,height,sample_aspect_ratio,display_aspect_ratio -of csv=p=0 "$W/$s.ts")"
-      echo "source_probesize_100k $(ffprobe -v error -probesize 100000 -select_streams v:0 -show_entries stream=width,height,sample_aspect_ratio,display_aspect_ratio -of csv=p=0 - <"$W/$s.ts")"
-      for v in "${VARIANTS[@]}"; do
-        IFS='|' read -r name input filter enc <<<"$v"
-        out="$W/o.mp4"
-        # ライブと同じく、-probesize 100000 でパイプから読み、断片の MP4 に出す
-        $FF -probesize 100000 $input -i pipe:0 -vf "$filter" -map 0:v:0 -fpsmax 60000/1001 -c:v $enc -frames:v 120 -an \
-          -f mp4 -movflags +empty_moov+default_base_moof -frag_duration 50000 "$out" <"$W/$s.ts" 2>"$W/e.log"
-        if [ ! -s "$out" ]; then
-          echo "$s $name FAIL($(why "$W/e.log"))"
-        else
-          echo "$s $name $(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,sample_aspect_ratio,display_aspect_ratio -of csv=p=0 "$out")"
-        fi
-        rm -f "$out" "$W/e.log"
+      for k in 0 700 1900 3100 4300 5500; do
+        echo "-- skip_packets $k probesize_100k $(tail -c +$((k * 188 + 1)) "$W/$s.ts" | ffprobe -v error -probesize 100000 -select_streams v:0 -show_entries stream=width,height,sample_aspect_ratio -of csv=p=0 - 2>/dev/null | tr '\n' ' ')"
+        for v in "${VARIANTS[@]}"; do
+          IFS='|' read -r name input filter enc <<<"$v"
+          out="$W/o.mp4"
+          # ライブと同じく、-probesize 100000 でパイプから読み、断片の MP4 に出す
+          tail -c +$((k * 188 + 1)) "$W/$s.ts" |
+            $FF -probesize 100000 $input -i pipe:0 -vf "$filter" -map 0:v:0 -fpsmax 60000/1001 -c:v $enc -frames:v 120 -an \
+              -f mp4 -movflags +empty_moov+default_base_moof -frag_duration 50000 "$out" 2>"$W/e.log"
+          if [ ! -s "$out" ]; then
+            echo "$s $k $name FAIL($(why "$W/e.log"))"
+          else
+            echo "$s $k $name $(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,sample_aspect_ratio,display_aspect_ratio -of csv=p=0 "$out")"
+          fi
+          rm -f "$out" "$W/e.log"
+        done
       done
     done
     echo "== done"
@@ -115,7 +120,7 @@ data:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: live-qsv-sar-1
+  name: live-qsv-sar-2
   namespace: denpa
 spec:
   backoffLimit: 0
