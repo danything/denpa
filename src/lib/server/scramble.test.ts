@@ -77,7 +77,8 @@ describe("スクランブルの検出", () => {
     expect(scrambledBody(makeTs(100_000, 0.99))).toBe(true);
     // 小さいファイルは先頭から見る
     expect(scrambledBody(makeTs(2000, 0.99))).toBe(true);
-    expect(scrambledBody("/tmp/denpa-does-not-exist.ts")).toBe(false);
+    // 確かめられないファイルは、掛かったままとみなす (復号の失敗を見逃さない)
+    expect(scrambledBody("/tmp/denpa-does-not-exist.ts")).toBe(true);
   });
 
   test("中ほどがパケットの切れ目でなくても、同期を取り直して数える", () => {

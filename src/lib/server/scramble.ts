@@ -63,7 +63,8 @@ export function isScrambled(path: string): boolean {
 /**
  * **中ほど (ファイルの半分の位置) から `SAMPLE` 個を見て、半分を超えて掛かっているか。** 先頭だけが掛かったまま録れた TS
  * (#3431。エージェントが鍵をそろえる前に流した数秒) と、全部が掛かったまま録れた TS を見分ける。
- * 小さいファイルは先頭から見る (`isScrambled` と同じ)。読めない・同期が取れないファイルは false
+ * 小さいファイルは先頭から見る (`isScrambled` と同じ)。
+ * **読めない・同期が取れないファイルは true** (掛かったままとみなす)。確かめられないのに「先頭だけ」として復号の失敗を見逃さない
  */
 export function scrambledBody(path: string): boolean {
   const size = recordingSize(path) ?? 0;
@@ -71,8 +72,8 @@ export function scrambledBody(path: string): boolean {
   const start = size - middle >= SAMPLE * PACKET ? middle : 0;
   const counted = countPackets(path, start);
   return (
-    counted !== null &&
-    counted.total > 0 &&
+    counted === null ||
+    counted.total === 0 ||
     counted.scrambled / counted.total > THRESHOLD
   );
 }
