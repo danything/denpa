@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from "node:fs";
+
 import {
   captionsClearOfBar,
   expect,
@@ -110,6 +112,74 @@ test.describe("ライブ視聴", () => {
     await expect(button).toHaveAttribute("aria-label", "再生");
     await button.click();
     await expect(button).toHaveAttribute("aria-label", "一時停止");
+  });
+
+  /*
+   * **消音の自動再生も断られたら、止めたことにして再生ボタンを出す** (#3432)。ページが読み込み直されて、画面に
+   * 触れる前に開いた扱いになったとき。動いていることにしたままだと「一時停止」を出し、進まない位置を詰めようと
+   * 8 秒おきに先へ飛び、「回線が細いため、再生が止まります」と出していた。
+   * ここでは再生ボタンを押すまで `play()` を断る。偽 ffmpeg に MSE で再生できる fMP4 を流させる (`liveFmp4File`)
+   */
+  test("消音の自動再生も断られたら、再生ボタンを出し、押すまで位置を動かさない", async ({
+    page,
+    stack,
+  }) => {
+    test.setTimeout(90_000);
+    writeFileSync(stack.liveFmp4File, "");
+    try {
+      await page.addInitScript(() => {
+        let pressedAt = -Infinity;
+        window.addEventListener(
+          "click",
+          (event) => {
+            const target = event.target as Element | null;
+            if (target?.closest('[data-testid="live-play"]'))
+              pressedAt = performance.now();
+          },
+          { capture: true },
+        );
+        const original = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+          if (performance.now() - pressedAt > 1000)
+            return Promise.reject(
+              new DOMException("not allowed", "NotAllowedError"),
+            );
+          return original.call(this);
+        };
+      });
+      await goto(page, "/live");
+      await page.getByTestId("live-channel").first().click();
+      await expect(page.getByTestId("live-title")).toBeVisible();
+
+      const video = page.getByTestId("live-video");
+      const button = page.getByTestId("live-play");
+      await expect(button).toHaveAttribute("aria-label", "再生", {
+        timeout: 30_000,
+      });
+      const at = () =>
+        video.evaluate((v) => (v as HTMLVideoElement).currentTime);
+      const before = await at();
+      // 直す前は 8 秒おきに先へ飛んでいた
+      await page.waitForTimeout(10_000);
+      expect(await at(), "押す前に位置が動いた").toBe(before);
+      expect(await video.evaluate((v) => (v as HTMLVideoElement).paused)).toBe(
+        true,
+      );
+      await expect(page.getByTestId("live-warning")).toHaveCount(0);
+
+      await wakeControls(page, "live-frame");
+      await button.click();
+      await expect(button).toHaveAttribute("aria-label", "一時停止");
+      await expect
+        .poll(() => video.evaluate((v) => (v as HTMLVideoElement).paused))
+        .toBe(false);
+      // 押したら放送の今から鳴らす
+      const resumed = await at();
+      expect(resumed).toBeGreaterThan(before);
+      await expect.poll(at, { timeout: 10_000 }).toBeGreaterThan(resumed);
+    } finally {
+      rmSync(stack.liveFmp4File, { force: true });
+    }
   });
 
   /*
