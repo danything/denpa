@@ -17,7 +17,11 @@ import {
 import { fetchAgent } from "./agent-client";
 import { type Agent, listAgents, primaryAgent } from "./agents";
 import { config } from "./config";
-import { openRecordingSync, type RecordingSyncHandle } from "./recording-io";
+import {
+  openRecordingSync,
+  recordingSize,
+  type RecordingSyncHandle,
+} from "./recording-io";
 
 /**
  * スクランブルの検出と復号。
@@ -54,6 +58,23 @@ export function scrambledRatio(path: string): number {
 
 export function isScrambled(path: string): boolean {
   return scrambledRatio(path) > THRESHOLD;
+}
+
+/**
+ * **中ほど (ファイルの半分の位置) から `SAMPLE` 個を見て、半分を超えて掛かっているか。** 先頭だけが掛かったまま録れた TS
+ * (#3431。エージェントが鍵をそろえる前に流した数秒) と、全部が掛かったまま録れた TS を見分ける。
+ * 小さいファイルは先頭から見る (`isScrambled` と同じ)。読めない・同期が取れないファイルは false
+ */
+export function scrambledBody(path: string): boolean {
+  const size = recordingSize(path) ?? 0;
+  const middle = Math.floor(size / 2 / PACKET) * PACKET;
+  const start = size - middle >= SAMPLE * PACKET ? middle : 0;
+  const counted = countPackets(path, start);
+  return (
+    counted !== null &&
+    counted.total > 0 &&
+    counted.scrambled / counted.total > THRESHOLD
+  );
 }
 
 /**
@@ -210,9 +231,13 @@ export class LastingScramble {
   }
 }
 
-/** 先頭から `SAMPLE` 個までのパケットの数と、そのうちスクランブルされている数。読めない・同期が取れていないファイルは null */
+/**
+ * `start` (バイト) から `SAMPLE` 個までのパケットの数と、そのうちスクランブルされている数。読めない・同期が取れていないファイルは null。
+ * 途中から読むときは、0x47 が 188 バイトおきに 2 つ続く位置に合わせてから数える (パケットの切れ目が 188 の倍数の位置にあるとは限らない)
+ */
 function countPackets(
   path: string,
+  start = 0,
 ): { total: number; scrambled: number } | null {
   let file: RecordingSyncHandle;
   try {
@@ -225,7 +250,18 @@ function countPackets(
     const buffer = Buffer.alloc(PACKET * 1000);
     let total = 0;
     let scrambled = 0;
-    let offset = 0;
+    let offset = start;
+    if (start > 0) {
+      const read = file.read(buffer, 0, buffer.length, start);
+      let shift = 0;
+      while (
+        shift + PACKET < read &&
+        !(buffer[shift] === SYNC && buffer[shift + PACKET] === SYNC)
+      )
+        shift++;
+      if (shift >= PACKET || shift + PACKET >= read) return null;
+      offset += shift;
+    }
 
     while (total < SAMPLE) {
       const read = file.read(buffer, 0, buffer.length, offset);
@@ -467,12 +503,17 @@ export async function descramble(
   let chosen: Agent;
   try {
     chosen = agent ?? (await decodeAgent());
-    // 復号は数十分かかることがある。中止を押されたらここで切る
+    /*
+     * 復号は数十分かかることがある。中止を押されたらここで切る (エージェントも読むのをやめ、書きかけを消す)。
+     * **Bun の無通信の上限 (5 分) は外す。** エージェントは復号し終えるまで何も返さないので、5 分を超える復号は
+     * 再エンコードしても毎回 TimeoutError で失敗していた (#3431)
+     */
     const res = await fetchAgent(chosen, "/denpa/decode", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ input: from, output: to }),
       signal: signal ?? null,
+      timeout: false,
     });
     const body = tolerate(
       DECODED,
@@ -492,7 +533,11 @@ export async function descramble(
     return { ok: false, error: `復号するエージェントに繋がりません: ${error}` };
   }
 
-  if (isScrambled(output)) {
+  /*
+   * 先頭も中ほども掛かったままなら素通しされた。**先頭だけ残ったものは復号できたとする。** 先頭の数秒だけが掛かったまま録れた TS
+   * (#3431) は、最初の鍵より前の並びが復号できずに残ることがあり、先頭だけで決めると何度やり直しても失敗にしていた
+   */
+  if (isScrambled(output) && scrambledBody(output)) {
     // 素通しされた。ほぼカードが読めていない
     const card = await cardStatus(chosen);
     const why = card.ok

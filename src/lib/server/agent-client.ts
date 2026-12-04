@@ -311,12 +311,14 @@ export async function fetchAt(
  * 試し直すので、`init.body` は文字列など何度でも送れるものにする (いまの呼び出し元はどれも JSON の文字列か本文なし)。
  *
  * **合言葉を持たないエージェント (画面から登録したもの) は組み直さない。** 証明書が合わなければ `AgentTrustError` を送出し、
- * 組んでいないと断られた 403 はそのまま返す
+ * 組んでいないと断られた 403 はそのまま返す。
+ *
+ * `init.timeout` は Bun の無通信の上限 (既定は 5 分)。答えを返すまで何も送らない長いリクエスト (`/denpa/decode`) は `false` で外す
  */
 export async function fetchAgent(
   target: Agent,
   path: string,
-  init: RequestInit = {},
+  init: RequestInit & Pick<BunFetchRequestInit, "timeout"> = {},
 ): Promise<Response> {
   const attempt = async (): Promise<Response> => {
     const ca = agentCert(target.id);

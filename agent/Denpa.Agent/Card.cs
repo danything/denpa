@@ -328,8 +328,12 @@ public static class Scramble
         return full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? full : null;
     }
 
-    /// <summary>スクランブルされたまま録れてしまったものを、後から復号する (<see cref="Descrambler"/>)</summary>
-    public static JsonObject Decode(string recorded, string? input, string? output)
+    /// <summary>
+    /// スクランブルされたまま録れてしまったものを、後から復号する (<see cref="Descrambler"/>)。
+    /// <paramref name="cancel"/> は denpa のリクエストが切れた合図。立ったら書きかけを消してやめる
+    /// (切れたあとも読み続けると、denpa がやり直した復号と同じファイルを取り合う)
+    /// </summary>
+    public static JsonObject Decode(string recorded, string? input, string? output, CancellationToken cancel = default)
     {
         static JsonObject Failed(string error) => new() { ["ok"] = false, ["error"] = error };
         var source = Inside(recorded, input);
@@ -348,14 +352,16 @@ public static class Scramble
             using (var writing = new FileStream(target, FileMode.CreateNew, FileAccess.Write))
             {
                 created = true;
-                b25.DecodeAll(reading, writing);
+                b25.DecodeAll(reading, writing, cancel: cancel);
             }
 
             /*
              * **復号できなかったのに成功を返さない。** カードが無い・ECM が流れていない
-             * ときも、スクランブルされたまま全部書き出せてしまう。1% を超えて残ったら断る
+             * ときも、スクランブルされたまま全部書き出せてしまう。全部のパケットの 1% を超えて残ったら断る。
+             * 復号したパケットとは比べない。先頭の数秒だけがスクランブルされたまま録れた TS (#3431) では、復号するのが
+             * 先頭のぶんだけなので、そこで数百パケット残っただけで断ってしまう
              */
-            if (b25.Undecodable * 100 > b25.Decoded)
+            if (b25.Undecodable * 100 > b25.Packets)
             {
                 File.Delete(target);
                 return Failed($"{b25.Undecodable} パケットがスクランブルのままです ({b25.LastError ?? "鍵を受け取れませんでした"})");

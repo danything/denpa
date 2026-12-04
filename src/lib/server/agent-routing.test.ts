@@ -802,4 +802,28 @@ describe("後から復号させる先", () => {
     await descramble(input, output);
     expect([pools[0]!.probes, pools[0]!.decodes]).toEqual([0, 1]);
   });
+
+  /**
+   * **復号のリクエストは Bun の無通信の上限 (5 分) で切らない。** エージェントは復号し終えるまで何も返さないので、
+   * 5 分を超える復号が毎回 TimeoutError で失敗していた (#3431)
+   */
+  test("復号のリクエストは無通信の上限を外して送る", async () => {
+    startAgents(pool(localCard(CARD_X)));
+    const { input, output } = await scrambled();
+    const real = globalThis.fetch;
+    const timeouts: unknown[] = [];
+    globalThis.fetch = Object.assign(
+      (url: string | URL | Request, init?: BunFetchRequestInit) => {
+        if (String(url).endsWith("/denpa/decode")) timeouts.push(init?.timeout);
+        return real(url, init);
+      },
+      real,
+    );
+    try {
+      await descramble(input, output);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(timeouts).toEqual([false]);
+  });
 });

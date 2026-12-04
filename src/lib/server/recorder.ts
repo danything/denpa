@@ -570,7 +570,12 @@ async function pump(
                 undefined,
                 leaving,
                 null,
-                null,
+                /*
+                 * **録る局を渡す。** エージェントは選局の先頭で、この局の PAT・PMT と ECM の答えがそろえば流し始める。
+                 * 渡さないと同じ TS の全部の局の PMT を待ち、そろわないまま溜める上限 (8 MB) に達して、
+                 * 局の先頭をスクランブルされたまま流していた (#3431。BS の局で 2.3 秒ぶん)。録画はこの局だけを残す (`recordFilter`)
+                 */
+                service.service_id,
                 null,
                 // 有料の局は、契約のあるカードで復号するエージェントに振り分ける (`agent-cards.keyRanks`)
                 service.id,

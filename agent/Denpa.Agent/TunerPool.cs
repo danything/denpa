@@ -1302,7 +1302,7 @@ internal sealed class Lease(int tuner, string name, string type, string channel)
 
     /// <summary>
     /// 先頭で溜めるのをやめる前にそろえる局 (<see cref="Sink.Service"/>)。**利用者どうしでいちばん厳しい条件に合わせる。**
-    /// 鍵の要る利用者に局を決めない者 (録画) が 1 人でもいれば null (全部の局)、みな局を決めていればその局を全部。
+    /// 鍵の要る利用者に局を決めない者 (契約の復号テスト・局を渡さない古い denpa の録画) が 1 人でもいれば null (全部の局)、みな局を決めていればその局を全部。
     /// 鍵の要る利用者がいなければ null (溜めないので使わない)
     /// </summary>
     internal IReadOnlySet<int>? Services()
