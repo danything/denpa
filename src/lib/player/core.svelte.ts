@@ -88,6 +88,7 @@ import {
   type Tuned,
   type YieldedRecording,
 } from "#lib/live.js";
+import { autoplay } from "#lib/player/autoplay.js";
 import { fallBackTo, openCanvas } from "#lib/player/canvas-sink.js";
 import { CaptionLayer } from "#lib/player/captions.svelte.js";
 import { ChaseClock } from "#lib/player/clock-chase.svelte.js";
@@ -289,6 +290,11 @@ export function playbackCore(options: PlaybackCoreOptions) {
   let delay = $state<number | null>(null);
   /** 止めているか。**押して止めた間も受け取り続ける** */
   let paused = $state(false);
+  /**
+   * 消音の自動再生も断られて止めている (`play`)。押されたら、ライブは放送の今から鳴らす (`toggle`)。
+   * まだ何も映していないので、止めた所から見せるものが無い
+   */
+  let autoplayRefused = false;
   /**
    * 止めている間に抱えきれなくなって、受け取ったぶんを捨てたか。そのまま再生しても数秒で
    * 行き止まりになるので、押されたら取り直す (`toggle`)
@@ -1474,18 +1480,19 @@ export function playbackCore(options: PlaybackCoreOptions) {
    * 鳴らす。断られたら音をやめて映像だけ出す (前回の局で勝手に始めるので、開いた直後は自動再生として断られる)
    */
   async function play(video: HTMLVideoElement): Promise<void> {
-    video.muted = silenced;
-    try {
-      await video.play();
-    } catch {
-      video.muted = true;
-      silenced = true;
-      try {
-        await video.play();
-      } catch {
-        // 消音でも断られた。画面の再生ボタンを押してもらう
-      }
-    }
+    const mine = feedRun;
+    const result = await autoplay(video, silenced);
+    if (result === "played") return;
+    silenced = true;
+    /*
+     * 消音でも断られた (`autoplay.ts`)。止めたことにして画面の再生ボタンを押してもらう。動いていることにしたままだと、
+     * 進まない位置を詰めようと先へ飛び続け、貯まっていくバッファを回線のせいにして「回線が細いため」と出していた (#3432)。
+     * 待っている間に選び直した・入れ替えた・押して止めたときは、もう別の再生なので触らない
+     */
+    if (result !== "refused" || mine !== feedRun || element !== video || paused)
+      return;
+    paused = true;
+    autoplayRefused = true;
   }
 
   /** 音を出す。**押されて呼ばれる**。ここまで来ればブラウザは断らない */
@@ -1494,6 +1501,11 @@ export function playbackCore(options: PlaybackCoreOptions) {
     engine?.unmute();
     if (element === null || canvas) return;
     element.muted = false;
+    // 自動再生を断られて止めていた。押されたので、再生ボタンと同じく鳴らし始める
+    if (autoplayRefused) {
+      toggle();
+      return;
+    }
     void element.play().catch(() => {
       /* 押したのに断られることはない */
     });
@@ -1508,7 +1520,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
 
   /**
    * 止める・再開する。止めても受け取りは続き、止めた時点で追っかけに入る (再開しても放送の今へ飛ばない。
-   * 戻りたいときは `goLive`)
+   * 戻りたいときは `goLive`)。
+   * 自動再生を断られて止めていたライブ (`autoplayRefused`) だけは、再開すると放送の今へ飛ぶ
    */
   function toggle(): void {
     if (element === null) return;
@@ -1529,6 +1542,14 @@ export function playbackCore(options: PlaybackCoreOptions) {
     }
     if (paused) {
       paused = false;
+      /*
+       * 自動再生を断られて止めていた。まだ何も見ていないので、ライブは放送の今から鳴らす。
+       * 追っかけは開いた位置 (選んだ場面) のまま鳴らす。止めている間は先へ進めていないので、そこが観ようとした所
+       */
+      if (autoplayRefused) {
+        autoplayRefused = false;
+        if (chase === null) toLive(element);
+      }
       // 抱えきれずに受け取りを止めていた (`starved`。追っかけだけ)。止めた所から読み直す
       if (starved && chase !== null) {
         starved = false;
@@ -1567,15 +1588,21 @@ export function playbackCore(options: PlaybackCoreOptions) {
       if (paused) toggle();
       return;
     }
+    if (element === null || !toLive(element)) return;
+    if (paused) toggle();
+  }
+
+  /** 貯める量だけ手前へ飛んで、追っかけをやめる (`goLive`)。持っているものが無ければ何もせずに false を返す */
+  function toLive(video: HTMLVideoElement): boolean {
     const end = bufferEnd();
     const head = bufferStart();
-    if (element === null || head === null || end === null) return;
-    element.currentTime = Math.max(head, end - pacer.target);
+    if (head === null || end === null) return false;
+    video.currentTime = Math.max(head, end - pacer.target);
     chasing = false;
     speed = 1;
-    element.playbackRate = 1;
+    video.playbackRate = 1;
     jumped();
-    if (paused) toggle();
+    return true;
   }
 
   /**
@@ -1693,6 +1720,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     running = false;
     delay = null;
     paused = false;
+    autoplayRefused = false;
     // 取り直すのだから、捨てたことは持ち越さない
     starved = false;
     live = true;
