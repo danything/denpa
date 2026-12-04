@@ -253,6 +253,70 @@ describe("B24CaptionDecoder", () => {
     }
   });
 
+  describe("4 階調の外字は、2 画素ずらした画像が表にあればその字にする", () => {
+    /** 4 階調の外字 1 つと、それを書いた本文 */
+    const drcsPage = (rows: string[]) =>
+      decoder().decode(
+        statement([
+          ...drcsUnit(0x21, rows, 4),
+          ...unit(0x20, [...HEAD, ...aps(0, 0), 0x1b, 0x28, 0x20, 0x41, 0x21]),
+        ]),
+      );
+    /** 表に足す前の MD5 (置き換えられないので JSON に付く) */
+    const md5Of = (rows: string[]) => {
+      const page = drcsPage(rows);
+      return page?.drcs?.[page.runs[0]?.drcs ?? ""]?.md5 ?? "";
+    };
+    /** 表に `rows` の画像を剝 (U+525D) として足して `run` を呼ぶ */
+    const registered = (rows: string[], run: () => void) => {
+      const md5 = md5Of(rows);
+      expect(md5).toMatch(/^[0-9a-f]{32}$/);
+      DRCS_REPLACE.set(md5, 0x525d);
+      try {
+        run();
+      } finally {
+        DRCS_REPLACE.delete(md5);
+      }
+    };
+    const TABLE = ["..3.....", "..23....", "..1.2...", "..333..."];
+
+    test("右へずれた画像", () => {
+      registered(TABLE, () => {
+        const page = drcsPage(["....3...", "....23..", "....1.2.", "....333."]);
+        expect(page?.runs[0]?.text).toBe("剝");
+        expect(page?.runs[0]?.drcs).toBeUndefined();
+      });
+    });
+
+    test("左へずれた画像", () => {
+      registered(TABLE, () => {
+        const page = drcsPage(["3.......", "23......", "1.2.....", "333....."]);
+        expect(page?.runs[0]?.text).toBe("剝");
+      });
+    });
+
+    test("ずらすとはみ出す側に点のある画像はずらさない", () => {
+      // 右へずらすと右端の 3 が落ち、左へずらすと左端の 3 が落ちる
+      registered(["..3.....", "........", "........", "........"], () => {
+        const page = drcsPage(["3......3", "........", "........", "........"]);
+        expect(page?.runs[0]?.text).toBe("〓");
+      });
+      registered(["......3.", "........", "........", "........"], () => {
+        const page = drcsPage(["3......3", "........", "........", "........"]);
+        expect(page?.runs[0]?.text).toBe("〓");
+      });
+    });
+  });
+
+  test("外字の置き換え表には libaribcaption の master で増えた剝も入っている", () => {
+    for (const md5 of [
+      "a285d3d642cfc69fc8eab3f3ea9b0ac9",
+      "f7a3b72fddee0af3248db4014d8b90fa",
+      "af3041d6f3b71c5c457f48df927b4fe7",
+    ])
+      expect(DRCS_REPLACE.get(md5)).toBe(0x525d);
+  });
+
   test("外字の置き換え表には denpa で足した分も入っている", () => {
     expect(DRCS_REPLACE.get("dedbee40c06e17b51932431dc8cd8334")).toBe(0x8fc2);
     expect(DRCS_REPLACE.get("c7b93e8e27f686cbeeb88e871c17327c")).toBe(0x300a);

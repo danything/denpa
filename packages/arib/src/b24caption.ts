@@ -16,6 +16,7 @@
  * - **点滅 (FLC) を読み取る。** あちらは読み捨てている
  * - **JIS X 0213 を最後まで読む。** JIS 互換漢字 2 面 (0x3A) を 2 面の表で、1 面 (0x39) の 85〜94 区を
  *   第 3 水準の漢字で引く。か゚ のような 2 つのコードポイントの字も出す (あちらは空き)
+ * - **外字の似た画像の見分けは 4 階調の画像だけ。** あちらの 16x18 の 2 階調 (Profile C) を 36x36 に広げて引く方法は持たない
  * - **表で空いている点 (U+FFFD) はゲタ (〓) にする。** 「�」は Denpa Font に無く、端末の字の
  *   「?」の印で出る。定義されていない外字と同じ扱い
  *
@@ -205,6 +206,59 @@ interface Drcs {
   replaced: number | null;
   /** 元の画像の MD5。置き換え表を引くキーで、送る画像を覚えておくキーでもある */
   md5: string;
+}
+
+/**
+ * 外字の画像を置き換える字 (`DRCS_REPLACE`)。無ければ null (画像のまま描く)。
+ *
+ * **MD5 が表に無い 4 階調の画像は、左右に 2 画素ずらした画像の MD5 でも引く** (libaribcaption の GetDRCSDigest)。
+ * 同じ字の外字でも、局や番組によって枠の中の位置が 2 画素ずれた画像が来る。ずらすのは幅が偶数で 36 以下・高さ 36 以下の
+ * 画像 (Profile A の外字。ARIB TR-B14) で、はみ出す側の 2 画素が全部の行で空いているときだけ。右へずらしてから左へずらす
+ */
+function drcsReplacement(
+  width: number,
+  height: number,
+  depth: number,
+  pixels: Uint8Array,
+  md5: string,
+): number | null {
+  const found = DRCS_REPLACE.get(md5);
+  if (found !== undefined) return found;
+  if (depth !== 4 || width % 2 !== 0 || width < 4 || width > 36) return null;
+  if (height < 1 || height > 36) return null;
+  for (const shift of [1, -1] as const) {
+    const moved = shiftPairs(pixels, width / 2, height, shift);
+    if (moved === null) continue;
+    const code = DRCS_REPLACE.get(
+      createHash("md5").update(moved).digest("hex"),
+    );
+    if (code !== undefined) return code;
+  }
+  return null;
+}
+
+/**
+ * 1 画素 2 ビットの画像の各行を、2 画素 (4 ビット) ずつ右 (1) か左 (-1) へずらしたもの。
+ * `pairs` は 1 行の 2 画素の組の数。はみ出す側の組が 1 行でも空いていなければ null
+ */
+function shiftPairs(
+  pixels: Uint8Array,
+  pairs: number,
+  height: number,
+  shift: 1 | -1,
+): Uint8Array | null {
+  const pair = (i: number) => (pixels[i >> 1]! >> ((i & 1) === 0 ? 4 : 0)) & 15;
+  const out = new Uint8Array(pixels.length);
+  for (let y = 0; y < height; y++) {
+    const row = y * pairs;
+    if (pair(shift === 1 ? row + pairs - 1 : row) !== 0) return null;
+    for (let x = Math.max(0, shift); x < pairs + Math.min(0, shift); x++) {
+      const i = row + x;
+      const value = pair(i - shift);
+      out[i >> 1] = out[i >> 1]! | ((i & 1) === 0 ? value << 4 : value);
+    }
+  }
+  return out;
 }
 
 /**
@@ -516,7 +570,7 @@ export class B24CaptionDecoder {
             depth,
             bits,
             pixels,
-            replaced: DRCS_REPLACE.get(md5) ?? null,
+            replaced: drcsReplacement(width, height, depth, pixels, md5),
             md5,
           };
           if (byteCount === 1) {
