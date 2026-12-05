@@ -164,7 +164,7 @@ function Get-AgentStatus([string]$Exe) {
 }
 
 # エージェントに止まるよう伝える (denpa-agent --stop)。エージェントは録画が終わるのを待ってから、機材を閉じて終了する。
-# 受けたら $true。前のバージョンのエージェントは --stop を知らない (404 で $false)
+# 受けたら $true。前のバージョンのエージェントは --stop を受け付けない (404 を返すので $false)
 function Request-AgentStop([string]$Exe) {
     if (-not (Test-Path -LiteralPath $Exe)) { return $false }
     Invoke-AgentCommand $Exe '--stop' | Out-Null
@@ -201,9 +201,9 @@ function Get-DenpaProcess([string[]]$Names, [switch]$Server) {
 # 挿し直すまでカードを読めなかった。.cmd は落ちたエージェントを 5 秒後に起こし直す (Write-Loop) ので、先にタスクと .cmd を止める。
 # エージェントは、自分で終了するまで残す。
 # -Server なら、伝える前に本体 (bun・ffmpeg) を落とす (止まる途中のエージェントに、手元の denpa が録画を始めないように)。
-# 伝えられない (前のバージョンのエージェントは --stop を知らない) か、録画が無くなってから 60 秒で終わらなければ、
+# 伝えられない (前のバージョンのエージェントは --stop を受け付けず、404 を返す) か、録画が無くなってから 60 秒で終わらなければ、
 # 置き場から起きたもの (前のバージョンの置き場のものも) を落とす。
-# 聞くのに使う denpa-agent は $Exe (上げ直すときは取ってきた新しいほう。古いものは --status・--stop を知らない)。
+# 聞くのに使う denpa-agent は $Exe (上げ直すときは取ってきた新しいほう。古いものは --status・--stop を受け付けない)。
 # -Server を付けなければエージェントだけ (-AgentOnly のとき)。エンコードの途中なら、次に起きたときにやり直す
 function Stop-Denpa([string]$Exe, [switch]$Server) {
     $tasks = @($TaskName)
