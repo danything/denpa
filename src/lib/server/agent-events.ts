@@ -1,6 +1,5 @@
 import { fetchAgent } from "./agent-client";
 import type { Agent } from "./agents";
-import { config } from "./config";
 import { chunks } from "./stream";
 
 /**
@@ -77,8 +76,11 @@ export async function* blocks(
   }
 }
 
+/** チューナー (エージェント) に繋がらない状態がこれ (ms) 続いたら通知する。一瞬の切れ (デプロイ・つなぎ直し) で鳴らさないため */
+const AGENT_DOWN_GRACE = 3 * 60_000;
+
 /**
- * **繋がらないと知らせたエージェントと、繋がらなくなった時刻** (`agents.id` →)。猶予 (`agentDownGrace`) を超えて
+ * **繋がらないと知らせたエージェントと、繋がらなくなった時刻** (`agents.id` →)。猶予 (`AGENT_DOWN_GRACE`) を超えて
  * 繋がらないと決めたものだけ入れ、繋がったら消す。設定の「エージェント」の 2 段目に出す (`agentDownSince`)
  */
 const down = new Map<number, number>();
@@ -94,7 +96,7 @@ export function agentDownSince(agent: number): number | null {
  * 戻り値を呼ぶと止まる。
  *
  * `onReachable` は**繋がる/繋がらないが切り替わったときだけ**呼ぶ。一瞬の切れで
- * 鳴らさないよう、繋がらない状態が `agentDownGrace` 続いて初めて `false`。起動時に
+ * 鳴らさないよう、繋がらない状態が `AGENT_DOWN_GRACE` 続いて初めて `false`。起動時に
  * すんなり繋がったときは何も呼ばない (「復帰」ではないため)。`false` を出した
  * あとに繋がったときだけ `true`。エージェントが黙って落ちても、録画が失敗するまで
  * 気付けなかったのを埋める (webhook は `runtime.ts` が繋ぐ)
@@ -153,10 +155,7 @@ export function listen(
       }
       // 繋がらない状態が猶予を超えて続いたら、一度だけ「落ちている」を鳴らす
       if (downSince === null) downSince = Date.now();
-      if (
-        reachable !== false &&
-        Date.now() - downSince >= config.agentDownGrace
-      ) {
+      if (reachable !== false && Date.now() - downSince >= AGENT_DOWN_GRACE) {
         reachable = false;
         down.set(agent.id, downSince);
         onReachable?.(false);

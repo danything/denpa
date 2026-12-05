@@ -16,8 +16,8 @@ namespace Denpa.Agent;
 /// **普通の API (<c>AGENT_PORT</c>) とは別のポートで受ける** (<see cref="CardLanPolicy.Port"/>)。
 /// 鍵を配るために普通の API まで開かずに済むように (普通の API も /denpa/stream が復号済みの TS を返すので、
 /// 組んだ denpa しか通さない。docs/agent.md「denpa とは TLS で組む」)。**このポートは平文の HTTP のまま**で、応答するのは
-/// <c>/denpa/card/init</c>・<c>/denpa/card/ecm</c>・<c>/denpa/card/confirm</c>・<c>/denpa/card/emm</c> だけ。どれも相手のアドレスと
-/// (決めてあれば) 往復時間を確かめてから応答する。接続には TTL を付ける (<see cref="CardLan"/>)。
+/// <c>/denpa/card/init</c>・<c>/denpa/card/ecm</c>・<c>/denpa/card/confirm</c>・<c>/denpa/card/emm</c> だけ。どれも相手のアドレスを
+/// 確かめてから応答する。接続には TTL を付ける (<see cref="CardLan"/>)。
 /// </para>
 ///
 /// <para>
@@ -91,10 +91,7 @@ internal sealed class CardShareServer(CardLanPolicy policy, int port)
 
     private async Task Answer(HttpContext http)
     {
-        // 受けたソケットは接続の機能として HTTP からも取得できる (Kestrel のソケットの transport)
-        var socket = http.Features.Get<IConnectionSocketFeature>()?.Socket;
-        var roundTrip = policy.MaxRoundTrip is not null && socket is not null ? CardLan.RoundTrip(socket) : null;
-        if (policy.Refuse(http.Connection.RemoteIpAddress, roundTrip) is { } refusal)
+        if (policy.Refuse(http.Connection.RemoteIpAddress) is { } refusal)
         {
             Note(http.Connection.RemoteIpAddress, refusal);
             await Respond.Error(http, refusal.Message, 403);

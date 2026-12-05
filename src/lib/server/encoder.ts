@@ -1882,7 +1882,7 @@ async function runJob(jobId: number): Promise<void> {
       if (i > 0) {
         if (canceled.has(jobId)) break;
         /*
-         * ffmpeg の起動し直しは `encode_jobs.attempts` に数えない。あれはジョブを取り出した回数で、上限 (`encodeMaxAttempts`)
+         * ffmpeg の起動し直しは `encode_jobs.attempts` に数えない。あれはジョブを取り出した回数で、上限 (`ENCODE_MAX_ATTEMPTS`)
          * はジョブのやり直しにだけ当てる。1 回の実行の中の起動し直しは `encodeAttempts` の並び (方式ごとに 2 回) で尽きるので、上限は要らない。
          * 数えると、コーデックをいくつも選んで GPU からソフトウェアへ切り替えた 1 回の実行だけで上限に届き、
          * その実行の途中でポッドが止まると、起動したときに 1 度もやり直さずに失敗にしてしまう
@@ -2779,6 +2779,9 @@ export function nextQueuedJob():
     .get();
 }
 
+/** 1 つのエンコードのジョブを取り出す上限。プロセスごと落とすジョブでキューを塞がないため。1 回の実行の中の ffmpeg の起動し直しは数えない */
+export const ENCODE_MAX_ATTEMPTS = 5;
+
 /**
  * 枠の空きぶんだけキューを消化する。録画完了時と定期 tick の両方から呼ばれる。
  * 空きは ffmpeg の本数で数え、動き出したジョブの 2 本目以降のコーデックが枠を待っていれば新しいジョブは始めない (`encode-slots.ts`)
@@ -2792,7 +2795,7 @@ export function pump(): void {
     // へ戻り続け、id 順なので毎回ここで先頭に来る。上限を超えたら failed に
     // して後ろを進める。failed の確定は runJob を呼ぶ前なので、直後にまた落ちても
     // 同じジョブを取り直すことはない
-    if (next.attempts >= config.encodeMaxAttempts) {
+    if (next.attempts >= ENCODE_MAX_ATTEMPTS) {
       const recording = orm()
         .select(getTableColumns(recordings))
         .from(recordings)

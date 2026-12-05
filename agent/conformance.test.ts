@@ -1143,22 +1143,6 @@ describe("カードとスクランブルの復号", () => {
     }
   }, 30_000);
 
-  test("往復時間の上限を付けても、近い相手には配る", async () => {
-    // 往復時間は受けた接続のソケットから OS に問い合わせる。読めなければ 403 になるので、ここで届いていることを見る
-    const sharePort = PORT + 4;
-    const { stop } = await spawnAgent(PORT + 2, {
-      CARD_SHARE_PORT: String(sharePort),
-      CARD_SHARE_MAX_RTT: "50",
-    });
-    try {
-      expect(
-        (await fetch(`http://127.0.0.1:${sharePort}/denpa/card/init`)).status,
-      ).toBe(503);
-    } finally {
-      await stop();
-    }
-  }, 30_000);
-
   test.each<[string, string]>([
     // 書き間違い
     ["CARD_SHARE_NETWORKS", "lan"],

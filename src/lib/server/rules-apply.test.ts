@@ -20,7 +20,8 @@ config.dbPath = join(mkdtempSync(join(tmpdir(), "denpa-rules-")), "denpa.db");
 const { now, orm } = await import("./db");
 const { placeServices } = await import("./fake-channels");
 const { shareKey } = await import("./agent-channels");
-const { applyRules, keepsReservation, previewSkips } = await import("./rules");
+const { applyRules, keepsReservation, previewSkips, RULE_RETRACT_GRACE } =
+  await import("./rules");
 const {
   programs,
   recordedHistory,
@@ -878,7 +879,7 @@ describe("同じ回は最初の放送だけ録る", () => {
 
   test("下見: 手動と、有効なルールの猶予の内の予約は引っ込めないので「録らない」を出さない", () => {
     const at = now();
-    const later = at + config.ruleRetractGrace + HOUR;
+    const later = at + RULE_RETRACT_GRACE + HOUR;
     const soon = at + 10 * 60 * 1000;
     const on = (rule: number) => rule === 1;
     expect(

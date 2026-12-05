@@ -8,7 +8,7 @@ namespace Denpa.Agent.Tests;
  * 配る側との間で契約の更新 (EMM) を運ぶ (CardShare.cs の RemoteCard と、CardShareServer.cs の /denpa/card/emm)。
  *
  * 配る側の側は、本文の長さの確認 (400) とカードへの受け渡しを、HTTP を通さずに確かめる。
- * 相手のアドレスと往復時間で断る (403) のは、パスを読む前の共通の確認 (CardLanTests)。
+ * 相手のアドレスで断る (403) のは、パスを読む前の共通の確認 (CardLanTests)。
  * カードが無い・読めないときは例外を送出し、ほかの API と同じく 503 になる (CardShareServer.Reply)。
  * 受け取る側 (RemoteCard) は、ループバックで応答する小さな HTTP サーバに繋ぐ。
  */

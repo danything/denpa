@@ -20,7 +20,6 @@ import { hasTime, inTime, jstOf } from "../rule-time";
 import { parseSearchFields, type SearchField } from "../search";
 import type { Program, Rule } from "../types";
 import { shareKey } from "./agent-channels";
-import { config } from "./config";
 import { paidAllowed } from "./contracts";
 import { now, orm } from "./db";
 import {
@@ -438,7 +437,7 @@ const DECLINE_WINDOW = 10 * 60 * 1000;
  *
  * - **枝番違い。** 同じ放送が 23608 と 23609 の両方に載るとき、1 本にまとめる判定 (`oneBroadcast`) が一時的に
  *   外れる (片方だけ延長が先に届く、タイトルがまだ違う) と、取り消していないほうの
- *   枝番に予約が無いので立つ。放送直前なら猶予 (`ruleRetractGrace`) の中で
+ *   枝番に予約が無いので立つ。放送直前なら猶予 (`RULE_RETRACT_GRACE`) の中で
  *   引っ込まず、そのまま録れる
  * - **event_id の変更。** 局が同じ番組を別の event_id で送り直すと、番組表の
  *   取り込みは重なる行を消して新しい id で入れる。取り消し行は古い id を指したまま
@@ -920,6 +919,9 @@ export function duplicateAtStart(recordingId: number): string | null {
   return skip?.kind === "recorded" ? duplicateReason(skip.service_name) : null;
 }
 
+/** 条件から外れた予約を引っ込めなくなる、放送開始までの余裕 (ms)。番組表は直前まで書き換わるので、余分に録るほうが安い */
+export const RULE_RETRACT_GRACE = 60 * 60_000;
+
 /**
  * 外れても引っ込めない予約か (`applyRules` と下見が同じ決まりで見る)。手動のものと、**有効なルール** (`enabled`) の予約で
  * もうすぐ始まる (猶予の内) もの。ルールごと消された・止められた予約は、直前でも引っ込める (人が押した結果なので)。
@@ -934,7 +936,7 @@ export function keepsReservation(
   return (
     held.rule_id !== null &&
     enabled(held.rule_id) &&
-    held.start_at < at + config.ruleRetractGrace
+    held.start_at < at + RULE_RETRACT_GRACE
   );
 }
 
@@ -1017,7 +1019,7 @@ interface RuleSync {
  *   「まだ読めていない」のか区別が付かない
  * - **タイトルが空の番組。** 放送が名前を出していないのではなく、こちらがまだ
  *   読めていないだけのことがある (実機で 23,000 件のうち 11,000 件がそうだった)
- * - **もうすぐ始まるもの** (`config.ruleRetractGrace`)。番組表は放送直前まで
+ * - **もうすぐ始まるもの** (`RULE_RETRACT_GRACE`)。番組表は放送直前まで
  *   書き換わるので、そこで条件を外れても手遅れになるより録っておく。
  *   ただし**ルールごと消された/止められたぶんは、直前でも引っ込める。**
  *   そちらは人が押した結果なので迷う理由がない

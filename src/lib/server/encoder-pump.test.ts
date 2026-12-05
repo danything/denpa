@@ -21,12 +21,17 @@ import { eq } from "drizzle-orm";
  */
 const { config } = await import("./config");
 config.dbPath = join(mkdtempSync(join(tmpdir(), "denpa-encpump-")), "denpa.db");
-config.encodeMaxAttempts = 5;
 
 const { orm } = await import("./db");
 const { encodeJobs, recordings } = await import("./schema");
-const { cancel, isCanceling, pendingEncodes, pump, requeueOrphanedJobs } =
-  await import("./encoder");
+const {
+  cancel,
+  ENCODE_MAX_ATTEMPTS,
+  isCanceling,
+  pendingEncodes,
+  pump,
+  requeueOrphanedJobs,
+} = await import("./encoder");
 
 const now = Date.now();
 
@@ -65,20 +70,20 @@ function job(jobId: number): { state: string; attempts: number } {
 
 test("上限を超えたジョブは取り出さずに failed にする", () => {
   reset();
-  const jobId = seedJob(config.encodeMaxAttempts); // ちょうど上限 (>=)
+  const jobId = seedJob(ENCODE_MAX_ATTEMPTS); // ちょうど上限 (>=)
   pump();
   const after = job(jobId);
   expect(after.state).toBe("failed");
   // 取り出していないので attempts は増えない (増えていれば動かしている)
-  expect(after.attempts).toBe(config.encodeMaxAttempts);
+  expect(after.attempts).toBe(ENCODE_MAX_ATTEMPTS);
 });
 
 test("上限未満のジョブは普通に取り出す (attempts が増える)", () => {
   reset();
-  const jobId = seedJob(config.encodeMaxAttempts - 1);
+  const jobId = seedJob(ENCODE_MAX_ATTEMPTS - 1);
   pump();
   // 取り出すと attempts+1。上限の分岐で切り捨てていないことを確かめる
-  expect(job(jobId).attempts).toBe(config.encodeMaxAttempts);
+  expect(job(jobId).attempts).toBe(ENCODE_MAX_ATTEMPTS);
 });
 
 /*
