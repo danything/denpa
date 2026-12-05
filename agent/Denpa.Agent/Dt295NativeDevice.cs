@@ -10,7 +10,7 @@ namespace Denpa.Agent;
 /// <para>
 /// 開くときは起動直後の機材に設定を書く。起動直後でなければ (途中で止まった前の実行が書いた hook が残っている、ほかのファームウェアが動いたあと)、
 /// Linux はポートの電源を 1 回入れ直してからやり直し、ほかの OS は挿し直しを求めて断る。
-/// 閉じるときは書いたものを逆順に戻すので、続けて開き直せる (実機で確かめた)。外部メモリーの有効化 (仕様書 3.3) と USB のレジスタ (仕様書 8.4) は戻さない。エージェントが動いている間は開いたまま (Zd1jBoard と同じ)
+/// 閉じるときは書いたものを逆順に戻すので、続けて開き直せる (実機で確かめた)。制御転送が一時的に失敗したあとも戻すのを試し、戻しきれなければ hook を残す (<see cref="Undo"/>)。外部メモリーの有効化 (仕様書 3.3) と USB のレジスタ (仕様書 8.4) は戻さない。エージェントが動いている間は開いたまま (Zd1jBoard と同じ)
 /// </para>
 /// </summary>
 public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
@@ -22,7 +22,9 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
     /// プロセスが終わるとき (<c>--dt295-probe</c> などの CLI も) と、捕まえていない例外でプロセスが落ちるときに、書いた設定を戻して閉じる
     /// (<see cref="It930xDevice"/> と同じ)。戻さずに終わると、次に開くときに前の実行が書いた hook が残っていて、
     /// Linux はポートの電源を入れ直し、ほかの OS は挿し直すまで開けない。エージェントは止まるときに閉じ終えている (Program.cs の ApplicationStopped) ので何もしない。
-    /// プロセスを SIGKILL やタスク マネージャーで落とされたときは、どちらも呼ばれない。Android では、アプリの更新・強制停止と、メモリ不足などでシステムが落とすときも同じ
+    /// プロセスを SIGKILL やタスク マネージャーで落とされたときは、どちらも呼ばれない。Android では、アプリの更新・強制停止と、メモリ不足などでシステムが落とすときも同じ。
+    /// ここではチューナーの取り込みを止めない。取り込みの途中 (<c>--dt295-probe</c> の受信中の Ctrl+C、録画中に落ちたとき) で終わると取り込みの設定が残るため、hook も残す (<see cref="Undo"/>)。
+    /// 取り込みが動いたまま hook を戻すと、次の取り込みの設定が「0x1902010 が 0 ではありません」で断られ、Linux でもポートの電源を入れ直さないため
     /// </summary>
     static Dt295NativeDevice()
     {
@@ -39,10 +41,12 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
     private const string ExitClosing = "プロセスが終わるので、" + Dt295.Model + " を開きません";
 
     /// <summary>
-    /// 終わる前に閉じるのを待つ上限。閉じるときはカードの準備を最大 3 秒待ってから、書いた設定を戻す。
-    /// 機材ごとに別のスレッドで並べて閉じるので、台数によらずこの長さで収まる
+    /// 終わる前に閉じるのを待つ上限。閉じるときはカードの準備を最大 3 秒待ち、カードの電源を切って (応答しなければ制御転送の時間切れ 1 秒)、
+    /// 書いた設定を戻す (応答しなければ時間切れ 2 回で止める。<see cref="UndoTransferFailures"/>)。合わせて 6 秒に 1 秒の余裕を足した。
+    /// 機材ごとに別のスレッドで並べて閉じるので、台数によらずこの長さで収まる。
+    /// TS の要求 (Pump) がリンクのロックを持ったままの間と、カードの送受信が終わるまで Dispose が待つ間は、この内訳に入れていない (上限で待つのをやめる)
     /// </summary>
-    private static readonly TimeSpan ExitCloseLimit = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ExitCloseLimit = TimeSpan.FromSeconds(7);
 
     /// <summary>
     /// 終わる前に全部閉じ、それからは開かない。機材ごとに別のスレッドで並べて閉じ、<see cref="ExitCloseLimit"/> で待つのをやめる。
@@ -260,21 +264,26 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
             using (timeline.Step("窓を既定にする", "仕様書 3.1")) link.ResetWindows();
             using (timeline.Step("起動直後の確認", "仕様書 3.1。hook と 0x82008 を読む")) board.Preflight();
             using (timeline.Step("外部メモリーの有効化", "仕様書 3.3")) board.EnableExternalMemory();
+            // 戻し方は、その手順を始める前に積む。手順の途中で失敗しても (制御転送の時間切れも)、書いた所までを戻すため。
+            // hook を戻す処理は最初に積むので、実行は最後になる (Undo)
+            undo.Push((RemoveHookStep, board.RemoveHook));
             using (timeline.Step("body と hook を書く", "仕様書 3.2。書いて読み戻す")) board.InstallBody(Dt295NativePrograms.Build());
-            undo.Push(("hook を元に戻す", board.RemoveHook));
-            using (timeline.Step("0xF10080〜0xF10098 に書く", "仕様書に無い。実機の観測。読まない")) board.SetUpF10080();
+            // 途中で失敗したときも 7 語とも 0 を書く。0 は冷えた機材の値とみなしている値 (RestoreF10080)
             undo.Push(("0xF10080〜0xF10098 を戻す", board.RestoreF10080));
-            Dt295NativeBoard.Saved chip;
-            using (timeline.Step("チップの設定 (INITIALIZE)", "仕様書 6 章")) chip = board.Initialize();
+            using (timeline.Step("0xF10080〜0xF10098 に書く", "仕様書に無い。実機の観測。読まない")) board.SetUpF10080();
+            var chip = new Dt295NativeBoard.Saved();
             undo.Push(("チップの設定を戻す", () => board.Restore(chip)));
+            using (timeline.Step("チップの設定 (INITIALIZE)", "仕様書 6 章")) board.Initialize(chip);
             using (timeline.Step("0xF10018・0xF1001C を立てる", "仕様書 6 章。実機の観測")) board.EnableAfterInitialize();
             using (timeline.Step("USB のレジスタ", "仕様書 8.4。書いて読み戻す")) board.SetUpUsb();
-            uint f10114;
-            using (timeline.Step("0xF10114 のビット 21", "仕様書に無い。実機の観測")) f10114 = board.SetUpF10114();
-            undo.Push(("0xF10114 を戻す", () => board.RestoreF10114(f10114)));
-            IReadOnlyList<(uint Address, uint Value)> i2cSaved;
-            using (timeline.Step("I2C の準備", "仕様書 6.4。書いて読み戻す")) i2cSaved = i2c.Prepare();
-            undo.Push(("I2C の設定を戻す", () => i2c.Restore(i2cSaved)));
+            using (timeline.Step("0xF10114 のビット 21", "仕様書に無い。実機の観測"))
+            {
+                var f10114 = board.ReadF10114();
+                undo.Push(("0xF10114 を戻す", () => board.RestoreF10114(f10114)));
+                board.SetUpF10114(f10114);
+            }
+            undo.Push(("I2C の設定を戻す", i2c.RestorePrepared));
+            using (timeline.Step("I2C の準備", "仕様書 6.4。書いて読み戻す")) i2c.Prepare();
             if (!i2c.Alive) throw new Dt295NativeException("I2C のレジスタが書いた値で読めません");
             // 機材の中の I2C の順次実行が使えれば使う。使えなければ、ホストが 1 つずつ実行する
             using (timeline.Step("I2C の順次実行の確認", "転送 0 個の要求と、操作列の置き場の読み書き"))
@@ -288,7 +297,9 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
                 link.CardProgram = i2c.UseSequencer && link.ProbeCardProgram();
             }
             using (timeline.Step("復調とチューナーの初期化 (INITIALIZE の I2C)", "仕様書 7.1")) frontend.Initialize();
-            undo.Push(("地上波側を待機させる", frontend.RestTerrestrial));
+            // 地上波側の待機だけは、初期化が通ってから積む。初期化の途中で止まった復調に待機の表を書いてよいか分からないため。
+            // 積まなくても、復調とチューナーは起動直後の確認 (hook と 0x82008) にも次に開くときの INITIALIZE の手順 4 にも関わらず、開くたびに初期化し直す
+            undo.Push((RestTerrestrialStep, frontend.RestTerrestrial));
             return new Dt295NativeDevice(port, usb, link, board, frontend, undo, (clock.Elapsed, link.Controls), idlePolls, timeline, opened, sleep);
         }
         catch
@@ -299,31 +310,134 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
         }
     }
 
-    /// <summary>設定を逆順に戻す。USB の制御が止まっていれば省く。失敗しても続ける</summary>
-    private static void Undo(Stack<(string Name, Action Undo)> undo, Dt295NativeLink link, string port)
+    private const string RemoveHookStep = "hook を元に戻す";
+
+    /// <summary>
+    /// 地上波側の待機。失敗しても hook は戻す。復調とチューナーは起動直後の確認 (hook と 0x82008) にも INITIALIZE の手順 4 にも関わらず、開くたびに初期化し直すため
+    /// </summary>
+    private const string RestTerrestrialStep = "地上波側を待機させる";
+
+    private const string UsbGone = "USB が抜けたため";
+
+    /// <summary>取り込みの設定を書き始めて、まだ戻しきっていないチューナーの数 (<see cref="CaptureArmed"/>・<see cref="CaptureEnded"/>)</summary>
+    private int _capturesLeft;
+
+    /// <summary>
+    /// チューナーが取り込みの設定を書き始める。戻し終えたら <see cref="CaptureEnded"/>。
+    /// 閉じたあと (閉じている途中なら、閉じ終わるのを待ってから) は断る。閉じるときに数えた数より後で書き始めて、hook を戻したあとに取り込みの設定が残らないようにするため
+    /// </summary>
+    internal void CaptureArmed()
     {
-        while (undo.TryPop(out var item))
+        lock (_gate)
         {
-            if (link.Dead) continue;
-            try
-            {
-                item.Undo();
-            }
-            catch (Exception error) when (error is IOException or TimeoutException or InvalidOperationException)
-            {
-                Log.Write($"[{Dt295.Model} {port}] {item.Name}: 失敗しました ({error.Message})");
-            }
-        }
-        if (link.Dead) return;
-        try
-        {
-            link.RestoreWindows();
-        }
-        catch (Exception error) when (error is IOException or TimeoutException)
-        {
-            Log.Write($"[{Dt295.Model} {port}] 窓を既定に戻せません ({error.Message})");
+            if (_closed) throw new IOException($"{Dt295.Model} {Port} は閉じました");
+            Interlocked.Increment(ref _capturesLeft);
         }
     }
+
+    /// <summary>チューナーが取り込みの設定を戻し終えた。戻しきれなかったときは呼ばないので、閉じるときに hook を残す (<see cref="Undo"/>)</summary>
+    internal void CaptureEnded() => Interlocked.Decrement(ref _capturesLeft);
+
+    /// <summary>
+    /// 閉じるときに設定を戻す間、制御転送の失敗 (時間切れ) を合わせて何回まで受けるか。1 回目は同じものを再試行し、2 回目で機材が応答しないとみなして止める。
+    /// 制御転送 1 回の上限は <see cref="Dt295NativeLink.ControlTimeoutMs"/> (1 秒) なので、応答しない機材で足される待ちは 2 秒まで
+    /// </summary>
+    internal const int UndoTransferFailures = 2;
+
+    /// <summary>
+    /// 設定を逆順に戻す。<see cref="Dt295NativeLink.Dead"/> でも試す (時間切れが一時的なら、戻せば次に開ける)。
+    /// <list type="bullet">
+    /// <item>機材が初期化されていた (<see cref="Dt295NativeLink.Lost"/>) ときは何もしない。hook も元の値に戻っている</item>
+    /// <item>制御転送の失敗は、合わせて <see cref="UndoTransferFailures"/> 回で止める。1 回目なら同じものを 1 回だけ再試行する。どれも控えた値か決まった値を書くだけなので、2 回書いても同じになるとみなした。
+    ///   偽物でだけ確かめ、INITIALIZE の手順 6 で書いて読み直す 0x1600000 のブロックでも同じかは、実機で確かめていない。
+    ///   USB が抜けた (<see cref="UsbGoneException"/>) ときは再試行せずに止める</item>
+    /// <item>どれかを戻せなかったら (地上波側の待機を除く)、hook は戻さずに残す。hook は起動直後でない印で、残っていれば次に開くときに Linux はポートの電源を入れ直し、
+    ///   ほかは挿し直しを求める。チップの設定が戻らないまま hook だけ戻すと、次の INITIALIZE の手順 4 が断り、Linux でもポートの電源を入れ直さないため。
+    ///   チューナーが取り込みの設定を戻しきれていないとき (<paramref name="capturesLeft"/> が 0 より大きい) も同じ</item>
+    /// <item>戻せなかったものと省いたものは 1 行で記録に出す。全部戻せて、再試行したものがあれば、それを 1 行で出す</item>
+    /// </list>
+    /// </summary>
+    private static void Undo(Stack<(string Name, Action Undo)> undo, Dt295NativeLink link, string port, int capturesLeft = 0)
+    {
+        var head = $"[{Dt295.Model} {port}]";
+        if (link.Lost)
+        {
+            undo.Clear();
+            return;
+        }
+        var failed = new List<string>();
+        if (capturesLeft > 0) failed.Add("取り込みの設定 (チューナーが戻しきれていないか、どこまで書いたか分かりません)");
+        // hook を戻さない理由になる失敗の数。地上波側の待機の失敗は数えない (RestTerrestrialStep)
+        var blocking = failed.Count;
+        var retried = new List<string>();
+        var transferFailures = 0;
+        string? stopped = null;
+        var hookLeft = false;
+        while (stopped is null && undo.TryPop(out var item))
+        {
+            if (item.Name == RemoveHookStep && blocking > 0)
+            {
+                hookLeft = true;
+                continue;
+            }
+            var error = Attempt(item.Undo);
+            if (error is not null && TransferFailure(error) && error is not UsbGoneException && ++transferFailures < UndoTransferFailures)
+            {
+                retried.Add(item.Name);
+                error = Attempt(item.Undo);
+                if (error is not null && TransferFailure(error)) transferFailures++;
+            }
+            if (error is null) continue;
+            // 設定を戻す途中で、機材が初期化されていたと分かった。hook も元の値に戻っている
+            if (link.Lost)
+            {
+                Log.Write($"{head} 設定を戻す途中で、機材が初期化されていたと分かったので、残りは戻さずに省きました");
+                undo.Clear();
+                return;
+            }
+            failed.Add($"{item.Name} ({error.Message})");
+            if (item.Name != RestTerrestrialStep) blocking++;
+            if (item.Name == RemoveHookStep) hookLeft = true;
+            if (error is UsbGoneException) stopped = UsbGone;
+            else if (transferFailures >= UndoTransferFailures) stopped = "機材が応答しないため";
+        }
+        if (stopped is null)
+        {
+            var error = Attempt(link.RestoreWindows);
+            if (error is not null && !link.Lost) failed.Add($"窓を既定に戻す ({error.Message})");
+        }
+        else
+        {
+            hookLeft |= undo.Any(item => item.Name == RemoveHookStep);
+        }
+        if (failed.Count == 0)
+        {
+            if (retried.Count > 0) Log.Write($"{head} 設定を戻すときに制御転送が失敗したので再試行し、戻しました ({string.Join("、", retried)})");
+            return;
+        }
+        var line = $"{head} 設定を戻しきれませんでした: {string.Join("、", failed)}";
+        if (stopped is not null && undo.Count > 0) line += $"。{stopped}、残り ({string.Join("、", undo.Select(item => item.Name))}) を省きました";
+        if (hookLeft && stopped != UsbGone) line += "。hook を残したので、次に開くときは Linux ではポートの電源を入れ直し、入れ直せない所では USB の挿し直しが要ります";
+        Log.Write(line);
+        undo.Clear();
+    }
+
+    /// <summary>戻す処理を 1 回実行する。失敗したらその例外を返す</summary>
+    private static Exception? Attempt(Action action)
+    {
+        try
+        {
+            action();
+            return null;
+        }
+        catch (Exception error) when (error is IOException or TimeoutException or InvalidOperationException)
+        {
+            return error;
+        }
+    }
+
+    /// <summary>制御転送そのものの失敗 (USB の層の例外)。機材が断った・値が違ったもの (<see cref="Dt295NativeException"/>) は含めない</summary>
+    private static bool TransferFailure(Exception error) => error is IOException and not Dt295NativeException;
 
     /// <summary>返す。開いたままにする (使えなくなっていれば閉じる)</summary>
     public void Release()
@@ -369,7 +483,7 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
             {
             }
             Card.Dispose();
-            Undo(_undo, Link, Port);
+            Undo(_undo, Link, Port, Volatile.Read(ref _capturesLeft));
             Usb.Dispose();
             Log.Write($"[{Dt295.Model} {Port}] 閉じました");
         }

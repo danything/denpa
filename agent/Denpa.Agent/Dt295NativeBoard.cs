@@ -86,7 +86,7 @@ public sealed class Dt295NativeBoard(Dt295NativeLink link, Action<string>? log =
         if (!link.ReadBytes(Dt295NativePrograms.Hook, 8).AsSpan().SequenceEqual(image.HookBytes)) throw new Dt295NativeException("書いた hook が読み戻しと違います");
     }
 
-    /// <summary>hook を元に戻す</summary>
+    /// <summary>hook を元に戻す (元の値のままなら、同じ値を書くだけ)</summary>
     public void RemoveHook() => link.WriteBytes(Dt295NativePrograms.Hook, Dt295NativePrograms.OriginalHook);
 
     // ---------------------------------------------------------------------
@@ -95,106 +95,97 @@ public sealed class Dt295NativeBoard(Dt295NativeLink link, Action<string>? log =
 
     /// <summary>
     /// チップのクロック・端子の設定。仕様書 6 章の手順 1〜12 を順に。各書き込みは読み戻して確かめる。
-    /// どれかが合わなければ、保存した値を逆の順に戻して <see cref="Dt295NativeException"/>。
+    /// どれかが合わなければ <see cref="Dt295NativeException"/>。読んだ値は手順を進めながら <paramref name="saved"/> に入れる。
+    /// 呼ぶ側は先に <see cref="Restore"/> を戻し方に積んでおくので、途中で失敗しても (制御転送の時間切れも)、読めた所までを戻せる。
     /// 値を読む順も仕様書のとおり。0x1600000 のブロックは 0xF10118・0xF1011C を書く (手順 2・3) まで止まっていて 0 しか読めないので、
     /// 手順 4 の前に読まない。0xF001F0・0xF10004・0xF10018・0xF10014 は手順 7 で読む
     /// </summary>
-    public Saved Initialize()
+    public void Initialize(Saved saved)
     {
-        var saved = new Saved();
         using var phases = new Dt295Timeline.Phases(timeline);
-        try
+        // 1〜3
+        phases.Next("手順 1〜3 (0xF10118・0xF1011C)", "仕様書 6 章。書いて読み戻す");
+        saved.R10118 = link.Read16(0xF10118);
+        saved.R1011C = link.Read16(0xF1011C);
+        Check16(0xF10118, 0xFFFF);
+        Check16(0xF1011C, (ushort)((saved.R1011C.Value & 0xFA1F) | 0x0580));
+        // 4: 0x1600000・0x1600004 の値が想定どおりでなければ断る (仕様書は -2600)
+        phases.Next("手順 4〜5 (0x1600000 のブロックを読む・0x1600404)", "仕様書 6 章");
+        saved.R1600000 = link.Read32(0x1600000);
+        saved.R1600004 = link.Read32(0x1600004);
+        saved.R1600404 = link.Read32(0x1600404);
+        if (saved.R1600000 != 0x000200FF || saved.R1600004 != 0x01000000)
         {
-            // 1〜3
-            phases.Next("手順 1〜3 (0xF10118・0xF1011C)", "仕様書 6 章。書いて読み戻す");
-            saved.R10118 = link.Read16(0xF10118);
-            saved.R1011C = link.Read16(0xF1011C);
-            Check16(0xF10118, 0xFFFF);
-            Check16(0xF1011C, (ushort)((saved.R1011C.Value & 0xFA1F) | 0x0580));
-            // 4: 0x1600000・0x1600004 の値が想定どおりでなければ断る (仕様書は -2600)
-            phases.Next("手順 4〜5 (0x1600000 のブロックを読む・0x1600404)", "仕様書 6 章");
-            saved.R1600000 = link.Read32(0x1600000);
-            saved.R1600004 = link.Read32(0x1600004);
-            saved.R1600404 = link.Read32(0x1600404);
-            if (saved.R1600000 != 0x000200FF || saved.R1600004 != 0x01000000)
-            {
-                throw new Dt295NativeException($"0x1600000 = 0x{saved.R1600000:X8}、0x1600004 = 0x{saved.R1600004:X8} が想定 (0x000200FF・0x01000000) と違います");
-            }
-            // 5
-            Check32(0x1600404, saved.R1600404.Value | 0x00040000);
-            // 6: 副ブロックを止めておく
-            phases.Next("手順 6 (副ブロックを止める)", "仕様書 6 章");
-            link.Write32(0x1600004, 0xFFFFFFFF);
-            link.Write32(0x1600000, 0xFFFFFFFF);
-            link.Write32(0x1600004, 0x00800000);
-            if (link.Read32(0x1600004) != 0x00800000 || (link.Read32(0x1600000) & 0x20000) == 0)
-            {
-                throw new Dt295NativeException("0x1600000 のブロックを止められません (0x1600004 が 0x00800000 でないか、0x1600000 の bit17 が 0)");
-            }
-            // 7
-            phases.Next("手順 7〜9 (0xF001F0 の 4 回の書き)", "仕様書 6 章。書くたびに読み戻す");
-            saved.R00F001F0 = link.Read32(0xF001F0);
-            saved.R00F10004 = link.Read16(0xF10004);
-            saved.R00F10018 = link.Read16(0xF10018);
-            saved.R00F10014 = link.Read16(0xF10014);
-            var sF001F0 = saved.R00F001F0.Value;
-            // 8: 値 A・B・C を決める。bit14 が 1 の枝 (A = bit12、B = bit10、C = bit11) は、ビットの数え方が仕様書の
-            // 観測と合わない (下の bit9 と同じ)。実機の 0xF001F0 は設定の前に 0 (bit14 = 0) だったので、1 の枝は試さずに止める
-            if ((sF001F0 & 0x4000) != 0)
-            {
-                throw new Dt295NativeException($"0xF001F0 = 0x{sF001F0:X8} の bit14 が 1 です。仕様書の観測は bit14 = 0 の枝だけで、1 の枝のビットの数え方が不明なので試しません");
-            }
-            // 0xF10004 は 16 ビットで、4 の倍数のアドレスでは上半分。実機の読み値 0x8A010000 は 0x8A01 → (0x8A01 >> 10) & 3 = 2 = DT295
-            var strap = (saved.R00F10004.Value >> 10) & 3;
-            bool a = strap != 0, b = strap == 1, c = strap == 2;
-            // 9: bit28 = A、bit27 = C、bit26 = B、続けて「bit9」。仕様書の観測 (0x10000000 → 0x18000000 → 0x1A000000) で最後に立つのは
-            // 0x02000000 (bit25) で、bit9 (0x200) ではない。観測のほうに合わせて 0x02000000 を立てる (仕様書の文と観測が合わない所)
-            var value = sF001F0;
-            value = SetBit(value, 28, a);
-            Check32(0xF001F0, value);
-            value = SetBit(value, 27, c);
-            Check32(0xF001F0, value);
-            value = SetBit(value, 26, b);
-            Check32(0xF001F0, value);
-            value = SetBit(value, 25, true);
-            Check32(0xF001F0, value);
-            // 10〜12
-            phases.Next("手順 10〜12 (0xF10014・0xF10018)", "仕様書 6 章。書くたびに読み戻す");
-            var r14 = saved.R00F10014.Value;
-            var r18 = saved.R00F10018.Value;
-            if (a)
-            {
-                r14 = (ushort)(r14 & 0xFF9F);
-                Check16(0xF10014, r14);
-                r18 = (ushort)(r18 & ~0x80);
-                Check16(0xF10018, r18);
-                r14 = (ushort)(r14 | 0x80);
-                Check16(0xF10014, r14);
-            }
-            r14 = (ushort)(r14 & ~0x200);
-            Check16(0xF10014, r14);
-            r14 = (ushort)(r14 | 0xD000);
-            Check16(0xF10014, r14);
-            // 12: 0xF10014 |= 2 と 0xF10018 &= ~2 を続けて書いて、両方を確かめる
-            r14 = (ushort)(r14 | 2);
-            r18 = (ushort)(r18 & ~2);
-            link.Write16(0xF10014, r14);
-            link.Write16(0xF10018, r18);
-            if (link.Read16(0xF10014) != r14 || link.Read16(0xF10018) != r18) throw new Dt295NativeException("0xF10014・0xF10018 の最後の書き込みが読み戻しと違います");
-            log?.Invoke($"チップの設定: 0xF001F0 = 0x{value:X8}、0xF10014 = 0x{r14:X4}、0xF10018 = 0x{r18:X4}");
-            phases.Next("0xF1001C", "仕様書に無い。実機の観測");
-            // 0xF1001C (16 ビット。上半分): 仕様書に記述が無い。実機の常駐イメージは INITIALIZE で 0x7FFD0000 から 0x2F7D0000 にした
-            // (0x50800000 を落とした)。I2C のブロックを動かすクロックかリセットのゲートと見立てた試し (推定)。読み戻しは記録に出すだけ
-            saved.RF1001C = link.Read16(0xF1001C);
-            link.Write16(0xF1001C, (ushort)(saved.RF1001C.Value & ~0x5080));
-            log?.Invoke($"0xF1001C: 0x{saved.RF1001C.Value:X4}0000 の 0x50800000 を落として 0x{link.Read32(0xF1001C):X8} が読めました");
-            return saved;
+            throw new Dt295NativeException($"0x1600000 = 0x{saved.R1600000:X8}、0x1600004 = 0x{saved.R1600004:X8} が想定 (0x000200FF・0x01000000) と違います");
         }
-        catch (Dt295NativeException)
+        // 5
+        Check32(0x1600404, saved.R1600404.Value | 0x00040000);
+        // 6: 副ブロックを止めておく
+        phases.Next("手順 6 (副ブロックを止める)", "仕様書 6 章");
+        link.Write32(0x1600004, 0xFFFFFFFF);
+        link.Write32(0x1600000, 0xFFFFFFFF);
+        link.Write32(0x1600004, 0x00800000);
+        if (link.Read32(0x1600004) != 0x00800000 || (link.Read32(0x1600000) & 0x20000) == 0)
         {
-            Restore(saved);
-            throw;
+            throw new Dt295NativeException("0x1600000 のブロックを止められません (0x1600004 が 0x00800000 でないか、0x1600000 の bit17 が 0)");
         }
+        // 7
+        phases.Next("手順 7〜9 (0xF001F0 の 4 回の書き)", "仕様書 6 章。書くたびに読み戻す");
+        saved.R00F001F0 = link.Read32(0xF001F0);
+        saved.R00F10004 = link.Read16(0xF10004);
+        saved.R00F10018 = link.Read16(0xF10018);
+        saved.R00F10014 = link.Read16(0xF10014);
+        var sF001F0 = saved.R00F001F0.Value;
+        // 8: 値 A・B・C を決める。bit14 が 1 の枝 (A = bit12、B = bit10、C = bit11) は、ビットの数え方が仕様書の
+        // 観測と合わない (下の bit9 と同じ)。実機の 0xF001F0 は設定の前に 0 (bit14 = 0) だったので、1 の枝は試さずに止める
+        if ((sF001F0 & 0x4000) != 0)
+        {
+            throw new Dt295NativeException($"0xF001F0 = 0x{sF001F0:X8} の bit14 が 1 です。仕様書の観測は bit14 = 0 の枝だけで、1 の枝のビットの数え方が不明なので試しません");
+        }
+        // 0xF10004 は 16 ビットで、4 の倍数のアドレスでは上半分。実機の読み値 0x8A010000 は 0x8A01 → (0x8A01 >> 10) & 3 = 2 = DT295
+        var strap = (saved.R00F10004.Value >> 10) & 3;
+        bool a = strap != 0, b = strap == 1, c = strap == 2;
+        // 9: bit28 = A、bit27 = C、bit26 = B、続けて「bit9」。仕様書の観測 (0x10000000 → 0x18000000 → 0x1A000000) で最後に立つのは
+        // 0x02000000 (bit25) で、bit9 (0x200) ではない。観測のほうに合わせて 0x02000000 を立てる (仕様書の文と観測が合わない所)
+        var value = sF001F0;
+        value = SetBit(value, 28, a);
+        Check32(0xF001F0, value);
+        value = SetBit(value, 27, c);
+        Check32(0xF001F0, value);
+        value = SetBit(value, 26, b);
+        Check32(0xF001F0, value);
+        value = SetBit(value, 25, true);
+        Check32(0xF001F0, value);
+        // 10〜12
+        phases.Next("手順 10〜12 (0xF10014・0xF10018)", "仕様書 6 章。書くたびに読み戻す");
+        var r14 = saved.R00F10014.Value;
+        var r18 = saved.R00F10018.Value;
+        if (a)
+        {
+            r14 = (ushort)(r14 & 0xFF9F);
+            Check16(0xF10014, r14);
+            r18 = (ushort)(r18 & ~0x80);
+            Check16(0xF10018, r18);
+            r14 = (ushort)(r14 | 0x80);
+            Check16(0xF10014, r14);
+        }
+        r14 = (ushort)(r14 & ~0x200);
+        Check16(0xF10014, r14);
+        r14 = (ushort)(r14 | 0xD000);
+        Check16(0xF10014, r14);
+        // 12: 0xF10014 |= 2 と 0xF10018 &= ~2 を続けて書いて、両方を確かめる
+        r14 = (ushort)(r14 | 2);
+        r18 = (ushort)(r18 & ~2);
+        link.Write16(0xF10014, r14);
+        link.Write16(0xF10018, r18);
+        if (link.Read16(0xF10014) != r14 || link.Read16(0xF10018) != r18) throw new Dt295NativeException("0xF10014・0xF10018 の最後の書き込みが読み戻しと違います");
+        log?.Invoke($"チップの設定: 0xF001F0 = 0x{value:X8}、0xF10014 = 0x{r14:X4}、0xF10018 = 0x{r18:X4}");
+        phases.Next("0xF1001C", "仕様書に無い。実機の観測");
+        // 0xF1001C (16 ビット。上半分): 仕様書に記述が無い。実機の常駐イメージは INITIALIZE で 0x7FFD0000 から 0x2F7D0000 にした
+        // (0x50800000 を落とした)。I2C のブロックを動かすクロックかリセットのゲートと見立てた試し (推定)。読み戻しは記録に出すだけ
+        saved.RF1001C = link.Read16(0xF1001C);
+        link.Write16(0xF1001C, (ushort)(saved.RF1001C.Value & ~0x5080));
+        log?.Invoke($"0xF1001C: 0x{saved.RF1001C.Value:X4}0000 の 0x50800000 を落として 0x{link.Read32(0xF1001C):X8} が読めました");
     }
 
     /// <summary>0xF10080〜0xF10098 の 7 語 (4 バイトずつ)</summary>
@@ -222,15 +213,16 @@ public sealed class Dt295NativeBoard(Dt295NativeLink link, Action<string>? log =
     /// <summary>
     /// 0xF10114 のビット 21 (0x00200000) を足す (読み出し・足す・書き込み)。仕様書に 0xF10114 の記述は無い。実機の常駐イメージが I2C のブロックを動かす
     /// SERVICE で 0x80000000 から 0x80200000 にした。I2C の準備の直前に呼ぶ。読み戻しは記録に出し、失敗にはしない。
-    /// 元の値を返すので、終わりに <see cref="RestoreF10114"/> で戻す
+    /// 元の値は先に <see cref="ReadF10114"/> で読んで渡し、終わりに <see cref="RestoreF10114"/> で戻す
     /// </summary>
-    public uint SetUpF10114()
+    public void SetUpF10114(uint before)
     {
-        var before = link.Read32(0xF10114);
         link.Write32(0xF10114, before | 0x00200000);
         log?.Invoke($"0xF10114: 0x{before:X8} に 0x00200000 を足して書き、0x{link.Read32(0xF10114):X8} が読めました");
-        return before;
     }
+
+    /// <summary>0xF10114 の元の値を読む (<see cref="SetUpF10114"/> の前)</summary>
+    public uint ReadF10114() => link.Read32(0xF10114);
 
     public void RestoreF10114(uint before) => link.Write32(0xF10114, before);
 
@@ -488,9 +480,10 @@ public sealed class Dt295NativeBoard(Dt295NativeLink link, Action<string>? log =
 
     /// <summary>
     /// 取り込みを止める (仕様書 8.1.4・5.1。0x1901040 = 0、0x1901020 = 0x02000000、0x1902010 = 0x04000000 を書き、0x1902010 が 0 に戻るまで読む)。
-    /// 開始の値と同じ並びの 0x04000000 (仕様書 5.1 の STOP。8.1.4 は 0x400 と書く)。0 に戻らなくても失敗にはしない (記録に出す)
+    /// 開始の値と同じ並びの 0x04000000 (仕様書 5.1 の STOP。8.1.4 は 0x400 と書く)。0 に戻らなくても失敗にはせず、false を返す (記録にも出す)。
+    /// 0 に戻らなければ、機材を閉じるときに hook を残す (Dt295NativeTuner の EndCapture)
     /// </summary>
-    public void StopCapture()
+    public bool StopCapture()
     {
         link.Write32(0x1901040, 0);
         link.Write32(0x1901020, 0x02000000);
@@ -501,9 +494,10 @@ public sealed class Dt295NativeBoard(Dt295NativeLink link, Action<string>? log =
             if (_clock.Elapsed > until)
             {
                 log?.Invoke("0x1902010 が 1 秒たっても 0 に戻りません");
-                return;
+                return false;
             }
         }
+        return true;
     }
 
     /// <summary>取り込みの設定を戻す (仕様書 8.1.4 の「戻し」: #27 から #2 の逆順、#1、#0、0x1900404、最後に 0x1900020)</summary>

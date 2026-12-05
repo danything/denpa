@@ -557,7 +557,7 @@ public class Dt295NativeTests
     }
 
     [Test]
-    public async Task 制御転送が通らなくなった機材は_後始末の書き込みを省いて閉じ_次に取るときは開き直す()
+    public async Task 制御転送が通らなくなった機材は_設定を戻そうとしても書き込めないまま閉じ_次に取るときは開き直す()
     {
         var fake = Rig();
         var port = $"test-{Guid.NewGuid():N}";
@@ -567,7 +567,7 @@ public class Dt295NativeTests
         await Assert.That(device.Faulted).IsTrue();
         var stores = fake.Stores.Count;
         device.Release();
-        // 閉じるときは書き込みを 1 つも試みない
+        // 閉じるときは設定を戻そうとするが (時間切れ 2 回で止める)、機材には 1 つも書けていない
         await Assert.That(fake.Stores.Count).IsEqualTo(stores);
         // ポートの電源を入れ直した (新しい機材と同じ起動直後の状態に戻った)
         var again = Dt295NativeDevice.Acquire(port, () => Rig(), null, _ => { }, 2000);

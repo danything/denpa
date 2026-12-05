@@ -30,8 +30,10 @@ public sealed class Dt295NativeLostException(string message) : Dt295NativeExcept
 /// 16 ビットのレジスタ (仕様書が「16 ビット」と書いたもの) は 4 の倍数のアドレスの 32 ビットのうち上半分か下半分にあるものとして、
 /// 読むときは 32 ビットで読んで切り出し、書くときはマスク付きの書き込みを使う。**仕様書に無い。** 32 ビット単位でしか書けない
 /// 制御転送で、隣の 16 ビットを壊さずに 16 ビットだけ書くために決めた (隣は読んだ値のまま書き戻される)。
-/// 窓を通す読み書き (0x1000000 以上) は 1 つのスレッドから使う。0x1000000 未満の読み書きと、機材のプログラムへの要求 (<see cref="Pump"/>・<see cref="RunI2c"/>・<see cref="CardSend"/>・<see cref="CardReceive"/>) は、
-/// ほかのスレッドが同時に使ってよい (制御転送と、機材のプログラムへの要求と応答の組は、<c>_gate</c> で 1 つずつ通す)
+/// 読み書きと、機材のプログラムへの要求 (<see cref="Pump"/>・<see cref="RunI2c"/>・<see cref="CardSend"/>・<see cref="CardReceive"/>) は、
+/// ほかのスレッドが同時に使ってよい (制御転送と、機材のプログラムへの要求と応答の組は、<c>_gate</c> で 1 つずつ通す)。
+/// 窓を通す読み書き (0x1000000 以上) は、窓の基底を書き換えてから読み書きするまでを <c>_gate</c> の中で通す。
+/// 機材を閉じて設定を戻す処理が、まだ取り込みを止めている途中のチューナーと重なっても、片方の読み書きが別のバンクに入らないようにするため
 /// </summary>
 public sealed class Dt295NativeLink
 {
@@ -144,9 +146,16 @@ public sealed class Dt295NativeLink
 
     /// <summary>
     /// 制御転送が失敗した (時間切れなど)、または機材のプログラムが動いていない (<see cref="Dt295NativeLostException"/>)。
-    /// USB の制御が止まったか機材が初期化されたとみなし、後始末の書き込みを省くのに使う
+    /// true の機材は使えなくなったとみなし (<see cref="PortOwner{TSelf}.Faulted"/>)、閉じて開き直す。
+    /// 閉じるときに設定を戻す処理は、<see cref="Lost"/> でなければ試す (Dt295NativeDevice.Undo)
     /// </summary>
     public bool Dead { get; private set; }
+
+    /// <summary>
+    /// 機材のプログラムが動いていない (<see cref="Dt295NativeLostException"/>)。機材が初期化され、hook も元の値に戻っているので、
+    /// 閉じるときに戻す設定が無い
+    /// </summary>
+    public bool Lost { get; private set; }
 
     /// <summary>
     /// 開くときの確認 (<see cref="ProbeI2cSequencer"/>・<see cref="ProbeCardProgram"/>) の間は true。
@@ -164,7 +173,7 @@ public sealed class Dt295NativeLink
         {
             var current = address + (uint)at;
             var size = Chunk(current, length - at);
-            DirectRead(current < DirectEnd ? current : Alias(current, ReadWindow, ref _readBank), data.AsSpan(at, size));
+            Read(current, data.AsSpan(at, size));
             at += size;
         }
         return data;
@@ -184,7 +193,7 @@ public sealed class Dt295NativeLink
         {
             var current = address + (uint)at;
             var size = Chunk(current, data.Length - at);
-            DirectWrite(current < DirectEnd ? current : Alias(current, WriteWindow, ref _writeBank), data.Slice(at, size));
+            Write(current, data.Slice(at, size));
             at += size;
         }
     }
@@ -203,7 +212,7 @@ public sealed class Dt295NativeLink
     public uint Read32(uint address)
     {
         Span<byte> data = stackalloc byte[4];
-        DirectRead(address < DirectEnd ? address : Alias(address, ReadWindow, ref _readBank), data);
+        Read(address, data);
         var result = BinaryPrimitives.ReadUInt32BigEndian(data);
         _trace?.Invoke($"読む 0x{address:X8} = 0x{result:X8}");
         return result;
@@ -262,7 +271,7 @@ public sealed class Dt295NativeLink
         Span<byte> data = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(data, value);
         _trace?.Invoke($"書く 0x{address:X8} = 0x{value:X8}");
-        DirectWrite(address < DirectEnd ? address : Alias(address, WriteWindow, ref _writeBank), data);
+        Write(address, data);
     }
 
     /// <summary>16 ビットのレジスタを読む (上のとおり、4 の倍数のアドレスの上半分か下半分)</summary>
@@ -287,8 +296,33 @@ public sealed class Dt295NativeLink
         BinaryPrimitives.WriteUInt32BigEndian(data, value);
         BinaryPrimitives.WriteUInt32BigEndian(data[4..], mask);
         _trace?.Invoke($"書く 0x{address:X8} = 0x{value:X8} (マスク 0x{mask:X8})");
-        DirectWrite(address < DirectEnd ? address : Alias(address, WriteWindow, ref _writeBank), data, valueLow: 1);
+        Write(address, data, valueLow: 1);
     }
+
+    /// <summary>0x1000000 以上は窓を通して読む。窓の基底を書き換えてから読むまでを 1 つのスレッドずつ通す</summary>
+    private void Read(uint address, Span<byte> data)
+    {
+        if (address < DirectEnd)
+        {
+            DirectRead(address, data);
+            return;
+        }
+        using (Enter()) DirectRead(Alias(address, ReadWindow, ref _readBank), data);
+    }
+
+    /// <summary>0x1000000 以上は窓を通して書く。窓の基底を書き換えてから書くまでを 1 つのスレッドずつ通す</summary>
+    private void Write(uint address, ReadOnlySpan<byte> data, ushort valueLow = 0)
+    {
+        if (address < DirectEnd)
+        {
+            DirectWrite(address, data, valueLow);
+            return;
+        }
+        using (Enter()) DirectWrite(Alias(address, WriteWindow, ref _writeBank), data, valueLow);
+    }
+
+    /// <summary>窓の基底が分からない (書き換えの途中で失敗した)。次に窓を使うとき、書き直す</summary>
+    private const uint UnknownWindow = uint.MaxValue;
 
     /// <summary>
     /// 0x1000000 以上のアドレスを窓の中のアドレスにする。窓の基底がそのバンクでなければ書き換える。
@@ -299,6 +333,7 @@ public sealed class Dt295NativeLink
         var wanted = address & ~(BankBytes - 1);
         if (bank != wanted)
         {
+            bank = UnknownWindow;
             SetWindow(window, wanted);
             bank = wanted;
         }
@@ -323,24 +358,34 @@ public sealed class Dt295NativeLink
     /// </summary>
     public void ResetWindows()
     {
-        SetWindow(ReadWindow, NativeWindow);
-        SetWindow(WriteWindow, NativeWindow);
-        _readBank = NativeWindow;
-        _writeBank = NativeWindow;
+        using (Enter())
+        {
+            _readBank = UnknownWindow;
+            SetWindow(ReadWindow, NativeWindow);
+            _readBank = NativeWindow;
+            _writeBank = UnknownWindow;
+            SetWindow(WriteWindow, NativeWindow);
+            _writeBank = NativeWindow;
+        }
     }
 
     /// <summary>窓を既定 (0x00F00000) に戻す</summary>
     public void RestoreWindows()
     {
-        if (_readBank != NativeWindow)
+        using (Enter())
         {
-            SetWindow(ReadWindow, NativeWindow);
-            _readBank = NativeWindow;
-        }
-        if (_writeBank != NativeWindow)
-        {
-            SetWindow(WriteWindow, NativeWindow);
-            _writeBank = NativeWindow;
+            if (_readBank != NativeWindow)
+            {
+                _readBank = UnknownWindow;
+                SetWindow(ReadWindow, NativeWindow);
+                _readBank = NativeWindow;
+            }
+            if (_writeBank != NativeWindow)
+            {
+                _writeBank = UnknownWindow;
+                SetWindow(WriteWindow, NativeWindow);
+                _writeBank = NativeWindow;
+            }
         }
     }
 
@@ -453,6 +498,7 @@ public sealed class Dt295NativeLink
         if (!_probing && reply.AsSpan().SequenceEqual(request))
         {
             Dead = true;
+            Lost = true;
             throw new Dt295NativeLostException("機材のプログラムが応答しません。機材が初期化されたため (OS のスリープからの復帰など)、開き直します");
         }
         return reply;

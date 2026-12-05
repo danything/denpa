@@ -135,6 +135,12 @@ internal sealed class Dt295NativeStream
     private Dt295NativeBoard.EndpointSaved? _endpoint;
     private bool _capturing;
     private bool _tornDown;
+
+    /// <summary>取り込みの設定を書き始めた (<see cref="ArmCapture"/>)。機材に数えてもらい、戻し終えたら数から外す (<see cref="EndCapture"/>)</summary>
+    private bool _armed;
+
+    /// <summary>取り込みの設定・端点の開始・取り込みの開始が、制御転送の失敗で途中で止まった。どこまで書いたか分からないので、戻しても数から外さない</summary>
+    private bool _armBroken;
     private long _beganAt;
     private readonly TaskCompletionSource _confirmed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile bool _dropTei;
@@ -197,7 +203,16 @@ internal sealed class Dt295NativeStream
         // 失敗したら呼んだ側が Abort する (Dt295NativeTuner.Tune)
         _dropTei = deadline is not null;
         _device.Board.ResetPumpState();
-        using (_device.Timeline.Step("取り込みの開始", "0x1902010 = 0x02000000")) _device.Board.StartCapture();
+        try
+        {
+            using (_device.Timeline.Step("取り込みの開始", "0x1902010 = 0x02000000")) _device.Board.StartCapture();
+        }
+        catch (IOException error) when (error is not Dt295NativeException)
+        {
+            // 開始の書き込みが機材に効いたかどうか分からない。取り込みが動いたままかもしれないので、戻しても数から外さない (EndCapture)
+            _armBroken = true;
+            throw;
+        }
         _capturing = true;
         _beganAt = Stopwatch.GetTimestamp();
         _reader.Start();
@@ -234,22 +249,53 @@ internal sealed class Dt295NativeStream
     {
         var board = _device.Board;
         var timeline = _device.Timeline;
-        using (timeline.Step("取り込みの設定", "仕様書 8.1.3。28 項目を書いて読み戻す")) _capture = board.ConfigureCapture();
-        using (timeline.Step("端点の開始", "仕様書 8.3.1")) _endpoint = board.StartEndpoint();
+        _device.CaptureArmed();
+        _armed = true;
+        try
+        {
+            using (timeline.Step("取り込みの設定", "仕様書 8.1.3。28 項目を書いて読み戻す")) _capture = board.ConfigureCapture();
+        }
+        catch (IOException error) when (error is not Dt295NativeException)
+        {
+            // ConfigureCapture は、読み戻しが違ったとき (Dt295NativeException) だけ自分で戻す
+            _armBroken = true;
+            throw;
+        }
+        try
+        {
+            using (timeline.Step("端点の開始", "仕様書 8.3.1")) _endpoint = board.StartEndpoint();
+        }
+        catch (IOException)
+        {
+            // StartEndpoint は自分で戻さない。保護レジスタを書いたあとで失敗すると、どこまで書いたか分からない
+            _armBroken = true;
+            throw;
+        }
     }
 
-    /// <summary>取り込みを止めて、端点と取り込みの設定を戻す。USB の制御が止まっていれば省く</summary>
+    /// <summary>
+    /// 取り込みを止めて、端点と取り込みの設定を戻す。制御転送が一時的に失敗したあと (<see cref="Dt295NativeLink.Dead"/>) も試す。
+    /// 機材が初期化されていた (<see cref="Dt295NativeLink.Lost"/>) ときは何も書かない。
+    /// 戻しきれなければ機材に数えたまま残し、機材を閉じるときに hook を残させる (<see cref="Dt295NativeDevice.CaptureEnded"/>)
+    /// </summary>
     private void EndCapture()
     {
         var board = _device.Board;
-        if (_device.Link.Dead) return;
+        if (!_armed) return;
+        _armed = false;
         try
         {
-            if (_capturing) board.StopCapture();
-            if (_endpoint is not null) board.StopEndpoint(_endpoint);
-            if (_capture is not null) board.RestoreCapture(_capture);
+            var stopped = true;
+            if (!_device.Link.Lost)
+            {
+                if (_capturing) stopped = board.StopCapture();
+                if (_endpoint is not null) board.StopEndpoint(_endpoint);
+                if (_capture is not null) board.RestoreCapture(_capture);
+            }
+            if (_device.Link.Lost || (stopped && !_armBroken)) _device.CaptureEnded();
+            else if (!stopped) Log.Write($"[{_name}] 取り込みを止められませんでした (0x1902010 が 1 秒たっても 0 に戻りません)");
         }
-        catch (Exception error) when (error is IOException or TimeoutException)
+        catch (Exception error) when (error is IOException or TimeoutException or ObjectDisposedException)
         {
             Log.Write($"[{_name}] 取り込みを止められませんでした ({error.Message})");
         }
