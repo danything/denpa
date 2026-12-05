@@ -25,13 +25,18 @@ const BENCH_RSS = /bench: maxrss=(\d+)(?:KiB|kB)/;
 export function parseBenchmark(stderr: string): Benchmark | null {
   const time = BENCH_TIME.exec(stderr);
   if (time === null) return null;
-  const rss = BENCH_RSS.exec(stderr);
   return {
     utime: Number(time[1]),
     stime: Number(time[2]),
     rtime: Number(time[3]),
-    maxrss: rss === null ? null : Number(rss[1]) * 1024,
+    maxrss: parseMaxrss(stderr),
   };
+}
+
+/** `-benchmark` の `bench: maxrss=…` の行だけを読む (バイト)。録画のエンコードが終わったときのピークに使う。無ければ null */
+export function parseMaxrss(stderr: string): number | null {
+  const rss = BENCH_RSS.exec(stderr);
+  return rss === null ? null : Number(rss[1]) * 1024;
 }
 
 /**
@@ -263,4 +268,93 @@ export function parallelNext(o: {
   if (o.firstRss !== null && o.firstRss * (o.count + 1) > o.memoryHalf)
     return o.count;
   return null;
+}
+
+/** 測るエンコーダのうち、行を引くのに使うもの */
+export interface DueCandidate {
+  purpose: "record" | "live";
+  encoder: string;
+  kind: string;
+  codec: string;
+}
+
+/** 表 `encode_measurements` の行のうち、測り直すかを決めるのに使うもの */
+export interface DueRow {
+  purpose: string;
+  encoder: string;
+  kind: string;
+  codec: string;
+  point: number;
+  measured_at: number;
+  busy: boolean;
+  error: string | null;
+}
+
+/** 1 回ぶんの測る仕事。`redo` は印の付いた値の速さと CPU だけを測り直す。`parallel` は並べられる本数 */
+export interface DueTask<C extends DueCandidate> {
+  candidate: C;
+  point: number;
+  mode: "new" | "redo" | "parallel";
+}
+
+/** 仕事に当たる行 */
+export function rowFor<R extends DueRow>(
+  rows: R[],
+  task: DueTask<DueCandidate>,
+): R | undefined {
+  const purpose =
+    task.mode === "parallel" ? "parallel" : task.candidate.purpose;
+  return rows.find(
+    (row) =>
+      row.purpose === purpose &&
+      row.encoder === task.candidate.encoder &&
+      row.kind === task.candidate.kind &&
+      row.codec === task.candidate.codec &&
+      row.point === task.point,
+  );
+}
+
+/**
+ * **測る仕事を、測る順に並べる。** 1 本ずつ測るもの (`candidates` の順。素材の位置ごと)、印を外す測り直し、並べられる本数 (最初の位置だけ)。
+ *
+ * - 行が無いか、`requestedAt` (全部を測り直すよう押した時刻) より前の行は測る
+ * - 失敗した行は、`retryAfter` あけてから測る
+ * - ほかと並んで測った印 (`busy`) のある行は、速さと CPU だけを測り直す
+ */
+export function dueTasks<C extends DueCandidate>(o: {
+  candidates: C[];
+  parallel: C[];
+  rows: DueRow[];
+  points: readonly number[];
+  at: number;
+  requestedAt: number;
+  retryAfter: number;
+}): DueTask<C>[] {
+  const isDue = (row: DueRow | undefined): "new" | "redo" | null => {
+    if (row === undefined || row.measured_at < o.requestedAt) return "new";
+    if (row.error !== null)
+      return o.at - row.measured_at >= o.retryAfter ? "new" : null;
+    return row.busy ? "redo" : null;
+  };
+  const fresh: DueTask<C>[] = [];
+  const redo: DueTask<C>[] = [];
+  for (const candidate of o.candidates) {
+    for (const point of o.points) {
+      const due = isDue(rowFor(o.rows, { candidate, point, mode: "new" }));
+      if (due === "new") fresh.push({ candidate, point, mode: "new" });
+      if (due === "redo") redo.push({ candidate, point, mode: "redo" });
+    }
+  }
+  const first = o.points[0];
+  const parallel =
+    first === undefined
+      ? []
+      : o.parallel
+          .map((candidate): DueTask<C> => ({
+            candidate,
+            point: first,
+            mode: "parallel",
+          }))
+          .filter((task) => isDue(rowFor(o.rows, task)) !== null);
+  return [...fresh, ...redo, ...parallel];
 }

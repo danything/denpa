@@ -3,12 +3,16 @@ import { describe, expect, test } from "bun:test";
 import {
   cgroupLimits,
   deviceIdentity,
+  type DueCandidate,
+  type DueRow,
+  dueTasks,
   type GateInput,
   measureAbort,
   measureGate,
   parallelNext,
   parseBenchmark,
   parseCpuMax,
+  parseMaxrss,
   parseMemoryLimit,
   parseVmHwm,
   parseXpsnr,
@@ -304,5 +308,118 @@ describe("parallelNext", () => {
         memoryHalf: 15 * 1024 ** 3,
       }),
     ).toBe(3);
+  });
+});
+
+describe("parseMaxrss", () => {
+  test.each([
+    ["ffmpeg 7 から (KiB)", "bench: maxrss=2048KiB", 2048 * 1024],
+    ["それより前 (kB)", "bench: maxrss=10kB", 10 * 1024],
+    ["行が無い", "bench: utime=1.000s stime=0.100s rtime=2.000s", null],
+  ])("%s", (_name, line, expected) => {
+    expect(parseMaxrss(line)).toBe(expected);
+  });
+});
+
+describe("dueTasks", () => {
+  const DAY = 24 * 60 * 60_000;
+  const x264: DueCandidate = {
+    purpose: "record",
+    encoder: "software",
+    kind: "software",
+    codec: "h264",
+  };
+  const live: DueCandidate = { ...x264, purpose: "live" };
+  const points = [300, 600] as const;
+  const at = 10 * DAY;
+  const row = (over: Partial<DueRow> = {}): DueRow => ({
+    purpose: "record",
+    encoder: "software",
+    kind: "software",
+    codec: "h264",
+    point: 300,
+    measured_at: at - 1000,
+    busy: false,
+    error: null,
+    ...over,
+  });
+  const plan = (rows: DueRow[], requestedAt = 0, candidates = [x264]) =>
+    dueTasks({
+      candidates,
+      parallel: [live],
+      rows,
+      points,
+      at,
+      requestedAt,
+      retryAfter: DAY,
+    }).map((t) => `${t.mode} ${t.candidate.purpose} ${t.point}`);
+  const parallelRow = row({ purpose: "parallel" });
+
+  test("行が無ければ、1 本ずつ測るもの → 並べられる本数 (最初の位置だけ) の順", () => {
+    expect(plan([], 0, [x264, live])).toEqual([
+      "new record 300",
+      "new record 600",
+      "new live 300",
+      "new live 600",
+      "parallel live 300",
+    ]);
+  });
+
+  test("測り終えていれば何もしない", () => {
+    expect(plan([row(), row({ point: 600 }), parallelRow])).toEqual([]);
+  });
+
+  test("ほかと並んで測った行は、新しく測るものの後で速さだけを測り直す", () => {
+    expect(plan([row({ busy: true }), parallelRow])).toEqual([
+      "new record 600",
+      "redo record 300",
+    ]);
+  });
+
+  test("並べられる本数の行に印があれば、もう一度並べて測る", () => {
+    expect(
+      plan([
+        row(),
+        row({ point: 600 }),
+        row({ purpose: "parallel", busy: true }),
+      ]),
+    ).toEqual(["parallel live 300"]);
+  });
+
+  test.each([
+    ["1 日たっていない", at - DAY + 1, []],
+    ["1 日たった", at - DAY, ["new record 300"]],
+  ])("失敗した行は 1 日あけて測り直す (%s)", (_name, measured, expected) => {
+    expect(
+      plan([
+        row({ error: "落ちた", measured_at: measured }),
+        row({ point: 600 }),
+        parallelRow,
+      ]),
+    ).toEqual(expected);
+  });
+
+  test("全部を測り直すよう押した時刻より前の行は、失敗も印も問わず測り直す", () => {
+    expect(
+      plan(
+        [
+          row({ measured_at: at - 2000 }),
+          row({ point: 600, error: "落ちた", measured_at: at - 2000 }),
+          row({ purpose: "parallel", measured_at: at }),
+        ],
+        at - 1500,
+      ),
+    ).toEqual(["new record 300", "new record 600"]);
+  });
+
+  test("ほかのエンコーダ・コーデックの行は当てない", () => {
+    expect(
+      plan([
+        row({ codec: "av1" }),
+        row({ encoder: "/dev/dri/renderD128", kind: "vaapi" }),
+        row({ point: 600 }),
+        parallelRow,
+      ]),
+    ).toEqual(["new record 300"]);
   });
 });

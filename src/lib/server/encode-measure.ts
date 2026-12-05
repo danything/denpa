@@ -12,7 +12,7 @@
  *   (8 本まで。`measure-read.parallelNext`)
  * - **いつ測るか。** 機材の組み合わせ (`measure-read.rigKey`) の結果が無いとき。起動して組み合わせが変わっていれば、取っておいた素材ですぐ測り直す。
  *   失敗したものは 1 日あけて測り直す。決まった間隔では測らない。`requestMeasure` で全部を測り直す
- * - **邪魔しない。** 録画のエンコードの枠の外で、1 本ずつ nice 19 で動かす。ほかのジョブは止めず、待たせもしない。
+ * - **邪魔しない。** 録画のエンコードの枠の外で、1 つずつ nice 19 で動かす (並べられる本数だけは 8 本まで同時)。ほかのジョブは止めず、待たせもしない。
  *   始めてよいか・止めるかは `measure-read.measureGate`・`measureAbort`。ほかと並んで測った速さと CPU には印 (`busy`) を付け、
  *   録画のエンコードも変換も無いときに速さと CPU だけを測り直して印を外す
  *
@@ -53,6 +53,8 @@ import {
 import {
   cgroupLimits,
   deviceIdentity,
+  type DueTask,
+  dueTasks,
   type GateInput,
   type GateWait,
   measureAbort,
@@ -66,6 +68,7 @@ import {
 } from "./measure-read";
 import {
   conversionsInUse,
+  jobRssSeen,
   type MeasureSignal,
   onMeasureSignal,
   setMeasureYield,
@@ -113,12 +116,7 @@ interface Material {
 }
 
 /** 1 回ぶんの測る仕事 */
-interface Task {
-  candidate: Candidate;
-  point: number;
-  /** `redo` は印の付いた値の速さと CPU だけを測り直す。`parallel` は並べられる本数 */
-  mode: "new" | "redo" | "parallel";
-}
+type Task = DueTask<Candidate>;
 
 type Row = typeof encodeMeasurements.$inferSelect;
 
@@ -239,7 +237,10 @@ function liveCandidate(
         encoder: ["-fpsmax", "60000/1001", ...v.encoder],
       };
     },
-    // ライブは引き伸ばさず、60 コマで出す (`live.videoArgs`)
+    /*
+     * ライブは引き伸ばさず、60 コマで出す (`live.videoArgs`)。デコードから GPU で通す方式 (`hw.full`) も段 0 はフィールドごとに 1 コマ
+     * (`rate=field`) で出すので、コマは元と 1 対 1 で並ぶ。XPSNR には GPU のインタレ解除と bwdif の違いも入る
+     */
     reference: () => [deinterlace(true), "format=yuv420p"],
   };
 }
@@ -318,46 +319,6 @@ function rowsOf(key: string): Row[] {
     .all();
 }
 
-function rowFor(rows: Row[], task: Task): Row | undefined {
-  const purpose =
-    task.mode === "parallel" ? "parallel" : task.candidate.purpose;
-  return rows.find(
-    (row) =>
-      row.purpose === purpose &&
-      row.encoder === task.candidate.encoder &&
-      row.kind === task.candidate.kind &&
-      row.codec === task.candidate.codec &&
-      row.point === task.point,
-  );
-}
-
-/** **測る仕事を、測る順に。** 1 本ずつ測るもの (録画 → ライブ)、印を外す測り直し、並べられる本数 */
-function dueTasks(rows: Row[], at: number): Task[] {
-  const isDue = (row: Row | undefined): "new" | "redo" | null => {
-    if (row === undefined || row.measured_at < requestedAt) return "new";
-    if (row.error !== null)
-      return at - row.measured_at >= RETRY_AFTER ? "new" : null;
-    return row.busy ? "redo" : null;
-  };
-  const fresh: Task[] = [];
-  const redo: Task[] = [];
-  for (const candidate of candidates) {
-    for (const point of MEASURE_POINTS) {
-      const due = isDue(rowFor(rows, { candidate, point, mode: "new" }));
-      if (due === "new") fresh.push({ candidate, point, mode: "new" });
-      if (due === "redo") redo.push({ candidate, point, mode: "redo" });
-    }
-  }
-  const parallel = parallelCandidates()
-    .map((candidate): Task => ({
-      candidate,
-      point: MEASURE_POINTS[0],
-      mode: "parallel",
-    }))
-    .filter((task) => isDue(rowFor(rows, task)) !== null);
-  return [...fresh, ...redo, ...parallel];
-}
-
 /** 動いている録画のエンコードの ffmpeg のメモリのピーク。読めないもの (Windows・Mac) は `fallback` で数える */
 function runningRss(fallback: number): number {
   let sum = 0;
@@ -369,9 +330,11 @@ function runningRss(fallback: number): number {
   return sum;
 }
 
-/** この組み合わせで分かっている maxrss のいちばん大きいもの (測った値と、実際のジョブのピーク)。用途で絞れる */
-function largestRss(purpose?: Row["purpose"]): number {
-  if (rig === null) return jobPeak;
+/** この組み合わせで分かっている maxrss のいちばん大きいもの (測った値と、実際のジョブのピーク)。用途とエンコーダで絞れる */
+function largestRss(purpose?: Row["purpose"], encoder?: string): number {
+  // 実際のジョブのピーク。Linux は動いている ffmpeg の VmHWM、ほかの OS は終わったジョブの `-benchmark` (`noteJobRss`)
+  const jobs = Math.max(jobPeak, jobRssSeen() ?? 0);
+  if (rig === null) return purpose === undefined ? jobs : 0;
   const found = orm()
     .select({ rss: max(encodeMeasurements.maxrss) })
     .from(encodeMeasurements)
@@ -382,10 +345,22 @@ function largestRss(purpose?: Row["purpose"]): number {
         ...(purpose === undefined
           ? []
           : [eq(encodeMeasurements.purpose, purpose)]),
+        ...(encoder === undefined
+          ? []
+          : [eq(encodeMeasurements.encoder, encoder)]),
       ),
     )
     .get()?.rss;
-  return purpose === undefined ? Math.max(jobPeak, found ?? 0) : (found ?? 0);
+  return purpose === undefined ? Math.max(jobs, found ?? 0) : (found ?? 0);
+}
+
+/**
+ * その場の変換 1 本の maxrss。並べられる本数を測った値 (1 本目)。まだ無ければ、ライブの x264 を 1 本ずつ測った値。
+ * 動いているライブの変換のぶんは数えていない (ライブの側から ffmpeg を見られるようにしてから足す予定)
+ */
+function transcodeRss(): number {
+  const parallel = largestRss("parallel");
+  return parallel > 0 ? parallel : largestRss("live", "software");
 }
 
 /** 始めてよいか・止めるかの材料を、いまの様子から作る */
@@ -393,7 +368,7 @@ function gateInput(kind: MeasureKind, gpu: boolean): GateInput {
   const largest = largestRss();
   const running = runningRss(largest);
   // 録画のエンコードと測る ffmpeg に使ってよい量。使えるメモリの半分から、その場の変換の下限 2 本ぶんを先に引く
-  const transcode = largestRss("parallel");
+  const transcode = transcodeRss();
   return {
     kind,
     gpu,
@@ -481,47 +456,56 @@ async function encodeOnce(
   let latency: number | null = null;
   const sink = output === null ? null : Bun.file(output).writer();
   const startedAt = performance.now();
-  const result = await run(
-    [
-      config.ffmpeg,
-      "-hide_banner",
-      "-nostdin",
-      "-nostats",
-      "-benchmark",
-      "-y",
-      ...v.input,
-      "-i",
-      material.path,
-      "-map",
-      "0:v:0",
-      "-an",
-      "-sn",
-      "-dn",
-      ...(v.filter === "" ? [] : ["-vf", v.filter]),
-      ...v.encoder,
-      ...(output === null
-        ? ["-f", "null", "-"]
-        : ["-f", "matroska", "-flush_packets", "1", "pipe:1"]),
-    ],
-    {
-      signal,
-      timeoutMs: MEASURE_TIMEOUT,
-      lowPriority: true,
-      onStderrLine: (line) => {
-        if (line.includes("bench:")) bench.push(line);
+  let result: Awaited<ReturnType<typeof run>>;
+  try {
+    result = await run(
+      [
+        config.ffmpeg,
+        "-hide_banner",
+        "-nostdin",
+        "-nostats",
+        "-benchmark",
+        "-y",
+        ...v.input,
+        "-i",
+        material.path,
+        "-map",
+        "0:v:0",
+        "-an",
+        "-sn",
+        "-dn",
+        ...(v.filter === "" ? [] : ["-vf", v.filter]),
+        ...v.encoder,
+        ...(output === null
+          ? ["-f", "null", "-"]
+          : ["-f", "matroska", "-flush_packets", "1", "pipe:1"]),
+      ],
+      {
+        signal,
+        timeoutMs: MEASURE_TIMEOUT,
+        lowPriority: true,
+        onStderrLine: (line) => {
+          if (line.includes("bench:")) bench.push(line);
+        },
+        ...(sink === null
+          ? {}
+          : {
+              onStdout: (chunk: Uint8Array) => {
+                /*
+                 * 最初に届くのは Matroska の先頭 (EBML・トラック)。ffmpeg はエンコーダを開いたとき (最初のコマがエンコーダに届いたとき) に書く。
+                 * 遅れはそこまでで、エンコーダの中で溜めるコマのぶんは入らない (docs/encode.md)
+                 */
+                latency ??= performance.now() - startedAt;
+                bytes += chunk.length;
+                void sink.write(chunk);
+              },
+            }),
       },
-      ...(sink === null
-        ? {}
-        : {
-            onStdout: (chunk: Uint8Array) => {
-              latency ??= performance.now() - startedAt;
-              bytes += chunk.length;
-              void sink.write(chunk);
-            },
-          }),
-    },
-  );
-  await sink?.end();
+    );
+  } finally {
+    // 失敗しても書き込み先を閉じる (閉じないと出力のファイルを消せない OS がある)
+    await sink?.end();
+  }
   return {
     code: result.code,
     stderr: result.stderr,
@@ -733,8 +717,14 @@ async function measureParallel(task: Task, material: Material): Promise<void> {
         : null,
     );
     if (count === 1) {
-      if (speeds[0] === null && runs[0]!.code !== 0)
-        return failed(task, failureReason(runs[0]!.stderr));
+      // 1 本でも測れなければ 0 本と置かず、失敗にして 1 日あける
+      if (speeds[0] === null)
+        return failed(
+          task,
+          runs[0]!.code !== 0
+            ? failureReason(runs[0]!.stderr)
+            : "-benchmark の値を読めませんでした",
+        );
       firstRss = runs[0]!.bench?.maxrss ?? null;
     }
     const slowest = Math.min(...speeds.map((s) => s ?? 0));
@@ -807,7 +797,15 @@ async function step(): Promise<void> {
     waiting = "material";
     return;
   }
-  const tasks = dueTasks(rowsOf(rig), now());
+  const tasks = dueTasks({
+    candidates,
+    parallel: parallelCandidates(),
+    rows: rowsOf(rig),
+    points: MEASURE_POINTS,
+    at: now(),
+    requestedAt,
+    retryAfter: RETRY_AFTER,
+  });
   if (tasks.length === 0) {
     waiting = null;
     if (pruned !== rig) {

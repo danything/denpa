@@ -89,7 +89,8 @@ import {
   libraryPath,
 } from "./library";
 import { cutMaterial, wantsMaterial } from "./measure-material";
-import { sendMeasureSignal } from "./measure-signals";
+import { parseMaxrss } from "./measure-read";
+import { noteJobRss, sendMeasureSignal } from "./measure-signals";
 import {
   removeSidecars,
   sidecarPaths,
@@ -1092,6 +1093,8 @@ async function runFfmpeg(
   const proc = Bun.spawn(
     [
       config.ffmpeg,
+      // 終わったときのメモリのピークを出させる (`bench: maxrss=`)。エンコーダを測るときのメモリの見積もりに使う (`measure-signals.noteJobRss`)
+      "-benchmark",
       ...buildArgs(input, output, audioType, seek, codec, {
         ...options,
         progress: side.url,
@@ -1181,6 +1184,11 @@ async function runFfmpeg(
     for await (const line of lines(proc.stderr as ReadableStream<Uint8Array>)) {
       if (reader?.line(line) === true) continue;
       if (line === "") continue;
+      if (line.startsWith("bench:")) {
+        const rss = parseMaxrss(line);
+        if (rss !== null) noteJobRss(rss);
+        continue;
+      }
       tail.push(line);
       if (tail.length > 40) tail.shift();
     }

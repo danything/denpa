@@ -42,6 +42,22 @@ export function sendMeasureSignal(signal: MeasureSignal): void {
   }
 }
 
+/** 終わった録画のエンコードのジョブで見た、メモリのピークの最大 (バイト)。まだ無ければ null */
+let jobRss: number | null = null;
+
+/**
+ * **終わった録画のエンコードのジョブのメモリのピークを覚える** (ffmpeg の `-benchmark` の `maxrss`)。
+ * Linux 以外では動いているジョブのピークを /proc で読めないので、測るときのメモリの見積もりにこの値を使う
+ */
+export function noteJobRss(rss: number): void {
+  jobRss = Math.max(jobRss ?? 0, rss);
+}
+
+/** 終わった録画のエンコードのジョブで見たメモリのピークの最大 (`noteJobRss`) */
+export function jobRssSeen(): number | null {
+  return jobRss;
+}
+
 /** 変換に譲る測定が終わるのを待つ関数を置く (`encode-measure.ts`) */
 export function setMeasureYield(wait: () => Promise<void>): void {
   yielded = wait;
