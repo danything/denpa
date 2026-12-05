@@ -109,11 +109,11 @@ export function rigKey(parts: RigParts): string {
 /**
  * **デバイスの作り手とドライバの名前。** 測った結果を使うのは、これまで一致したエンコーダだけ (同じパスに挿し替えた別の GPU を測る前として扱う)。
  *
- * - `/dev/dri/renderD*` は sysfs の PCI の作り手と型番 (`vendor`・`device`) と、カーネルのドライバの名前 (`driver` の繋ぎ先)
+ * - `/dev/dri/renderD*` は sysfs の PCI の作り手と型番 (`vendor`・`device`) と、カーネルのドライバの名前 (`driver` のリンク先)
  * - NVIDIA の GPU (`/dev/nvidia*`) はドライバのバージョンの 1 行目 (`/proc/driver/nvidia/version`)
  * - それ以外 (Windows・Mac・Android・Rockchip MPP・V4L2 M2M) は画面に出す名前 (`label`) だけ
  *
- * `read` はファイルの中身、`link` は繋ぎ先の名前を返す。読めなければ null
+ * `read` はファイルの中身、`link` はリンク先の名前を返す。読めなければ null
  */
 export function deviceIdentity(
   device: { path: string; label: string },
@@ -243,10 +243,16 @@ export function measureGate(input: GateInput): GateWait | null {
   if (input.gpu && input.conversions > 0) return "conversion";
   if (!input.memory.known)
     return input.encodes < input.firstLimit ? null : "encode";
-  if (input.encodes === 0) return null;
-  return input.memory.running + input.memory.estimate <= input.memory.budget
-    ? null
-    : "memory";
+  return overBudget(input) ? "memory" : null;
+}
+
+/** 録画のエンコードが動いていて、そのピークの和に測る ffmpeg の見積もりを足すと予算を超えるか (maxrss が分かっているとき) */
+function overBudget(input: GateInput): boolean {
+  return (
+    input.memory.known &&
+    input.encodes > 0 &&
+    input.memory.running + input.memory.estimate > input.memory.budget
+  );
 }
 
 /**
@@ -255,13 +261,14 @@ export function measureGate(input: GateInput): GateWait | null {
  * - 空いている前提で測るもの (`idle`) で、録画のエンコードか変換が始まった
  * - GPU を測っていて、変換が始まった
  * - maxrss が 1 つも分かっていない間に、録画のエンコードが `firstLimit` 本に達した
- *
- * メモリの予算は始めるときだけ見る (始めたあとで増えるのは録画のエンコードで、それは上の本数で止まる)
+ * - maxrss が分かっていて、録画のエンコードが始まり、始めるときと同じ予算を超えた
+ *   (録画のエンコードが無いときに測り始めると、あとで `ENCODE_CONCURRENCY` 本が並んでメモリが足りなくなるため)
  */
 export function measureAbort(input: GateInput): boolean {
   if (input.kind === "idle") return input.encodes > 0 || input.conversions > 0;
   if (input.gpu && input.conversions > 0) return true;
-  return !input.memory.known && input.encodes >= input.firstLimit;
+  if (!input.memory.known) return input.encodes >= input.firstLimit;
+  return overBudget(input);
 }
 
 /**

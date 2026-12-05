@@ -18,7 +18,7 @@
  */
 
 /**
- * 測れないときの録画のエンコードの本数 (`ENCODE_CONCURRENCY` の既定と同じ 2)。エンコーダを測る ffmpeg は、メモリの値が 1 つも分かっていない間、
+ * **`ENCODE_CONCURRENCY` の既定** (`config.ts`)。エンコーダを測る ffmpeg は、メモリの値が 1 つも分かっていない間、
  * 録画のエンコードがこの本数 (`ENCODE_CONCURRENCY` が小さければそちら) より少ないときだけ動く (`encode-measure.ts`)。
  * 今は無い 3 本目の重い ffmpeg で、メモリの上限を超えないため
  */

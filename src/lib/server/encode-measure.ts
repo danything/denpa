@@ -84,7 +84,7 @@ const RETRY_AFTER = 24 * 60 * 60_000;
 const MEASURE_TIMEOUT = 30 * 60_000;
 /** 測るものが無いかを見直す間隔 (ms)。ジョブの終わり・変換の終わり・素材の切り出しでも見直す */
 const TICK = 60_000;
-/** 測っている間に、止めるかを見直す間隔 (ms)。2 本目のコーデックが枠を取ったときのように、合図の無い変化を拾う */
+/** 測っている間に、止めるかを見直す間隔 (ms)。2 本目のコーデックが枠を取ったときのように、合図の無い変化を見つける */
 const WATCH = 2_000;
 
 /** 測るエンコーダ 1 つ */
@@ -157,7 +157,7 @@ function readText(path: string): string | null {
   }
 }
 
-/** 繋ぎ先の名前。読めなければ null */
+/** リンク先の名前。読めなければ null */
 function readLink(path: string): string | null {
   try {
     return basename(readlinkSync(path));
@@ -768,10 +768,16 @@ async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
     try {
       watchCurrent();
       const material = await loadMaterial(task.point, own.controller.signal);
-      // 素材を読めなければ失敗にして 1 日あける。そのままにすると、同じ素材を読み直し続ける
-      if (!own.controller.signal.aborted && material === null)
+      /*
+       * 素材を読めなければ消して、失敗にして 1 日あける。消すと次の録画で切り出し直す (`measure-material.wantsMaterial`)。
+       * 失敗にしないと、同じ素材を読み直し続ける
+       */
+      if (!own.controller.signal.aborted && material === null) {
+        removeIfExists(materialPath(task.point));
+        removeIfExists(`${materialPath(task.point)}.json`);
+        materials.delete(task.point);
         failed(task, "素材の長さを読めませんでした");
-      else if (!own.controller.signal.aborted && material !== null)
+      } else if (!own.controller.signal.aborted && material !== null)
         await (task.mode === "parallel"
           ? measureParallel(task, material)
           : measureOne(task, material));

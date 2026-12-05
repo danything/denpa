@@ -271,6 +271,25 @@ describe("measureGate・measureAbort", () => {
       ),
     ).toBeNull();
   });
+
+  test.each([
+    ["録画のエンコードが無い", 0, 0, false],
+    ["始まっても予算に収まる", 2, 3 * GiB, false],
+    ["始まって予算を超えた", 2, 3.5 * GiB, true],
+    ["1 本でも予算を超えた", 1, 3.5 * GiB, true],
+  ])(
+    "maxrss が分かっていれば、測っている間も同じ予算で止める (%s)",
+    (_name, encodes, running, aborted) => {
+      expect(
+        measureAbort(
+          input({
+            encodes,
+            memory: { known: true, running, estimate: GiB, budget: 4 * GiB },
+          }),
+        ),
+      ).toBe(aborted);
+    },
+  );
 });
 
 describe("parallelNext", () => {

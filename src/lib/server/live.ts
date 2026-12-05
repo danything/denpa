@@ -2241,7 +2241,7 @@ class Session {
           feed ??
           (this.source === undefined ? undefined : chunks(this.source()));
         if (stream === undefined) return;
-        /** 読み元。PMT を読むと `stream` は読んだぶんを先頭に戻したものに替わるので、閉じるときはこちらを閉じる */
+        /** 読み出し側のストリーム。PMT を読むと `stream` は読んだぶんを先頭に戻したものに替わるので、閉じるときはこちらを閉じる */
         const read = stream;
         /*
          * **字幕があるかは起こす前に PMT で見る。** 無い放送に字幕の出力を指定すると、ffmpeg が入力を
@@ -2384,7 +2384,7 @@ class Session {
             conversion.settled,
             Bun.sleep(MEASURE_YIELD_WAIT),
           ]);
-          // 待っている間に止められた。追っかけは読み元を閉じる (下の PMT を読んだあとと同じ)
+          // 待っている間に止められた。追っかけは読み出し側のストリームを閉じる (下の PMT を読んだあとと同じ)
           if (this.stopped) {
             conversion.release();
             if (feed === null) void read.return(undefined);
