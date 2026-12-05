@@ -61,15 +61,18 @@ internal class Part(
         }
     }
 
-    /** SIGTERM を 1 回送る。動いていなければ何もしない。送れたら true */
-    fun terminate(): Boolean {
+    /**
+     * 止まれの合図を 1 回送る (既定は SIGTERM)。動いていなければ何もしない。送れたら true。
+     * エージェントは SIGTERM・SIGINT を合わせて数える。続けて 2 回送るときは、届く前にまとめられないよう 2 回目を別の合図にする
+     */
+    fun terminate(signal: Int = OsConstants.SIGTERM): Boolean {
         val target = pid
         if (target <= 0) return false
         return try {
-            Os.kill(target, OsConstants.SIGTERM)
+            Os.kill(target, signal)
             true
         } catch (error: ErrnoException) {
-            Log.w(name, "SIGTERM を送れませんでした (PID $target)", error)
+            Log.w(name, "止まれの合図 ($signal) を送れませんでした (PID $target)", error)
             false
         }
     }
