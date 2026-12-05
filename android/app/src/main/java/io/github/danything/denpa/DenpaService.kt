@@ -76,6 +76,8 @@ class DenpaService : Service() {
     /** 動いているエージェントの PID (動いていなければ 0)。debug の受け口が使う */
     internal val agentPid: Int get() = agent.part?.pid ?: 0
 
+    /** エージェントが最後に答えた様子。worker が書き、onDestroy がメインのスレッドから読む */
+    @Volatile
     private var status: AgentStatus? = null
 
     /** denpa が `GET /api/health` に答えたか (最後に読んだとき) */
@@ -148,6 +150,7 @@ class DenpaService : Service() {
             }
             if (destroyedWhileStarting) {
                 next.terminate()
+                holdWhileStopping()
                 Log.i(TAG, "起動の途中で常駐サービスが止められたため、${label}に SIGTERM を送りました")
                 return
             }
@@ -256,7 +259,7 @@ class DenpaService : Service() {
         /*
          * 録画中のエージェントは、1 回目の SIGTERM では録画が終わるまで待つ。常駐サービスも wake lock も無くなれば録画は続けられず、
          * 待つ間にプロセスがフリーズされるか落とされると設定が残るので、「すぐ終了」と同じく待たずに終了させる (「終了」のあとなら、上の SIGTERM が 2 回目になる)。
-         * 送るのは録画中と答えたあとだけ (答えたなら合図を数える処理は登録済み。登録前の SIGINT は .NET の既定の処理で、機材を閉じずに終了しうる)
+         * 送るのは録画中と答えたあとだけ。答えたなら、合図を数える処理は登録済み。登録前の SIGINT は .NET の既定の処理で受け、機材を閉じずに終了しうる
          */
         if (!stopping && status?.recording == true && agent.part?.terminate(OsConstants.SIGINT) == true) {
             Log.i(TAG, "録画中に常駐サービスが止められたため、録画を待たずにエージェントを終了させます")
@@ -265,10 +268,13 @@ class DenpaService : Service() {
         thread.quitSafely()
         if (wakeLock.isHeld) wakeLock.release()
         // SIGTERM を送ってから、エージェントが機材の設定を戻して閉じるまで、端末をスリープさせない。worker を止めたあとは部品の終了を受け取らないので、時間で切る
-        if (sent > 0) {
-            getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "denpa:stopping").acquire(STOPPING_WAKE)
-        }
+        if (sent > 0) holdWhileStopping()
         super.onDestroy()
+    }
+
+    /** SIGTERM を送ったあと、部品が機材の設定を戻して閉じるまで [STOPPING_WAKE] だけ端末をスリープさせない (時間で切れる) */
+    private fun holdWhileStopping() {
+        getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "denpa:stopping").acquire(STOPPING_WAKE)
     }
 
     /** 部品に共通の環境変数。置き場 (`DENPA_HOME`) はエージェントとサーバで同じ */
