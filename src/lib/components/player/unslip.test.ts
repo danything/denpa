@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
+import { GRACE } from "#lib/adapt.js";
+
 import {
   BEHIND_SPAN,
   DecodeLag,
   DROP_SPAN,
+  FRAME_GAP_MOST,
+  SETTLE_JUMP_AFTER,
   SLIP_MOST,
   slipHidden,
   SLIPPING_SPAN,
@@ -119,7 +123,7 @@ describe("飛んだ直後の 1 コマは測らない", () => {
   test("シークを知らされたら (`seeked`)、次の 1 コマは測らない", () => {
     const video = fakeVideo(100);
     const fix = unslipper(() => 0);
-    fix.seeked();
+    fix.seeked(video);
     // 8 秒前のコマの時刻 (Android のエミュレータで「映像の遅れ 最大」が 8016ms になった)
     expect(fix.measure(video, 92)).toBeNull();
     expect(fix.check(video, 92)).toBe(true);
@@ -133,6 +137,262 @@ describe("飛んだ直後の 1 コマは測らない", () => {
     state.seeking = false;
     expect(fix.measure(video, 50)).toBeNull();
     expect(fix.measure(video, 99.99)).toBeCloseTo(0.01, 6);
+  });
+});
+
+/** 時計を進めながら、映したコマを `frames` 枚渡す。間隔は `gap` (ms)。飛んだら true */
+function show(
+  clock: { now: number },
+  fix: ReturnType<typeof unslipper>,
+  video: HTMLVideoElement,
+  frames: number,
+  gap = 40,
+): boolean {
+  let jumped = false;
+  for (let i = 0; i < frames; i++) {
+    clock.now += gap;
+    if (fix.settleJump(video, {})) jumped = true;
+  }
+  return jumped;
+}
+
+/** 遅れを測れない端末の `unslipper` と、その時計 */
+function hiddenFix(hidden = true) {
+  const clock = { now: 0 };
+  return { clock, fix: unslipper(() => clock.now, hidden) };
+}
+
+describe("遅れを測れない端末は、読み込んでから 5 秒映したところで 1 回飛ぶ", () => {
+  test("5 秒前は飛ばず、5 秒で 1 回だけ飛ぶ", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    // 最初のコマは前のコマが無いので足さない。40 ms ずつ 125 コマで 4,960 ms
+    expect(show(clock, fix, video, SETTLE_JUMP_AFTER / 40)).toBe(false);
+    expect(show(clock, fix, video, 1)).toBe(true);
+    expect(video.currentTime).toBeCloseTo(10 + UNSLIP_STEP, 6);
+    clock.now += UNSLIP_EVERY;
+    expect(show(clock, fix, video, 500)).toBe(false);
+  });
+
+  test("コマの間隔が 250 ms を超えたぶんは足さない", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    // 1 コマ 1 秒でも 250 ms ずつ。最初のコマは足さないので、21 コマ目で 5 秒
+    expect(
+      show(clock, fix, video, SETTLE_JUMP_AFTER / FRAME_GAP_MOST, 1_000),
+    ).toBe(false);
+    expect(show(clock, fix, video, 1, 1_000)).toBe(true);
+  });
+
+  test("止めている・シークの最中のコマは足さない", () => {
+    const { clock, fix } = hiddenFix();
+    const state = { currentTime: 10, paused: true, seeking: false };
+    const video = state as unknown as HTMLVideoElement;
+    expect(show(clock, fix, video, 200)).toBe(false);
+    state.paused = false;
+    state.seeking = true;
+    expect(show(clock, fix, video, 200)).toBe(false);
+    state.seeking = false;
+    // 前のコマの時刻はシークの最中も進めているので、次のコマから 40 ms ずつ
+    expect(show(clock, fix, video, 124)).toBe(false);
+    expect(show(clock, fix, video, 1)).toBe(true);
+  });
+
+  test("5 秒になったとき飛べなければ飛ばず、飛べるようになった次のコマで飛ぶ", () => {
+    const { clock, fix } = hiddenFix();
+    const state = { currentTime: 10, paused: false, seeking: false };
+    const video = state as unknown as HTMLVideoElement;
+    expect(show(clock, fix, video, 120)).toBe(false);
+    // 途切れで飛んだ。そこから 3 秒は飛べない
+    expect(fix.stalled(video)).toBe(true);
+    expect(show(clock, fix, video, 6)).toBe(false);
+    clock.now += UNSLIP_EVERY;
+    state.seeking = true;
+    expect(fix.settleJump(video, {})).toBe(false);
+    state.seeking = false;
+    expect(fix.settleJump(video, {})).toBe(true);
+  });
+
+  test("`begin` で数え直し、もう 1 回飛べる。シークでは数え直さない", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    expect(show(clock, fix, video, 126)).toBe(true);
+    clock.now += UNSLIP_EVERY;
+    fix.seeked(video);
+    expect(show(clock, fix, video, 200)).toBe(false);
+    fix.begin(video);
+    expect(show(clock, fix, video, 125)).toBe(false);
+    expect(show(clock, fix, video, 1)).toBe(true);
+  });
+
+  test("別の `<video>` の `begin` は映した時間を消さない", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    const spare = fakeVideo(10);
+    expect(show(clock, fix, video, 100)).toBe(false);
+    fix.begin(spare);
+    expect(show(clock, fix, video, 26)).toBe(true);
+  });
+
+  test("状態の無い `<video>` は、`begin` を呼んだ直後と同じに扱う", () => {
+    const { clock, fix } = hiddenFix();
+    const fresh = fakeVideo(10);
+    const begun = fakeVideo(10);
+    fix.begin(begun);
+    expect(show(clock, fix, fresh, 126)).toBe(true);
+    clock.now += UNSLIP_EVERY;
+    expect(show(clock, fix, begun, 126)).toBe(true);
+  });
+
+  test("コマの時刻が無い (`requestVideoFrameCallback` が無い) ときは数えない", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    for (let i = 0; i < 500; i++) {
+      clock.now += 40;
+      expect(fix.settleJump(video)).toBe(false);
+    }
+  });
+
+  test("測れる端末では飛ばない。途切れても飛ばない", () => {
+    const { clock, fix } = hiddenFix(false);
+    const video = fakeVideo(10);
+    expect(show(clock, fix, video, 500)).toBe(false);
+    expect(fix.stalled(video)).toBe(false);
+    expect(video.currentTime).toBe(10);
+  });
+
+  test("測れない端末は、途切れたら飛ぶ (3 秒に 1 回まで)", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    expect(fix.stalled(video)).toBe(true);
+    clock.now += UNSLIP_EVERY - 1;
+    expect(fix.stalled(video)).toBe(false);
+  });
+});
+
+describe("観る画面の途切れ (`waited` で印を付け、`resumed` で飛ぶ)", () => {
+  test("最初のコマから 3 秒たったあとの途切れは、動き出したところで 1 回飛ぶ", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    show(clock, fix, video, 1);
+    clock.now += GRACE;
+    fix.waited(video);
+    expect(fix.resumed(video)).toBe(true);
+    clock.now += UNSLIP_EVERY;
+    expect(fix.resumed(video)).toBe(false);
+  });
+
+  test("最初のコマから 3 秒までと、まだコマが映っていないときの途切れは捨てる", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    fix.waited(video);
+    expect(fix.resumed(video)).toBe(false);
+    show(clock, fix, video, 1);
+    clock.now += GRACE - 1;
+    fix.waited(video);
+    expect(fix.resumed(video)).toBe(false);
+    // `begin` で最初のコマも数え直す
+    clock.now += 1;
+    fix.begin(video);
+    fix.waited(video);
+    expect(fix.resumed(video)).toBe(false);
+  });
+
+  test("最後の `seeking` (自分で飛んだものも含む) から 3 秒までの途切れは捨てる", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    show(clock, fix, video, 1);
+    clock.now += GRACE;
+    fix.seeked(video);
+    clock.now += GRACE - 1;
+    fix.waited(video);
+    expect(fix.resumed(video)).toBe(false);
+    clock.now += 1;
+    fix.waited(video);
+    expect(fix.resumed(video)).toBe(true);
+    // 自分で飛んだ (`jump`) あとの `seeking`。そこから 3 秒の途切れも捨てる (飛ぶ → 途切れる → また飛ぶ、を回さない)
+    fix.seeked(video);
+    clock.now += GRACE - 1;
+    fix.waited(video);
+    // 3 秒に 1 回の間を過ぎても、印が無いので飛ばない
+    clock.now += 1;
+    expect(fix.resumed(video)).toBe(false);
+  });
+
+  test("シークの最中の途切れは捨てる", () => {
+    const { clock, fix } = hiddenFix();
+    const state = { currentTime: 10, paused: false, seeking: true };
+    const video = state as unknown as HTMLVideoElement;
+    show(clock, fix, video, 1);
+    clock.now += GRACE;
+    fix.waited(video);
+    state.seeking = false;
+    expect(fix.resumed(video)).toBe(false);
+  });
+
+  test("印を付けたあとシークしたら、その印では飛ばない", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    show(clock, fix, video, 1);
+    clock.now += GRACE;
+    fix.waited(video);
+    fix.seeked(video);
+    expect(fix.resumed(video)).toBe(false);
+  });
+
+  test("飛べない間 (CM の先へ飛んでいる最中など) に動き出したら、印を下ろすだけ", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    show(clock, fix, video, 1);
+    clock.now += GRACE;
+    fix.waited(video);
+    expect(fix.resumed(video, false)).toBe(false);
+    expect(fix.resumed(video)).toBe(false);
+    expect(video.currentTime).toBe(10);
+  });
+
+  test("測れる端末では印を付けない", () => {
+    const { clock, fix } = hiddenFix(false);
+    const video = fakeVideo(10);
+    show(clock, fix, video, 1);
+    clock.now += GRACE;
+    fix.waited(video);
+    expect(fix.resumed(video)).toBe(false);
+  });
+});
+
+describe("自分で飛んだシーク (`own`)", () => {
+  test("`jump` のあと立ち、その `<video>` の `landed` で下りる。`seeked` では下りない", () => {
+    const { fix } = hiddenFix();
+    const video = fakeVideo(10);
+    const spare = fakeVideo(10);
+    expect(fix.own(video)).toBe(false);
+    expect(fix.jump(video)).toBe(true);
+    expect(fix.own(video)).toBe(true);
+    expect(fix.own(spare)).toBe(false);
+    fix.seeked(video);
+    expect(fix.own(video)).toBe(true);
+    fix.landed(spare);
+    expect(fix.own(video)).toBe(true);
+    fix.landed(video);
+    expect(fix.own(video)).toBe(false);
+  });
+
+  test("`seeked` が来なくても 3 秒たてば下りる", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    fix.jump(video);
+    clock.now += GRACE - 1;
+    expect(fix.own(video)).toBe(true);
+    clock.now += 1;
+    expect(fix.own(video)).toBe(false);
+  });
+
+  test("測った遅れで飛んだときも立つ", () => {
+    const { fix } = hiddenFix(false);
+    const video = fakeVideo(10);
+    expect(fix.check(video, 9)).toBe(true);
+    expect(fix.own(video)).toBe(true);
   });
 });
 

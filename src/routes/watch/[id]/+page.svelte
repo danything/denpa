@@ -660,6 +660,7 @@
               ontimeupdate={player.events.timeupdate}
               onseeked={player.events.seeked}
               onsuspend={player.events.suspend}
+              onloadstart={player.events.loadstart}
               onloadedmetadata={player.events.loadedmetadata}
               onvolumechange={player.events.volumechange}
               onerror={player.events.error}
