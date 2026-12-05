@@ -29,7 +29,7 @@ import {
 import { availableParallelism, cpus, totalmem } from "node:os";
 import { basename, join } from "node:path";
 
-import { and, eq, isNotNull, max, ne } from "drizzle-orm";
+import { and, desc, eq, isNotNull, max, ne } from "drizzle-orm";
 
 import { HW_CODECS, type HwCodec, type HwKind, SOFTWARE_CODECS } from "../hw";
 import { probeVideo } from "./cm";
@@ -812,6 +812,41 @@ async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
 }
 
 /**
+ * **古い組み合わせの行を消す。** 新しい組み合わせで全部を失敗なく測れたら、ほかの組み合わせの行は要らない。
+ * それまでは、いまの組み合わせの 1 つ前 (いちばん新しく測ったもの) だけを残す。いつも失敗するエンコーダがあっても、
+ * 組み合わせが変わるたびに行が溜まらないようにする
+ */
+function pruneRigs(key: string): void {
+  if (pruned === key) return;
+  if (rowsOf(key).every((row) => row.error === null)) {
+    orm()
+      .delete(encodeMeasurements)
+      .where(ne(encodeMeasurements.rig, key))
+      .run();
+    pruned = key;
+    return;
+  }
+  const previous = orm()
+    .select({ rig: encodeMeasurements.rig })
+    .from(encodeMeasurements)
+    .where(ne(encodeMeasurements.rig, key))
+    .groupBy(encodeMeasurements.rig)
+    .orderBy(desc(max(encodeMeasurements.measured_at)))
+    .limit(1)
+    .get()?.rig;
+  if (previous === undefined) return;
+  orm()
+    .delete(encodeMeasurements)
+    .where(
+      and(
+        ne(encodeMeasurements.rig, key),
+        ne(encodeMeasurements.rig, previous),
+      ),
+    )
+    .run();
+}
+
+/**
  * **測るものを 1 つ選んで測る。** 測り終えたら次を見る。止められたときは、次の合図か見直しまで待つ
  * (すぐ始めると同じ所で止まり続ける)。始められるものが無ければ、待っている理由を覚えておく
  */
@@ -834,14 +869,7 @@ async function step(): Promise<void> {
   });
   if (tasks.length === 0) {
     waiting = null;
-    // 新しい組み合わせで全部を測れたら、前の組み合わせの行は要らない。失敗した行が残っている間は、前の値を残しておく
-    if (pruned !== rig && rowsOf(rig).every((row) => row.error === null)) {
-      orm()
-        .delete(encodeMeasurements)
-        .where(ne(encodeMeasurements.rig, rig))
-        .run();
-      pruned = rig;
-    }
+    pruneRigs(rig);
     return;
   }
   let reason: GateWait | null = null;
@@ -875,14 +903,14 @@ function kick(): void {
 
 /** ほかの処理の合図。測っていれば止めるかを見る。測っていなければ、終わった合図で測るものを探す */
 function onSignal(signal: MeasureSignal): void {
+  // 変換が終わってから空ける時間 (`measure-read.CONVERSION_QUIET`) がたったら、もう一度見る。測っている最中でも置く
+  if (signal === "conversion-end")
+    setTimeout(kick, CONVERSION_QUIET + 1_000).unref();
   if (current !== null) {
     watchCurrent();
     return;
   }
   if (signal !== "encode-start" && signal !== "conversion-start") kick();
-  // 変換が終わってから空ける時間 (`measure-read.CONVERSION_QUIET`) がたったら、もう一度見る
-  if (signal === "conversion-end")
-    setTimeout(kick, CONVERSION_QUIET + 1_000).unref();
 }
 
 /**
