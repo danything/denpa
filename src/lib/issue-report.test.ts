@@ -334,11 +334,18 @@ describe("環境の欄", () => {
 
   test("スリープからの復帰は、サーバが Windows か Mac のときだけ GPU の次に入れる。伏せても文言が残る", () => {
     const at = new Date("2026-12-06T21:00:00+09:00").getTime();
-    const problem =
-      "IOPMSchedulePowerEvent が 0xe00002c1 を返しました。root で動いていないと置けません";
+    // power.ts と awake.ts が返す、起こせない理由
+    const problems = [
+      "IOPMSchedulePowerEvent が 0xe00002c1 を返しました。root で動いていないと置けません",
+      "SetWaitableTimer が失敗しました (エラー 5)",
+      "この PC はタイマーでスリープから復帰できません (SetWaitableTimer が ERROR_NOT_SUPPORTED を返しました)",
+    ];
     const cases: [Parameters<typeof wakeText>[0], string][] = [
       [{ at, problem: null }, "12/6(日) 21:00 に起こします"],
-      [{ at, problem }, `⚠ 録画の前にスリープから起こせません: ${problem}`],
+      ...problems.map((problem): [Parameters<typeof wakeText>[0], string] => [
+        { at, problem },
+        `⚠ 録画の前にスリープから起こせません: ${problem}`,
+      ]),
       [{ at: null, problem: null }, "起こす予定はありません"],
     ];
     for (const [wake, text] of cases) {
@@ -347,7 +354,7 @@ describe("環境の欄", () => {
       expect(environment).toContain(
         ` / GPU: ${parts.gpu} / スリープからの復帰: ${text} / 端末: `,
       );
-      expect(redact(environment, { hosts: ["denpa.local"] })).toBe(environment);
+      expect(redact(environment, { hosts: ["mac"] })).toBe(environment);
     }
     expect(environmentText({ ...parts, agents: [] })).not.toContain("スリープ");
   });
