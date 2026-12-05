@@ -587,7 +587,7 @@ export class ScheduleProgress {
    * `table_id` + 局 + TS で決まり、`version_number` はその単位で動く。
    * 局に 1 つだけ持つと、**基本 (0x50〜) と詳細 (0x58〜) を行き来するたびにバージョンが違い、
    * 数えたものを全部捨てる。** 揃ったと分かることが無く、どのチャンネルも上限の 10 分
-   * (denpa の `EPG_CHANNEL_TIMEOUT`) まで開いたままになる。
+   * (denpa が 1 チャンネルを開いておく上限) まで開いたままになる。
    */
   private readonly version = new Map<number, number>();
 
@@ -629,7 +629,7 @@ export class ScheduleProgress {
    * **`0x52`〜`0x57` は永久に来ない**。
    *
    * `0x50` から `last_table_id` まで全部を待つと、詳細を持つ局が**一度も「揃った」にならず**、
-   * どのチャンネルも上限の 10 分 (denpa の `EPG_CHANNEL_TIMEOUT`) まで開いたままになる
+   * どのチャンネルも上限の 10 分 (denpa が 1 チャンネルを開いておく上限) まで開いたままになる
    * (実機で、詳細の無い BS11 だけが早く閉じていた)。
    *
    * 見かけた表と、`last_table_id` が指す表だけを見る。
