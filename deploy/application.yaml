@@ -53,7 +53,7 @@ spec:
         # 手で触らない
         imageMarks:
           denpa: sha-0530018c405b
-          agent: sha-9e4e26a6460c
+          agent: sha-97c6bf9657a3
 
         denpa:
           # LAN から来たときだけ何も聞かずに通す (docs/auth.md)
