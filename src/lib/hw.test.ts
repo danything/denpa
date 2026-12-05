@@ -97,4 +97,10 @@ describe("画面の欄を重ねる", () => {
     // 録画の H.265 にソフトウェアは無い
     expect(applyChoice(before, [A], "hevc", HW_SOFTWARE, false)).toBe(before);
   });
+
+  test("いま見えないデバイスを選んでいれば、自動が来ても消さない", () => {
+    const before = { h264: B.path };
+    expect(applyChoice(before, [A], "h264", HW_AUTO, true)).toBe(before);
+    expect(applyChoice(before, [A, B], "h264", HW_AUTO, true)).toEqual({});
+  });
 });

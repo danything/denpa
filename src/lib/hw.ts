@@ -103,7 +103,8 @@ export function manualChoice(
 
 /**
  * **設定画面の欄の値を、前の選択に重ねる。** `HW_AUTO` は消し (自動)、ソフトウェア・`HW_EVERY`・見えているデバイスは書く。
- * 欄が無いコーデックと、知らない値 (画面を開いたあとに GPU が変わった) は前のまま
+ * 欄が無いコーデックと、知らない値 (画面を開いたあとに GPU が変わった) は前のまま。
+ * 前の選択がいま見えないデバイスなら、画面には「自動」と出るので、`HW_AUTO` が来ても消さない (デバイスが戻れば、また使う)
  */
 export function applyChoice(
   before: HwChoice,
@@ -115,6 +116,11 @@ export function applyChoice(
   if (value === null) return before;
   const next: HwChoice = { ...before };
   if (value === HW_AUTO) {
+    if (
+      before[codec] !== undefined &&
+      manualChoice(before, devices, codec, software) === null
+    )
+      return before;
     delete next[codec];
     return next;
   }

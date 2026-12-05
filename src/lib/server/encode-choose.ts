@@ -295,6 +295,7 @@ function manualOrder(
  *
  * - CPU は、1 日の録画時間 × 選んだものの「1 秒の素材に使う CPU 秒」の和を、使えるコアで割る。使えるコアは
  *   「コア数 × `HEADROOM`」と「並べる本数 × 1 本が使うコアの数の平均」の小さいほう (並べる本数で切り捨てた端数のコアは使われない)。
+ *   平均は CPU 秒で重みを付ける (GPU の 1 本は CPU をほとんど使わないので、使えるコアを小さく見積もらない)。
  *   1 本が使うコアの数が分からなければ前者だけ
  * - GPU は、まとまりごとに 1 日の録画時間 × 「1 秒の素材にかかる秒」(1 ÷ 速さ) の和を、枚数 × `HEADROOM` で割る。
  *   並べたぶん速くなるとは数えない (録画の引数で並べた速さは測らないので、控えめな側に寄せる)
@@ -306,7 +307,8 @@ export function encodeTime(
   o: { daily: number; cores: number; concurrency: number },
 ): number | null {
   let cpuNeed = 0;
-  const cores: number[] = [];
+  let coresWeighted = 0;
+  let coresWeight = 0;
   const gpu = new Map<string, { need: number; count: number }>();
   let any = false;
   for (const candidate of chosen) {
@@ -316,8 +318,11 @@ export function encodeTime(
     if (measure.cpu !== null) {
       cpuNeed += o.daily * measure.cpu;
       any = true;
+      if (measure.cores !== null && measure.cpu > 0) {
+        coresWeighted += measure.cores * measure.cpu;
+        coresWeight += measure.cpu;
+      }
     }
-    if (measure.cores !== null) cores.push(measure.cores);
     if (!isSoftware(candidate) && measure.speed !== null) {
       const group = gpu.get(candidate.encoder) ?? {
         need: 0,
@@ -331,9 +336,9 @@ export function encodeTime(
   if (!any) return null;
   const byCores = o.cores * HEADROOM;
   const usable =
-    cores.length === 0
+    coresWeight === 0
       ? byCores
-      : Math.min(byCores, o.concurrency * mean(cores));
+      : Math.min(byCores, (o.concurrency * coresWeighted) / coresWeight);
   let time = usable > 0 ? cpuNeed / usable : 0;
   for (const group of gpu.values())
     time = Math.max(time, group.need / (group.count * HEADROOM));
@@ -347,7 +352,7 @@ export function encodeTime(
  *   追いつくまで繰り返す。替えても減らないなら、画質を満たすうちでいちばん速いものにして `behind` にする。
  *   画質の劣る候補までは下げない (持ち主が決めた)
  * - **待ち行列が `RAW_DIR` を埋めつつあれば (`pressure`)、自動のコーデックは速い候補を先にする。** 測った速さがあれば画質を満たすうちでいちばん速いもの、
- *   測る前なら今までの順 (GPU → ソフトウェア)。手で選んだコーデックは替えない
+ *   それより速いものが無いときと測る前は測る前の GPU (今までの順の GPU → ソフトウェア)。手で選んだコーデックは替えない
  * - 試す順は、選んだもの → 並びの残り (画質を満たすものが先)。ソフトウェアを選んでいれば、落ちたときに GPU を試す
  */
 export function chooseRecord(input: RecordInput): RecordPlan {
@@ -457,21 +462,24 @@ function fastestGood(ranked: readonly Ranked[]): RecordCandidate | undefined {
 
 /**
  * 待ち行列が溜まったときに先にする候補。測った速さがあれば、画質を満たすうちでいちばん速いもの (選んだものより速いときだけ)。
- * 選んだものの速さが分からなければ (測る前・測れない)、今までの順 (GPU → ソフトウェア) の先頭
+ * それより速いものが無いか、選んだものの速さが分からなければ (測る前・測れない)、測る前の GPU (今までの順で GPU が先)。
+ * 測る前の GPU も無ければ選んだまま。画質の劣る GPU には替えない
  */
 function quicker(
   ranked: readonly Ranked[],
   chosen: RecordCandidate | undefined,
 ): RecordCandidate | undefined {
   const speed = chosen?.measure?.speed ?? null;
-  if (speed === null) {
-    if (chosen === undefined || !isSoftware(chosen)) return chosen;
-    return ranked.find((r) => !isSoftware(r.candidate))?.candidate ?? chosen;
+  if (speed !== null) {
+    const fastest = fastestGood(ranked);
+    if (fastest !== undefined && (fastest.measure?.speed ?? 0) > speed)
+      return fastest;
   }
-  const fastest = fastestGood(ranked);
-  return fastest !== undefined && (fastest.measure?.speed ?? 0) > speed
-    ? fastest
-    : chosen;
+  if (chosen === undefined || !isSoftware(chosen)) return chosen;
+  return (
+    ranked.find((r) => !isSoftware(r.candidate) && r.quality === "unmeasured")
+      ?.candidate ?? chosen
+  );
 }
 
 /** 画面に出す、選び方の注意。画質の目標に届かないコーデックと、追いつかないとき */

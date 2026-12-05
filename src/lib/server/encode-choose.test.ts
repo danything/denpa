@@ -340,6 +340,39 @@ describe("録画のエンコーダ", () => {
     ).toEqual([A310, "software"]);
   });
 
+  test("1 本が使うコアの数は CPU 秒で重みを付ける。GPU の 1 本で使えるコアを小さく見積もらない", () => {
+    // svt-av1 (CPU 秒 30・15 コア) と A310 (CPU 秒 0.3・1 コア)。重みが無ければ平均 8 コア × 2 本 = 16 で割る
+    const time = encodeTime([sw(svt), gpu(A310, a310h264)], {
+      daily: 3600,
+      cores: 22,
+      concurrency: 2,
+    });
+    const weighted = (15 * 30 + 1 * 0.3) / 30.3;
+    expect(time).toBeCloseTo((3600 * 30.3) / Math.min(22 * 0.8, 2 * weighted));
+  });
+
+  test("ソフトウェアだけ測れて GPU を測れなかったとき、待ち行列が溜まったら測る前の GPU を先にする", () => {
+    const failed = input({
+      candidates: { av1: [sw(svt), gpu(A310, null)] },
+    });
+    expect(first(chooseRecord(failed), "av1")).toEqual(["software", A310]);
+    expect(first(chooseRecord({ ...failed, pressure: true }), "av1")).toEqual([
+      A310,
+      "software",
+    ]);
+  });
+
+  test("待ち行列が溜まっても、画質の劣る GPU には替えない", () => {
+    const poorGpu = measure({ bytes: 1900, speed: 8, xpsnr: [39, 39] });
+    const plan = chooseRecord(
+      input({
+        pressure: true,
+        candidates: { av1: [sw(svt), gpu(A310, poorGpu)] },
+      }),
+    );
+    expect(first(plan, "av1")).toEqual(["software", A310]);
+  });
+
   test("GPU が無ければソフトウェアだけ", () => {
     const plan = chooseRecord(
       input({ candidates: { av1: [sw(svt)], h264: [sw(x264)] } }),

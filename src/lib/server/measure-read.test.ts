@@ -4,6 +4,7 @@ import {
   cgroupLimits,
   CONVERSION_QUIET,
   deviceIdentity,
+  deviceModel,
   type DueCandidate,
   type DueRow,
   dueTasks,
@@ -150,6 +151,35 @@ describe("deviceIdentity", () => {
         link,
       ),
     ).toBe("videotoolbox (Apple)");
+  });
+});
+
+describe("deviceModel", () => {
+  const files: Record<string, string> = {
+    "/sys/class/drm/renderD128/device/vendor": "0x8086\n",
+    "/sys/class/drm/renderD128/device/device": "0x56a6\n",
+    "/sys/class/drm/renderD129/device/vendor": "0x8086\n",
+  };
+  const read = (path: string) => files[path] ?? null;
+  const link = (path: string) =>
+    path.endsWith("/device/driver") ? "i915" : null;
+
+  test("renderD* で作り手・型番・ドライバが読めれば型番", () => {
+    expect(deviceModel({ path: "/dev/dri/renderD128" }, read, link)).toBe(
+      "0x8086 0x56a6 i915",
+    );
+  });
+
+  test("どれか読めなければ null (まとめない)", () => {
+    expect(deviceModel({ path: "/dev/dri/renderD129" }, read, link)).toBeNull();
+    expect(
+      deviceModel({ path: "/dev/dri/renderD128" }, read, () => null),
+    ).toBeNull();
+  });
+
+  test("renderD* でなければ null", () => {
+    expect(deviceModel({ path: "/dev/nvidia0" }, read, link)).toBeNull();
+    expect(deviceModel({ path: "videotoolbox" }, read, link)).toBeNull();
   });
 });
 
