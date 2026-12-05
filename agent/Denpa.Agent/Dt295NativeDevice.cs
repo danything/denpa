@@ -22,7 +22,7 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
     /// プロセスが終わるとき (<c>--dt295-probe</c> などの CLI も) と、捕まえていない例外でプロセスが落ちるときに、書いた設定を戻して閉じる
     /// (<see cref="It930xDevice"/> と同じ)。戻さずに終わると、次に開くときに前の実行が書いた hook が残っていて、
     /// Linux はポートの電源を入れ直し、ほかの OS は挿し直すまで開けない。エージェントは止まるときに閉じ終えている (Program.cs の ApplicationStopped) ので何もしない。
-    /// プロセスを落とされたとき (SIGKILL・タスク マネージャー) は、どちらも呼ばれない
+    /// プロセスを SIGKILL やタスク マネージャーで落とされたときは、どちらも呼ばれない。Android では、アプリの更新・強制停止と、メモリ不足などでシステムが落とすときも同じ
     /// </summary>
     static Dt295NativeDevice()
     {

@@ -581,6 +581,12 @@ asicen-userland の機材。Linux ではファームウェア待ちだけ) と�
 - USB のカードリーダーを自前の CCID で開くのは、`Readers` が null でない OS (Linux と Android) だけです。Windows と macOS は PC/SC を使います (`CardLinks`)
 - ポートの電源の入れ直し (`PowerCycle`) は Linux だけです。ほかの OS では null で、PIX-DT295 は挿し直しを求めて断ります。
   そのため PIX-DT295 は、止まるとき・プロセスが終わるときに書いた設定を戻して閉じます (Windows の install.ps1 はプロセスを落とさず `denpa-agent --stop` で止める)
+- Android のアプリが使える USB の API (`UsbManager`・`UsbDeviceConnection`) には、ポートの電源を入れ直す操作がありません。
+  受け取った fd に `USBDEVFS_RESET` を出すことはできますが、電源を切らないリセットで PIX-DT295 が起動直後の状態に戻るかは実機で確かめていないので、使いません
+  (Linux では `authorized` の書き換えでは戻らなかった)。
+  アプリの更新・強制停止のときと、メモリ不足や子プロセスの制限でシステムが落とすときは、エージェントにも SIGKILL が届き、設定を戻せません ([install-android.md](install-android.md#止める始める))。
+  常駐サービスが止められたときは、アプリがエージェントに SIGTERM を送り、それから 10 秒は端末をスリープさせません (`DenpaService.onDestroy`)。
+  エージェントが録画中と答えていたら、続けて SIGINT も送り、録画を待たずに終了させます (常駐サービスが無くなると録画を続けられないため)
 - `USB_BROKER` が無い Linux は `SysfsUsbHost` です。Android の bionic でも .NET は OS を Linux と答えるので、Android かどうかは `USB_BROKER` で決めます。
   `GET /denpa/about` の `os` は、`USB_BROKER` があれば `android` です
 - テストは `UsbHostTests.cs` と `UsbBrokerTests.cs` です。機材ごとの探し方は偽の `IUsbHost` で、`SysfsUsbHost` は作った sysfs で、`BrokerUsbHost` は偽のアプリが送る memfd の fd で確かめます
