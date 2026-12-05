@@ -150,7 +150,7 @@ function Invoke-AgentCommand([string]$Exe, [string]$Arg) {
     # エージェントは UTF-8 で出力する。PowerShell はコンソールの文字コードで読むので、読む間だけ UTF-8 にする。
     # コンソールが無いと書き換えられないことがある。そのときはそのまま読む
     $encoding = [Console]::OutputEncoding
-    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
+    try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { Write-Verbose "OutputEncoding: $_" }
     try {
         $lines = @(& $Exe $Arg 2>&1)
         $script:AgentCommandError = (@($lines | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { $_.ToString() }) -join ' ').Trim()
@@ -158,7 +158,7 @@ function Invoke-AgentCommand([string]$Exe, [string]$Arg) {
     } finally {
         $env:AGENT_PORT = $saved[0]
         $env:TUNERS_FILE = $saved[1]
-        try { [Console]::OutputEncoding = $encoding } catch { }
+        try { [Console]::OutputEncoding = $encoding } catch { Write-Verbose "OutputEncoding: $_" }
     }
 }
 
