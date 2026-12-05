@@ -79,6 +79,12 @@ public sealed class Dt295NativeI2c(Dt295NativeLink link, Action<string>? trace =
         foreach (var (address, value) in saved.Reverse()) link.Write32(address, value);
     }
 
+    /// <summary>
+    /// <see cref="Prepare"/> が書く前に控えた値 (途中で失敗したときは、そこまでのもの) を逆の順に戻す。
+    /// 機材を開くとき、準備の前に戻し方に積む (準備の途中で制御転送が失敗しても、書いた所までを戻すため)
+    /// </summary>
+    public void RestorePrepared() => Restore([.. _saved]);
+
     private readonly List<(uint Address, uint Value)> _saved = [];
 
     /// <summary>書く直前に元の値を読んで控える (クロックを入れる前の読み値を戻す値にしない)</summary>
@@ -110,7 +116,30 @@ public sealed class Dt295NativeI2c(Dt295NativeLink link, Action<string>? trace =
     /// <summary>書く n バイト、続けて読む m バイトを 1 転送で (仕様書 6.4 の 1 転送)。復調は書く側と読む側を別の転送にする (仕様書 7.0)</summary>
     public byte[] Transfer(int address, ReadOnlySpan<byte> write, int read)
     {
+        try
+        {
+            return TransferCore(address, write, read);
+        }
+        catch (IOException error) when (error is not Dt295NativeException)
+        {
+            // 制御転送が失敗した (時間切れ・USB が抜けた)。転送がどこまで進んだか分からず、STOP を出す制御転送も失敗しうるので、ここでは何も書かない。
+            // 次の転送の前に、バスエラーのときと同じ初期化 (Reset) をする。閉じるときに設定を戻す処理を再試行するとき、途中で止まった転送を持ち越さないため
+            _resetBeforeNext = true;
+            throw;
+        }
+    }
+
+    /// <summary>次の転送の前に <see cref="Reset"/> する (前の転送が制御転送の失敗で途中で止まった)</summary>
+    private bool _resetBeforeNext;
+
+    private byte[] TransferCore(int address, ReadOnlySpan<byte> write, int read)
+    {
         if (write.Length + read > MaxBytes) throw new ArgumentOutOfRangeException(nameof(write), "1 転送の上限を超えています");
+        if (_resetBeforeNext)
+        {
+            Reset();
+            _resetBeforeNext = false;
+        }
         Transfers++;
         trace?.Invoke($"I2C {address:X2} W {Convert.ToHexString(write)}{(read > 0 ? $" R {read}" : "")}");
         // 1. 使用中なら少し待つ (仕様書は失敗にするとだけ書く)。直前の転送を STOP で終えていれば、次の制御転送が出るまでに

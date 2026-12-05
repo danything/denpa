@@ -206,6 +206,40 @@ internal sealed class Dt295Fake : IUsbDevice
     /// <summary>true なら制御転送がすべて時間切れになる (実機の USB が止まった様子)</summary>
     public bool Wedged;
 
+    /// <summary>true なら、取り込みを始めたあとは止める書き込みをしても 0x1902010 が 0 に戻らない</summary>
+    public bool CaptureStuck;
+
+    /// <summary>
+    /// 0 より大きければ、この回数だけ次の制御転送を時間切れにする (一時的な時間切れ)。<see cref="FailAfter"/> が 0 より大きければ、その回数の制御転送を通してから数え始める
+    /// </summary>
+    public int FailControls;
+
+    /// <summary><see cref="FailControls"/> を始める前に通す制御転送の数</summary>
+    public int FailAfter;
+
+    /// <summary>true なら、時間切れにする OUT の制御転送も機材では効かせる (書けたのに応答が返らなかった様子)</summary>
+    public bool FailAfterEffect;
+
+    /// <summary>あれば、制御転送ごとに呼び、true ならその制御転送を時間切れにする (<see cref="FailControls"/> より先に見る)</summary>
+    public Func<bool>? FailWhen;
+
+    /// <summary>あれば、OUT の制御転送ごとに書く先のアドレス (窓を通したものは元のアドレス) と先頭の 4 バイトを渡し、true ならその制御転送を時間切れにする</summary>
+    public Func<uint, uint, bool>? FailWrite;
+
+    /// <summary>この制御転送を時間切れにするか (<see cref="FailWhen"/>・<see cref="FailControls"/>)。制御転送のロックの中で呼ぶ</summary>
+    private bool FailNow()
+    {
+        if (FailWhen?.Invoke() == true) return true;
+        if (FailControls <= 0) return false;
+        if (FailAfter > 0)
+        {
+            FailAfter--;
+            return false;
+        }
+        FailControls--;
+        return true;
+    }
+
     /// <summary>0xF10080〜0xF100FF を読んだ回数。以前の方式では読むと実機の常駐イメージが時間切れになった語なので、エージェントは読まない</summary>
     public int ReadsF10080;
 
@@ -221,6 +255,7 @@ internal sealed class Dt295Fake : IUsbDevice
     public uint Load(uint address, int size)
     {
         if (address is >= 0xF10080 and <= 0xF100FF) ReadsF10080++;
+        if (CaptureStuck && address == 0x1902010 && CaptureStarted) return 0x02000000;
         if (I2cDead && address is >= 0xFD8FE0 and < 0xFD9000) return 0;
         switch (address)
         {
@@ -297,7 +332,7 @@ internal sealed class Dt295Fake : IUsbDevice
                 Wp = WpOnStart;
                 return;
             case 0x1902010 when value == 0x04000000:
-                CaptureStarted = false;
+                if (!CaptureStuck) CaptureStarted = false;
                 return;
             case 0x1902010:
                 return;
@@ -393,7 +428,18 @@ internal sealed class Dt295Fake : IUsbDevice
 
     public void ControlOut(byte requestType, byte request, ushort value, ushort index, ReadOnlySpan<byte> data, int timeoutMs)
     {
-        lock (_controlGate) ControlOutCore(requestType, request, value, index, data);
+        lock (_controlGate)
+        {
+            var target = Resolve(((uint)(value & 0xFF00) << 8) | index, write: true);
+            var first = data.Length >= 4 ? BinaryPrimitives.ReadUInt32BigEndian(data) : 0;
+            if (FailNow() || FailWrite?.Invoke(target, first) == true)
+            {
+                if (FailAfterEffect) ControlOutCore(requestType, request, value, index, data);
+                else Controls++;
+                throw new IOException("制御転送 (OUT) (時間切れ)");
+            }
+            ControlOutCore(requestType, request, value, index, data);
+        }
         if (value == 0x0C7D && Interlocked.Exchange(ref AfterRequest, null) is { } hook) hook();
     }
 
@@ -401,6 +447,7 @@ internal sealed class Dt295Fake : IUsbDevice
     {
         Controls++;
         if (Wedged) throw new IOException("制御転送 (IN) (時間切れ)");
+        if (FailNow()) throw new IOException("制御転送 (IN) (時間切れ)");
         if (request != 0xBC || requestType != 0xC0) throw new InvalidOperationException("0xBC 以外の IN");
         var address = Resolve(((uint)(value & 0xFF00) << 8) | index, write: false);
         if (data.Length == 4 && (address & 3) == 0)
