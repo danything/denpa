@@ -113,7 +113,8 @@ export function measuredRows(purpose: MeasureRow["purpose"]): MeasureRow[] {
  * `seconds` はエンコードした元の長さ、`rtime`・`cpu` は `-benchmark` のかかった時間と utime + stime。
  * 混ぜるのは、いまの組み合わせで失敗していない行の速さ (`speed`) と「1 秒の素材に使う CPU 秒」(`cpu_seconds`) だけ。
  * 大きさと画質は測ったときの値を使い、1 本が使うコアの数 (`cores`。本数の上限に使う) も混ぜない。
- * ほかと並んだ印 (`busy`) は外さない
+ * ほかと並んだ印 (`busy`) は外さない。ジョブの値は録画全体の 1 つなので、素材の位置ごとの行に同じ値を混ぜる
+ * (位置どうしの差は混ぜるたびに縮むが、録画の選び方は位置の平均の速さしか使わない)
  */
 export function noteJobSpeed(o: {
   codec: string;

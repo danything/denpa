@@ -224,7 +224,7 @@ export interface CodecPlan {
   codec: HwCodec;
   /** 手で選んだエンコーダを使う */
   manual: boolean;
-  /** 試す順。先頭が選んだもの。落ちたら次へ */
+  /** 試す順。先頭が選んだもの。失敗したら次へ */
   order: Slot[];
   /** 自動のときの並びと、候補ごとの画質 (画面の「詳しく」) */
   ranked: Ranked[];
@@ -353,7 +353,7 @@ export function encodeTime(
  *   画質の劣る候補までは下げない (持ち主が決めた)
  * - **待ち行列が `RAW_DIR` を埋めつつあれば (`pressure`)、自動のコーデックは速い候補を先にする。** 測った速さがあれば画質を満たすうちでいちばん速いもの、
  *   それより速いものが無いときと測る前は測る前の GPU (今までの順の GPU → ソフトウェア)。手で選んだコーデックは替えない
- * - 試す順は、選んだもの → 並びの残り (画質を満たすものが先)。ソフトウェアを選んでいれば、落ちたときに GPU を試す
+ * - 試す順は、選んだもの → 並びの残り (画質を満たすものが先)。ソフトウェアを選んでいれば、失敗したときに GPU を試す
  */
 export function chooseRecord(input: RecordInput): RecordPlan {
   const ranks = new Map<HwCodec, Ranked[]>();
@@ -411,7 +411,8 @@ export function chooseRecord(input: RecordInput): RecordPlan {
       }
     }
     if (best === null || round > 32) {
-      // 替えても減らない。画質を満たすうちでいちばん速いものを使う
+      // 替えても減らない。32 回は止まらなかったときの備え (替えるたびに時間が減り、候補の数で止まる)。
+      // 画質を満たすうちでいちばん速いものに替える。段階的に替えた組より大きくなることがあるが、追いつかないので速さを先にする
       for (const codec of auto) {
         const fastest = fastestGood(ranks.get(codec) ?? []);
         if (fastest !== undefined) current.set(codec, fastest);
@@ -430,6 +431,7 @@ export function chooseRecord(input: RecordInput): RecordPlan {
     if (manual !== undefined)
       return { codec, manual: true, order: manual, ranked, short: null };
     let chosen = current.get(codec);
+    // 待ち行列の決まりは溜まっている間だけの一時の替え先なので、`need`・`behind` (ふだんの組で追いつくか) には入れない
     if (input.pressure) chosen = quicker(ranked, chosen);
     const rest = ranked.filter((r) => r.candidate !== chosen);
     const first = ranked.find((r) => r.candidate === chosen);
