@@ -136,7 +136,7 @@ test("H.264・H.265 は初めから CQP で試し、ICQ では試さない", asy
   expect(describeDevice(device)).toBe(
     "VA-API: H.265 / H.264、ライブはデコードから GPU: H.265 / H.264",
   );
-  expect(liveHw("h264", {}, 0, devices)).toEqual({
+  expect(liveHw("h264", 0, devices)).toEqual({
     way: { device: device.path, kind: "vaapi" },
     full: true,
   });
@@ -158,7 +158,7 @@ test("B フレームを L1 の参照にできないドライバでは、H.264・
           .map((argv) => argv[argv.indexOf("-b_depth") + 1]),
       ).toEqual(["2", "1"]);
       expect(
-        hwArgs(hwChain(codec, {}, 0, devices)[0]!, codec).encoder.join(" "),
+        hwArgs(hwChain(codec, 0, devices)[0]!, codec).encoder.join(" "),
       ).toContain("-b_depth 1");
     }
   } finally {
@@ -178,7 +178,7 @@ test.each([
     calls.length = 0;
     try {
       const { devices } = await probe();
-      expect(hwChain("h264", {}, 0, devices)).toEqual([]);
+      expect(hwChain("h264", 0, devices)).toEqual([]);
       expect(calls.filter((argv) => argv.includes("h264_vaapi"))).toHaveLength(
         attempts,
       );
@@ -220,11 +220,11 @@ test("AV1 は ICQ が落ちたら CQP (-global_quality 75) で試し、通った
     "VA-API: AV1 (CQP) / H.265 / H.264、ライブはデコードから GPU: AV1 / H.265 / H.264",
   );
   // ライブはデコードから GPU の方式を、AV1 は CQP のまま採る
-  expect(liveHw("av1", {}, 0, devices)).toEqual({
+  expect(liveHw("av1", 0, devices)).toEqual({
     way: { device: device.path, kind: "vaapi", cqp: true },
     full: true,
   });
-  expect(liveHw("h264", {}, 0, devices)).toEqual({
+  expect(liveHw("h264", 0, devices)).toEqual({
     way: { device: device.path, kind: "vaapi" },
     full: true,
   });
@@ -375,7 +375,7 @@ test("MPEG-2 を GPU でデコードできなければ、エンコードする�
   const { devices } = await probe();
   expect(devices[0]!.vaapi).toEqual(["av1", "hevc", "h264"]);
   expect(devices[0]!.full).toEqual([]);
-  expect(liveHw("h264", {}, 0, devices)).toEqual({
+  expect(liveHw("h264", 0, devices)).toEqual({
     way: { device: devices[0]!.path, kind: "vaapi" },
     full: false,
   });
@@ -472,7 +472,7 @@ test("/dev/video* があれば、V4L2 M2M の 1 行で H.264 と H.265 だけ試
     ).toBe(false);
     warn.mockRestore();
     expect(describeDevice(v4l2)).toBe("V4L2 M2M: H.264");
-    expect(hwChain("h264", {}, 0, [v4l2])).toEqual([
+    expect(hwChain("h264", 0, [v4l2])).toEqual([
       { device: "v4l2m2m", kind: "v4l2m2m" },
     ]);
 
@@ -551,7 +551,7 @@ test("NVIDIA の GPU は 1 枚ずつ別の行で NVENC を試し、GPU の番号
       "デバイスが 3 個見つかり、3 個で GPU エンコードできます",
     );
     // ライブも番号を添えて NVENC に載る (デコードから GPU はしない)
-    expect(liveHw("av1", {}, 0, [n0, n1])).toEqual({
+    expect(liveHw("av1", 0, [n0, n1])).toEqual({
       way: { device: n1.path, kind: "nvenc", gpu: 1 },
       full: false,
     });
@@ -577,8 +577,8 @@ test("Windows で GPU が無ければ、行は 0 でソフトウェアにする"
   calls.length = 0;
   const { devices, message } = await onWindows(() => probe());
   expect(devices).toEqual([]);
-  expect(liveHw("h264", {}, 0, devices)).toBeNull();
-  expect(hwChain("h264", {}, 0, devices)).toEqual([]);
+  expect(liveHw("h264", 0, devices)).toBeNull();
+  expect(hwChain("h264", 0, devices)).toEqual([]);
   expect(message).toContain("ソフトウェアでエンコードします");
   // /dev の探し方は使わない。NVENC は 0 番が落ちたら止め、QSV・AMF は 4 番まで H.264 だけ試す
   // (QSV は番号ごとに GPU のメモリへ移す形と CPU のメモリのまま渡す形、AMF は高画質の指定と古い世代向けの指定の 2 回ずつ)
@@ -622,7 +622,7 @@ test("Windows は NVENC・QSV・AMF を番号ごとに試し、通った番号�
     "デバイスが 2 個見つかり、2 個で GPU エンコードできます",
   );
   // 同じコーデックを両方で使える。QSV はアダプタの番号を添える
-  expect(hwChain("h264", {}, 1, devices)).toEqual([
+  expect(hwChain("h264", 1, devices)).toEqual([
     { device: "qsv1", kind: "qsv", gpu: 1 },
     { device: "nvidia0", kind: "nvenc", gpu: 0 },
   ]);
@@ -663,7 +663,7 @@ test("AMF は高画質の指定で落ちたら古い世代向けの指定で試�
       "AMF: H.265 (古い世代向けの指定) / H.264 (古い世代向けの指定)",
     );
     // 録画もライブも、その行の指定で GPU に載る
-    const way = hwChain("h264", {}, 0, devices)[0]!;
+    const way = hwChain("h264", 0, devices)[0]!;
     expect(way).toEqual({
       device: "amf0",
       kind: "amf",
@@ -677,7 +677,7 @@ test("AMF は高画質の指定で落ちたら古い世代向けの指定で試�
       "-quality",
       "quality",
     ]);
-    expect(liveHw("hevc", {}, 0, devices)?.way).toMatchObject({
+    expect(liveHw("hevc", 0, devices)?.way).toMatchObject({
       kind: "amf",
       amfTranscoding: true,
     });
@@ -729,7 +729,7 @@ test("QSV は GPU のメモリへ移す形で落ちたら CPU のメモリのま
       "QSV: H.265 (CPU のメモリから渡す) / H.264 (CPU のメモリから渡す)",
     );
     // 録画もライブも、`hwupload` を挟まずに渡す。デバイスは同じ引数で開ける
-    const way = hwChain("h264", {}, 0, devices)[0]!;
+    const way = hwChain("h264", 0, devices)[0]!;
     expect(way).toEqual({
       device: "qsv0",
       kind: "qsv",
@@ -741,7 +741,7 @@ test("QSV は GPU のメモリへ移す形で落ちたら CPU のメモリのま
     expect(args.device).toContain(
       "qsv=qs,child_device=0,child_device_type=d3d11va",
     );
-    expect(liveHw("hevc", {}, 0, devices)?.way).toMatchObject({
+    expect(liveHw("hevc", 0, devices)?.way).toMatchObject({
       kind: "qsv",
       qsvSystem: true,
     });
@@ -774,9 +774,9 @@ test("QSV は GPU のメモリへ移す形が通れば、CPU のメモリのま�
       qsv: ["av1", "hevc", "h264"],
       qsvSystem: [],
     });
-    expect(
-      hwArgs(hwChain("h264", {}, 0, devices)[0]!, "h264").filter,
-    ).toContain("hwupload");
+    expect(hwArgs(hwChain("h264", 0, devices)[0]!, "h264").filter).toContain(
+      "hwupload",
+    );
     const lines = calls.map((argv) => argv.join(" "));
     expect(
       lines.some(
@@ -810,11 +810,11 @@ test("QSV もデコードから GPU で通せるかを試し、通ったコー�
     expect(describeDevice(device)).toBe(
       "QSV: AV1 / H.265 / H.264、ライブはデコードから GPU: H.265 / H.264",
     );
-    expect(liveHw("h264", {}, 0, devices)).toEqual({
+    expect(liveHw("h264", 0, devices)).toEqual({
       way: { device: "qsv0", kind: "qsv", gpu: 0 },
       full: true,
     });
-    expect(liveHw("av1", {}, 0, devices)?.full).toBe(false);
+    expect(liveHw("av1", 0, devices)?.full).toBe(false);
     // ライブと同じ引数で、試し素材を QSV のデコーダで読み、vpp_qsv でインタレ解除してエンコードする
     const full = calls
       .map((argv) => argv.join(" "))
@@ -843,7 +843,7 @@ test("AMF は高画質の指定が通れば、古い世代向けの指定を試�
     amfTranscoding: [],
     qsvSystem: [],
   });
-  expect(hwChain("av1", {}, 0, devices)).toEqual([
+  expect(hwChain("av1", 0, devices)).toEqual([
     { device: "amf0", kind: "amf", gpu: 0 },
   ]);
   const lines = calls.map((argv) => argv.join(" "));
@@ -930,7 +930,7 @@ test("Mac でハードウェアのエンコーダが見えなければ、行は 
   calls.length = 0;
   const { devices, message } = await onMac(() => probe());
   expect(devices).toEqual([]);
-  expect(liveHw("hevc", {}, 0, devices)).toBeNull();
+  expect(liveHw("hevc", 0, devices)).toBeNull();
   expect(message).toContain("ソフトウェアでエンコードします");
   // VideoToolbox の H.265 と H.264 だけを試す (AV1 のエンコーダは無い)。/dev の探し方は使わない
   const lines = calls.map((argv) => argv.join(" "));
@@ -954,10 +954,10 @@ test("Mac は VideoToolbox の 1 行で、通ったコーデックだけ使う",
   expect(message).toBe(
     "デバイスが 1 個見つかり、1 個で GPU エンコードできます",
   );
-  expect(hwChain("h264", {}, 0, devices)).toEqual([
+  expect(hwChain("h264", 0, devices)).toEqual([
     { device: "videotoolbox", kind: "videotoolbox" },
   ]);
-  expect(hwChain("hevc", {}, 0, devices)).toEqual([]);
+  expect(hwChain("hevc", 0, devices)).toEqual([]);
 });
 
 /** Android の探し方 (`probeAndroid`)。OS の名前と、アプリが渡すエンコーダの名前を差し替える */
@@ -984,7 +984,7 @@ test("Android でハードウェアのエンコーダの名前が無ければ、
   expect(devices).toEqual([]);
   // 名前を渡さずに試すと、ソフトウェアの c2.android.* が開いて通ってしまう。/dev の探し方も使わない
   expect(calls).toEqual([]);
-  expect(liveHw("h264", {}, 0, devices)).toBeNull();
+  expect(liveHw("h264", 0, devices)).toBeNull();
   expect(message).toBe(
     "MediaCodec のハードウェアのエンコーダが見つかりません。ソフトウェアでエンコードします",
   );
@@ -1024,14 +1024,14 @@ test("Android は名前のあるコーデックだけを名前で試し、通っ
   expect(message).toBe(
     "デバイスが 1 個見つかり、1 個で GPU エンコードできます",
   );
-  expect(hwChain("h264", {}, 0, devices)).toEqual([
+  expect(hwChain("h264", 0, devices)).toEqual([
     {
       device: "mediacodec",
       kind: "mediacodec",
       codecName: "c2.qti.avc.encoder",
     },
   ]);
-  expect(hwChain("hevc", {}, 0, devices)).toEqual([]);
+  expect(hwChain("hevc", 0, devices)).toEqual([]);
 });
 
 test("Android で名前を渡したエンコーダがどれも落ちれば、行は 0 でソフトウェアにする", async () => {

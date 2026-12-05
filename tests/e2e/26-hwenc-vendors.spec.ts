@@ -38,7 +38,11 @@ test.describe("GPU でエンコードする", () => {
     );
     // AV1 をエンコードできるデバイスは無いので、AV1 のエンコーダを選ぶ欄は出ない
     await expect(page.getByTestId("hw-av1")).toHaveCount(0);
-    await expect(page.getByTestId("hw-h264")).toHaveValue(mpp);
+    // 何も選んでいなければ自動。まだ測っていないので H.264 は GPU を先にする (測る前の順)
+    await expect(page.getByTestId("hw-h264")).toHaveValue("auto");
+    await expect(
+      page.getByTestId("hw-h264").locator('option[value="auto"]'),
+    ).toHaveText("自動 (mpp_service (Rockchip))");
 
     // 両方エンコードすると、AV1 はソフトウェア、H.264 は h264_rkmpp (デバイスは引数に出ない)
     await syncEpg(request);
@@ -79,8 +83,8 @@ test.describe("GPU でエンコードする", () => {
     await expect(page.getByTestId("hw-device")).toContainText(
       "nvidia1 (NVIDIA): NVENC: AV1 / H.265 / H.264",
     );
-    await expect(page.getByTestId("hw-av1")).toHaveValue(nvidia);
-    await expect(page.getByTestId("hw-h264")).toHaveValue(nvidia);
+    await expect(page.getByTestId("hw-av1")).toHaveValue("auto");
+    await expect(page.getByTestId("hw-h264")).toHaveValue("auto");
 
     // H.264 を NVENC で
     await syncEpg(request);

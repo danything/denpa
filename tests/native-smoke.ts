@@ -499,14 +499,14 @@ const found = await probe();
 console.log(found.message);
 if (found.devices.length === 0) {
   for (const codec of HW_CODECS) {
-    if (hwChain(codec, {}).length > 0 || liveHw(codec, {}) !== null)
+    if (hwChain(codec).length > 0 || liveHw(codec) !== null)
       throw new Error(`GPU が無いのに ${codec} の方式が残っています`);
   }
   console.log("no GPU: software encoding: ok");
 } else {
   // 試しのエンコードが通った方式は、放送に似せた素材でも録画の引数で通る
   for (const codec of HW_CODECS) {
-    const way = hwChain(codec, {})[0];
+    const way = hwChain(codec)[0];
     if (way === undefined) continue;
     const hw = hwArgs(way, codec);
     await ff(
@@ -532,7 +532,7 @@ if (found.devices.length === 0) {
     if (none.devices.length !== 0)
       throw new Error("試しのエンコードが落ちたのに方式が残っています");
     for (const codec of HW_CODECS) {
-      if (hwChain(codec, {}).length > 0 || liveHw(codec, {}) !== null)
+      if (hwChain(codec).length > 0 || liveHw(codec) !== null)
         throw new Error(
           `試しのエンコードが落ちたのに ${codec} の方式が残っています`,
         );
@@ -560,9 +560,9 @@ if (android) {
   config.mediacodecEncoders = `h264=${softwareMediacodec.h264}`;
   const soft = await probe();
   console.log(soft.message);
-  const way = hwChain("h264", {})[0];
+  const way = hwChain("h264")[0];
   if (way === undefined && sdk < 30) {
-    if (liveHw("h264", {}) !== null)
+    if (liveHw("h264") !== null)
       throw new Error("名前で開けないのに H.264 の方式が残っています");
     console.log(`h264 on mediacodec: cannot open by name on API ${sdk}`);
   } else {

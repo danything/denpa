@@ -124,6 +124,7 @@ import { config } from "./config";
 import { scrambledLiveNotice } from "./contracts";
 import { AutoStartWatch, DataBroadcast } from "./databroadcast";
 import { orm } from "./db";
+import { liveDevices } from "./encode-choice";
 import { aribServiceId, deinterlace } from "./encoder";
 import { followOnAir } from "./epg";
 import { emit, type Yielded } from "./events";
@@ -1302,8 +1303,8 @@ function hwKey(codec: StreamCodec, hw: LiveHw): string {
 }
 
 /**
- * このセッションを GPU でエンコードするか。ライブの印 (`liveHwAllow`。録画の `hwAllow` は見ない) と
- * 試しのエンコード (`hwenc.liveHw`)、最近落ちたか。
+ * このセッションを GPU でエンコードするか。ライブの選び方 (`encode-choice.liveDevices`。手で選んだ `liveHwChoice` か、
+ * 測った結果で実時間に間に合う GPU。録画の `hwChoice` は見ない) と試しのエンコード (`hwenc.liveHw`)、最近落ちたか。
  * 追っかけと録画のその場の変換 (`server/playback.ts`) も使う。元がエンコード済みなら `interlaced` を false
  * (デコードからは GPU に載せない。`videoArgs`)。`devices` はテストで差し替えるときだけ渡す
  */
@@ -1316,7 +1317,7 @@ export function pickLiveHw(
 }
 
 /**
- * **ライブで H.265 を出せるか。** H.265 はソフトウェアでエンコードしないので、ライブの印 (`liveHwAllow`) で GPU に
+ * **ライブで H.265 を出せるか。** H.265 はソフトウェアでエンコードしないので、ライブの選び方で GPU に
  * 載っていて、最近落ちていないときだけ。画面のメニューと「自動」(`viewing.viewingOptions`)、選局の指示を
  * 受けるところ (`attend`。出せなければ H.264 にする) が使う。順番 (`liveTurn`) は進めない
  */
@@ -1332,7 +1333,7 @@ const REALTIME_SOFTWARE: LiveCodec = "h264";
 
 /**
  * **ライブでその場でエンコードできるコーデック。** エンコード済みの順 (`autoOrder("encoded")`。AV1 → H.265 → H.264) のうち、
- * ライブの印 (`liveHwAllow`) で GPU に載って最近落ちていないもの (`liveHevc` と同じ決め方) と、ソフトウェアの H.264。
+ * ライブの選び方で GPU に載って最近落ちていないもの (`liveHevc` と同じ決め方) と、ソフトウェアの H.264。
  * 先頭がコーデックのメニューに並ぶ候補 (`#lib/live-choice.ts` の `shownCodec`・`hiddenCodecs`。`viewing.viewingOptions` が渡す)。「自動」もこの中から先に選ぶ (`autoCodec`)。
  * 順番 (`liveTurn`) は進めない。`devices` はテストで差し替えるときだけ渡す
  */
@@ -1365,7 +1366,7 @@ function findLiveHw(
   turn: number,
   devices: HwDevice[],
 ): LiveHw | null {
-  const found = liveHw(codec, settings().liveHwAllow, turn, devices);
+  const found = liveHw(codec, turn, liveDevices(codec, devices));
   if (found === null) return null;
   const hw = interlaced ? found : { ...found, full: false };
   return liveHwFailed(codec, hw) ? null : hw;
@@ -4879,7 +4880,7 @@ export function attend(connection: Connection): void {
     const broadcast: BroadcastCodec =
       transport === "tlv" || asked.broadcast === "hevc" ? "hevc" : "mpeg2";
     /*
-     * **H.265 を出せなければ H.264 にする** (`liveHevc`。GPU が無い・印を外した・最近落ちた)。画面は答え (`tuned`) の
+     * **H.265 を出せなければ H.264 にする** (`liveHevc`。GPU が無い・「使わない」を選んだ・最近落ちた)。画面は答え (`tuned`) の
      * コーデックで受け取るので、そのまま観られる。替えたことは断り書きで伝える。
      * 4K の局の放送のままは、放送の HEVC の詰め替え (`liveForm`)
      */

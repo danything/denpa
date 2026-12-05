@@ -100,53 +100,32 @@ describe("都道府県の保存", () => {
 });
 
 /*
- * **GPU のエンコーダは録画 (`hwAllow`) とライブ (`liveHwAllow`) で別々に持つ。** 持ち方は同じで、
- * 片方を保存してももう片方は変わらない。壊れた値は空 (= 全部よい) と読む
+ * **エンコーダは録画 (`hwChoice`) とライブ (`liveHwChoice`) で別々に持つ。** 持ち方は同じで、
+ * 片方を保存してももう片方は変わらない。壊れた値は空 (= 全部自動) と読む
  */
 describe("録画とライブのエンコーダ", () => {
   const device = "/dev/dri/renderD128";
 
-  test("入れるまではどちらも空 (全部よい)", () => {
-    expect(settings().hwAllow).toEqual({});
-    expect(settings().liveHwAllow).toEqual({});
+  test("入れるまではどちらも空 (全部自動)", () => {
+    expect(settings().hwChoice).toEqual({});
+    expect(settings().liveHwChoice).toEqual({});
   });
 
   test("別々に保存して読み返す", () => {
-    saveSettings({
-      hwAllow: {
-        [device]: {
-          vaapi: ["av1"],
-          rkmpp: [],
-          nvenc: [],
-          qsv: [],
-          amf: [],
-          videotoolbox: [],
-          mediacodec: [],
-          v4l2m2m: [],
-        },
-      },
-    });
-    saveSettings({
-      liveHwAllow: {
-        [device]: {
-          vaapi: ["h264"],
-          rkmpp: [],
-          nvenc: [],
-          qsv: [],
-          amf: [],
-          videotoolbox: [],
-          mediacodec: [],
-          v4l2m2m: [],
-        },
-      },
-    });
-    expect(settings().hwAllow[device]?.vaapi).toEqual(["av1"]);
-    expect(settings().liveHwAllow[device]?.vaapi).toEqual(["h264"]);
+    saveSettings({ hwChoice: { av1: "software" } });
+    saveSettings({ liveHwChoice: { h264: device } });
+    expect(settings().hwChoice).toEqual({ av1: "software" });
+    expect(settings().liveHwChoice).toEqual({ h264: device });
   });
 
-  test("壊れた値は空として読む", () => {
-    store("liveHwAllow", "{");
-    expect(settings().liveHwAllow).toEqual({});
+  test("壊れた値は空として読み、知らないコーデックと文字列でない値は捨てる", () => {
+    store("liveHwChoice", "{");
+    expect(settings().liveHwChoice).toEqual({});
+    store(
+      "hwChoice",
+      JSON.stringify({ av1: 1, vp9: "software", h264: "every" }),
+    );
+    expect(settings().hwChoice).toEqual({ h264: "every" });
   });
 });
 

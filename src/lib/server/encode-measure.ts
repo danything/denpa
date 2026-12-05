@@ -16,17 +16,11 @@
  *   始めてよいか・止めるかは `measure-read.measureGate`・`measureAbort`。ほかと並んで測った速さと CPU には印 (`busy`) を付け、
  *   録画のエンコードも変換も無いときに速さと CPU だけを測り直して印を外す
  *
- * 測った結果はまだ使っていない (エンコーダの選び方と本数は、この表を読むように直す予定)
+ * 測った結果は録画とライブのエンコーダの選び方が読む (`encode-choice.ts`)。本数はまだ今の決め方のまま (この表を読むように直す予定)
  */
 
-import {
-  existsSync,
-  readFileSync,
-  readlinkSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { availableParallelism, cpus, totalmem } from "node:os";
+import { existsSync, statSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { basename, join } from "node:path";
 
 import { and, desc, eq, isNotNull, max, ne } from "drizzle-orm";
@@ -57,7 +51,6 @@ import {
   measureDir,
 } from "./measure-material";
 import {
-  cgroupLimits,
   CONVERSION_QUIET,
   deviceIdentity,
   type DueTask,
@@ -81,6 +74,13 @@ import {
   setMeasureYield,
   sinceConversionEnd,
 } from "./measure-signals";
+import {
+  readLink,
+  readText,
+  setMeasureRig,
+  usableCores,
+  usableMemory,
+} from "./measure-store";
 import { encodeMeasurements } from "./schema";
 import { run } from "./stream";
 
@@ -156,45 +156,12 @@ let pruned: string | null = null;
 /** 読んだ素材と、そのときの更新時刻。素材を切り出し直したら読み直す */
 const materials = new Map<number, { material: Material; mtime: number }>();
 
-/** ファイルを文字で読む。読めなければ null */
-function readText(path: string): string | null {
-  try {
-    return readFileSync(path, "utf8");
-  } catch {
-    return null;
-  }
-}
-
-/** リンク先の名前。読めなければ null */
-function readLink(path: string): string | null {
-  try {
-    return basename(readlinkSync(path));
-  } catch {
-    return null;
-  }
-}
-
-/** 使えるコアの数。cgroup の上限があればそちら、無ければ論理コアの数 */
-export function usableCores(): number {
-  const cores = availableParallelism();
-  const limit = cgroupLimits(readText).cpus;
-  return limit === null ? cores : Math.min(cores, limit);
-}
-
-/** 使えるメモリ (バイト)。cgroup の上限があればそちら、無ければ総量 (空きはページキャッシュで小さく出るので使わない) */
-export function usableMemory(): number {
-  const total = totalmem();
-  const limit = cgroupLimits(readText).memory;
-  return limit === null ? total : Math.min(total, limit);
-}
-
 /** 録画の引数で測るエンコーダ。GPU はデバイスごとに、試しのエンコードが通った最初の方式 */
 function recordCandidate(
   codec: HwCodec,
   device: HwDevice | null,
 ): Candidate | null {
-  const way =
-    device === null ? null : (hwChain(codec, {}, 0, [device])[0] ?? null);
+  const way = device === null ? null : (hwChain(codec, 0, [device])[0] ?? null);
   if (device !== null && way === null) return null;
   return {
     purpose: "record",
@@ -228,7 +195,7 @@ function liveCandidate(
   codec: HwCodec,
   device: HwDevice | null,
 ): Candidate | null {
-  const hw = device === null ? null : liveHw(codec, {}, 0, [device]);
+  const hw = device === null ? null : liveHw(codec, 0, [device]);
   if (device !== null && hw === null) return null;
   return {
     purpose: "live",
@@ -571,6 +538,7 @@ function save(
       Row,
       | "speed"
       | "cores"
+      | "cpu_seconds"
       | "maxrss"
       | "bytes"
       | "xpsnr"
@@ -598,6 +566,7 @@ function save(
       ? {
           speed: null,
           cores: null,
+          cpu_seconds: null,
           maxrss: null,
           bytes: null,
           xpsnr: null,
@@ -664,6 +633,7 @@ async function measureOne(task: Task, material: Material): Promise<void> {
     const timing = {
       speed: material.duration / bench.rtime,
       cores: (bench.utime + bench.stime) / bench.rtime,
+      cpu_seconds: (bench.utime + bench.stime) / material.duration,
       busy: own.busy,
     };
     if (task.mode === "redo") {
@@ -931,6 +901,11 @@ export function startMeasuring(): void {
     .then(async (hw) => {
       candidates = listCandidates(hw.devices);
       rig = await currentRig(hw.devices);
+      // 選び方 (`encode-choice.ts`) が読む行を決める
+      setMeasureRig(
+        rig,
+        new Map(hw.devices.map((d) => [d.path, identityOf(d)])),
+      );
       kick();
     })
     .catch((error: unknown) => {

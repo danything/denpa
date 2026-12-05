@@ -1,13 +1,7 @@
 import { eq, inArray, sql } from "drizzle-orm";
 
 import { readIndoorHosts } from "../host";
-import {
-  HW_CODECS,
-  HW_KINDS,
-  type HwAllow,
-  type HwCodec,
-  type HwKind,
-} from "../hw";
+import { HW_CODECS, type HwChoice, type HwCodec } from "../hw";
 import { readNg } from "../jikkyo/ng";
 import { normalizePrefecture } from "../prefecture";
 import type { VideoCodec } from "../types";
@@ -38,18 +32,17 @@ interface Settings {
    */
   codecs: HwCodec[];
   /**
-   * **デバイス (GPU) と方式ごとに、GPU でエンコードしてよいコーデック** (`#lib/hw.js` の HwAllow)。使えるかは
-   * 別 (`server/hwenc.ts`) で、エンコードするのは「使える かつ 許されている」もの。いま使えない
-   * GPU の印も保存で消さない (挿し直せばそのまま効く。`chooseHw`)。設定の 1 キーに JSON で持つ。
-   * **録画のエンコードだけが読む。** ライブ・追っかけ・その場の変換は `liveHwAllow`
+   * **録画のエンコードで、コーデックごとに手で選んだエンコーダ** (`#lib/hw.js` の HwChoice)。値はソフトウェア・デバイスの path・
+   * 「GPU を順番に使う」。**書かれていないコーデックは自動** (測った結果で選ぶ。`server/encode-choice.ts`)。
+   * 選んだデバイスが見えなくなったら、そのコーデックは自動として扱う (値は消さないので、挿し直せばそのまま効く)。設定の 1 キーに JSON で持つ
    */
-  hwAllow: HwAllow;
+  hwChoice: HwChoice;
   /**
-   * **ライブ・追っかけ・録画のその場の変換で、GPU でエンコードしてよいコーデック。** 持ち方は `hwAllow` と同じ。
+   * **ライブ・追っかけ・録画のその場の変換で、コーデックごとに手で選んだエンコーダ。** 持ち方は `hwChoice` と同じ。
    * 録画と分けてあるのは、録画とライブで使う GPU を分けられるようにするため (`server/live.ts` の `pickLiveHw`)。
-   * H.265 は GPU でだけエンコードするので、どの GPU でも H.265 を外すと、ライブで H.265 を出さない (`live.liveHevc`)
+   * H.265 のソフトウェアは「使わない」(ライブで H.265 を出さない。`live.liveHevc`)
    */
-  liveHwAllow: HwAllow;
+  liveHwChoice: HwChoice;
   /** エンコードするか。**コーデックの選択から決まる** (`none` 以外なら する) */
   encode: boolean;
   /** エンコードしたあとも元の TS を残すか */
@@ -159,25 +152,19 @@ export function parseCodecs(value: string | undefined): HwCodec[] {
 }
 
 /**
- * `hwAllow`・`liveHwAllow` を読む。壊れていれば空 (= 全部よい)。デバイスごとに `{ vaapi: [...], rkmpp: [...], nvenc: [...], qsv: [...], amf: [...], videotoolbox: [...], mediacodec: [...], v4l2m2m: [...] }`。
- * 書かれていない方式は空。方式はデバイスごとに決まっていて (`/dev/dri/*` は VA-API、
- * `/dev/mpp_service` は Rockchip MPP、`/dev/nvidia0` などは NVENC、Windows の `qsv0` は QSV、`amf0` は AMF、Mac の `videotoolbox` は VideoToolbox、Android の `mediacodec` は MediaCodec、Linux の `v4l2m2m` は V4L2 M2M)、そのデバイスで使えない方式の印は何にも効かない
+ * `hwChoice`・`liveHwChoice` を読む。コーデックごとに文字列の値 (`{ "av1": "software", "h264": "/dev/dri/renderD128" }`)。
+ * 壊れていれば空 (= 全部自動)。知らないコーデックと文字列でない値は捨てる
  */
-function parseHwAllow(value: string | undefined): HwAllow {
+function parseHwChoice(value: string | undefined): HwChoice {
   if (value === undefined || value === "") return {};
   try {
-    const raw = JSON.parse(value) as Record<
-      string,
-      Partial<Record<HwKind, unknown>>
-    >;
-    const out: HwAllow = {};
-    for (const [device, entry] of Object.entries(raw)) {
-      if (entry === null || typeof entry !== "object") continue;
-      const pick = (raw: unknown): HwCodec[] =>
-        HW_CODECS.filter((codec) => Array.isArray(raw) && raw.includes(codec));
-      out[device] = Object.fromEntries(
-        HW_KINDS.map((kind) => [kind, pick(entry[kind])]),
-      ) as Record<HwKind, HwCodec[]>;
+    const raw = JSON.parse(value) as unknown;
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw))
+      return {};
+    const out: HwChoice = {};
+    for (const codec of HW_CODECS) {
+      const choice = (raw as Record<string, unknown>)[codec];
+      if (typeof choice === "string" && choice !== "") out[codec] = choice;
     }
     return out;
   } catch {
@@ -188,8 +175,8 @@ function parseHwAllow(value: string | undefined): HwAllow {
 /** `settings()` が読むキー。1 回のクエリでまとめて読む */
 const SETTING_KEYS = [
   "codec",
-  "hwAllow",
-  "liveHwAllow",
+  "hwChoice",
+  "liveHwChoice",
   "keepOriginal",
   "postalCode",
   "prefecture",
@@ -222,8 +209,8 @@ export function settings(): Settings {
   return {
     codec: primary,
     codecs,
-    hwAllow: parseHwAllow(stored("hwAllow")),
-    liveHwAllow: parseHwAllow(stored("liveHwAllow")),
+    hwChoice: parseHwChoice(stored("hwChoice")),
+    liveHwChoice: parseHwChoice(stored("liveHwChoice")),
     encode: codecs.length > 0,
     keepOriginal: flag("keepOriginal", false),
     postalCode: normalizePostalCode(stored("postalCode") ?? ""),
@@ -273,7 +260,7 @@ export function saveSettings({
       saveRaw(tx, "codec", codecs.length > 0 ? codecs.join(",") : "none", at);
     for (const [key, value] of Object.entries(rest)) {
       if (value === undefined) continue;
-      // デバイスごとの GPU の設定と NG ワードの並びは JSON。自動 (null) は空。ほかは文字列で足りる
+      // コーデックごとのエンコーダと NG ワードの並びは JSON。自動 (null) は空。ほかは文字列で足りる
       const text =
         value === null
           ? ""

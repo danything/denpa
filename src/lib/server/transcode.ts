@@ -18,9 +18,10 @@
  * 既定は **GPU が無ければ 2、あれば 4** (設定の `transcodeLimit` が null のとき)。GPU の API から
  * 「同時に何本エンコードできるか」を聞く方法は無い。denpa が使う VA-API のドライバはセッション数の
  * 上限を言わず、NVENC の消費者向けの上限 (いまは 12) もドライバには聞けない。機材ごとに違うので設定で変えられる。
- * GPU があるかはライブと同じ印で見る (`liveHwAllow` と `hwenc.liveHw`。印を外していれば無いのと同じ)
+ * GPU があるかはライブと同じ選び方で見る (`encode-choice.liveDevices` と `hwenc.liveHw`。ソフトウェアを選んでいれば無いのと同じ)
  */
 
+import { liveDevices } from "./encode-choice";
 import { type HwDevice, hwEncode, liveHw } from "./hwenc";
 import { holdConversion } from "./measure-signals";
 import { settings } from "./settings";
@@ -31,14 +32,13 @@ export const TRANSCODE_DEFAULT = { cpu: 2, gpu: 4 } as const;
 let used = 0;
 
 /**
- * GPU でエンコードできるか (H.264 か AV1 のどちらかに、ライブの印が付いた使える方式がある)。
- * 数えるその場の変換と追っかけは、ライブと同じ印 (`liveHwAllow`) で GPU に載る。`devices` はテストで差し替えるときだけ渡す
+ * GPU でエンコードできるか (H.264 か AV1 のどちらかを、ライブの選び方で GPU に載せる)。
+ * 数えるその場の変換と追っかけは、ライブと同じ選び方 (`liveHwChoice` と測った結果) で GPU に載る。`devices` はテストで差し替えるときだけ渡す
  */
 export function gpuReady(devices: HwDevice[] = hwEncode().devices): boolean {
-  const allow = settings().liveHwAllow;
   return (
-    liveHw("h264", allow, 0, devices) !== null ||
-    liveHw("av1", allow, 0, devices) !== null
+    liveHw("h264", 0, liveDevices("h264", devices)) !== null ||
+    liveHw("av1", 0, liveDevices("av1", devices)) !== null
   );
 }
 

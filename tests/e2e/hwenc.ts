@@ -45,13 +45,13 @@ export async function plugGpu(
 }
 
 /**
- * ファイルの終わりに GPU を抜いて確かめ直す。**同じワーカーで次に流れるスペックが「GPU が無い」から始められるように**
- * (ワーカーはファイルをまたいで使い回す)
+ * ファイルの終わりに GPU を抜いて確かめ直し、エンコーダを録画もライブも自動に戻す。
+ * **同じワーカーで次に流れるスペックが「GPU が無い」から始められるように** (ワーカーはファイルをまたいで使い回す)
  */
 export function forgetGpusAfterAll(): void {
   test.afterAll(async ({ stack, request }) => {
     clearGpus(stack.hwDir);
-    await setRecording(request);
+    await setRecording(request, { hwChoice: {}, liveHwChoice: {} });
     await request.post("/settings/recording?/probeHw", { form: {} });
   });
 }

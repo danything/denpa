@@ -982,10 +982,15 @@ export const encodeMeasurements = sqliteTable(
     codec: text("codec", { enum: HW_CODECS }).notNull(),
     /** 素材の位置 (録画の先頭からの秒。300・600)。並べられる本数の行は 300 の素材で測る */
     point: integer("point").notNull(),
-    /** 素材の長さ ÷ かかった時間 (`-benchmark` の rtime)。1 以上なら実時間に間に合う。並べた行は、いちばん遅い 1 本 */
+    /** 素材の長さ ÷ かかった時間 (`-benchmark` の rtime)。1 以上なら実時間に間に合う。並べた行は、いちばん遅い 1 本。録画の行は終わったジョブの値を混ぜる (`measure-store.noteJobSpeed`) */
     speed: real("speed"),
     /** (utime + stime) ÷ rtime。1 本が使うコアの数 */
     cores: real("cores"),
+    /**
+     * 1 秒の素材に使う CPU 秒 ((utime + stime) ÷ 素材の長さ)。測ったときに置き、終わった録画のエンコードの値を混ぜる
+     * (`measure-store.noteJobSpeed`)。`cores` は本数の上限に使うので混ぜず、こちらに分けて持つ。速さ (`speed`) も同じく混ぜる
+     */
+    cpu_seconds: real("cpu_seconds"),
     /** `-benchmark` の maxrss (バイト)。並べた行は 1 本目のもの */
     maxrss: integer("maxrss"),
     /** 映像だけのバイト数 (`-an`)。並べた行は持たない */

@@ -422,6 +422,12 @@ export async function setRecording(
     keepOriginal?: boolean;
     /** その場で変換する本数の上限 (空は自動)。省けば前のまま */
     transcodeLimit?: string;
+    /**
+     * 録画のエンコーダ (コーデックごとに `software`・デバイスの path・`every`)。渡せば、書いていないコーデックは自動にする。省けば前のまま
+     */
+    hwChoice?: Partial<Record<"av1" | "hevc" | "h264", string>>;
+    /** ライブのエンコーダ。持ち方と省いたときは `hwChoice` と同じ */
+    liveHwChoice?: Partial<Record<"av1" | "hevc" | "h264", string>>;
   } = {},
 ): Promise<void> {
   const chosen = patch.codecs ?? ["av1"];
@@ -438,6 +444,14 @@ export async function setRecording(
   if (patch.keepOriginal === true) encoding.append("keepOriginal", "on");
   if (patch.transcodeLimit !== undefined)
     encoding.append("transcodeLimit", patch.transcodeLimit);
+  for (const [prefix, choice] of [
+    ["hw", patch.hwChoice],
+    ["liveHw", patch.liveHwChoice],
+  ] as const) {
+    if (choice === undefined) continue;
+    for (const codec of ["av1", "hevc", "h264"] as const)
+      encoding.append(`${prefix}.${codec}`, choice[codec] ?? "auto");
+  }
   await saveRecordingPart(request, "saveEncoding", encoding);
 }
 

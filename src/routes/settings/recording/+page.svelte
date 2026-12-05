@@ -9,11 +9,12 @@
   import Toasts, { errorNotice } from "#lib/components/Toasts.svelte";
   import {
     CODEC_LABEL,
+    HW_AUTO,
     HW_EVERY,
     HW_SOFTWARE,
-    type HwAllow,
-    hwChoice,
+    type HwChoice,
     hwUsable,
+    manualChoice,
   } from "#lib/hw.js";
 
   let { data, form } = $props();
@@ -85,8 +86,8 @@
       >
         <!--
           **コーデックごとに、エンコーダ (ソフトウェア・GPU) を横に置く。録画とライブで別々に選ぶ** (列の見出し「録画」「ライブ」)。
-          選べるのは、そのコーデックを GPU でエンコードできるデバイスがあるときだけ。持ち方はデバイス × 方式 × コーデックのまま
-          (`chooseHw`。録画は `hwAllow`、ライブは `liveHwAllow`)。追っかけと録画のその場の変換もライブの列を使う。チェックを外したコーデックもライブは使うので、
+          選べるのは、そのコーデックを GPU でエンコードできるデバイスがあるときだけ。先頭は「自動 (<自動で選んだもの>)」で、測った結果で選ぶ
+          (`server/encode-choice.ts`)。持ち方はコーデックごとの選択 (録画は `hwChoice`、ライブは `liveHwChoice`。自動は書かない)。追っかけと録画のその場の変換もライブの列を使う。チェックを外したコーデックもライブは使うので、
           選ぶ欄はチェックと関係なく出しておく。
           **H.265 は GPU でだけエンコードする**ので、行ごと GPU を確かめてから出し、エンコーダに
           「ソフトウェア」を置かない (録画で外すならチェックを外す)。ライブの列は「ソフトウェア」の代わりに「使わない」を置く。
@@ -116,10 +117,17 @@
                 prefix: string,
                 caption: string,
                 testid: string,
-                allow: HwAllow,
+                stored: HwChoice,
                 off: string | null,
+                auto: string | undefined,
               )}
-                {@const choice = hwChoice(allow, hw.devices, codec)}
+                <!-- 見えなくなったデバイスを選んでいたら、自動として見せる (`manualChoice`) -->
+                {@const choice = manualChoice(
+                  stored,
+                  hw.devices,
+                  codec,
+                  off !== null,
+                )}
                 {#if usable.length > 0}
                   <label class="encoder-field">
                     <span class="encoder-caption">{caption}</span>
@@ -129,6 +137,9 @@
                       aria-label={`${CODEC_LABEL[codec]} の${caption}のエンコーダ`}
                       data-testid={testid}
                     >
+                      <option value={HW_AUTO} selected={choice === null}
+                        >自動{auto === undefined ? "" : ` (${auto})`}</option
+                      >
                       <!-- `off` はソフトウェアの欄の名前 (GPU だけのコーデックの録画は置かない。ライブは「使わない」) -->
                       {#if off !== null}
                         <option
@@ -136,12 +147,10 @@
                           selected={choice === HW_SOFTWARE}>{off}</option
                         >
                       {/if}
-                      <!-- ソフトウェアの欄を置かないときに、どの GPU の印も外れていれば (前の設定) 先頭の GPU を選んで見せる -->
-                      {#each usable as device, i (device.path)}
+                      {#each usable as device (device.path)}
                         <option
                           value={device.path}
-                          selected={choice === device.path ||
-                            (off === null && choice === HW_SOFTWARE && i === 0)}
+                          selected={choice === device.path}
                           >{device.label}</option
                         >
                       {/each}
@@ -163,15 +172,17 @@
                 "hw",
                 "録画",
                 `hw-${codec}`,
-                recording.hwAllow,
+                recording.hwChoice,
                 gpuOnly ? null : "ソフトウェア",
+                hw.choice.record[codec],
               )}
               {@render encoder(
                 "liveHw",
                 "ライブ",
                 `live-hw-${codec}`,
-                recording.liveHwAllow,
+                recording.liveHwChoice,
                 gpuOnly ? "使わない" : "ソフトウェア",
+                hw.choice.live[codec],
               )}
             {/await}
           </div>
@@ -225,11 +236,14 @@
                     Intel (QSV)・AMD (AMF)・NVIDIA (NVENC)、Mac では Apple
                     (VideoToolbox)、Android
                     のアプリでは端末のハードウェアのエンコーダ (MediaCodec)
-                    です。見つかれば自動で使います。
+                    です。
                   </p>
                   <p>
-                    GPU →
-                    ソフトウェアの順に試し、失敗したら次の方法でやり直します
+                    「自動」では、録画は同じ画質のうちいちばん小さくなるエンコーダを選び、録画に追いつかないときだけ速いものに替えます。
+                    ライブは実時間に間に合う
+                    GPU、無ければソフトウェアです。どれも、録った録画から切り出した
+                    2 か所 (1 分ずつ)
+                    の映像で測った結果で決めます。失敗したら次の方法でやり直します
                     (H.265 はソフトウェアでエンコードしません)。
                   </p>
                   <p>
@@ -249,8 +263,58 @@
                       <span class="mono">{device.label}</span>: {device.summary}
                     </p>
                   {/each}
+                  {#snippet table(
+                    title: string,
+                    rows: (typeof hw.choice.detail)[number]["rows"],
+                    testid: string,
+                  )}
+                    <div class="table-wrap" data-testid={testid}>
+                      <table>
+                        <caption>{title}</caption>
+                        <thead>
+                          <tr>
+                            <th>エンコーダ</th>
+                            <th>大きさ</th>
+                            <th>画質・遅れ</th>
+                            <th>速さ</th>
+                            <th class="wide">メモ</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {#each rows as row (row.label)}
+                            <tr>
+                              <td>{row.label}</td>
+                              <td>{row.size}</td>
+                              <td>{row.quality}</td>
+                              <td>{row.speed}</td>
+                              <td class="wide">{row.note}</td>
+                            </tr>
+                          {/each}
+                        </tbody>
+                      </table>
+                    </div>
+                  {/snippet}
+                  <!-- 候補ごとの測った値 (`encode-choice.choiceView`)。大きさは選んだものとの比、画質は目標 (ソフトウェア) との差 -->
+                  {#each hw.choice.detail as part (part.codec)}
+                    {@render table(
+                      `${CODEC_LABEL[part.codec]} (録画)`,
+                      part.rows,
+                      `encode-detail-${part.codec}`,
+                    )}
+                  {/each}
+                  {#each hw.choice.liveDetail as part (part.codec)}
+                    {@render table(
+                      `${CODEC_LABEL[part.codec]} (ライブ)`,
+                      part.rows,
+                      `live-detail-${part.codec}`,
+                    )}
+                  {/each}
                 {/snippet}
               </Lead>
+              <!-- 選び方の注意 (画質の目標に届かない・追いつかない・測れなかった・測るのを待っている) -->
+              {#each hw.choice.notes as note (note)}
+                <Lead><span data-testid="encode-note">{note}</span></Lead>
+              {/each}
             {/await}
           </div>
           {#if recording.codecs.length === 0}
