@@ -18,7 +18,9 @@ import {
   sameVersion,
   tunerSource,
   URL_LIMIT,
+  wakeText,
 } from "./issue-report";
+import { redact } from "./redact";
 
 const BASE = 1_761_300_000_000;
 const line = (i: number, level: LogLine["level"] = "info", text = `行 ${i}`) =>
@@ -252,6 +254,7 @@ describe("環境の欄", () => {
     server: "Linux 6.12.0 (x64)・Bun 1.4.4",
     cpu: "AMD Ryzen 7 5700G (16 コア)",
     gpu: "renderD128 (AMD): VA-API: H.264",
+    wake: null,
     device:
       "Chrome 131・Android 14・画面 412×915・ウィンドウ 412×800・倍率 2.63・指で操作",
     tuners: "PX-Q3U4 (GR)",
@@ -327,6 +330,33 @@ describe("環境の欄", () => {
     expect(text).toContain(
       " / CCID ドライバ「tuner-agent」: 従来のもの (useIFDCCID) / ",
     );
+  });
+
+  test("スリープからの復帰は、サーバが Windows か Mac のときだけ GPU の次に入れる。伏せても文言が残る", () => {
+    const at = new Date("2026-12-06T21:00:00+09:00").getTime();
+    // power.ts と awake.ts が返す、起こせない理由
+    const problems = [
+      "IOPMSchedulePowerEvent が 0xe00002c1 を返しました。root で動いていないと置けません",
+      "SetWaitableTimer が失敗しました (エラー 5)",
+      "この PC はタイマーでスリープから復帰できません (SetWaitableTimer が ERROR_NOT_SUPPORTED を返しました)",
+    ];
+    const cases: [Parameters<typeof wakeText>[0], string][] = [
+      [{ at, problem: null }, "12/6(日) 21:00 に起こします"],
+      ...problems.map((problem): [Parameters<typeof wakeText>[0], string] => [
+        { at, problem },
+        `⚠ 録画の前にスリープから起こせません: ${problem}`,
+      ]),
+      [{ at: null, problem: null }, "起こす予定はありません"],
+    ];
+    for (const [wake, text] of cases) {
+      expect(wakeText(wake)).toBe(text);
+      const environment = environmentText({ ...parts, agents: [], wake });
+      expect(environment).toContain(
+        ` / GPU: ${parts.gpu} / スリープからの復帰: ${text} / 端末: `,
+      );
+      expect(redact(environment, { hosts: ["mac"] })).toBe(environment);
+    }
+    expect(environmentText({ ...parts, agents: [] })).not.toContain("スリープ");
   });
 
   test("エージェントのことを取れなければ理由を、バージョンが読めなければ「不明」と書く", () => {
