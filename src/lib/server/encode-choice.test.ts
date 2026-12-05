@@ -25,6 +25,8 @@ const before = config.dbPath;
 config.dbPath = join(dir, "denpa.db");
 afterAll(() => {
   config.dbPath = before;
+  mock.module("./disk", () => disk);
+  mock.module("./measure-read", () => read);
   rmSync(dir, { recursive: true, force: true });
 });
 
