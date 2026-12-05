@@ -92,17 +92,20 @@ if (args is ["--pair"])
     return 0;
 }
 /*
- * 動いているエージェントの /denpa/tuners を自分の証明書で読んで出す (インストーラが結果を確かめる。AgentTls.Status)。
+ * 動いているエージェントに自分の証明書で繋ぐコマンド。--status は /denpa/tuners を読んで出し (インストーラが結果を確かめる。AgentTls.Status)、
+ * --stop は止まるよう伝える (録画が終わるのを待ってから終了する。install.ps1 が上げ直す前に呼ぶ。AgentTls.Stop)。
  * 待ち受けを AGENT_HOST で絞っていればそのアドレスへ、そうでなければループバックへ繋ぐ
  */
-if (args is ["--status"])
+if (args is ["--status"] or ["--stop"])
 {
     var target = Config.Given("AGENT_HOST") is { } bound
         && IPAddress.TryParse(bound, out var address)
         && !address.Equals(IPAddress.Any) && !address.Equals(IPAddress.IPv6Any)
         ? bound
         : "127.0.0.1";
-    return await AgentTls.Status(config.TlsDir, target, port);
+    return args[0] == "--stop"
+        ? await AgentTls.Stop(config.TlsDir, target, port)
+        : await AgentTls.Status(config.TlsDir, target, port);
 }
 // PIX-DT295 を確かめる。機材を設定して選局し、カードを読むまでの時間と受信の統計を出す (Dt295NativeProbe.cs)
 if (args.ElementAtOrDefault(0) == "--dt295-probe") return Dt295NativeProbe.Run(args);
@@ -121,6 +124,7 @@ if (args.Length > 0)
     Console.Error.WriteLine("       denpa-agent --version");
     Console.Error.WriteLine("       denpa-agent --pair                (denpa と組むときの URL を出す。端末なら QR も)");
     Console.Error.WriteLine("       denpa-agent --status              (動いているエージェントの /denpa/tuners を出す)");
+    Console.Error.WriteLine("       denpa-agent --stop                (動いているエージェントに、録画が終わってから終了するよう伝える)");
     Console.Error.WriteLine("       denpa-agent --usb-ids             (エージェントが USB を直に持つ機材の USB ID を出す)");
     Console.Error.WriteLine("       denpa-agent --asicen-check        (asicen-userland の子プロセスを使えるかを出す)");
     Console.Error.WriteLine($"       {Probe.TuneUsage}");
@@ -316,8 +320,9 @@ builder.Logging.ClearProviders();
  * Kubernetes には `terminationGracePeriodSeconds` を一緒に伸ばしておくこと
  * (足りないと待っている途中で SIGKILL される)。
  */
-builder.Services.AddSingleton<IHostLifetime>(services =>
+builder.Services.AddSingleton(services =>
     new Drain(pool, shutdownWait, services.GetRequiredService<IHostApplicationLifetime>()));
+builder.Services.AddSingleton<IHostLifetime>(services => services.GetRequiredService<Drain>());
 
 var app = builder.Build();
 
@@ -770,6 +775,31 @@ app.MapDelete(AgentTls.PairPath, (HttpContext http) =>
     return Task.CompletedTask;
 });
 
+/*
+ * **止まるよう伝える (`denpa-agent --stop`)。自分の証明書からだけ受ける** (AgentTls.StopPath)。組んだ denpa の証明書なら 403。
+ * 止まり方は止まれの合図の 1 回目と同じで、録画が終わるのを待ってから終了する (Drain.Request)。StopApplication をすぐ呼ぶと、
+ * 選局を離す処理 (ApplicationStopping) が録画まで切る。
+ * Windows にはプロセスに止まれの合図を送る手が無く、install.ps1 は上げ直す前にこれを呼ぶ。落とすと機材を閉じる処理
+ * (ApplicationStopped) が動かず、PIX-DT295 は書いた設定が機材に残って、挿し直すまでカードを読めなかった。
+ * 応答を返し終えてから止め始める
+ */
+app.MapPost(AgentTls.StopPath, async (HttpContext http) =>
+{
+    var peer = http.Connection.ClientCertificate is { } client ? AgentTls.FingerprintOf(client) : null;
+    if (!tls.IsSelf(peer))
+    {
+        await Respond.Error(http, "止めるのは、このエージェントの証明書 (denpa-agent --stop) からだけです", 403);
+        return;
+    }
+    var drain = http.RequestServices.GetRequiredService<Drain>();
+    http.Response.OnCompleted(() =>
+    {
+        drain.Request();
+        return Task.CompletedTask;
+    });
+    await Respond.Write(http, new JsonObject { ["ok"] = true }, 202);
+});
+
 // --- 診断 -----------------------------------------------------------------
 // 直近のログ。設定の「その他」の「ログ」が読む (Json.cs の Log)
 app.MapGet("/denpa/logs", (HttpContext http) => Respond.Write(http, Log.Recent.ToJson()));
@@ -928,6 +958,11 @@ internal static class Respond
 /// </para>
 ///
 /// <para>
+/// **止まれの要求 (<c>POST /denpa/stop</c>。<c>denpa-agent --stop</c>) も、合図の 1 回目と同じに扱う** (<see cref="Request"/>)。
+/// Windows にはプロセスに止まれの合図を送る手が無いので、install.ps1 はこちらで止める。2 回目からの要求は受け流す。
+/// </para>
+///
+/// <para>
 /// **待っている間も、新しい選局は断らない** (denpa の scheduler.ts の「止められている最中でも始める」と同じ考え)。
 /// <c>Recreate</c> なので新しい Pod はこちらが終わるまで立たず、断ってもその間に始まる録画の先頭が欠けるだけ。
 /// 来た録画は録り終えるまで待つ (待ちは伸びるが <c>SHUTDOWN_WAIT</c> が歯止め)。ライブや番組表は受けるが
@@ -952,15 +987,34 @@ internal sealed class Drain(TunerPool pool, long waitMs, IHostApplicationLifetim
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// 止まるよう求められた (<c>POST /denpa/stop</c>。<c>denpa-agent --stop</c>)。止まれの合図の 1 回目と同じく、録画が終わるのを待ってから終了する。
+    /// **2 回目からの要求は受け流す** (合図と違い、待つのをやめない)。install.ps1 を流し直すたびに録画を切らないため。
+    /// 待つのをやめるのは、止まれの合図 (Ctrl+C・SIGTERM) の 2 回目だけ。合図は要求と分けて数えるので、要求のあとでも 1 回目の合図では待ち続ける
+    /// </summary>
+    public void Request()
+    {
+        if (Interlocked.Exchange(ref _stopping, 1) != 0) return;
+        Log.Write("止まれの要求を受けました (--stop)");
+        _ = Task.Run(() => WaitThenStop(requested: true));
+    }
+
+    /// <summary>受けた止まれの合図の数。要求 (<see cref="Request"/>) は数えない</summary>
+    private int _signalCount;
+
     private void Handle(PosixSignalContext context)
     {
         // 既定ではその場で終了する。それを止め、終了はこちらから指示する
         context.Cancel = true;
+        var count = Interlocked.Increment(ref _signalCount);
+        // 止め始めるのは、要求と合図を合わせて 1 回だけ
         if (Interlocked.Exchange(ref _stopping, 1) == 0)
         {
-            _ = Task.Run(WaitThenStop);
+            _ = Task.Run(() => WaitThenStop(requested: false));
             return;
         }
+        // 要求 (--stop) で止まり始めていたら、1 回目の合図は受け流す (録画を待ち続ける)
+        if (count < 2) return;
         /*
          * **2 回目の合図で待つのをやめる。** 待っている間は 1 回目と同じく合図を受け流すので、これが無いと
          * 手で動かしているときの Ctrl+C も SIGTERM も効かず、SHUTDOWN_WAIT (既定 6 時間) まで止まらなかった。
@@ -973,12 +1027,15 @@ internal sealed class Drain(TunerPool pool, long waitMs, IHostApplicationLifetim
     /// <summary>録画が終わるのを待っている間だけ true</summary>
     private volatile bool _holding;
 
-    private async Task WaitThenStop()
+    /// <param name="requested">要求 (--stop) で止め始めたか (false なら合図)。記録の文言だけが変わる</param>
+    private async Task WaitThenStop(bool requested)
     {
         if (waitMs > 0 && pool.Recording)
         {
             _holding = true;
-            Log.Write($"止まれの合図。録画が終わるまで待ちます (上限 {waitMs / 1000} 秒。もう一度合図を送ると待たずに終了します)");
+            Log.Write(requested
+                ? $"止まれの要求 (--stop)。録画が終わるまで待ちます (上限 {waitMs / 1000} 秒。止まれの合図を 2 回送ると待たずに終了します)"
+                : $"止まれの合図。録画が終わるまで待ちます (上限 {waitMs / 1000} 秒。もう一度合図を送ると待たずに終了します)");
             var until = DateTime.UtcNow.AddMilliseconds(waitMs);
             while (pool.Recording && DateTime.UtcNow < until && !_waiting.Task.IsCompleted)
             {
@@ -994,6 +1051,8 @@ internal sealed class Drain(TunerPool pool, long waitMs, IHostApplicationLifetim
 
     public void Dispose()
     {
+        // Drain と IHostLifetime の 2 つで登録しているので、2 度呼ばれる
         foreach (var registration in _signals) registration.Dispose();
+        _signals.Clear();
     }
 }

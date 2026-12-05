@@ -1035,7 +1035,7 @@ async function spawnAgent(
     const card = (await (
       await call(agent, "/denpa/card")
     ).json()) as CardStatus;
-    return { card, agent, other, stop };
+    return { card, agent, other, stop, room, output: () => output };
   } catch (error) {
     await stop();
     await drained;
@@ -1485,14 +1485,28 @@ describe("止まれの合図を受けたとき", () => {
 
   /** 別のエージェントを立てて、組むまで待つ。`stop` で必ず片付ける */
   async function spawnOther() {
-    const { agent, other, stop } = await spawnAgent(PORT2, {
+    const { agent, other, stop, room, output } = await spawnAgent(PORT2, {
       FAKE_SLOTS: "4",
       // 本番は 6 時間。テストなので短くするが、待つ流れは同じ
       SHUTDOWN_WAIT: "30000",
     });
     second = agent;
-    return { other, stop };
+    return { other, stop, room, output };
   }
+
+  /** `denpa-agent --stop` を立てたエージェントの置き場とポートで流す (install.ps1 が上げ直す前に呼ぶ) */
+  const requestStop = (room: string, port = PORT2) =>
+    Bun.spawn([...AGENT_CMD, "--stop"], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        AGENT_PORT: String(port),
+        TUNERS_FILE: join(room, "tuners.json"),
+        CHANNELS_FILE: join(room, "channels.json"),
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
 
   /** 開いて最初の塊まで読む。`abort` で接続ごと切る */
   async function openOn(path: string) {
@@ -1528,6 +1542,87 @@ describe("止まれの合図を受けたとき", () => {
       // 離せばそこで終了する
       rec.abort();
       expect(await exitsWithin(other, 15_000)).toBe(true);
+    } finally {
+      await stop();
+    }
+  }, 60_000);
+
+  /*
+   * **止まれの要求 (`denpa-agent --stop`) は自分の証明書からだけ受け、合図の 1 回目と同じに止まる** (Program.cs の POST /denpa/stop)。
+   * Windows にはプロセスに合図を送る手が無く、install.ps1 が落としていたので、PIX-DT295 の設定が戻らずに残った
+   */
+  test("--stop は自分の証明書だけから受け、録画が無ければ終了する。組んだ denpa には 403", async () => {
+    const { other, stop, room, output } = await spawnOther();
+    try {
+      const refused = await call(second, "/denpa/stop", {
+        method: "POST",
+        keepalive: false,
+      });
+      expect(refused.status).toBe(403);
+      await sleep(500);
+      expect(other.exitCode).toBeNull();
+
+      const asked = requestStop(room);
+      expect(await asked.exited).toBe(0);
+      expect(await exitsWithin(other, 10_000)).toBe(true);
+      expect(output()).toContain("止まれの要求を受けました (--stop)");
+
+      // 誰も待ち受けていなければ 1
+      const down = requestStop(room);
+      expect(await down.exited).toBe(1);
+      expect((await new Response(down.stderr).text()).length).toBeGreaterThan(
+        0,
+      );
+    } finally {
+      await stop();
+    }
+  }, 60_000);
+
+  test("--stop を受けても録画中は待ち、2 回目の要求でも待つのをやめない。録画を離すと終わる", async () => {
+    const { other, stop, room } = await spawnOther();
+    try {
+      const rec = await openOn(
+        "/denpa/stream?type=GR&channel=T16&use=rec&priority=10",
+      );
+
+      expect(await requestStop(room).exited).toBe(0);
+      await sleep(1500);
+      expect(other.exitCode).toBeNull();
+      expect((await rec.reader.read()).done).toBe(false);
+
+      // 上げ直しを流し直しても、録画は切らない (止まれの合図の 2 回目とは違う)
+      expect(await requestStop(room).exited).toBe(0);
+      await sleep(1000);
+      expect(other.exitCode).toBeNull();
+      expect((await rec.reader.read()).done).toBe(false);
+
+      rec.abort();
+      expect(await exitsWithin(other, 15_000)).toBe(true);
+    } finally {
+      await stop();
+    }
+  }, 60_000);
+
+  /*
+   * **合図は要求と分けて数える** (Program.cs の Drain)。--stop のあとの 1 回目の合図を 2 回目と数えると、
+   * 録画を待たずに止まっていた
+   */
+  test("--stop のあとも、1 回目の合図では録画を待ち続け、2 回目の合図で待たずに落ちる", async () => {
+    const { other, stop, room } = await spawnOther();
+    try {
+      const rec = await openOn(
+        "/denpa/stream?type=GR&channel=T16&use=rec&priority=10",
+      );
+
+      expect(await requestStop(room).exited).toBe(0);
+      other.kill("SIGINT");
+      await sleep(1500);
+      expect(other.exitCode).toBeNull();
+      expect((await rec.reader.read()).done).toBe(false);
+
+      other.kill("SIGINT");
+      expect(await exitsWithin(other, 15_000)).toBe(true);
+      rec.abort();
     } finally {
       await stop();
     }

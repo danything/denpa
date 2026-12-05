@@ -64,7 +64,8 @@ TS は追記で開き、次の起動で `recoverOrphanedRecordings` が続きか
 すぐ入れ替えたいときは `SHUTDOWN_WAIT=0` にすると「落ちて、続きから録り直す」になります。
 Kubernetes の `terminationGracePeriodSeconds`・docker compose の
 `stop_grace_period`・Mac の plist の `ExitTimeOut` (install.sh) は `SHUTDOWN_WAIT` より長くしておくこと。短いと待っている
-途中で SIGKILL されます。Windows には止まれの合図が無いので、install.ps1 が録画の終わりを待ってから止めます。
+途中で SIGKILL されます。Windows には止まれの合図が無いので、install.ps1 は録画の終わりを待ってから、
+`denpa-agent --stop` でエージェントに止まるよう伝えます。エージェントは合図の 1 回目と同じく録画を待ち、機材を閉じてから終了します。
 
 **待っている間も画面は開けます。** ここは 2 か所で落ちていました
 (実機では、録画中に同期が来て 34 分間ずっと画面だけ開けなかった)。

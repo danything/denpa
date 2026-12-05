@@ -18,6 +18,68 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
     private readonly Stack<(string Name, Action Undo)> _undo;
     private bool _closed;
 
+    /// <summary>
+    /// プロセスが終わるとき (<c>--dt295-probe</c> などの CLI も) と、捕まえていない例外でプロセスが落ちるときに、書いた設定を戻して閉じる
+    /// (<see cref="It930xDevice"/> と同じ)。戻さずに終わると、次に開くときに前の実行が書いた hook が残っていて、
+    /// Linux はポートの電源を入れ直し、ほかの OS は挿し直すまで開けない。エージェントは止まるときに閉じ終えている (Program.cs の ApplicationStopped) ので何もしない。
+    /// プロセスを落とされたとき (SIGKILL・タスク マネージャー) は、どちらも呼ばれない
+    /// </summary>
+    static Dt295NativeDevice()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => CloseBeforeExit();
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => CloseBeforeExit();
+    }
+
+    /// <summary>終わる前に閉じ始めたか (<see cref="CloseBeforeExit"/> を 1 回だけ通す)</summary>
+    private static int _closingBeforeExit;
+
+    /// <summary>終わる前に閉じ始めたら true。それからは開かない (Acquire が断る)</summary>
+    private static bool ClosingBeforeExit => Volatile.Read(ref _closingBeforeExit) != 0;
+
+    private const string ExitClosing = "プロセスが終わるので、" + Dt295.Model + " を開きません";
+
+    /// <summary>
+    /// 終わる前に閉じるのを待つ上限。閉じるときはカードの準備を最大 3 秒待ってから、書いた設定を戻す。
+    /// 機材ごとに別のスレッドで並べて閉じるので、台数によらずこの長さで収まる
+    /// </summary>
+    private static readonly TimeSpan ExitCloseLimit = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// 終わる前に全部閉じ、それからは開かない。機材ごとに別のスレッドで並べて閉じ、<see cref="ExitCloseLimit"/> で待つのをやめる。
+    /// 落ちたスレッドがロックを持ったまま止まっていても、プロセスが終わらなくならないため
+    /// </summary>
+    private static void CloseBeforeExit()
+    {
+        // 落ちるときは UnhandledException のあとに ProcessExit も来る。2 回目は待たない
+        if (Interlocked.Exchange(ref _closingBeforeExit, 1) != 0) return;
+        var closing = new Thread(() =>
+        {
+            List<Dt295NativeDevice> owners;
+            lock (Registry)
+            {
+                owners = [.. Owners.Values];
+                Owners.Clear();
+            }
+            var threads = owners.Select(owner => new Thread(() =>
+            {
+                try
+                {
+                    owner.Close();
+                }
+                catch (Exception error)
+                {
+                    Log.Write($"終わる前に {Dt295.Model} {owner.Port} を閉じられませんでした ({error.Message})");
+                }
+            })
+            { IsBackground = true, Name = "dt295-exit" }).ToList();
+            foreach (var thread in threads) thread.Start();
+            foreach (var thread in threads) thread.Join();
+        })
+        { IsBackground = true, Name = "dt295-exit" };
+        closing.Start();
+        closing.Join(ExitCloseLimit);
+    }
+
     public string Port { get; }
     public IUsbDevice Usb { get; }
     public Dt295NativeLink Link { get; }
@@ -111,6 +173,7 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
         // 開く間 (電源の入れ直しは最大 10 秒) は同じポートだけを待たせる。別のポートの DT295 は待たない
         lock (PortGate(port))
         {
+            if (ClosingBeforeExit) throw new IOException(ExitClosing);
             Dt295NativeDevice? stale;
             lock (Registry)
             {
@@ -141,7 +204,21 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
                 device = Open(port, open, sleep, idlePolls, timeline, trace);
             }
             device._users = 1;
-            lock (Registry) Owners[port] = device;
+            /*
+             * 開いている間に終わる前の閉じる処理が始まっていたら、一覧に載せずに閉じる。旗は一覧のロックの外で立ち、閉じる側は
+             * 旗を立ててから一覧の写しを取るので、ここで旗を見落とせば、閉じる側の写しにこの機材が入る
+             */
+            bool closing;
+            lock (Registry)
+            {
+                closing = ClosingBeforeExit;
+                if (!closing) Owners[port] = device;
+            }
+            if (closing)
+            {
+                device.Close();
+                throw new IOException(ExitClosing);
+            }
             var card = device.Link.CardProgram ? "機材のプログラム" : "ホストが 1 バイトずつ";
             Log.Write($"[{Dt295.Model} {port}] 開きました (設定 {device.SetUp.Time.TotalMilliseconds:F0}ms、制御転送 {device.SetUp.Controls} 回、カードの送受信: {card})");
             return device;
