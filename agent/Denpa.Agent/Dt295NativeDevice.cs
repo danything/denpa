@@ -33,13 +33,19 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
     /// <summary>終わる前に閉じ始めたか (<see cref="CloseBeforeExit"/> を 1 回だけ通す)</summary>
     private static int _closingBeforeExit;
 
+    /// <summary>終わる前に閉じ始めたら true。それからは開かない (Acquire が断る)</summary>
+    private static bool ClosingBeforeExit => Volatile.Read(ref _closingBeforeExit) != 0;
+
+    private const string ExitClosing = "プロセスが終わるので、" + Dt295.Model + " を開きません";
+
     /// <summary>
-    /// 終わる前に閉じるのを待つ上限。閉じるときはカードの準備を最大 3 秒待ってから、書いた設定を戻す
+    /// 終わる前に閉じるのを待つ上限。閉じるときはカードの準備を最大 3 秒待ってから、書いた設定を戻す。
+    /// 機材ごとに別のスレッドで並べて閉じるので、台数によらずこの長さで収まる
     /// </summary>
     private static readonly TimeSpan ExitCloseLimit = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// 終わる前に全部閉じる。別のスレッドで閉じ、<see cref="ExitCloseLimit"/> で待つのをやめる。
+    /// 終わる前に全部閉じ、それからは開かない。機材ごとに別のスレッドで並べて閉じ、<see cref="ExitCloseLimit"/> で待つのをやめる。
     /// 落ちたスレッドがロックを持ったまま止まっていても、プロセスが終わらなくならないため
     /// </summary>
     private static void CloseBeforeExit()
@@ -48,14 +54,26 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
         if (Interlocked.Exchange(ref _closingBeforeExit, 1) != 0) return;
         var closing = new Thread(() =>
         {
-            try
+            List<Dt295NativeDevice> owners;
+            lock (Registry)
             {
-                CloseAll();
+                owners = [.. Owners.Values];
+                Owners.Clear();
             }
-            catch (Exception error)
+            var threads = owners.Select(owner => new Thread(() =>
             {
-                Log.Write($"終わる前に {Dt295.Model} を閉じられませんでした ({error.Message})");
-            }
+                try
+                {
+                    owner.Close();
+                }
+                catch (Exception error)
+                {
+                    Log.Write($"終わる前に {Dt295.Model} {owner.Port} を閉じられませんでした ({error.Message})");
+                }
+            })
+            { IsBackground = true, Name = "dt295-exit" }).ToList();
+            foreach (var thread in threads) thread.Start();
+            foreach (var thread in threads) thread.Join();
         })
         { IsBackground = true, Name = "dt295-exit" };
         closing.Start();
@@ -155,6 +173,7 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
         // 開く間 (電源の入れ直しは最大 10 秒) は同じポートだけを待たせる。別のポートの DT295 は待たない
         lock (PortGate(port))
         {
+            if (ClosingBeforeExit) throw new IOException(ExitClosing);
             Dt295NativeDevice? stale;
             lock (Registry)
             {
@@ -185,7 +204,21 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
                 device = Open(port, open, sleep, idlePolls, timeline, trace);
             }
             device._users = 1;
-            lock (Registry) Owners[port] = device;
+            /*
+             * 開いている間に終わる前の閉じる処理が始まっていたら、一覧に載せずに閉じる。旗は一覧のロックの外で立ち、閉じる側は
+             * 旗を立ててから一覧の写しを取るので、ここで旗を見落とせば、閉じる側の写しにこの機材が入る
+             */
+            bool closing;
+            lock (Registry)
+            {
+                closing = ClosingBeforeExit;
+                if (!closing) Owners[port] = device;
+            }
+            if (closing)
+            {
+                device.Close();
+                throw new IOException(ExitClosing);
+            }
             var card = device.Link.CardProgram ? "機材のプログラム" : "ホストが 1 バイトずつ";
             Log.Write($"[{Dt295.Model} {port}] 開きました (設定 {device.SetUp.Time.TotalMilliseconds:F0}ms、制御転送 {device.SetUp.Controls} 回、カードの送受信: {card})");
             return device;

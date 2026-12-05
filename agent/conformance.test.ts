@@ -1604,6 +1604,31 @@ describe("止まれの合図を受けたとき", () => {
   }, 60_000);
 
   /*
+   * **合図は要求と分けて数える** (Program.cs の Drain)。--stop のあとの 1 回目の合図を 2 回目と数えると、
+   * 録画を待たずに止まっていた
+   */
+  test("--stop のあとも、1 回目の合図では録画を待ち続け、2 回目の合図で待たずに落ちる", async () => {
+    const { other, stop, room } = await spawnOther();
+    try {
+      const rec = await openOn(
+        "/denpa/stream?type=GR&channel=T16&use=rec&priority=10",
+      );
+
+      expect(await requestStop(room).exited).toBe(0);
+      other.kill("SIGINT");
+      await sleep(1500);
+      expect(other.exitCode).toBeNull();
+      expect((await rec.reader.read()).done).toBe(false);
+
+      other.kill("SIGINT");
+      expect(await exitsWithin(other, 15_000)).toBe(true);
+      rec.abort();
+    } finally {
+      await stop();
+    }
+  }, 60_000);
+
+  /*
    * **2 回目の合図で待つのをやめる** (Program.cs の Drain)。無かった頃は、手で動かしているときの Ctrl+C も
    * SIGTERM も受け流され、SHUTDOWN_WAIT (既定 6 時間) まで止まらなかった
    */

@@ -199,7 +199,7 @@ function Get-DenpaProcess([string[]]$Names, [switch]$Server) {
 # **エージェントには denpa-agent --stop で止まるよう伝え、自分で終了させる** (録画を待ち、PIX-DT295 などの機材に書いた設定を戻して閉じる)。
 # 落とすと機材を閉じる処理が動かず、PIX-DT295 は前の実行が書いた設定が機材に残る。Windows には USB のポートの電源を入れ直す手が無く、
 # 挿し直すまでカードを読めなかった。.cmd は落ちたエージェントを 5 秒後に起こし直す (Write-Loop) ので、先にタスクと .cmd を止める。
-# conhost.exe とエージェントは、エージェントが終了するまで残す。
+# エージェントは、自分で終了するまで残す。
 # -Server なら、伝える前に本体 (bun・ffmpeg) を落とす (止まる途中のエージェントに、手元の denpa が録画を始めないように)。
 # 伝えられない (前のバージョンのエージェントは --stop を知らない) か、録画が無くなってから 60 秒で終わらなければ、
 # 置き場から起きたもの (前のバージョンの置き場のものも) を落とす。
@@ -222,8 +222,9 @@ function Stop-Denpa([string]$Exe, [switch]$Server) {
         while (Test-Recording $Exe) { Start-Sleep -Seconds 10 }
     }
     foreach ($task in $tasks) { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue }
-    # エージェントを起こし直す cmd.exe (と -Server なら本体の denpa.cmd の cmd.exe)。conhost.exe は残す
-    $loops = @('denpa-agent.cmd')
+    # エージェントを起こし直す cmd.exe (と -Server なら本体の denpa.cmd の cmd.exe)。置き場の .cmd のパスで絞る
+    # (本体の denpa.cmd は $Prefix ではなく $Data にある)
+    $loops = @("$Prefix\denpa-agent.cmd", "$OldPrefix\denpa-agent.cmd")
     if ($Server) { $loops += "$Data\denpa.cmd" }
     foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'")) {
         $line = [string]$process.CommandLine

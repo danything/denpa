@@ -990,24 +990,31 @@ internal sealed class Drain(TunerPool pool, long waitMs, IHostApplicationLifetim
     /// <summary>
     /// 止まるよう求められた (<c>POST /denpa/stop</c>。<c>denpa-agent --stop</c>)。止まれの合図の 1 回目と同じく、録画が終わるのを待ってから終了する。
     /// **2 回目からの要求は受け流す** (合図と違い、待つのをやめない)。install.ps1 を流し直すたびに録画を切らないため。
-    /// 待つのをやめるのは、止まれの合図 (Ctrl+C・SIGTERM) の 2 回目だけ
+    /// 待つのをやめるのは、止まれの合図 (Ctrl+C・SIGTERM) の 2 回目だけ。合図は要求と分けて数えるので、要求のあとでも 1 回目の合図では待ち続ける
     /// </summary>
     public void Request()
     {
         if (Interlocked.Exchange(ref _stopping, 1) != 0) return;
         Log.Write("止まれの要求を受けました (--stop)");
-        _ = Task.Run(WaitThenStop);
+        _ = Task.Run(() => WaitThenStop(requested: true));
     }
+
+    /// <summary>受けた止まれの合図の数。要求 (<see cref="Request"/>) は数えない</summary>
+    private int _signalCount;
 
     private void Handle(PosixSignalContext context)
     {
         // 既定ではその場で終了する。それを止め、終了はこちらから指示する
         context.Cancel = true;
+        var count = Interlocked.Increment(ref _signalCount);
+        // 止め始めるのは、要求と合図を合わせて 1 回だけ
         if (Interlocked.Exchange(ref _stopping, 1) == 0)
         {
-            _ = Task.Run(WaitThenStop);
+            _ = Task.Run(() => WaitThenStop(requested: false));
             return;
         }
+        // 要求 (--stop) で止まり始めていたら、1 回目の合図は受け流す (録画を待ち続ける)
+        if (count < 2) return;
         /*
          * **2 回目の合図で待つのをやめる。** 待っている間は 1 回目と同じく合図を受け流すので、これが無いと
          * 手で動かしているときの Ctrl+C も SIGTERM も効かず、SHUTDOWN_WAIT (既定 6 時間) まで止まらなかった。
@@ -1020,12 +1027,15 @@ internal sealed class Drain(TunerPool pool, long waitMs, IHostApplicationLifetim
     /// <summary>録画が終わるのを待っている間だけ true</summary>
     private volatile bool _holding;
 
-    private async Task WaitThenStop()
+    /// <param name="requested">要求 (--stop) で止め始めたか (false なら合図)。記録の文言だけが変わる</param>
+    private async Task WaitThenStop(bool requested)
     {
         if (waitMs > 0 && pool.Recording)
         {
             _holding = true;
-            Log.Write($"止まれの合図。録画が終わるまで待ちます (上限 {waitMs / 1000} 秒。もう一度合図を送ると待たずに終了します)");
+            Log.Write(requested
+                ? $"止まれの要求 (--stop)。録画が終わるまで待ちます (上限 {waitMs / 1000} 秒。止まれの合図を 2 回送ると待たずに終了します)"
+                : $"止まれの合図。録画が終わるまで待ちます (上限 {waitMs / 1000} 秒。もう一度合図を送ると待たずに終了します)");
             var until = DateTime.UtcNow.AddMilliseconds(waitMs);
             while (pool.Recording && DateTime.UtcNow < until && !_waiting.Task.IsCompleted)
             {
