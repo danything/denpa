@@ -995,9 +995,17 @@ jobs:
           $driver | Format-List Driver, OriginalFileName, ProviderName, ClassName, Version
           if (-not $driver) { throw 'the WinUSB driver package is not in the driver store' }
 
-          # install.ps1 waits until denpa-agent --status answers again, and keeps the pair token
-          & $script -AgentOnly -NoOpen
+          # install.ps1 waits until denpa-agent --status answers again, and keeps the pair token.
+          # Before replacing the agent it asks it to stop (denpa-agent --stop) and waits for it to exit by itself,
+          # so the agent closes its devices (a PIX-DT295 keeps what it wrote otherwise). The installer prints its
+          # messages with Write-Host (stream 6). Windows PowerShell reads this script as ANSI, so the Japanese
+          # messages are matched by their ASCII part or written with \u escapes
+          $upgrade = & $script -AgentOnly -NoOpen 6>&1 | Out-String
+          $upgrade
           if ((Get-Content "$env:USERPROFILE\denpa\config\tls\pair-token" -Raw).Trim() -ne $token) { throw 'pair-token changed on upgrade' }
+          if (-not (Select-String -LiteralPath $log -SimpleMatch '(--stop)' -Quiet)) { throw 'the agent did not get the stop request' }
+          # "60 seconds passed" is said only when install.ps1 gives up waiting and kills the agent
+          if ($upgrade.Contains([regex]::Unescape('60 \u79d2\u305f\u3063\u3066\u3082'))) { throw 'the agent did not exit by itself and was killed' }
 
           & $script -Uninstall
           if (Get-ScheduledTask -TaskName denpa-agent -ErrorAction SilentlyContinue) { throw 'task left' }
