@@ -87,6 +87,7 @@ const {
   followOnAir,
   savePrograms,
   SERVICE_ORDER,
+  SERVICE_FORGET_AFTER,
   SERVICE_TYPE_ORDER,
   serviceCounts,
   setHidden,
@@ -320,7 +321,7 @@ describe("消えた局の片付け", () => {
     // 局が丸ごと入れ替わった (スキャンのやり直し)
     offered = [channel(23609, "別の局")];
     syncServicesOnly(await readChannels());
-    unseenFor(3239123608, config.serviceForgetAfter + 1);
+    unseenFor(3239123608, SERVICE_FORGET_AFTER + 1);
     syncServicesOnly(await readChannels());
 
     expect(orm().select({ n: count() }).from(programs).get()).toEqual({ n: 0 });
@@ -568,8 +569,8 @@ describe("消えた局の片付け", () => {
     // 2 局とも一覧から外れ、しばらくして片付く (システムの取り消し)
     offered = [channel(23699, "ほかの局")];
     syncServicesOnly(await readChannels());
-    unseenFor(MX, config.serviceForgetAfter + 1);
-    unseenFor(OTHER, config.serviceForgetAfter + 1);
+    unseenFor(MX, SERVICE_FORGET_AFTER + 1);
+    unseenFor(OTHER, SERVICE_FORGET_AFTER + 1);
     syncServicesOnly(await readChannels());
     expect(states()).toEqual([
       { id: 1, state: "canceled", canceled_by: "system" },

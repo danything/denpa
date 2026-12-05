@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 
 namespace Denpa.Agent;
 
@@ -20,16 +19,11 @@ namespace Denpa.Agent;
 /// <item>**相手のアドレス** (<see cref="Networks"/>)。ループバックとプライベートアドレスだけ</item>
 /// <item>**TTL** (<see cref="Hops"/>)。既定は 1 で、ルーターを越えない。配る側も受け取る側も</item>
 /// </list>
-///
-/// <para>
-/// 加えて、往復時間の上限 (<see cref="MaxRoundTrip"/>) を選べる (DTCP-IP と同じ考え。既定はオフ)。
-/// </para>
 /// </summary>
 /// <param name="Port">鍵を配るポート (<c>CARD_SHARE_PORT</c>)。null なら配らない</param>
 /// <param name="Networks">鍵を配る相手のアドレス (<c>CARD_SHARE_NETWORKS</c>)</param>
 /// <param name="Hops">鍵のやり取りに使う接続の TTL / hop limit (<c>CARD_TTL</c>)</param>
-/// <param name="MaxRoundTrip">往復時間の上限 (<c>CARD_SHARE_MAX_RTT</c>)。null なら測らない</param>
-public sealed record CardLanPolicy(int? Port, IReadOnlyList<IPNetwork> Networks, int Hops, TimeSpan? MaxRoundTrip)
+public sealed record CardLanPolicy(int? Port, IReadOnlyList<IPNetwork> Networks, int Hops)
 {
     /// <summary>ルーターを 1 つも越えない</summary>
     private const int DefaultHops = 1;
@@ -99,17 +93,7 @@ public sealed record CardLanPolicy(int? Port, IReadOnlyList<IPNetwork> Networks,
             }
         }
 
-        TimeSpan? maxRoundTrip = null;
-        if (Config.Present(env("CARD_SHARE_MAX_RTT")) is { } rttText)
-        {
-            if (!double.TryParse(rttText, NumberStyles.Float, CultureInfo.InvariantCulture, out var ms) || ms < 0 || !double.IsFinite(ms))
-            {
-                throw new ArgumentException($"CARD_SHARE_MAX_RTT はミリ秒の数で書きます (いまは「{rttText}」)");
-            }
-            if (ms > 0) maxRoundTrip = TimeSpan.FromMilliseconds(ms);
-        }
-
-        return new CardLanPolicy(port, networks, hops, maxRoundTrip);
+        return new CardLanPolicy(port, networks, hops);
     }
 
     /// <summary>
@@ -160,10 +144,9 @@ public sealed record CardLanPolicy(int? Port, IReadOnlyList<IPNetwork> Networks,
     }
 
     /// <summary>
-    /// 配ってよい相手か。**断るなら理由を返す。** 往復時間は上限を決めたときだけ見る
-    /// (<paramref name="roundTrip"/> は測れなければ null。上限があって測れなければ断る)
+    /// 配ってよい相手か。**断るなら理由を返す。**
     /// </summary>
-    public CardRefusal? Refuse(IPAddress? remote, TimeSpan? roundTrip)
+    public CardRefusal? Refuse(IPAddress? remote)
     {
         if (remote is null) return new CardRefusal("CARD_SHARE_NETWORKS", "相手のアドレスが分からないので、鍵を配りません");
         var address = Plain(remote);
@@ -171,14 +154,6 @@ public sealed record CardLanPolicy(int? Port, IReadOnlyList<IPNetwork> Networks,
         {
             return new CardRefusal(
                 "CARD_SHARE_NETWORKS", $"{address} は鍵を配る範囲 (CARD_SHARE_NETWORKS) の外です。鍵は LAN の中にだけ配ります");
-        }
-
-        if (MaxRoundTrip is not { } max) return null;
-        if (roundTrip is not { } measured) return new CardRefusal("CARD_SHARE_MAX_RTT", "往復時間を測れないので、鍵を配りません");
-        if (measured > max)
-        {
-            return new CardRefusal(
-                "CARD_SHARE_MAX_RTT", $"往復に {Ms(measured)} 掛かっています。往復 {Ms(max)} までの相手にだけ鍵を配ります");
         }
         return null;
     }
@@ -193,14 +168,12 @@ public sealed record CardLanPolicy(int? Port, IReadOnlyList<IPNetwork> Networks,
         if (address.AddressFamily == AddressFamily.InterNetworkV6 && address.ScopeId != 0) return new IPAddress(address.GetAddressBytes());
         return address;
     }
-
-    private static string Ms(TimeSpan span) => $"{span.TotalMilliseconds.ToString("0.###", CultureInfo.InvariantCulture)}ms";
 }
 
 /// <summary>断った理由。<paramref name="Rule"/> はどの決まりか (設定の名前)</summary>
 public sealed record CardRefusal(string Rule, string Message);
 
-/// <summary>鍵をやり取りするソケットに TTL を付け、往復時間を読む</summary>
+/// <summary>鍵をやり取りするソケットに TTL を付ける</summary>
 public static class CardLan
 {
     /// <summary>
@@ -297,51 +270,4 @@ public static class CardLan
         }
         throw failure ?? new SocketException((int)SocketError.HostNotFound);
     }
-
-    /// <summary>
-    /// TCP の往復時間を **OS から**読む (カーネルが ACK から測っている平滑化した値)。
-    /// 相手が遅らせて大きく見せることはできても、小さく見せることはできない。
-    /// 測れなければ null (まだ 1 回も測っていない・OS が返さない)
-    /// </summary>
-    public static TimeSpan? RoundTrip(Socket socket)
-    {
-        try
-        {
-            Span<byte> info = stackalloc byte[256];
-            if (OperatingSystem.IsLinux())
-            {
-                // struct tcp_info の tcpi_rtt (µs)。0 はまだ測っていない (測れば 1µs 以上になる)
-                var length = socket.GetRawSocketOption(IpProtoTcp, LinuxTcpInfo, info);
-                if (length < 72) return null;
-                var us = MemoryMarshal.Read<uint>(info[68..]);
-                return us == 0 ? null : TimeSpan.FromMicroseconds(us);
-            }
-            if (OperatingSystem.IsMacOS())
-            {
-                // struct tcp_connection_info の tcpi_srtt (ms)。刻みが 1 ms なので、0 は「1 ms 未満」として扱う
-                // (受けた側も SYN-ACK への ACK から測るので、たいていは繋がった時点で測ってある)
-                var length = socket.GetRawSocketOption(IpProtoTcp, MacTcpConnectionInfo, info);
-                if (length < 48) return null;
-                return TimeSpan.FromMilliseconds(MemoryMarshal.Read<uint>(info[44..]));
-            }
-            if (OperatingSystem.IsWindows())
-            {
-                // SIO_TCP_INFO で TCP_INFO_v0 (88 バイト) を読む。RttUs (µs) は 20 バイト目から。0 はまだ測っていない
-                var output = new byte[88];
-                if (socket.IOControl(WindowsSioTcpInfo, BitConverter.GetBytes(0), output) < 24) return null;
-                var rtt = BitConverter.ToUInt32(output, 20);
-                return rtt == 0 ? null : TimeSpan.FromMicroseconds(rtt);
-            }
-        }
-        catch (Exception error) when (error is SocketException or PlatformNotSupportedException or NotSupportedException)
-        {
-            return null;
-        }
-        return null;
-    }
-
-    private const int IpProtoTcp = 6;
-    private const int LinuxTcpInfo = 11;
-    private const int MacTcpConnectionInfo = 0x106;
-    private const int WindowsSioTcpInfo = unchecked((int)0xD8000027);
 }

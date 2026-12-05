@@ -7,7 +7,7 @@ namespace Denpa.Agent.Tests;
 /*
  * 鍵を配るのは LAN の中だけ (CardLan.cs)。
  *
- * アドレスの判定・設定の読み方・断ったときの文と、TTL と往復時間が本物のソケットに
+ * アドレスの判定・設定の読み方・断ったときの文と、TTL が本物のソケットに
  * 効くことを確かめる。ポートを分けたことと 403 の応答は適合テスト (agent/conformance.test.ts) が
  * 本物のエージェントを起動して確かめている。
  */
@@ -17,12 +17,11 @@ public class CardLanTests
         CardLanPolicy.Parse(name => env.FirstOrDefault(entry => entry.Name == name).Value);
 
     [Test]
-    public async Task 既定では配らず_TTL_は_1_で往復時間は見ない()
+    public async Task 既定では配らず_TTL_は_1()
     {
         var policy = Read();
         await Assert.That(policy.Port).IsNull();
         await Assert.That(policy.Hops).IsEqualTo(1);
-        await Assert.That(policy.MaxRoundTrip).IsNull();
         await Assert.That(policy.Networks.Select(network => network.ToString()).ToArray()).IsEquivalentTo(new[]
         {
             "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7", "fe80::/10",
@@ -42,7 +41,7 @@ public class CardLanTests
     [Arguments("::ffff:127.0.0.1")]
     public async Task LAN_の中には配る(string address)
     {
-        await Assert.That(Read().Refuse(IPAddress.Parse(address), null)).IsNull();
+        await Assert.That(Read().Refuse(IPAddress.Parse(address))).IsNull();
     }
 
     [Test]
@@ -56,7 +55,7 @@ public class CardLanTests
     [Arguments("64:ff9b::808:808")] // NAT64
     public async Task LAN_の外には配らない(string address)
     {
-        var refusal = Read().Refuse(IPAddress.Parse(address), null);
+        var refusal = Read().Refuse(IPAddress.Parse(address));
         await Assert.That(refusal).IsNotNull();
         await Assert.That(refusal!.Rule).IsEqualTo("CARD_SHARE_NETWORKS");
         await Assert.That(refusal.Message).Contains("LAN の中にだけ");
@@ -67,19 +66,19 @@ public class CardLanTests
     [Test]
     public async Task 相手が分からなければ配らない()
     {
-        await Assert.That(Read().Refuse(null, null)).IsNotNull();
+        await Assert.That(Read().Refuse(null)).IsNotNull();
     }
 
     [Test]
     public async Task 範囲は既定の中で狭められる()
     {
         var policy = Read(("CARD_SHARE_NETWORKS", "192.168.10.0/24, fd12:3456::/64 192.168.1.20"));
-        await Assert.That(policy.Refuse(IPAddress.Parse("192.168.10.5"), null)).IsNull();
-        await Assert.That(policy.Refuse(IPAddress.Parse("fd12:3456::9"), null)).IsNull();
-        await Assert.That(policy.Refuse(IPAddress.Parse("192.168.1.20"), null)).IsNull();
+        await Assert.That(policy.Refuse(IPAddress.Parse("192.168.10.5"))).IsNull();
+        await Assert.That(policy.Refuse(IPAddress.Parse("fd12:3456::9"))).IsNull();
+        await Assert.That(policy.Refuse(IPAddress.Parse("192.168.1.20"))).IsNull();
         // 既定の範囲は書いたもので置き換わる
-        await Assert.That(policy.Refuse(IPAddress.Parse("192.168.1.21"), null)).IsNotNull();
-        await Assert.That(policy.Refuse(IPAddress.Parse("127.0.0.1"), null)).IsNotNull();
+        await Assert.That(policy.Refuse(IPAddress.Parse("192.168.1.21"))).IsNotNull();
+        await Assert.That(policy.Refuse(IPAddress.Parse("127.0.0.1"))).IsNotNull();
 
         // 既定の範囲そのものや、その中のアドレス 1 つも書ける
         var whole = Read(("CARD_SHARE_NETWORKS", "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7,fe80::/10"));
@@ -126,18 +125,16 @@ public class CardLanTests
     [Test]
     public async Task 設定を読む()
     {
-        var policy = Read(("CARD_SHARE_PORT", "25253"), ("CARD_TTL", "2"), ("CARD_SHARE_MAX_RTT", "7"));
+        var policy = Read(("CARD_SHARE_PORT", "25253"), ("CARD_TTL", "2"));
         await Assert.That(policy.Port).IsEqualTo(25253);
         await Assert.That(policy.Hops).IsEqualTo(2);
-        await Assert.That(policy.MaxRoundTrip).IsEqualTo(TimeSpan.FromMilliseconds(7));
         // TTL は 8 まで書ける (Docker のブリッジや Kubernetes でノードをまたぐ構成の余裕)
         await Assert.That(Read(("CARD_TTL", "8")).Hops).IsEqualTo(CardLanPolicy.MaxHops);
 
-        // 空や 0 は書いていないのと同じ
-        var blank = Read(("CARD_SHARE_PORT", " "), ("CARD_SHARE_NETWORKS", ""), ("CARD_SHARE_MAX_RTT", "0"));
+        // 空は書いていないのと同じ
+        var blank = Read(("CARD_SHARE_PORT", " "), ("CARD_SHARE_NETWORKS", ""));
         await Assert.That(blank.Port).IsNull();
         await Assert.That(blank.Networks.Count).IsEqualTo(CardLanPolicy.DefaultNetworks.Count);
-        await Assert.That(blank.MaxRoundTrip).IsNull();
     }
 
     [Test]
@@ -152,32 +149,10 @@ public class CardLanTests
     [Arguments("CARD_TTL", "64")]
     [Arguments("CARD_TTL", "256")]
     [Arguments("CARD_TTL", "one")]
-    [Arguments("CARD_SHARE_MAX_RTT", "-1")]
-    [Arguments("CARD_SHARE_MAX_RTT", "7ms")]
     public async Task 読めない値は既定に戻さずに断る(string name, string value)
     {
         var error = Assert.Throws<ArgumentException>(() => Read((name, value)));
         await Assert.That(error.Message).Contains(name);
-    }
-
-    [Test]
-    public async Task 往復が上限を超える相手には配らない()
-    {
-        var policy = Read(("CARD_SHARE_MAX_RTT", "7"));
-        var near = IPAddress.Parse("192.168.1.20");
-        await Assert.That(policy.Refuse(near, TimeSpan.FromMilliseconds(0.4))).IsNull();
-        await Assert.That(policy.Refuse(near, TimeSpan.FromMilliseconds(7))).IsNull();
-
-        var far = policy.Refuse(near, TimeSpan.FromMilliseconds(12.5));
-        await Assert.That(far!.Rule).IsEqualTo("CARD_SHARE_MAX_RTT");
-        await Assert.That(far.Message).Contains("12.5ms");
-        // 測れなければ配らない
-        await Assert.That(policy.Refuse(near, null)!.Rule).IsEqualTo("CARD_SHARE_MAX_RTT");
-        // 上限を決めていなければ測れなくてもよい
-        await Assert.That(Read().Refuse(near, null)).IsNull();
-        // 範囲の外はそもそも配らない
-        await Assert.That(policy.Refuse(IPAddress.Parse("8.8.8.8"), TimeSpan.FromMilliseconds(1))!.Rule)
-            .IsEqualTo("CARD_SHARE_NETWORKS");
     }
 
     [Test]
@@ -272,30 +247,6 @@ public class CardLanTests
             await using var stream = (NetworkStream)await CardLan.Connect(new DnsEndPoint(host, port), 1, CancellationToken.None);
             using var accepted = await accepting;
             await Assert.That(CardLan.Hops(stream.Socket)).IsEqualTo(1);
-        }
-    }
-
-    [Test]
-    public async Task 往復時間を_OS_から読める()
-    {
-        var (listener, accepted, client) = await Pair(IPAddress.Loopback, 1);
-        using (listener)
-        using (accepted)
-        using (client)
-        {
-            // 何度かやり取りして、カーネルに測らせる
-            var buffer = new byte[1];
-            for (var round = 0; round < 5; round++)
-            {
-                await client.SendAsync(new byte[] { 1 }.AsMemory());
-                await accepted.ReceiveAsync(buffer.AsMemory());
-                await accepted.SendAsync(new byte[] { 2 }.AsMemory());
-                await client.ReceiveAsync(buffer.AsMemory());
-            }
-
-            var rtt = CardLan.RoundTrip(accepted);
-            await Assert.That(rtt).IsNotNull();
-            await Assert.That(rtt!.Value).IsLessThan(TimeSpan.FromMilliseconds(50));
         }
     }
 }

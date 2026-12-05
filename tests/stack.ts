@@ -4,6 +4,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { type BrowserContext, test as base } from "@playwright/test";
 
 import { fakeAgentUrl } from "../src/lib/server/fake-agent";
+import type { TimingName } from "../src/lib/server/test-timing";
 
 /**
  * ワーカーごとに 1 式ずつ、denpa と偽チューナーエージェント / 偽通知先を立てる。
@@ -33,6 +34,21 @@ const BOOT_TIMEOUT = 120_000;
 const BOOT_POLL = 200;
 /** 立ち上がりを訊く 1 回ぶんの上限。返事の来ない接続に捕まったまま BOOT_TIMEOUT を使い切らないように */
 const BOOT_ASK = 5_000;
+
+/**
+ * denpa の定期処理と番組表を読む待ち時間を差し替える (`DENPA_TEST_TIMING`。src/lib/server/test-timing.ts)。
+ * 定期処理は止め、テストからボタンや API で明示的に走らせる (タイミング依存を避ける)
+ */
+const TEST_TIMING = {
+  RECONCILE_INTERVAL: 86_400_000,
+  EPG_COLLECT_INTERVAL: 86_400_000,
+  CHANNEL_SYNC_INTERVAL: 86_400_000,
+  // 1 チャンネル読むのに待つ上限。偽エージェントは開いた直後に全部流す
+  EPG_CHANNEL_TIMEOUT: 10_000,
+  // 偽の放送にはほかの中継の番組表が無い。初回の全局読みで待たない
+  EPG_SWEEP_SETTLE: 500,
+  SCHEDULER_TICK: 500,
+} satisfies Partial<Record<TimingName, number>>;
 
 export interface Stack {
   /** このワーカーの作業領域 */
@@ -312,16 +328,10 @@ export async function boot(
       DENPA_GITHUB_API: stack.webhookUrl,
       // ニコニコとの連携は偽の denpa-hub が中継する
       DENPA_HUB: stack.hubUrl,
-      UPDATE_CHECK_INTERVAL: "1000",
-      // 定期処理は止め、テストからボタン/API で明示的に走らせる(タイミング依存を避ける)
-      RECONCILE_INTERVAL: "86400000",
-      EPG_COLLECT_INTERVAL: "86400000",
-      CHANNEL_SYNC_INTERVAL: "86400000",
-      // 1 チャンネル読むのに待つ上限。偽エージェントは開いた直後に全部流す
-      EPG_CHANNEL_TIMEOUT: "10000",
-      // 偽の放送にはほかの中継の番組表が無い。初回の全局読みで待たない
-      EPG_SWEEP_SETTLE: "500",
-      SCHEDULER_TICK: "500",
+      DENPA_TEST_TIMING: JSON.stringify({
+        ...TEST_TIMING,
+        UPDATE_CHECK_INTERVAL: 1000,
+      }),
       START_MARGIN: "0",
       END_MARGIN: "500",
       // 録画が終わるまで待たれるとテストが終わらない
@@ -543,13 +553,7 @@ export async function bootSpare(
       DENPA_AUTOSTART: autostart ? "1" : "0",
       DENPA_VERSION: "v1.0.0",
       SHUTDOWN_WAIT: "0",
-      // 定期処理は止め、テストから API で走らせる (`boot` と同じ)
-      RECONCILE_INTERVAL: "86400000",
-      EPG_COLLECT_INTERVAL: "86400000",
-      CHANNEL_SYNC_INTERVAL: "86400000",
-      EPG_CHANNEL_TIMEOUT: "10000",
-      EPG_SWEEP_SETTLE: "500",
-      SCHEDULER_TICK: "500",
+      DENPA_TEST_TIMING: JSON.stringify(TEST_TIMING),
       START_MARGIN: "0",
       END_MARGIN: "500",
       DISK_LOW_THRESHOLD: "0",

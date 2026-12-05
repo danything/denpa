@@ -541,6 +541,9 @@ function clearBelongings(
   return { programs: removed, reservations: canceled };
 }
 
+/** 局を見かけなくなってから番組表と予約を片付けるまで (ms)。1 回の欠けでは片付けない */
+export const SERVICE_FORGET_AFTER = 30 * 60_000;
+
 /**
  * 選局できなくなった局の持ち物を片付ける。
  *
@@ -560,7 +563,7 @@ function clearBelongings(
  * 1 回あっただけで、まだ現役の局の予約が**まとめて取り消される** (実機で 44 件)。
  *
  * 見かけた局には毎回 `updated_at` を入れているので、**そこから見かけていない
- * 時間が測れる**。それが `serviceForgetAfter` を超えた局だけ片付ける。
+ * 時間が測れる**。それが `SERVICE_FORGET_AFTER` を超えた局だけ片付ける。
  * エージェントが一時的に止まっただけなら、戻ってきた時点で数え直しになる。
  */
 function forgetMissing(at: number, seen: Set<number>): number {
@@ -575,7 +578,7 @@ function forgetMissing(at: number, seen: Set<number>): number {
     .filter(
       (service) =>
         !seen.has(service.id) &&
-        at - service.updated_at >= config.serviceForgetAfter,
+        at - service.updated_at >= SERVICE_FORGET_AFTER,
     );
   if (stale.length === 0) return 0;
 

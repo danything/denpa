@@ -36,6 +36,7 @@ import { forgetRawProbe } from "./scramble";
 import { enableRelearn, reloadHeads } from "./series-heads";
 import { prune as pruneSessions } from "./session";
 import { beginDraining } from "./shutdown";
+import { testTiming } from "./test-timing";
 import { redeem } from "./tickets";
 import { pruneTransfer, swapAtBoot } from "./transfer";
 import { guardImportedOnBoot } from "./ts-import";
@@ -46,6 +47,16 @@ import { serve } from "./ws";
 let started = false;
 /** スリープの様子を見る間隔 (ms。power.ts)。起こしてから録画を始めるまで (`WAKE_LEAD`。3 分) より十分短くする */
 const POWER_CHECK = 30_000;
+/** 新しいバージョンを確かめる間隔 (ms)。認証なしの GitHub API は 1 時間に 60 回まで */
+const UPDATE_CHECK_INTERVAL = testTiming("UPDATE_CHECK_INTERVAL", 60 * 60_000);
+/** 局だけをエージェントから取り直す間隔 (ms)。スキャンの結果はここで届く */
+const CHANNEL_SYNC_INTERVAL = testTiming("CHANNEL_SYNC_INTERVAL", 60_000);
+/** 番組表を取得し直す局を選び直す間隔 (ms)。チューナーが空いているだけ並列に回すので、短くしても取り合いにはならない */
+const EPG_COLLECT_INTERVAL = testTiming("EPG_COLLECT_INTERVAL", 30 * 60_000);
+/** 予約チェックの間隔 (ms)。録画を始める・止める時刻に達したかを、この刻みで確かめる */
+const SCHEDULER_TICK = testTiming("SCHEDULER_TICK", 5_000);
+/** 保存先の実体と DB を突き合わせる間隔 (ms)。ディスク残量の確認と、古い履歴・ログインの控え・ペアリングコードなどの片付けも同じ周期 */
+const RECONCILE_INTERVAL = testTiming("RECONCILE_INTERVAL", 5 * 60_000);
 const timers: ReturnType<typeof setInterval>[] = [];
 /** エージェントごとの通知の購読を止めるもの (`agents.id` →) */
 const unlisten = new Map<number, () => void>();
@@ -172,9 +183,9 @@ export function start(): void {
 
   /*
    * **新しいバージョンが出ていないか、GitHub に問い合わせる** (update.ts)。起動時に 1 回と
-   * `UPDATE_CHECK_INTERVAL` (既定 1 時間) おき。チューナーには行かないので `DENPA_AUTOSTART=0` でも回す
+   * `UPDATE_CHECK_INTERVAL` (1 時間) おき。チューナーには行かないので `DENPA_AUTOSTART=0` でも回す
    */
-  nowAndEvery(config.updateCheckInterval, "update", checkForUpdate);
+  nowAndEvery(UPDATE_CHECK_INTERVAL, "update", checkForUpdate);
 
   if (!config.autostart) {
     console.log(
@@ -191,14 +202,14 @@ export function start(): void {
    * 局の一覧はエージェントが持っている (スキャンの結果) ので、そこから取る
    */
   void guard("epg", sync);
-  nowAndEvery(config.channelSyncInterval, "services", syncChannels);
+  nowAndEvery(CHANNEL_SYNC_INTERVAL, "services", syncChannels);
 
   /*
    * **番組表を自分で集める。**
    * チューナーが空いているだけ並列に回し、薄い局から先に行く (epg-collect.ts)。
    * 起動直後に 1 回走らせるので、初回は数分で番組表が出る
    */
-  nowAndEvery(config.epgCollectInterval, "epg-collect", collectOnce);
+  nowAndEvery(EPG_COLLECT_INTERVAL, "epg-collect", collectOnce);
 
   listenToAgents();
 
@@ -213,7 +224,7 @@ export function start(): void {
     });
   });
 
-  every(config.schedulerTick, "scheduler", async () => {
+  every(SCHEDULER_TICK, "scheduler", async () => {
     await tick();
     pump();
   });
@@ -231,21 +242,21 @@ export function start(): void {
    * 最初の 1 件しかイベントが来ず当てにできなかったので定期実行にしてある。
    * すぐ反映したいときは画面の「ファイルと照合」を押す。
    */
-  nowAndEvery(config.reconcileInterval, "reconcile", reconcile);
+  nowAndEvery(RECONCILE_INTERVAL, "reconcile", reconcile);
 
   /*
    * ディスク残量を定期的に確かめる。埋まると始まる録画が片っ端から失敗するので、
    * 下回ったところで知らせる (disk.ts)。照合と同じ周期でよい
    */
-  nowAndEvery(config.reconcileInterval, "disk", checkDisk);
+  nowAndEvery(RECONCILE_INTERVAL, "disk", checkDisk);
 
   /*
    * 古い履歴を消す。終わった予約と、消した録画の行が対象。
    * 実体はもう無いので、消えて困るものはない。照合と同じ周期でよい
    */
-  nowAndEvery(config.reconcileInterval, "prune", pruneHistory);
+  nowAndEvery(RECONCILE_INTERVAL, "prune", pruneHistory);
   // 送りかけのまま放っておかれた取り込みも、同じ周期で片付ける (transfer.ts)
-  nowAndEvery(config.reconcileInterval, "transfer", pruneTransfer);
+  nowAndEvery(RECONCILE_INTERVAL, "transfer", pruneTransfer);
 
   /*
    * **録画の字幕を、字幕で探せるようにする** (caption-index.ts)。すでにある録画も 1 本ずつ後から埋める。
@@ -257,7 +268,7 @@ export function start(): void {
    * 番組名を半角に寄せて取り込んでいた頃の録画を、元の TS の EIT から放送のとおりの幅に戻す
    * (restore-width.ts)。見た録画は覚えるので、2 回目からは録り終えた新しいぶんだけ見る
    */
-  nowAndEvery(config.reconcileInterval, "restore-width", async () => {
+  nowAndEvery(RECONCILE_INTERVAL, "restore-width", async () => {
     const result = await restoreWidths();
     if (result.restored > 0 || result.missed > 0) {
       console.log(
@@ -271,9 +282,9 @@ export function start(): void {
    * 切れたログインの控えを片付ける。**入れなくなる人はいない。** 切れたものは
    * 読む側 (`session.find`) が既に無視しているので、消しているのは行だけ
    */
-  nowAndEvery(config.reconcileInterval, "sessions", pruneSessions);
+  nowAndEvery(RECONCILE_INTERVAL, "sessions", pruneSessions);
   // 切れたペアリングコードとアプリの Cookie も同じく (device-auth.ts)
-  nowAndEvery(config.reconcileInterval, "device-auth", pruneDeviceAuth);
+  nowAndEvery(RECONCILE_INTERVAL, "device-auth", pruneDeviceAuth);
 
   /*
    * 局ロゴ。放送波から取得するしかないので、持っていない局のぶんを少しずつ取得する。
@@ -298,7 +309,7 @@ export function start(): void {
 /**
  * 局の一覧をエージェントから取り込む。**BS / CS が無ければ、そのついでに放送の一覧から入れる**
  * (satellite-lineup.ts)。一覧は 1 回だけ読んで両方に使う。エージェントが後から起きても、
- * 次の周期 (`CHANNEL_SYNC_INTERVAL`、既定 1 分) で入る。放送の一覧を読むのは数十秒かかるので待たない
+ * 次の周期 (`CHANNEL_SYNC_INTERVAL`。1 分) で入る。放送の一覧を読むのは数十秒かかるので待たない
  */
 async function syncChannels(): Promise<void> {
   const read = await readChannels();

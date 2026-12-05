@@ -294,7 +294,7 @@ export async function removeAgent(id: number): Promise<Removed> {
     `[agent] エージェント (${row.name}) を削除しました${reached ? "" : " (エージェントには届きませんでした)"}`,
   );
   emit("tuners");
-  // 局の取り込み直し。そのエージェントでしか受けられない局は、次の取り込みから数えて片付く (SERVICE_FORGET_AFTER)
+  // 局の取り込み直し。そのエージェントでしか受けられない局は、次の取り込みから数えて片付く (epg.ts の `SERVICE_FORGET_AFTER`)
   if (listAgents().length > 0) {
     void sync().catch((error: unknown) => {
       console.warn(`[agent] 局を取り込み直せませんでした: ${error}`);

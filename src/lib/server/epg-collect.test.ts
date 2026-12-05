@@ -19,7 +19,7 @@ import type { AgentChannel } from "./tuner";
  * どのチャンネルの番組表を取得するか。
  *
  * 選び方を誤ると、番組表が 7 日先まで埋まっているのに 30 分ごとの周回で毎回ほぼ全チャンネルが選ばれ、
- * 1 チャンネルぶんの上限 ([config.ts](config.ts) の epgChannelTimeout) まで開きっぱなしになる。
+ * 1 チャンネルぶんの上限 ([epg-collect.ts](epg-collect.ts) の `EPG_CHANNEL_TIMEOUT`) まで開きっぱなしになる。
  */
 const { config } = await import("./config");
 // 番組表を取得する回 (`collectOnce`) は DB に書く。置き場は一時ディレクトリに (`./fake-agent` の証明書もここ)
@@ -35,6 +35,8 @@ const {
   byTransportStream,
   collectOnce,
   drain,
+  EPG_CHANNEL_INTERVAL,
+  EPG_CHANNEL_RETRY,
   endedEarly,
   firstSweepDone,
   firstSweeps,
@@ -133,7 +135,7 @@ describe("pickChannels", () => {
    * 選ばれ、上限まで開きっぱなしになる
    */
   test("薄くても、行った直後は行き直さない", () => {
-    const justNow = NOW - config.epgChannelRetry + 1;
+    const justNow = NOW - EPG_CHANNEL_RETRY + 1;
 
     expect(
       pickChannels([channel("CS08", [55])], thin, () => justNow, NOW),
@@ -141,7 +143,7 @@ describe("pickChannels", () => {
   });
 
   test("休ませる時間が過ぎたら、薄いところへは行き直す", () => {
-    const before = NOW - config.epgChannelRetry - 1;
+    const before = NOW - EPG_CHANNEL_RETRY - 1;
 
     expect(
       pickChannels([channel("CS08", [55])], thin, () => before, NOW).map(
@@ -151,7 +153,7 @@ describe("pickChannels", () => {
   });
 
   test("埋まっていても、しばらく行っていなければ行く。当日ぶんは直前まで書き換わる", () => {
-    const stale = NOW - config.epgChannelInterval - 1;
+    const stale = NOW - EPG_CHANNEL_INTERVAL - 1;
 
     expect(
       pickChannels([channel("T16", [1])], full, () => stale, NOW).map(

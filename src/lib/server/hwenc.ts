@@ -1117,6 +1117,9 @@ async function tryEncode(args: string[], label: string): Promise<boolean> {
   return (await trial(args, label)) === "ok";
 }
 
+/** GPU の試しのエンコード 1 本に待つ上限 (ms)。ドライバが固まっても起動が止まらないように */
+const HW_PROBE_TIMEOUT = 20_000;
+
 /**
  * 1 本だけ試しにエンコードする。**時間で切る。** ドライバが固まって返ってこないとき
  * (実機で見たことはないが) に起動が止まらないように。
@@ -1142,7 +1145,7 @@ async function trial(args: string[], label: string): Promise<Trial> {
       "null",
       "-",
     ],
-    { timeoutMs: config.hwProbeTimeout, stderr: true },
+    { timeoutMs: HW_PROBE_TIMEOUT, stderr: true },
   );
   if (result.code === 0) return "ok";
   const log = readTrialLog(result.stderr);
@@ -1725,7 +1728,7 @@ async function probeFull(devices: HwDevice[]): Promise<void> {
         "mpegts",
         sample,
       ],
-      { timeoutMs: config.hwProbeTimeout },
+      { timeoutMs: HW_PROBE_TIMEOUT },
     );
     if (made.code !== 0) {
       console.warn(

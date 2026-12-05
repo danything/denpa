@@ -269,7 +269,7 @@ export const recheckContracts = oneAtATime(async () => {
 });
 
 /**
- * `schedulerTick` (既定 5 秒) ごとに呼ばれる本体。開始時刻に達した予約を録画に移し、終了時刻を過ぎた録画を止める。
+ * runtime.ts の `SCHEDULER_TICK` (5 秒) ごとに呼ばれる本体。開始時刻に達した予約を録画に移し、終了時刻を過ぎた録画を止める。
  * 録画の終わり方 (完了・失敗) は recorder.ts が書く。
  */
 export async function tick(): Promise<void> {
