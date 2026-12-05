@@ -56,29 +56,19 @@ export const CODEC_LABEL: Record<HwCodec, string> = {
 export const SOFTWARE_CODECS: readonly HwCodec[] = ["av1", "h264"];
 
 /**
- * **デバイス (GPU) ごとに、GPU でエンコードしてよいコーデック** (設定 `hwAllow` が録画、`liveHwAllow` がライブ・追っかけ・
- * その場の変換。持ち方は同じ)。デバイスの path がキー。
- * **載っていないデバイスは全部よい**。GPU が見つかれば黙って使う (「自動でチェックが入る」)
+ * **コーデックごとに手で選んだエンコーダ** (設定 `hwChoice` が録画、`liveHwChoice` がライブ・追っかけ・その場の変換。持ち方は同じ)。
+ * 値は `HW_SOFTWARE`・デバイスの path・`HW_EVERY`。**書かれていないコーデックは自動** (測った結果で選ぶ。`server/encode-choice.ts`)。
+ * ライブの H.265 の `HW_SOFTWARE` は、画面の「使わない」(ライブで H.265 を出さない)
  */
-export type HwAllow = Record<string, Record<HwKind, HwCodec[]>>;
+export type HwChoice = Partial<Record<HwCodec, string>>;
 
-/** そのデバイス・方式・コーデックが、設定で許されているか */
-export function hwAllowed(
-  allow: HwAllow,
-  device: string,
-  kind: HwKind,
-  codec: HwCodec,
-): boolean {
-  const entry = allow[device];
-  return entry === undefined || entry[kind].includes(codec);
-}
-
-/** 設定画面の「エンコーダ」で選ぶのに要る、デバイスの見え方。`server/hwenc.ts` の `HwDevice` の一部 */
+/** 設定画面で使うエンコーダの見え方。`server/hwenc.ts` の `HwDevice` の一部 */
 export type HwUsable = { path: string } & Record<HwKind, readonly HwCodec[]>;
 
-/** エンコーダの選び方。デバイスの path のほかに、ソフトウェアと「GPU を順番に使う」 */
+/** エンコーダの選び方。デバイスの path のほかに、ソフトウェアと「GPU を順番に使う」と「自動」(画面の欄だけ。設定には書かない) */
 export const HW_SOFTWARE = "software";
 export const HW_EVERY = "every";
+export const HW_AUTO = "auto";
 
 /** そのコーデックを GPU でエンコードできる (試しのエンコードが通った) デバイス */
 export function hwUsable<D extends HwUsable>(
@@ -90,65 +80,49 @@ export function hwUsable<D extends HwUsable>(
   );
 }
 
-/** デバイスの使える方式のうち、このコーデックで 1 つでも許されているか */
-function onFor(allow: HwAllow, device: HwUsable, codec: HwCodec): boolean {
-  return HW_KINDS.some(
-    (kind) =>
-      device[kind].includes(codec) &&
-      hwAllowed(allow, device.path, kind, codec),
-  );
-}
-
 /**
- * **設定 (`hwAllow`・`liveHwAllow`) を、コーデックごとの「エンコーダ」1 つに読み替える。**
- * 使えるデバイスのうち許されているのが 0 ならソフトウェア、1 つならそのデバイス、2 つ以上なら順番に使う
- */
-export function hwChoice(
-  allow: HwAllow,
-  devices: readonly HwUsable[],
-  codec: HwCodec,
-): string {
-  const on = hwUsable(devices, codec).filter((device) =>
-    onFor(allow, device, codec),
-  );
-  if (on.length === 0) return HW_SOFTWARE;
-  return on.length === 1 ? (on[0] as HwUsable).path : HW_EVERY;
-}
-
-/**
- * **選んだエンコーダを設定 (`hwAllow`・`liveHwAllow`) に書き戻す。** 持ち方はデバイス × 方式 × コーデックのまま。
+ * **手で選んだエンコーダのうち、いま使えるもの。** 無ければ null (自動)。
  *
- * - 選ばれなかったデバイスは、このコーデックの印を (使える方式すべてで) 外す
- * - 選ばれたデバイスは、すでにどれかの方式で許されていればそのまま。
- *   どれも許されていなければ、使える方式すべてに印を付ける
- * - 使えない方式の印・ほかのコーデック・いま見えていないデバイスは前のまま (GPU を挿し替えたときにそのまま効く)
+ * - `HW_SOFTWARE` は `software` が真のときだけ (録画の H.265 はソフトウェアでエンコードしないので偽)
+ * - デバイスの path は、そのコーデックをエンコードできるデバイスが見えているときだけ。見えなくなったら自動に戻す
+ * - `HW_EVERY` は、そのコーデックをエンコードできるデバイスが 1 つでもあるとき
  */
-export function chooseHw(
-  allow: HwAllow,
+export function manualChoice(
+  choice: HwChoice,
   devices: readonly HwUsable[],
   codec: HwCodec,
-  choice: string,
-): HwAllow {
-  const next: HwAllow = { ...allow };
-  for (const device of hwUsable(devices, codec)) {
-    const chosen = choice === HW_EVERY || choice === device.path;
-    const keep = chosen && onFor(allow, device, codec);
-    next[device.path] = Object.fromEntries(
-      HW_KINDS.map((kind) => {
-        const before = HW_CODECS.filter((c) =>
-          hwAllowed(allow, device.path, kind, c),
-        );
-        if (keep || !device[kind].includes(codec)) return [kind, before];
-        const others = before.filter((c) => c !== codec);
-        // 並びは HW_CODECS のまま (AV1 → H.265 → H.264)
-        return [
-          kind,
-          chosen
-            ? HW_CODECS.filter((c) => c === codec || others.includes(c))
-            : others,
-        ];
-      }),
-    ) as HwAllow[string];
+  software: boolean,
+): string | null {
+  const value = choice[codec];
+  if (value === undefined) return null;
+  if (value === HW_SOFTWARE) return software ? value : null;
+  const usable = hwUsable(devices, codec);
+  if (value === HW_EVERY) return usable.length > 0 ? value : null;
+  return usable.some((device) => device.path === value) ? value : null;
+}
+
+/**
+ * **設定画面の欄の値を、前の選択に重ねる。** `HW_AUTO` は消し (自動)、ソフトウェア・`HW_EVERY`・見えているデバイスは書く。
+ * 欄が無いコーデックと、知らない値 (画面を開いたあとに GPU が変わった) は前のまま
+ */
+export function applyChoice(
+  before: HwChoice,
+  devices: readonly HwUsable[],
+  codec: HwCodec,
+  value: string | null,
+  software: boolean,
+): HwChoice {
+  if (value === null) return before;
+  const next: HwChoice = { ...before };
+  if (value === HW_AUTO) {
+    delete next[codec];
+    return next;
   }
+  const known =
+    (value === HW_SOFTWARE && software) ||
+    (value === HW_EVERY && hwUsable(devices, codec).length > 0) ||
+    hwUsable(devices, codec).some((device) => device.path === value);
+  if (!known) return before;
+  next[codec] = value;
   return next;
 }

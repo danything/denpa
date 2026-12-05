@@ -1,18 +1,17 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-  chooseHw,
+  applyChoice,
+  HW_AUTO,
   HW_EVERY,
   HW_SOFTWARE,
-  type HwAllow,
-  hwAllowed,
-  hwChoice,
   type HwUsable,
+  manualChoice,
 } from "./hw";
 
 /*
- * 設定画面ではコーデックごとにエンコーダを 1 つ選ぶ (`hwChoice` / `chooseHw`)。
- * 持ち方はデバイス × 方式 × コーデックの `hwAllow` のまま
+ * 設定画面ではコーデックごとにエンコーダを 1 つ選ぶ。持ち方はコーデックごとの選択 (`HwChoice`) で、
+ * 書かれていないコーデックは自動 (`manualChoice` が null)
  */
 const A: HwUsable = {
   path: "/dev/dri/renderD128",
@@ -26,170 +25,76 @@ const A: HwUsable = {
   v4l2m2m: [],
 };
 /** AV1 をエンコードできない (Arc より前) */
-const B: HwUsable = {
-  path: "/dev/dri/renderD129",
-  vaapi: ["h264"],
-  rkmpp: [],
-  nvenc: [],
-  qsv: [],
-  amf: [],
-  videotoolbox: [],
-  mediacodec: [],
-  v4l2m2m: [],
-};
+const B: HwUsable = { ...A, path: "/dev/dri/renderD129", vaapi: ["h264"] };
 /** Rockchip MPP (`/dev/mpp_service`)。H.264 だけ */
 const R: HwUsable = {
+  ...A,
   path: "/dev/mpp_service",
   vaapi: [],
   rkmpp: ["h264"],
-  nvenc: [],
-  qsv: [],
-  amf: [],
-  videotoolbox: [],
-  mediacodec: [],
-  v4l2m2m: [],
 };
 
-describe("エンコーダの選択", () => {
-  test("何も設定していなければ、使えるデバイスを全部使う", () => {
-    expect(hwChoice({}, [A], "av1")).toBe(A.path);
-    expect(hwChoice({}, [A, B], "av1")).toBe(A.path);
-    expect(hwChoice({}, [A, B], "h264")).toBe(HW_EVERY);
-    expect(hwChoice({}, [], "h264")).toBe(HW_SOFTWARE);
+describe("手で選んだエンコーダ", () => {
+  test("書かれていないコーデックは自動", () => {
+    expect(manualChoice({}, [A], "av1", true)).toBeNull();
+    expect(manualChoice({ h264: A.path }, [A], "av1", true)).toBeNull();
   });
 
-  test("ソフトウェアを選ぶと、そのコーデックの印だけ外れる", () => {
-    const next = chooseHw({}, [A, B], "h264", HW_SOFTWARE);
-    expect(hwChoice(next, [A, B], "h264")).toBe(HW_SOFTWARE);
-    expect(hwChoice(next, [A, B], "av1")).toBe(A.path);
-    // A で使えない方式 (Rockchip MPP) の印は前のまま (書かれていなければ全部よい)
-    expect(next[A.path]).toEqual({
-      vaapi: ["av1", "hevc"],
-      rkmpp: ["av1", "hevc", "h264"],
-      nvenc: ["av1", "hevc", "h264"],
-      qsv: ["av1", "hevc", "h264"],
-      amf: ["av1", "hevc", "h264"],
-      videotoolbox: ["av1", "hevc", "h264"],
-      mediacodec: ["av1", "hevc", "h264"],
-      v4l2m2m: ["av1", "hevc", "h264"],
-    });
+  test("ソフトウェア・デバイス・順番に使うは、そのまま使う", () => {
+    expect(manualChoice({ av1: HW_SOFTWARE }, [A], "av1", true)).toBe(
+      HW_SOFTWARE,
+    );
+    expect(manualChoice({ h264: B.path }, [A, B], "h264", true)).toBe(B.path);
+    expect(manualChoice({ h264: R.path }, [A, R], "h264", true)).toBe(R.path);
+    expect(manualChoice({ h264: HW_EVERY }, [A, B], "h264", true)).toBe(
+      HW_EVERY,
+    );
   });
 
-  test("デバイスを選ぶと、ほかのデバイスの印が外れる", () => {
-    const next = chooseHw({}, [A, B], "h264", B.path);
-    expect(hwChoice(next, [A, B], "h264")).toBe(B.path);
-    expect(hwAllowed(next, A.path, "vaapi", "h264")).toBe(false);
-    expect(hwAllowed(next, A.path, "vaapi", "av1")).toBe(true);
+  test("選んだデバイスが見えなくなったら自動に戻す", () => {
+    expect(manualChoice({ h264: B.path }, [A], "h264", true)).toBeNull();
+    // そのコーデックをエンコードできないデバイスも同じ
+    expect(manualChoice({ av1: B.path }, [A, B], "av1", true)).toBeNull();
+    expect(manualChoice({ av1: HW_EVERY }, [B], "av1", true)).toBeNull();
   });
 
-  test("ソフトウェアから戻すと、使える方式すべてに印が付く", () => {
-    const off = chooseHw({}, [A], "av1", HW_SOFTWARE);
-    const next = chooseHw(off, [A], "av1", A.path);
-    expect(next[A.path]).toEqual({
-      vaapi: ["av1", "hevc", "h264"],
-      rkmpp: ["av1", "hevc", "h264"],
-      nvenc: ["av1", "hevc", "h264"],
-      qsv: ["av1", "hevc", "h264"],
-      amf: ["av1", "hevc", "h264"],
-      videotoolbox: ["av1", "hevc", "h264"],
-      mediacodec: ["av1", "hevc", "h264"],
-      v4l2m2m: ["av1", "hevc", "h264"],
-    });
-  });
-
-  test("H.265 のエンコーダを選んでも、ほかのコーデックの印は崩さない。並びは AV1 → H.265 → H.264", () => {
-    // A は H.264 だけ GPU、AV1 はソフトウェアにしてある。H.265 を B だけに寄せる
-    const allow: HwAllow = {
-      [A.path]: {
-        vaapi: ["h264"],
-        rkmpp: [],
-        nvenc: [],
-        qsv: [],
-        amf: [],
-        videotoolbox: [],
-        mediacodec: [],
-        v4l2m2m: [],
-      },
-    };
-    const C: HwUsable = {
-      ...A,
-      path: "/dev/dri/renderD130",
-      vaapi: ["hevc"],
-    };
-    const D: HwUsable = {
-      ...A,
-      vaapi: ["av1", "hevc", "h264"],
-    };
-    const next = chooseHw(allow, [D, C], "hevc", C.path);
-    expect(hwChoice(next, [D, C], "hevc")).toBe(C.path);
-    expect(next[D.path]).toEqual(allow[D.path]);
-    const back = chooseHw(next, [D, C], "hevc", HW_EVERY);
-    expect(back[D.path]).toEqual({
-      vaapi: ["hevc", "h264"],
-      rkmpp: [],
-      nvenc: [],
-      qsv: [],
-      amf: [],
-      videotoolbox: [],
-      mediacodec: [],
-      v4l2m2m: [],
-    });
-  });
-
-  test("すでに選んであるデバイスは、印をそのままにする", () => {
-    const allow: HwAllow = {
-      [A.path]: {
-        vaapi: ["av1"],
-        rkmpp: [],
-        nvenc: [],
-        qsv: [],
-        amf: [],
-        videotoolbox: [],
-        mediacodec: [],
-        v4l2m2m: [],
-      },
-    };
-    expect(hwChoice(allow, [A], "av1")).toBe(A.path);
-    expect(chooseHw(allow, [A], "av1", A.path)).toEqual(allow);
-  });
-
-  test("いま見えていないデバイスの印は前のまま", () => {
-    const allow: HwAllow = {
-      "/dev/dri/renderD130": {
-        vaapi: ["h264"],
-        rkmpp: [],
-        nvenc: [],
-        qsv: [],
-        amf: [],
-        videotoolbox: [],
-        mediacodec: [],
-        v4l2m2m: [],
-      },
-    };
-    expect(
-      chooseHw(allow, [A], "h264", HW_SOFTWARE)["/dev/dri/renderD130"],
-    ).toEqual({
-      vaapi: ["h264"],
-      rkmpp: [],
-      nvenc: [],
-      qsv: [],
-      amf: [],
-      videotoolbox: [],
-      mediacodec: [],
-      v4l2m2m: [],
-    });
+  test("ソフトウェアの無いコーデック (録画の H.265) のソフトウェアは自動", () => {
+    expect(manualChoice({ hevc: HW_SOFTWARE }, [A], "hevc", false)).toBeNull();
   });
 });
 
-describe("Rockchip MPP の選択", () => {
-  test("H.264 の選択肢にだけ出て、GPU と同じく選べる", () => {
-    expect(hwChoice({}, [A, R], "av1")).toBe(A.path);
-    expect(hwChoice({}, [A, R], "h264")).toBe(HW_EVERY);
-    const next = chooseHw({}, [A, R], "h264", R.path);
-    expect(hwChoice(next, [A, R], "h264")).toBe(R.path);
-    expect(hwAllowed(next, R.path, "rkmpp", "h264")).toBe(true);
-    expect(hwAllowed(next, A.path, "vaapi", "h264")).toBe(false);
-    // AV1 は A のまま
-    expect(hwChoice(next, [A, R], "av1")).toBe(A.path);
+describe("画面の欄を重ねる", () => {
+  test("自動を選ぶとそのコーデックだけ消える", () => {
+    expect(
+      applyChoice(
+        { av1: HW_SOFTWARE, h264: A.path },
+        [A],
+        "av1",
+        HW_AUTO,
+        true,
+      ),
+    ).toEqual({ h264: A.path });
+  });
+
+  test("見えているデバイス・ソフトウェア・順番に使うは書く", () => {
+    expect(applyChoice({}, [A, B], "h264", B.path, true)).toEqual({
+      h264: B.path,
+    });
+    expect(applyChoice({}, [A, B], "h264", HW_EVERY, true)).toEqual({
+      h264: HW_EVERY,
+    });
+    expect(applyChoice({}, [A], "av1", HW_SOFTWARE, true)).toEqual({
+      av1: HW_SOFTWARE,
+    });
+  });
+
+  test("欄が無い・知らない値は前のまま", () => {
+    const before = { av1: A.path };
+    expect(applyChoice(before, [A], "av1", null, true)).toBe(before);
+    expect(applyChoice(before, [A], "av1", "/dev/dri/renderD200", true)).toBe(
+      before,
+    );
+    // 録画の H.265 にソフトウェアは無い
+    expect(applyChoice(before, [A], "hevc", HW_SOFTWARE, false)).toBe(before);
   });
 });

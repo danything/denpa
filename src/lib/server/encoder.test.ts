@@ -968,24 +968,21 @@ describe("encodeAttempts (1 回の実行の中で ffmpeg を起こす順)", () =
     return ways;
   };
 
-  test("どの方式も「素のまま → 先頭を少し捨てて」の 2 回だけ。最後にソフトウェア", () => {
-    for (const codec of ["av1", "h264", "hevc"] as const) {
-      const attempts = encodeAttempts(codec, [A, B, R]);
-      for (const seeks of perWay(attempts).values())
-        expect(seeks).toEqual([null, config.encodeRetrySeek]);
-    }
-    expect([...perWay(encodeAttempts("av1", [A, B, R])).keys()]).toEqual([
+  test("どの方式も「素のまま → 先頭を少し捨てて」の 2 回だけ。並びは渡した順 (undefined はソフトウェア)", () => {
+    const attempts = encodeAttempts([undefined, A, B, R]);
+    for (const seeks of perWay(attempts).values())
+      expect(seeks).toEqual([null, config.encodeRetrySeek]);
+    expect([...perWay(attempts).keys()]).toEqual([
+      "software",
       A.device,
       B.device,
       R.device,
-      "software",
     ]);
   });
 
-  test("H.265 はソフトウェアに倒さない。GPU が無ければ 1 回も起こさない", () => {
-    expect([...perWay(encodeAttempts("hevc", [A])).keys()]).toEqual([A.device]);
-    expect(encodeAttempts("hevc", [])).toEqual([]);
-    expect(encodeAttempts("h264", [])).toHaveLength(2);
+  test("方式が無ければ 1 回も起こさない", () => {
+    expect(encodeAttempts([])).toEqual([]);
+    expect(encodeAttempts([undefined])).toHaveLength(2);
   });
 });
 

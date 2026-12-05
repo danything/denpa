@@ -60,6 +60,7 @@ import { scan } from "./cm-run";
 import { config } from "./config";
 import { noteDecoded, noteStillScrambled } from "./contracts";
 import { affected, now, orm } from "./db";
+import { recordWays } from "./encode-choice";
 import { slotPool } from "./encode-slots";
 import { type ChaptersChanged, emit, type EncodeProgress } from "./events";
 import { usedByOther } from "./files";
@@ -89,8 +90,9 @@ import {
   libraryPath,
 } from "./library";
 import { cutMaterial, wantsMaterial } from "./measure-material";
-import { parseMaxrss } from "./measure-read";
+import { parseBenchmark, parseMaxrss } from "./measure-read";
 import { noteJobRss, sendMeasureSignal } from "./measure-signals";
+import { noteJobSpeed } from "./measure-store";
 import {
   removeSidecars,
   sidecarPaths,
@@ -242,9 +244,6 @@ export function encodeOrder(
   return chosen.filter((codec) => codec !== "hevc" || hevcReady);
 }
 
-/** GPU のデバイスを回す番。1 本エンコードするごとに先頭のデバイスを入れ替える (hwenc.hwChain) */
-let hwTurn = 0;
-
 /**
  * **放送 (4K の局でない) の録画のエンコードの前処理** (インタレ解除と、渡されたときの引き伸ばし)。
  * エンコードする引数 (`videoArgs`) と、測るときの比べる元 (`encode-measure.ts`) で同じものを使う
@@ -299,7 +298,7 @@ export function videoArgs(
      * **GPU (VA-API・NVENC・QSV・AMF・VideoToolbox・MediaCodec・Rockchip MPP・V4L2 M2M)。** インタレ解除も引き伸ばしも CPU のフィルタで
      * 済ませ、エンコードするところだけ GPU に渡す。引数と画質の決め方は hwenc.hwArgs
      * (Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M は出す高さとコマ数でビットレートを決める)。
-     * 使うかどうかは `hwChain` (起動時の試しのエンコードと設定)。**落ちたら次の方式か
+     * 使うかどうかは `encode-choice.recordWays` (起動時の試しのエンコード・設定・測った結果)。**落ちたら次の方式か
      * ソフトウェアで再エンコードする** (runJob) ので、ここで保険はかけない
      */
     const hw = hwArgs(hardware, codec, {
@@ -420,8 +419,7 @@ interface EncodeOptions {
   mediaTitle?: string;
   /**
    * GPU でエンコードする経路 (どのデバイスを `vaapi` / `rkmpp` / `nvenc` / `qsv` / `amf` / `videotoolbox` / `mediacodec` / `v4l2m2m` のどれで)。使えるかどうかは
-   * `hwenc.hwChain` が決めていて、runJob がその順に渡す。落ちたら次、
-   * 最後はソフトウェア (undefined)
+   * `encode-choice.recordWays` が決めていて、runJob がその順に渡す。落ちたら次へ。ソフトウェアは undefined
    */
   hardware?: HwWay | undefined;
   /**
@@ -1148,6 +1146,8 @@ async function runFfmpeg(
   let log = "";
   /** 落ちた理由を読むための末尾。CM 検出が読む行 (`Duration:`) は入れない */
   const tail: string[] = [];
+  /** `-benchmark` の行。終わったジョブの速さを測った値に混ぜる (`measure-store.noteJobSpeed`) */
+  const bench: string[] = [];
 
   const onProgress = (block: Record<string, string>) => {
     const at = Number(block["out_time_us"]);
@@ -1185,6 +1185,7 @@ async function runFfmpeg(
       if (reader?.line(line) === true) continue;
       if (line === "") continue;
       if (line.startsWith("bench:")) {
+        bench.push(line);
         const rss = parseMaxrss(line);
         if (rss !== null) noteJobRss(rss);
         continue;
@@ -1223,7 +1224,12 @@ async function runFfmpeg(
   ]);
   running.delete(proc);
   report({ percent: code === 0 ? 1 : percent, etaMs: null, log }, true);
-  return { code, stderrTail: failureReason(tail.join("\n")), outTimeUs };
+  return {
+    code,
+    stderrTail: failureReason(tail.join("\n")),
+    outTimeUs,
+    bench: parseBenchmark(bench.join("\n")),
+  };
 }
 
 /** エンコードするときと同じ入力の前の引数 (先頭を捨てる `-ss` と、前の番組を越えて本編まで探る長さ `lead`)。CM 検出で読み直すときもコマの並びを揃える */
@@ -1529,18 +1535,13 @@ function saveCm(recordingId: number, detection: CmDetection): void {
 }
 
 /**
- * **1 本エンコードするときに ffmpeg を起動する順** (`runJob` の `encodeWays`)。GPU の方式 (`hwChain` の順) のあとにソフトウェア
- * (H.265 を除く。`SOFTWARE_CODECS`) で、**どの方式も「素のまま → 先頭を少し捨てて」の 2 回だけ**。
+ * **1 本エンコードするときに ffmpeg を起動する順** (`runJob` の `encodeWays`)。方式の順は選び方が決める (`encode-choice.recordWays`。
+ * `undefined` はソフトウェア)。**どの方式も「素のまま → 先頭を少し捨てて」の 2 回だけ**。
  * 1 回の実行の中の起動し直しはこの並びで尽きる (`encode_jobs.attempts` に数えない理由)
  */
 export function encodeAttempts(
-  codec: HwCodec,
-  hardware: HwWay[],
+  ways: readonly (HwWay | undefined)[],
 ): { seek: number | null; hardware: HwWay | undefined }[] {
-  const ways: (HwWay | undefined)[] = [
-    ...hardware,
-    ...(SOFTWARE_CODECS.includes(codec) ? [undefined] : []),
-  ];
   return ways.flatMap((way) => [
     { seek: null, hardware: way },
     { seek: config.encodeRetrySeek, hardware: way },
@@ -1601,7 +1602,7 @@ async function runJob(jobId: number): Promise<void> {
     fail(jobId, recording, NO_CODEC);
     return;
   }
-  const hevcReady = hwChain("hevc", settings().hwAllow).length > 0;
+  const hevcReady = hwChain("hevc").length > 0;
   if (chosen.includes("hevc") && !hevcReady && chosen.length > 1) {
     console.warn(
       `[encode] H.265 をエンコードできる GPU が無いため、H.265 は飛ばします (録画 ${recording.id})`,
@@ -1898,7 +1899,7 @@ async function runJob(jobId: number): Promise<void> {
    * 録画開始直後の数百 ms だけ壊れている録画は、これでエンコードできる (buildArgs のコメント)。
    * 別の理由での失敗もここに来るが、もう一度同じ理由で落ちるだけなので無害。
    *
-   * **GPU でエンコードするときは、その 2 回とも落ちたら次の方式 (`hwChain` の順。最後はソフトウェア) で
+   * **その 2 回とも落ちたら次の方式 (`encode-choice.recordWays` の順。H.265 のほかはソフトウェアも入る) で
    * 同じ 2 回をやり直す。** 起動時の試しのエンコードは通っても、素材しだいで落ちることは
    * ありうる (ドライバの対応していない大きさなど)。GPU で落ちただけで録画が
    * 失敗になるのは避けたい。GPU の失敗は初期化で落ちるので、やり直しは速い
@@ -1915,17 +1916,18 @@ async function runJob(jobId: number): Promise<void> {
   ) => {
     const software = SOFTWARE_CODECS.includes(codec);
     /*
+     * 試す順は選び方が決める (`encode-choice.recordWays`。手で選んだもの、無ければ測った結果)。
      * **4K の局の AV1 は GPU を使わない。** GPU の経路は 8 ビット (nv12) で組んであり、2160p・10 ビットのまま GPU に渡す組み方を
      * 確かめていない。H.264・H.265 は 1080p の 8 ビットに縮めてから渡すので、今までどおり GPU を使う
      */
-    const attempts = encodeAttempts(
-      codec,
-      uhd && codec === "av1"
-        ? []
-        : hwChain(codec, settings().hwAllow, hwTurn++),
-    );
+    const attempts = encodeAttempts(recordWays(codec, uhd));
     const report = meter.part(codec);
-    let result = { code: -1, stderrTail: "", outTimeUs: 0 };
+    let result: Awaited<ReturnType<typeof runFfmpeg>> = {
+      code: -1,
+      stderrTail: "",
+      outTimeUs: 0,
+      bench: null,
+    };
     let found: Scan | null = null;
     let skip = 0;
     /** 最後に起動した ffmpeg の方式 (GPU でなければ undefined)。仕上げで入れ物を書き直すかを決める (`finish`) */
@@ -1975,6 +1977,16 @@ async function runJob(jobId: number): Promise<void> {
       if (result.code === 0) {
         if (reader !== undefined)
           found = reader.result(0, "", measured.duration - skip);
+        // 終わったジョブの速さと CPU 秒を、測った値に混ぜる (4K の局は測らないので混ぜない)
+        if (!uhd && result.bench !== null)
+          noteJobSpeed({
+            codec,
+            encoder: attempt.hardware?.device ?? "software",
+            kind: attempt.hardware?.kind ?? "software",
+            seconds: measured.duration - skip,
+            rtime: result.bench.rtime,
+            cpu: result.bench.utime + result.bench.stime,
+          });
         break;
       }
       // 落ちた回の書き出しは捨てる (一時ファイルを片付けるだけ)

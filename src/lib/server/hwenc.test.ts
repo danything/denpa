@@ -55,68 +55,17 @@ const B: HwDevice = {
 };
 
 describe("GPU の方式の選び方", () => {
-  test("設定に載っていないデバイスは全部使ってよい", () => {
-    expect(hwChain("av1", {}, 0, [A, B])).toEqual([
+  test("AV1 をエンコードできるデバイスだけ", () => {
+    expect(hwChain("av1", 0, [A, B])).toEqual([
       { device: A.path, kind: "vaapi" },
     ]);
   });
 
   test("デバイスはジョブごとに回す。両方エンコードできる H.264 は先頭が入れ替わる", () => {
-    const first = hwChain("h264", {}, 0, [A, B]).map((w) => w.device);
-    const second = hwChain("h264", {}, 1, [A, B]).map((w) => w.device);
+    const first = hwChain("h264", 0, [A, B]).map((w) => w.device);
+    const second = hwChain("h264", 1, [A, B]).map((w) => w.device);
     expect(first).toEqual([A.path, B.path]);
     expect(second).toEqual([B.path, A.path]);
-  });
-
-  test("デバイスごとに外せる。A は AV1 だけ、B は H.264 だけ、のような割り振り", () => {
-    const allow = {
-      [A.path]: {
-        vaapi: ["av1" as const],
-        rkmpp: [],
-        nvenc: [],
-        qsv: [],
-        amf: [],
-        videotoolbox: [],
-        mediacodec: [],
-        v4l2m2m: [],
-      },
-      [B.path]: {
-        vaapi: ["h264" as const],
-        rkmpp: [],
-        nvenc: [],
-        qsv: [],
-        amf: [],
-        videotoolbox: [],
-        mediacodec: [],
-        v4l2m2m: [],
-      },
-    };
-    expect(hwChain("h264", allow, 0, [A, B])).toEqual([
-      { device: B.path, kind: "vaapi" },
-    ]);
-    expect(hwChain("av1", allow, 0, [A, B])).toEqual([
-      { device: A.path, kind: "vaapi" },
-    ]);
-    // 使えないものは許しても出ない (B は AV1 をエンコードできない)
-    expect(
-      hwChain(
-        "av1",
-        {
-          [B.path]: {
-            vaapi: ["av1"],
-            rkmpp: [],
-            nvenc: [],
-            qsv: [],
-            amf: [],
-            videotoolbox: [],
-            mediacodec: [],
-            v4l2m2m: [],
-          },
-        },
-        0,
-        [B],
-      ),
-    ).toEqual([]);
   });
 
   test("デバイスは最後の段の * で探し、名前順", () => {
@@ -193,11 +142,11 @@ describe("ICQ を持たないドライバの AV1 (i965・Mesa)", () => {
   };
 
   test("AV1 が CQP でだけエンコードできた VA-API には印を付けて渡す", () => {
-    expect(hwChain("av1", {}, 0, [C])).toEqual([
+    expect(hwChain("av1", 0, [C])).toEqual([
       { device: C.path, kind: "vaapi", cqp: true },
     ]);
     // CQP に落ちたのは AV1 だけ。H.264 には印を付けない
-    expect(hwChain("h264", {}, 0, [C])[0]).toEqual({
+    expect(hwChain("h264", 0, [C])[0]).toEqual({
       device: C.path,
       kind: "vaapi",
     });
@@ -226,37 +175,18 @@ describe("ICQ を持たないドライバの AV1 (i965・Mesa)", () => {
 describe("ライブを GPU でエンコードする経路", () => {
   const FULL: HwDevice = { ...A, full: ["h264"] };
 
-  test("印が無ければ (使えなければ) ソフトウェア", () => {
-    expect(liveHw("h264", {}, 0, [])).toBeNull();
-    expect(
-      liveHw(
-        "h264",
-        {
-          [A.path]: {
-            vaapi: [],
-            rkmpp: [],
-            nvenc: [],
-            qsv: [],
-            amf: [],
-            videotoolbox: [],
-            mediacodec: [],
-            v4l2m2m: [],
-          },
-        },
-        0,
-        [A],
-      ),
-    ).toBeNull();
+  test("使えなければソフトウェア", () => {
+    expect(liveHw("h264", 0, [])).toBeNull();
   });
 
   test("デコードから GPU で通せる VA-API を、ほかのデバイスより先に採る", () => {
     // 回す番では B が先頭でも、デコードから GPU で通せる A を採る
-    expect(liveHw("h264", {}, 1, [FULL, B])).toEqual({
+    expect(liveHw("h264", 1, [FULL, B])).toEqual({
       way: { device: A.path, kind: "vaapi" },
       full: true,
     });
     // 通せないコーデックは録画と同じ順で、エンコードするところだけ
-    expect(liveHw("av1", {}, 0, [FULL])).toEqual({
+    expect(liveHw("av1", 0, [FULL])).toEqual({
       way: { device: A.path, kind: "vaapi" },
       full: false,
     });
@@ -334,35 +264,15 @@ describe("Rockchip MPP", () => {
   };
 
   test("AV1 は受け持たず、ほかの GPU と同じくジョブごとに回す", () => {
-    expect(hwChain("av1", {}, 0, [R])).toEqual([]);
-    expect(hwChain("h264", {}, 0, [B, R])).toEqual([
+    expect(hwChain("av1", 0, [R])).toEqual([]);
+    expect(hwChain("h264", 0, [B, R])).toEqual([
       { device: B.path, kind: "vaapi" },
       { device: R.path, kind: "rkmpp" },
     ]);
-    expect(hwChain("h264", {}, 1, [B, R])[0]).toEqual({
+    expect(hwChain("h264", 1, [B, R])[0]).toEqual({
       device: R.path,
       kind: "rkmpp",
     });
-    // 印を外せば使わない
-    expect(
-      hwChain(
-        "h264",
-        {
-          [R.path]: {
-            vaapi: [],
-            rkmpp: [],
-            nvenc: [],
-            qsv: [],
-            amf: [],
-            videotoolbox: [],
-            mediacodec: [],
-            v4l2m2m: [],
-          },
-        },
-        0,
-        [R],
-      ),
-    ).toEqual([]);
   });
 
   test("ビットレートは出す高さとコマ数で決まり、高さが測れなければ 1080 の値", () => {
@@ -421,7 +331,7 @@ describe("Rockchip MPP", () => {
     expect(live.encoder).not.toContain("-async_depth");
     // -g はライブの側が足す
     expect(live.encoder).not.toContain("-g");
-    expect(liveHw("h264", {}, 0, [R])).toEqual({
+    expect(liveHw("h264", 0, [R])).toEqual({
       way: { device: R.path, kind: "rkmpp" },
       full: false,
     });
@@ -480,33 +390,13 @@ describe("NVIDIA NVENC", () => {
   });
 
   test("方式に GPU の番号を添え、ほかの GPU と同じくジョブごとに回す", () => {
-    expect(hwChain("av1", {}, 0, [N0, N1])).toEqual([
+    expect(hwChain("av1", 0, [N0, N1])).toEqual([
       { device: N0.path, kind: "nvenc", gpu: 0 },
     ]);
-    expect(hwChain("h264", {}, 1, [N0, N1])).toEqual([
+    expect(hwChain("h264", 1, [N0, N1])).toEqual([
       { device: N1.path, kind: "nvenc", gpu: 1 },
       { device: N0.path, kind: "nvenc", gpu: 0 },
     ]);
-    // 印を外せば使わない
-    expect(
-      hwChain(
-        "h264",
-        {
-          [N0.path]: {
-            vaapi: [],
-            rkmpp: [],
-            nvenc: ["av1"],
-            qsv: [],
-            amf: [],
-            videotoolbox: [],
-            mediacodec: [],
-            v4l2m2m: [],
-          },
-        },
-        0,
-        [N0],
-      ),
-    ).toEqual([]);
   });
 
   test("録画は CPU で作ったフレームを nv12 で渡し、VBR に上限とバッファを添える", () => {
@@ -567,7 +457,7 @@ describe("NVIDIA NVENC", () => {
     expect(live.encoder).not.toContain("-async_depth");
     expect(live.encoder).not.toContain("-g");
     // デコードから GPU は VA-API と QSV だけ (NVENC は実機で確かめてから)
-    expect(liveHw("h264", {}, 0, [N0])).toEqual({
+    expect(liveHw("h264", 0, [N0])).toEqual({
       way: { device: N0.path, kind: "nvenc", gpu: 0 },
       full: false,
     });
@@ -703,8 +593,8 @@ describe("Windows の QSV・AMF", () => {
       bDepth1: [],
       full: [],
     };
-    expect(liveHw("h264", {}, 0, [gpu])).toEqual({ way: Q, full: false });
-    expect(liveHw("h264", {}, 0, [{ ...gpu, full: ["h264"] }])).toEqual({
+    expect(liveHw("h264", 0, [gpu])).toEqual({ way: Q, full: false });
+    expect(liveHw("h264", 0, [{ ...gpu, full: ["h264"] }])).toEqual({
       way: Q,
       full: true,
     });
@@ -873,14 +763,14 @@ describe("Android の MediaCodec", () => {
         h264: "c2.exynos.h264.encoder",
       },
     };
-    expect(hwChain("hevc", {}, 0, [device])).toEqual([
+    expect(hwChain("hevc", 0, [device])).toEqual([
       {
         device: "mediacodec",
         kind: "mediacodec",
         codecName: "c2.exynos.hevc.encoder",
       },
     ]);
-    expect(liveHw("h264", {}, 0, [device])).toEqual({
+    expect(liveHw("h264", 0, [device])).toEqual({
       way: {
         device: "mediacodec",
         kind: "mediacodec",
@@ -888,7 +778,7 @@ describe("Android の MediaCodec", () => {
       },
       full: false,
     });
-    expect(hwChain("av1", {}, 0, [device])).toEqual([]);
+    expect(hwChain("av1", 0, [device])).toEqual([]);
   });
 
   test("アプリが渡した名前を読む。HW_CODECS に無いコーデック・使わない文字・2 つ目は捨てる", () => {
@@ -996,8 +886,8 @@ describe("H.265 (GPU でだけ)", () => {
   };
 
   test("試しのエンコードが通った方式だけを、ほかのコーデックと同じ順で使う", () => {
-    expect(hwChain("hevc", {}, 0, [B])).toEqual([]);
-    expect(hwChain("hevc", {}, 0, [B, H, R])).toEqual([
+    expect(hwChain("hevc", 0, [B])).toEqual([]);
+    expect(hwChain("hevc", 0, [B, H, R])).toEqual([
       { device: H.path, kind: "vaapi" },
       { device: R.path, kind: "rkmpp" },
     ]);

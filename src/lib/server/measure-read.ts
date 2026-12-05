@@ -137,6 +137,27 @@ export function deviceIdentity(
   return parts.join(" ");
 }
 
+/**
+ * **GPU の型番** (作り手と型番の番号・ドライバ)。同じ型番の GPU は同じ結果になるので、録画の選び方で 1 つの候補にまとめる
+ * (`encode-choice.ts`)。`/dev/dri/renderD*` の sysfs から 3 つとも読めたときだけ返す。ほか (NVIDIA・Windows・Mac・Android など) は
+ * 型番を読めないので null (まとめない)
+ */
+export function deviceModel(
+  device: { path: string },
+  read: (path: string) => string | null,
+  link: (path: string) => string | null,
+): string | null {
+  const render = /\/dev\/dri\/(renderD\d+)$/.exec(device.path);
+  if (render === null) return null;
+  const base = `/sys/class/drm/${render[1]}/device`;
+  const parts = [
+    read(`${base}/vendor`)?.trim() ?? "",
+    read(`${base}/device`)?.trim() ?? "",
+    link(`${base}/driver`) ?? "",
+  ];
+  return parts.every((p) => p !== "") ? parts.join(" ") : null;
+}
+
 /** 上限なしとみなす値。cgroup v1 は上限なしを 2^63 に近い数 (ページの大きさで切り捨てたもの) で書く */
 const UNLIMITED = 2 ** 60;
 

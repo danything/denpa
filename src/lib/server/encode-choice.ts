@@ -1,0 +1,462 @@
+/**
+ * **録画とライブのエンコーダを選ぶ** (設定 `hwChoice`・`liveHwChoice` と、測った結果 `encode_measurements`)。
+ * 決め方は純粋な関数 (`encode-choose.ts`) にあり、ここは DB・設定・GPU の見立てから材料を集めて渡す。考え方は docs/encode.md「エンコーダの選び方」。
+ *
+ * - 録画 (`recordWays`): コーデックごとに、手で選んでいればそれ。自動なら同じ画質のうちいちばん小さいもの。追いつかないときと、
+ *   待ち行列が `RAW_DIR` を埋めつつあるときだけ速いものに替える
+ * - ライブ・追っかけ・その場の変換 (`liveDevices`): 手で選んでいればそれ。自動なら実時間に間に合う GPU、無ければ x264
+ */
+
+import { and, eq, gte, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+
+import {
+  HW_CODECS,
+  HW_EVERY,
+  HW_SOFTWARE,
+  type HwCodec,
+  hwUsable,
+  manualChoice,
+  SOFTWARE_CODECS,
+} from "../hw";
+import { config } from "./config";
+import { now, orm } from "./db";
+import { freeBytes } from "./disk";
+import {
+  chooseLive,
+  chooseRecord,
+  liveSpeed,
+  type RecordCandidate,
+  recordMeasure,
+  recordNotes,
+  type RecordPlan,
+} from "./encode-choose";
+import { hwChain, type HwDevice, hwEncode, type HwWay } from "./hwenc";
+import { MEASURE_POINTS } from "./measure-material";
+import { deviceModel } from "./measure-read";
+import {
+  measuredRows,
+  type MeasureRow,
+  readLink,
+  readText,
+  usableCores,
+} from "./measure-store";
+import { encodeJobs, recordings, reservations } from "./schema";
+import { settings } from "./settings";
+
+/** 録画時間を数える期間。録った時間は直近 14 日、予約はこれから 7 日 (週の番組表 1 回りぶん) */
+const RECORDED_DAYS = 14;
+const RESERVED_DAYS = 7;
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * **1 日あたりの録画時間 (秒)。** 直近 14 日に denpa が録った時間と、これから 7 日の予約の時間の、多いほうの 1 日平均。
+ * 取り込んだ録画 (`imported_ts`) は数えない (一度きりで、毎日の量ではない)。予約は「エンコードする」ものだけ
+ */
+export function dailySeconds(at = now()): number {
+  const recorded =
+    orm()
+      .select({
+        ms: sql<number>`coalesce(sum(coalesce(${recordings.duration_ms}, ${recordings.end_at} - ${recordings.start_at})), 0)`,
+      })
+      .from(recordings)
+      .where(
+        and(
+          isNull(recordings.imported_ts),
+          isNotNull(recordings.finished_at),
+          gte(recordings.start_at, at - RECORDED_DAYS * DAY_MS),
+          lt(recordings.start_at, at),
+        ),
+      )
+      .get()?.ms ?? 0;
+  const reserved =
+    orm()
+      .select({
+        ms: sql<number>`coalesce(sum(${reservations.end_at} - ${reservations.start_at}), 0)`,
+      })
+      .from(reservations)
+      .where(
+        and(
+          eq(reservations.state, "scheduled"),
+          eq(reservations.encode, true),
+          gte(reservations.start_at, at),
+          lt(reservations.start_at, at + RESERVED_DAYS * DAY_MS),
+        ),
+      )
+      .get()?.ms ?? 0;
+  return Math.max(recorded / RECORDED_DAYS, reserved / RESERVED_DAYS) / 1000;
+}
+
+/** 待ち行列の決まりを当てているか。空きの半分を超えたら当て、4 分の 1 まで減ったら外す (行ったり来たりしないよう境目を分ける) */
+let pressured = false;
+
+/**
+ * **待ち行列が `RAW_DIR` を埋めつつあるか。** 待っている録画のエンコードのジョブ (denpa が録った録画だけ) の元の TS の合計が、
+ * `RAW_DIR` の空きの半分を超えたら真、4 分の 1 まで減ったら偽。元の TS が `RAW_DIR` を埋めると録画が失敗するので、守りたいものを直に見る。
+ * 空きを読めなければ前のまま
+ */
+export function queuePressure(): boolean {
+  const free = freeBytes(config.rawDir);
+  if (free === null) return pressured;
+  const queued =
+    orm()
+      .select({
+        bytes: sql<number>`coalesce(sum(${recordings.ts_size}), 0)`,
+      })
+      .from(encodeJobs)
+      .innerJoin(recordings, eq(recordings.id, encodeJobs.recording_id))
+      .where(
+        and(
+          eq(encodeJobs.state, "queued"),
+          ne(encodeJobs.kind, "cm"),
+          isNull(recordings.imported_ts),
+        ),
+      )
+      .get()?.bytes ?? 0;
+  const next = pressured ? queued > free / 4 : queued > free / 2;
+  if (next !== pressured)
+    console.log(
+      next
+        ? "[encode] 待っている録画の元の TS が RAW_DIR の空きの半分を超えたため、新しく始めるエンコードは速いエンコーダを使います"
+        : "[encode] 待っている録画の元の TS が減ったため、エンコーダを元の選び方に戻します",
+    );
+  pressured = next;
+  return pressured;
+}
+
+/** そのエンコーダ・コーデックの行 */
+function rowsFor(
+  rows: readonly MeasureRow[],
+  encoder: string,
+  codec: HwCodec,
+): MeasureRow[] {
+  return rows.filter((r) => r.encoder === encoder && r.codec === codec);
+}
+
+/** GPU の型番。同じ型番の GPU は同じ結果になるので、録画では 1 つの候補にまとめる */
+function modelOf(device: HwDevice): string | null {
+  return deviceModel(device, readText, readLink);
+}
+
+/** 録画の候補。ソフトウェア (H.265 を除く) と、そのコーデックをエンコードできる GPU (同じ型番はまとめる) */
+function recordCandidates(
+  codec: HwCodec,
+  devices: readonly HwDevice[],
+  rows: readonly MeasureRow[],
+): RecordCandidate[] {
+  const measure = (encoder: string) =>
+    recordMeasure(rowsFor(rows, encoder, codec), MEASURE_POINTS);
+  const out: RecordCandidate[] = SOFTWARE_CODECS.includes(codec)
+    ? [{ encoder: HW_SOFTWARE, devices: [], measure: measure(HW_SOFTWARE) }]
+    : [];
+  const byModel = new Map<string, RecordCandidate>();
+  for (const device of hwUsable(devices, codec)) {
+    const model = modelOf(device);
+    const same = model === null ? undefined : byModel.get(model);
+    if (same !== undefined) {
+      same.devices.push(device.path);
+      same.measure ??= measure(device.path);
+      continue;
+    }
+    const candidate: RecordCandidate = {
+      encoder: device.path,
+      devices: [device.path],
+      measure: measure(device.path),
+    };
+    if (model !== null) byModel.set(model, candidate);
+    out.push(candidate);
+  }
+  return out;
+}
+
+/**
+ * **録画のエンコーダの選び方を出す。** コーデックは全部 (画面の「自動 (…)」に使う)、追いつくかはエンコードするコーデックで見る。
+ * `manual` を偽にすると、手で選んだものを無視した自動の選び方
+ */
+export function recordPlan(
+  o: { pressure?: boolean; manual?: boolean } = {},
+): RecordPlan {
+  const devices = hwEncode().devices;
+  const rows = measuredRows("record");
+  const candidates: Partial<Record<HwCodec, RecordCandidate[]>> = {};
+  for (const codec of HW_CODECS)
+    candidates[codec] = recordCandidates(codec, devices, rows);
+  const chosen = settings();
+  const manual: Partial<Record<HwCodec, string>> = {};
+  if (o.manual !== false)
+    for (const codec of HW_CODECS) {
+      const value = manualChoice(
+        chosen.hwChoice,
+        devices,
+        codec,
+        SOFTWARE_CODECS.includes(codec),
+      );
+      if (value !== null) manual[codec] = value;
+    }
+  return chooseRecord({
+    codecs: HW_CODECS.filter((codec) => (candidates[codec] ?? []).length > 0),
+    encode: chosen.codecs,
+    candidates,
+    software: {
+      av1: recordMeasure(rowsFor(rows, HW_SOFTWARE, "av1"), MEASURE_POINTS),
+      h264: recordMeasure(rowsFor(rows, HW_SOFTWARE, "h264"), MEASURE_POINTS),
+    },
+    manual,
+    daily: dailySeconds(),
+    cores: usableCores(),
+    concurrency: config.encodeConcurrency,
+    pressure: o.pressure ?? false,
+  });
+}
+
+/** 同じ型番の GPU と「GPU を順番に使う」を回す番。1 本エンコードするごとに進める */
+let turn = 0;
+
+/**
+ * **録画をエンコードするときに試す方式、順に** (`encoder.ts` の `encodeWays`)。`undefined` はソフトウェア。
+ *
+ * **4K の局の録画は測らないので、今までの決め方** (AV1 はソフトウェアだけ。ほかは手で選んだもの、無ければ GPU → ソフトウェア)。
+ * GPU の経路は 8 ビット (nv12) で組んであり、2160p・10 ビットのまま GPU に渡す組み方を確かめていないため
+ */
+export function recordWays(
+  codec: HwCodec,
+  uhd: boolean,
+): (HwWay | undefined)[] {
+  const devices = hwEncode().devices;
+  const software = SOFTWARE_CODECS.includes(codec) ? [undefined] : [];
+  const step = turn++;
+  if (uhd) {
+    if (codec === "av1") return [undefined];
+    const choice = manualChoice(
+      settings().hwChoice,
+      devices,
+      codec,
+      SOFTWARE_CODECS.includes(codec),
+    );
+    if (choice === HW_SOFTWARE) return software;
+    const usable =
+      choice === null || choice === HW_EVERY
+        ? devices
+        : devices.filter((d) => d.path === choice);
+    return [...hwChain(codec, step, usable), ...software];
+  }
+  const plan = recordPlan({ pressure: queuePressure() });
+  const order = plan.codecs.find((c) => c.codec === codec)?.order ?? [];
+  return order.flatMap((slot) =>
+    slot.encoder === HW_SOFTWARE
+      ? [undefined]
+      : hwChain(
+          codec,
+          step,
+          devices.filter((d) => slot.devices.includes(d.path)),
+        ),
+  );
+}
+
+/** ライブの GPU の候補と x264 の速さ。そのコーデックをエンコードできる GPU だけ */
+function liveInput(codec: HwCodec, devices: readonly HwDevice[]) {
+  const rows = measuredRows("live");
+  return {
+    gpus: hwUsable(devices, codec).map((d) => ({
+      device: d.path,
+      speed: liveSpeed(rowsFor(rows, d.path, codec), MEASURE_POINTS),
+    })),
+    software:
+      codec === "h264"
+        ? liveSpeed(rowsFor(rows, HW_SOFTWARE, codec), MEASURE_POINTS)
+        : null,
+  };
+}
+
+/**
+ * **ライブ・追っかけ・その場の変換で使ってよい GPU** (`live.findLiveHw`・`transcode.gpuReady`)。並びは見つかった順で、
+ * 割り振りは呼ぶ側 (`liveTurn`)。空ならソフトウェア (H.265 と AV1 はメニューに出さない)
+ */
+export function liveDevices(
+  codec: HwCodec,
+  devices: readonly HwDevice[] = hwEncode().devices,
+): HwDevice[] {
+  const picked = chooseLive({
+    codec,
+    ...liveInput(codec, devices),
+    manual: manualChoice(settings().liveHwChoice, devices, codec, true),
+  }).devices;
+  return devices.filter((d) => picked.includes(d.path));
+}
+
+/** 画面に出すエンコーダの名前 */
+function encoderLabel(
+  encoder: string,
+  codec: HwCodec,
+  devices: readonly HwDevice[],
+): string {
+  if (encoder === HW_SOFTWARE)
+    return codec === "av1" ? "ソフトウェア (SVT-AV1)" : "ソフトウェア (x264)";
+  return devices.find((d) => d.path === encoder)?.label ?? encoder;
+}
+
+/** 候補の 1 行 (設定の画面の「詳しく」) */
+export interface ChoiceDetailRow {
+  label: string;
+  /** 大きさ (選んだものとの比)。測る前は空 */
+  size: string;
+  /** 画質 (目標との差) */
+  quality: string;
+  /** 速さ */
+  speed: string;
+  /** 選んだ理由・使わない理由 */
+  note: string;
+}
+
+/** 設定の画面に出す、選び方の見え方 */
+export interface ChoiceView {
+  /** 録画の「自動 (…)」に出す、自動で選んだもの */
+  record: Partial<Record<HwCodec, string>>;
+  /** ライブの「自動 (…)」 */
+  live: Partial<Record<HwCodec, string>>;
+  /** 選び方の注意 (画質の目標に届かない・追いつかない・測れなかった・待っている) */
+  notes: string[];
+  /** コーデックごとの候補 (録画) */
+  detail: { codec: HwCodec; rows: ChoiceDetailRow[] }[];
+  /** コーデックごとの候補 (ライブ) */
+  liveDetail: { codec: HwCodec; rows: ChoiceDetailRow[] }[];
+}
+
+/** 速さを「1 時間の録画に 9 分」の形にする */
+function perHour(speed: number | null): string {
+  if (speed === null) return "";
+  const minutes = Math.max(1, Math.round(60 / speed));
+  return minutes < 120
+    ? `1 時間の録画に ${minutes} 分`
+    : `1 時間の録画に ${(minutes / 60).toFixed(1)} 時間`;
+}
+
+/**
+ * **設定の画面に出す、自動で選んだものと注意。** `waiting` は測るのを待っている理由 (`encode-measure.measureStatus`)
+ */
+export function choiceView(
+  waiting: "conversion" | "encode" | "memory" | "material" | null,
+): ChoiceView {
+  const devices = hwEncode().devices;
+  const encode = settings().codecs;
+  const auto = recordPlan({ manual: false });
+  const actual = recordPlan();
+  const record: ChoiceView["record"] = {};
+  for (const plan of auto.codecs) {
+    const first = plan.order[0];
+    // 選択肢の「ソフトウェア」と同じ名前にそろえる。同じ型番の GPU は並べて出す (順に使う)
+    if (first !== undefined)
+      record[plan.codec] =
+        first.encoder === HW_SOFTWARE
+          ? "ソフトウェア"
+          : first.devices
+              .map((d) => encoderLabel(d, plan.codec, devices))
+              .join("・");
+  }
+  const live: ChoiceView["live"] = {};
+  const liveDetail: ChoiceView["liveDetail"] = [];
+  const liveRows = measuredRows("live");
+  let slow = false;
+  for (const codec of HW_CODECS) {
+    if (hwUsable(devices, codec).length === 0 && codec !== "h264") continue;
+    const input = liveInput(codec, devices);
+    const picked = chooseLive({ codec, ...input, manual: null });
+    live[codec] =
+      picked.devices.length > 0
+        ? picked.devices.map((d) => encoderLabel(d, codec, devices)).join("・")
+        : codec === "h264"
+          ? "ソフトウェア"
+          : "使わない";
+    const manual = manualChoice(settings().liveHwChoice, devices, codec, true);
+    if (codec === "h264" && manual === null && picked.slow) slow = true;
+    const encoders = [
+      ...input.gpus.map((g) => g.device),
+      ...(codec === "h264" ? [HW_SOFTWARE] : []),
+    ];
+    liveDetail.push({
+      codec,
+      rows: encoders.map((encoder) => {
+        const own = rowsFor(liveRows, encoder, codec);
+        const speed = liveSpeed(own, MEASURE_POINTS);
+        const latency = own
+          .filter((r) => r.error === null && r.latency_ms !== null)
+          .map((r) => r.latency_ms as number);
+        return {
+          label: encoderLabel(encoder, codec, devices),
+          size: "",
+          quality:
+            latency.length === 0
+              ? ""
+              : `遅れ ${(Math.max(...latency) / 1000).toFixed(1)} 秒`,
+          speed: speed === null ? "" : `${speed.toFixed(1)} 倍速`,
+          note:
+            speed === null
+              ? "まだ測っていません"
+              : speed >= 1
+                ? "実時間に間に合います"
+                : "実時間に間に合いません",
+        };
+      }),
+    });
+  }
+
+  const notes = recordNotes({
+    ...actual,
+    codecs: actual.codecs.filter((c) => encode.includes(c.codec)),
+  });
+  const recordRows = measuredRows("record");
+  if (
+    encode.includes("av1") &&
+    manualChoice(settings().hwChoice, devices, "av1", true) === null &&
+    recordRows.length > 0 &&
+    recordRows.every((r) => r.error !== null)
+  )
+    notes.push("測れなかったため、AV1 はソフトウェアでエンコードします");
+  if (slow) notes.push("ライブの H.264 の変換が実時間に間に合いません");
+  if (waiting === "material")
+    notes.push("エンコーダを測るため、次の録画を待っています");
+  if (waiting === "conversion")
+    notes.push("ライブの変換が続いているため、GPU はまだ測っていません");
+
+  const detail = auto.codecs.map((plan) => {
+    const chosen = plan.ranked.find(
+      (r) => r.candidate.encoder === plan.order[0]?.encoder,
+    );
+    const base = chosen?.candidate.measure?.bytes ?? null;
+    return {
+      codec: plan.codec,
+      rows: plan.ranked.map((r): ChoiceDetailRow => {
+        const m = r.candidate.measure;
+        return {
+          label: r.candidate.devices
+            .map((d) => encoderLabel(d, plan.codec, devices))
+            .concat(
+              r.candidate.encoder === HW_SOFTWARE
+                ? [encoderLabel(HW_SOFTWARE, plan.codec, devices)]
+                : [],
+            )
+            .join("・"),
+          size:
+            m === null || base === null || base <= 0
+              ? ""
+              : `${Math.round((m.bytes / base) * 100)}%`,
+          quality:
+            r.short === null
+              ? ""
+              : r.short <= 0.05
+                ? "目標どおり"
+                : `目標より ${r.short.toFixed(2)} dB 低い`,
+          speed: perHour(m?.speed ?? null),
+          note:
+            r === chosen
+              ? "選んでいます"
+              : r.quality === "poor"
+                ? "画質が目標に届かないため、ほかに手が無いときだけ使います"
+                : r.quality === "unmeasured"
+                  ? "まだ測っていません"
+                  : "",
+        };
+      }),
+    };
+  });
+  return { record, live, notes, detail, liveDetail };
+}

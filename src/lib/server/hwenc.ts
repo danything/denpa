@@ -13,8 +13,6 @@ import {
   HW_CODECS,
   HW_KIND_LABEL,
   HW_KINDS,
-  type HwAllow,
-  hwAllowed,
   type HwCodec,
   type HwKind,
 } from "../hw";
@@ -27,8 +25,8 @@ import { run } from "./stream";
  * `ffmpeg -encoders` に載っているかでは「動くか」は分からないので、`HW_DEVICES`
  * (既定 `/dev/dri/renderD*`) に当たるデバイスを全部探し、**デバイスごとに** VA-API で
  * 3 つのコーデックを `nullsrc` で実際に 1 コマエンコードして確かめる。結果は
- * 設定の「エンコード」に出て、使えるものは自動で使う (コーデックごとのエンコーダ。`settings().hwAllow` (録画)・`liveHwAllow` (ライブ) と
- * 突き合わせるのは `hwChain`)。**Linux では Intel も VA-API だけで、QSV は使わない。** QSV は VA-API の上に
+ * 設定の「エンコード」に出る。どれを使うかは、測った結果と設定 `hwChoice` (録画)・`liveHwChoice` (ライブ) で決める
+ * (`encode-choice.ts`)。**Linux では Intel も VA-API だけで、QSV は使わない。** QSV は VA-API の上に
  * かぶさる層で速さは同じ。QSV にしか無い先読みなどは使っておらず、Tiger Lake より前の世代では
  * QSV のランタイムが動かない (docs/encode.md「QSV を使わない理由」)。
  *
@@ -63,7 +61,7 @@ import { run } from "./stream";
  * ソフトウェアのエンコーダは無いので、ライブはライブのエンコーダが GPU のときだけ H.265 を出す (`live.liveHevc`)。
  * 追っかけ・その場の変換は H.265 を出さない (回線に合わせて段を下げるときは、GPU があれば出す。`live.rungCodec`)。
  *
- * **ライブ・追っかけ・その場の変換は、録画と別の設定で GPU に載る** (`liveHw`。設定 `liveHwAllow`)。
+ * **ライブ・追っかけ・その場の変換は、録画と別の設定で GPU に載る** (`liveHw`。設定 `liveHwChoice`)。
  * 録画とライブで使う GPU を分けられ、エンコーダをソフトウェアにすれば CPU に戻る。
  * 全体の話は docs/encode.md「GPU でエンコードする」
  */
@@ -164,7 +162,7 @@ export function hwEncode(): HwEncode {
 
 /**
  * **このコーデックを GPU でエンコードするときに試す方式、順に。** 使える (試しのエンコードが通った)
- * かつ設定で外していない (`allow`) もの。空ならソフトウェアだけ。
+ * もの。`devices` は使ってよいデバイスに絞って渡す (`encode-choice.ts`)。空ならソフトウェアだけ。
  *
  * **デバイスは `turn` で回す。** GPU が 2 枚あって両方が同じコーデックをエンコードできるなら、
  * 1 本エンコードするごとに先頭を入れ替えて、2 本並べてエンコードするとき片方に寄らないようにする。
@@ -172,17 +170,14 @@ export function hwEncode(): HwEncode {
  */
 export function hwChain(
   codec: HwCodec,
-  allow: HwAllow,
   turn = 0,
-  devices = state.devices,
+  devices: readonly HwDevice[] = state.devices,
 ): HwWay[] {
   const perDevice = devices
     .map((device) =>
-      HW_KINDS.filter(
-        (kind) =>
-          device[kind].includes(codec) &&
-          hwAllowed(allow, device.path, kind, codec),
-      ).map((kind) => wayOf(device, kind, codec)),
+      HW_KINDS.filter((kind) => device[kind].includes(codec)).map((kind) =>
+        wayOf(device, kind, codec),
+      ),
     )
     .filter((ways) => ways.length > 0);
   if (perDevice.length === 0) return [];
@@ -806,18 +801,17 @@ export interface LiveHw {
 /**
  * **ライブをどの GPU でエンコードするか。** 無ければ null (ソフトウェア)。
  *
- * 録画と同じ `hwChain` で、印はライブの印 (`liveHwAllow`。呼ぶ側の `live.pickLiveHw` が渡す) を使う。そのうえで
+ * 録画と同じ `hwChain` で、デバイスは呼ぶ側 (`live.pickLiveHw`) がライブの選び方で絞って渡す (`encode-choice.liveDevices`)。そのうえで
  * **デコードから GPU で通せる方式 (`HwDevice.full`) があれば先に採る。** エンコードするところだけ GPU に
  * 移しても、CPU に残るデコード・bwdif・nv12 への変換で非力な機材は 3 本目が間に合わない
  * (issue #417 の実測: Celeron J4125 で 3 本同時、エンコードするだけ GPU 0.76x / 全部 GPU 1.2x)
  */
 export function liveHw(
   codec: HwCodec,
-  allow: HwAllow,
   turn = 0,
-  devices = state.devices,
+  devices: readonly HwDevice[] = state.devices,
 ): LiveHw | null {
-  const chain = hwChain(codec, allow, turn, devices);
+  const chain = hwChain(codec, turn, devices);
   const full = chain.find(
     (way) =>
       (way.kind === "vaapi" || way.kind === "qsv") &&

@@ -2,15 +2,15 @@ import { fail } from "@sveltejs/kit";
 
 import { parseIndoorHosts } from "#lib/host.js";
 import {
-  chooseHw,
+  applyChoice,
   HW_CODECS,
-  HW_EVERY,
-  HW_SOFTWARE,
-  type HwAllow,
+  type HwChoice,
   type HwCodec,
-  hwUsable,
+  SOFTWARE_CODECS,
 } from "#lib/hw.js";
 import { LIVE_CODECS } from "#lib/live.js";
+import { choiceView } from "#lib/server/encode-choice.js";
+import { measureStatus } from "#lib/server/encode-measure.js";
 import {
   describeDevice,
   type HwEncode,
@@ -25,7 +25,10 @@ import {
 } from "#lib/server/settings.js";
 import { transcodeAuto } from "#lib/server/transcode.js";
 
-/** 画面に渡す形式。GPU ごとの一言 (`summary`) を添える */
+/**
+ * 画面に渡す形式。GPU ごとの一言 (`summary`) と、エンコーダの選び方 (`choice`。「自動 (…)」に出す自動で選んだものと注意。
+ * `server/encode-choice.ts`) を添える
+ */
 function forScreen(hw: HwEncode) {
   return {
     ...hw,
@@ -33,6 +36,7 @@ function forScreen(hw: HwEncode) {
       ...device,
       summary: describeDevice(device),
     })),
+    choice: choiceView(measureStatus().waiting),
   };
 }
 
@@ -85,42 +89,48 @@ export const actions = {
       return fail(400, { message: "本数が不正です" });
     }
     /*
-     * **コーデックごとのエンコーダ** (`hw.av1` / `hw.hevc` / `hw.h264`。ソフトウェア・デバイスの path・順番に使う。H.265 にソフトウェアは無い)。
-     * 持ち方はデバイス × 方式 × コーデックのまま (`chooseHw`)。欄が無いコーデック (GPU を
+     * **コーデックごとのエンコーダ** (`hw.av1` / `hw.hevc` / `hw.h264`。自動 (`auto`)・ソフトウェア・デバイスの path・順番に使う。
+     * 録画の H.265 にソフトウェアは無い)。自動はそのコーデックを消す (`applyChoice`)。欄が無いコーデック (GPU を
      * 確かめ終わる前に保存した・そのコーデックを使えるデバイスが無い) と、いま見えていないデバイスを
      * 選んできたもの (画面を開いたあとに確かめ直して GPU が変わった) は前のまま。
-     * **ライブの列** (`liveHw.av1` / `liveHw.hevc` / `liveHw.h264`) も同じ読み方で `liveHwAllow` に書く。H.265 の欄の `software`
+     * **ライブの列** (`liveHw.av1` / `liveHw.hevc` / `liveHw.h264`) も同じ読み方で `liveHwChoice` に書く。H.265 の欄の `software`
      * (画面の「使わない」) は、ライブで H.265 を出さない
      */
     const devices = hwEncode().devices;
     const choose = (
       prefix: string,
       codecs: readonly HwCodec[],
-      from: HwAllow,
-    ): HwAllow => {
-      let allow = from;
+      from: HwChoice,
+      software: (codec: HwCodec) => boolean,
+    ): HwChoice => {
+      let choice = from;
       for (const codec of codecs) {
-        const choice = String(form.get(`${prefix}.${codec}`) ?? "");
-        const known =
-          choice === HW_SOFTWARE ||
-          choice === HW_EVERY ||
-          hwUsable(devices, codec).some((device) => device.path === choice);
-        if (known) allow = chooseHw(allow, devices, codec, choice);
+        const value = form.get(`${prefix}.${codec}`);
+        choice = applyChoice(
+          choice,
+          devices,
+          codec,
+          value === null ? null : String(value),
+          software(codec),
+        );
       }
-      return allow;
+      return choice;
     };
-    const hwAllow = choose("hw", HW_CODECS, settings().hwAllow);
-    const liveHwAllow = choose(
+    const hwChoice = choose("hw", HW_CODECS, settings().hwChoice, (codec) =>
+      SOFTWARE_CODECS.includes(codec),
+    );
+    const liveHwChoice = choose(
       "liveHw",
       LIVE_CODECS.map((codec) => codec.id),
-      settings().liveHwAllow,
+      settings().liveHwChoice,
+      () => true,
     );
     saveSettings({
       // 並びは HW_CODECS のまま (AV1 → H.265 → H.264)
       codecs,
       keepOriginal: form.get("keepOriginal") === "on",
-      hwAllow,
-      liveHwAllow,
+      hwChoice,
+      liveHwChoice,
       ...(transcodeLimit === undefined ? {} : { transcodeLimit }),
     });
     return { success: true, saved: true };
