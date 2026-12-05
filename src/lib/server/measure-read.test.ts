@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import {
   cgroupLimits,
+  CONVERSION_QUIET,
   deviceIdentity,
   type DueCandidate,
   type DueRow,
@@ -206,6 +207,7 @@ describe("measureGate・measureAbort", () => {
     gpu: false,
     encodes: 0,
     conversions: 0,
+    sinceConversion: Number.POSITIVE_INFINITY,
     firstLimit: 2,
     memory: { known: true, running: 0, estimate: GiB, budget: 4 * GiB },
     ...over,
@@ -221,6 +223,22 @@ describe("measureGate・measureAbort", () => {
     expect(measureGate(input({ encodes: 2, conversions: 1 }))).toBeNull();
     expect(measureAbort(input({ encodes: 2, conversions: 1 }))).toBe(false);
   });
+
+  test.each([
+    ["GPU", { gpu: true }, "conversion" as const],
+    ["空いている前提のもの", { kind: "idle" as const }, "conversion" as const],
+    ["CPU で 1 本ずつ測るもの", {}, null],
+  ])(
+    "変換が終わってすぐは、局を切り替えている間かもしれないので待つ (%s)",
+    (_name, over, wait) => {
+      expect(
+        measureGate(input({ ...over, sinceConversion: CONVERSION_QUIET - 1 })),
+      ).toBe(wait);
+      expect(
+        measureGate(input({ ...over, sinceConversion: CONVERSION_QUIET })),
+      ).toBeNull();
+    },
+  );
 
   test("GPU は変換があれば待ち、始まったら止める", () => {
     expect(measureGate(input({ gpu: true, conversions: 1 }))).toBe(

@@ -19,7 +19,13 @@
  * 測った結果はまだ使っていない (エンコーダの選び方と本数は、この表を読むように直す予定)
  */
 
-import { readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { availableParallelism, cpus, totalmem } from "node:os";
 import { basename, join } from "node:path";
 
@@ -52,6 +58,7 @@ import {
 } from "./measure-material";
 import {
   cgroupLimits,
+  CONVERSION_QUIET,
   deviceIdentity,
   type DueTask,
   dueTasks,
@@ -72,6 +79,7 @@ import {
   type MeasureSignal,
   onMeasureSignal,
   setMeasureYield,
+  sinceConversionEnd,
 } from "./measure-signals";
 import { encodeMeasurements } from "./schema";
 import { run } from "./stream";
@@ -374,6 +382,7 @@ function gateInput(kind: MeasureKind, gpu: boolean): GateInput {
     gpu,
     encodes: encodeSlotsInUse(),
     conversions: conversionsInUse(),
+    sinceConversion: sinceConversionEnd(),
     firstLimit: Math.min(config.encodeConcurrency, ENCODE_DEFAULT),
     memory: {
       known: largest > 0,
@@ -631,7 +640,8 @@ function taskLabel(task: Task): string {
 
 function failed(task: Task, reason: string): void {
   console.warn(`[measure] ${taskLabel(task)} を測れませんでした: ${reason}`);
-  save(task, { error: reason }, true);
+  // 速さと CPU だけの測り直し (`redo`) が失敗しても、前に測った大きさと画質は残す
+  save(task, { error: reason }, task.mode !== "redo");
 }
 
 /** 1 本ずつ測る (`new`) か、印の付いた値の速さと CPU だけを測り直す (`redo`) */
@@ -767,9 +777,14 @@ async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
   try {
     try {
       watchCurrent();
+      // 素材が無い (切り出し直している) なら、失敗にせずに素材を待つ
+      if (!existsSync(materialPath(task.point))) {
+        waiting = "material";
+        return false;
+      }
       const material = await loadMaterial(task.point, own.controller.signal);
       /*
-       * 素材を読めなければ消して、失敗にして 1 日あける。消すと次の録画で切り出し直す (`measure-material.wantsMaterial`)。
+       * 素材はあるのに読めなければ消して、失敗にして 1 日あける。消すと次の録画で切り出し直す (`measure-material.wantsMaterial`)。
        * 失敗にしないと、同じ素材を読み直し続ける
        */
       if (!own.controller.signal.aborted && material === null) {
@@ -819,8 +834,8 @@ async function step(): Promise<void> {
   });
   if (tasks.length === 0) {
     waiting = null;
-    if (pruned !== rig) {
-      // 新しい組み合わせで測り終えたら、前の組み合わせの行は要らない
+    // 新しい組み合わせで全部を測れたら、前の組み合わせの行は要らない。失敗した行が残っている間は、前の値を残しておく
+    if (pruned !== rig && rowsOf(rig).every((row) => row.error === null)) {
       orm()
         .delete(encodeMeasurements)
         .where(ne(encodeMeasurements.rig, rig))
@@ -865,6 +880,9 @@ function onSignal(signal: MeasureSignal): void {
     return;
   }
   if (signal !== "encode-start" && signal !== "conversion-start") kick();
+  // 変換が終わってから空ける時間 (`measure-read.CONVERSION_QUIET`) がたったら、もう一度見る
+  if (signal === "conversion-end")
+    setTimeout(kick, CONVERSION_QUIET + 1_000).unref();
 }
 
 /**

@@ -18,6 +18,8 @@ export type MeasureSignal =
 
 const listeners = new Set<(signal: MeasureSignal) => void>();
 let conversions = 0;
+/** 最後の変換が終わった時刻 (`performance.now()`)。まだ無ければ -Infinity */
+let lastConversionEnd = -Infinity;
 /** 測っている ffmpeg のうち、変換に譲るものが終わるのを待つ関数 (`encode-measure.ts` が置く) */
 let yielded: () => Promise<void> = () => Promise.resolve();
 
@@ -63,6 +65,11 @@ export function setMeasureYield(wait: () => Promise<void>): void {
   yielded = wait;
 }
 
+/** 最後の変換が終わってからの時間 (ms)。まだ終わったことが無ければ Infinity */
+export function sinceConversionEnd(): number {
+  return performance.now() - lastConversionEnd;
+}
+
 /** いま動いている変換 (変換するライブ・追っかけ・その場の変換) の数 */
 export function conversionsInUse(): number {
   return conversions;
@@ -85,6 +92,7 @@ export function holdConversion(): {
       if (!held) return;
       held = false;
       conversions--;
+      lastConversionEnd = performance.now();
       sendMeasureSignal("conversion-end");
     },
     settled: yielded(),

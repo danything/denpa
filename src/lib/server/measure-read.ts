@@ -213,6 +213,8 @@ export interface GateInput {
   encodes: number;
   /** 変換するライブ・追っかけ・その場の変換の数 (`measure-signals.conversionsInUse`) */
   conversions: number;
+  /** 最後の変換が終わってからの時間 (ms)。まだ終わったことが無ければ Infinity */
+  sinceConversion: number;
   /** maxrss が 1 つも分かっていない間に、測ってよい録画のエンコードの本数 (min(`ENCODE_CONCURRENCY`, `ENCODE_DEFAULT`)) */
   firstLimit: number;
   /**
@@ -226,21 +228,30 @@ export interface GateInput {
 export type GateWait = "conversion" | "encode" | "memory";
 
 /**
+ * **変換が終わってから、GPU と空いている前提の測定を始めるまで空ける時間 (ms)。** ライブの局を切り替えると、前の変換が終わってから
+ * 次の変換が始まるまでに少し間が空く。その間に測り始めると、次のライブが測る ffmpeg の終わるのを待つ (`live.MEASURE_YIELD_WAIT`)。
+ * 局を続けて切り替えても待たないよう、切り替えの間より十分長くする
+ */
+export const CONVERSION_QUIET = 30_000;
+
+/**
  * **測り始めてよいか。** よければ null、待つなら理由。
  *
  * - 空いている前提で測るもの (`idle`) は、録画のエンコードも変換も 1 本も無いときだけ
  * - GPU は nice が効かないので、変換が無いときだけ (デバイスを問わずに数える。`measure-signals.ts`)
+ * - 空いている前提のものと GPU は、最後の変換が終わってから `CONVERSION_QUIET` たつまで待つ
  * - maxrss が 1 つも分かっていない間は、録画のエンコードが `firstLimit` 本より少ないときだけ。
  *   分かっていれば、動いているものの和に見積もりを足して予算に収まるときだけ。録画のエンコードが 1 本も無ければ、予算を超えても測る
  *   (始まらないままだと値を覚える機会も来ないため)
  */
 export function measureGate(input: GateInput): GateWait | null {
+  const quiet = input.sinceConversion >= CONVERSION_QUIET;
   if (input.kind === "idle") {
-    if (input.conversions > 0) return "conversion";
+    if (input.conversions > 0 || !quiet) return "conversion";
     if (input.encodes > 0) return "encode";
     return null;
   }
-  if (input.gpu && input.conversions > 0) return "conversion";
+  if (input.gpu && (input.conversions > 0 || !quiet)) return "conversion";
   if (!input.memory.known)
     return input.encodes < input.firstLimit ? null : "encode";
   return overBudget(input) ? "memory" : null;
