@@ -45,7 +45,7 @@ import {
   SPEED_KEY,
   storedSpeed,
 } from "#lib/components/player/SpeedMenu.svelte";
-import { unslipper } from "#lib/components/player/unslip.js";
+import { slipHidden, unslipper } from "#lib/components/player/unslip.js";
 import type { PlaybackTarget } from "#lib/components/player/wiring.svelte.js";
 import { driveGate } from "#lib/drive-gate.svelte.js";
 import { handoff, HANDOFF_GIVE_UP, handoffTarget } from "#lib/handoff.js";
@@ -1089,7 +1089,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     at = spare.currentTime;
     if (play) void spare.play().catch(() => undefined);
     else playing = false;
-    unslip.seeked();
+    unslip.seeked(spare);
     follow(spare);
     if (old !== null) emptyVideo(old, { mute: true });
     syncAudio();
@@ -1673,8 +1673,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
 
   /** 字幕を貼り直す処理を回している映像。二重に回さないための目印 (`follow`) */
   let following: HTMLVideoElement | null = null;
-  /** 映像だけ遅れたら飛び直す (`unslip.ts`)。段を替えてデコーダが作り直されると、Android の Chrome で映像だけ取り残される */
-  const unslip = unslipper();
+  /**
+   * 映像だけ遅れたら飛び直す (`unslip.ts`)。段を替えてデコーダが作り直されると、Android の Chrome で映像だけ取り残される。
+   * 遅れを測れない端末 (`slipHidden`。Windows) は、読み込んでから 5 秒映したところで 1 回と、途切れて動き出したときに測らずに飛ぶ
+   */
+  const unslip = unslipper(Date.now, slipHidden());
   /** 読めなかったとき。何も出さずに黒いままにしない */
   let broken = $state(false);
   /**
@@ -2225,8 +2228,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
         !hooks.waiting() &&
         !hooks.covering() &&
         !drawing
-      )
+      ) {
         unslip.check(target, meta.mediaTime);
+        // 遅れを測れない端末は、読み込んでから 5 秒映したところで 1 回飛ぶ (`unslipper` の `settleJump`)
+        unslip.settleJump(target, meta);
+      }
       // 最初のコマが出た (開いた直後に CM の先へ飛ぶなら、飛んだ先が出てから)
       if (
         !hooks.covering() &&
@@ -2404,7 +2410,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     },
     waiting(event: Event): void {
       const target = fromFront(event);
-      if (target !== null) settle(target, "waiting");
+      if (target === null) return;
+      // 遅れを測れない端末は、途切れたら動き出したところで飛ぶ (`resumed`)。CM の先へ飛んでいる最中と canvas の間は見ない
+      if (!drawing && !hooks.covering()) unslip.waited(target);
+      // 自分で飛んだシークで上がったものは「読み込み中」に数えない
+      if (!unslip.own(target)) settle(target, "waiting");
     },
     stalled(event: Event): void {
       const target = fromFront(event);
@@ -2413,13 +2423,21 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     seeking(event: Event): void {
       const target = fromFront(event);
       if (target === null) return;
-      settle(target, "seeking");
-      // シーク・CM スキップのあとは測り直す。段は持ち越す
-      adapt.reset();
+      /*
+       * 飛んだ直後の 1 コマは飛ぶ前の時刻を持っていることがあるので、映像の遅れに数えない (`unslipper`)。
+       * 自分で飛んだシークかもここで決まる (`unslip.own`) ので、先に呼ぶ
+       */
+      unslip.seeked(target);
+      /*
+       * シーク・CM スキップのあとは測り直す。段は持ち越す。映像の遅れを直すために自分で 0.02 秒飛んだとき (`unslip.own`) は、
+       * 「読み込み中」も測り直しもしない。飛ぶたびに段の判断を消すと、回線が細いときに段を下げる判断に使う測った値が貯まらない
+       */
+      if (!unslip.own(target)) {
+        settle(target, "seeking");
+        adapt.reset();
+      }
       // 飛んだ先はまだ読んでいない
       suspendAt = Number.NEGATIVE_INFINITY;
-      // 飛んだ直後の 1 コマは飛ぶ前の時刻を持っていることがあるので、映像の遅れに数えない (`unslipper`)
-      unslip.seeked();
     },
     canplay(event: Event): void {
       const target = fromFront(event);
@@ -2427,7 +2445,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     },
     playing(event: Event): void {
       const target = fromFront(event);
-      if (target !== null) settle(target, "playing");
+      if (target === null) return;
+      settle(target, "playing");
+      // 途切れて動き出した。遅れを測れない端末は飛び直す (`unslipper` の `resumed`)。CM の先へ飛んでいる最中と canvas の間は印を下ろすだけ
+      unslip.resumed(target, !drawing && !hooks.covering());
     },
     timeupdate(event: Event): void {
       const target = fromFront(event);
@@ -2443,13 +2464,29 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     seeked(event: Event): void {
       const target = fromFront(event);
       if (target === null) return;
-      settle(target, "seeked");
+      const own = unslip.own(target);
+      unslip.landed(target);
+      if (own) {
+        // 自分で飛んだ先にデータが無いなら「読み込み中」を出し、あれば引っ込める (`seeking`・`waiting` では出していない)
+        if (target.readyState < HTMLMediaElement.HAVE_FUTURE_DATA)
+          settle(target, "waiting");
+        else flowing();
+      } else {
+        settle(target, "seeked");
+        // 飛んだ先に着いてからも 3 秒は数えない。飛んだ先を出すまでのデコードが長い (AV1) と、着いた直後にまだ詰まる
+        adapt.reset();
+      }
       feedData();
-      // 飛んだ先に着いてからも 3 秒は数えない。飛んだ先を出すまでのデコードが長い (AV1) と、着いた直後にまだ詰まる
-      adapt.reset();
     },
     suspend(event: Event): void {
       if (fromFront(event) !== null) suspendAt = Date.now();
+    },
+    /**
+     * 動画を読み込みはじめた。映した時間を数え直す (`unslipper` の `begin`)。
+     * **裏の `<video>` のものも受ける** (`fromFront` を通さない)。映した時間は `<video>` ごとに数え、入れ替えたあと表になった側で数えた時間で飛ぶ
+     */
+    loadstart(event: Event): void {
+      unslip.begin(event.currentTarget as HTMLVideoElement);
     },
     loadedmetadata(event: Event): void {
       if (fromFront(event) === null) return;

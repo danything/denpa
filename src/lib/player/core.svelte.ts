@@ -657,18 +657,19 @@ export function playbackCore(options: PlaybackCoreOptions) {
   let fromAir = $state<number | null>(null);
   /**
    * 映像の遅れの、これまでの最大 (秒。MediaSource を作り直すと 0)。いまの値はたいてい `unslip` が直したあとなので、
-   * 飛び直す前にどこまで開いたかを残す。0 のままずれるなら、ずれているのは中身 (エンコードした時点) のほう
+   * 飛び直す前にどこまで開いたかを残す。0 のままずれるなら、ずれているのは中身 (エンコードした時点) のほうか、
+   * 遅れを測れない端末 (`slipHidden`) での overlay の表示の遅れ。どちらも同じに見える
    */
   let slipMost = $state(0);
+  /*
+   * 映像の遅れは JS から見えないことがある (Windows のブラウザは映像を overlay に出す)。そういう端末 (`slipHidden`) では、
+   * `<video>` に動画を読み込んでから 5 秒映したところで 1 回 (`follow`) と、途切れ (`stalled`) のたびに (`settle`) 測らずに飛び直す。
+   * コマ落ちを合図にしない理由は `unslip.ts` の `UNSLIP_EVERY` の下
+   */
   /** 映像だけ遅れたときの飛び直し (`unslip.ts`) */
-  const unslipping = unslipper();
+  const unslipping = unslipper(Date.now, slipHidden());
   /** デコードが追いついていないか (`unslip.ts` の `DecodeLag`)。「自動」の段を下げる合図と、再生を速めないかを決める */
   const decodeLag = new DecodeLag();
-  /*
-   * 映像の遅れは JS から見えないことがある (Windows のブラウザは映像を DOM と別の面に出す)。
-   * そういう端末 (`slipHidden`) では、途切れ (`stalled`) のたびに飛び直す (`settle`)。コマ落ちを合図にしない理由は `unslip.ts` の `UNSLIP_EVERY` の下
-   */
-  const hidesSlip = slipHidden();
   /** バッファが足りた最初の時刻。**映像を待ちきりにしないため** (`canStart`) */
   let enoughAt = 0;
   /** 繋ぎ直しを待っている最中か (`retry` の `retrying` と `flowing`)。画面に出すので `$state` に写す */
@@ -763,7 +764,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
 
   /** 字幕を貼り直し続けている映像。**1 つにつき 1 本** */
   let following: HTMLVideoElement | null = null;
-  /** `seeking` を聞いている映像。同じ映像に戻ってきてもリスナーを重ねない */
+  /** `seeking` と `loadstart` を聞いている映像。同じ映像に戻ってきてもリスナーを重ねない */
   const seekWatched = new WeakSet<HTMLVideoElement>();
 
   /**
@@ -777,8 +778,14 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (!seekWatched.has(video)) {
       seekWatched.add(video);
       video.addEventListener("seeking", () => {
-        if (following === video) unslipping.seeked();
+        if (following === video) unslipping.seeked(video);
       });
+      /*
+       * 動画を読み込むたび (`src` を差した・作り直した) に、映した時間を数え直す (`unslipper` の `begin`)。
+       * 裏に回しても外さない。`waiting` と同じ所に付けると、裏で差した `src` の `loadstart` を取りこぼす。
+       * 裏の段では `src` を差したあとにここへ来るので最初の 1 回は取りこぼすが、状態の無い `<video>` は、`begin` を呼んだ直後と同じに扱う
+       */
+      video.addEventListener("loadstart", () => unslipping.begin(video));
     }
     eachFrame(video, (frame) => {
       // 別の映像に移ったら、こちらは閉じる
@@ -795,6 +802,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
           if (slip > SLIP_MOST) decodeLag.late(Date.now());
           unslip(video, slip);
         }
+        // 遅れを測れない端末は、読み込んでから 5 秒映したところで 1 回飛ぶ (`unslipper` の `settleJump`)
+        if (unslipping.settleJump(video, frame)) unslipped();
       }
       paint(video.currentTime);
       // 塊が届かない間もバッファを見て、ときどき `pace` を回す (`PACE_EVERY`)
@@ -1157,18 +1166,16 @@ export function playbackCore(options: PlaybackCoreOptions) {
     );
   }
 
-  /**
-   * 映像だけ遅れているのを、その場へ飛び直して直す (`unslip.ts`)。測った遅れ (`measured`) があれば
-   * `SLIP_MOST` を超えたときだけ、無ければ遅れを見ずに飛ぶ (途切れたとき。`settle`)
-   */
-  function unslip(video: HTMLVideoElement, measured?: number): void {
-    const jumped =
-      measured === undefined
-        ? unslipping.jump(video)
-        : unslipping.fix(video, measured);
-    if (!jumped) return;
-    // 測った遅れで飛んだときだけ数える。測れない端末が詰まって飛ぶぶんはデコードの重さではない
-    if (measured !== undefined) decodeLag.jumped(Date.now());
+  /** 映像だけ遅れているのを、その場へ飛び直して直す (`unslip.ts`)。測った遅れ (`measured`) が `SLIP_MOST` を超えたときだけ飛ぶ */
+  function unslip(video: HTMLVideoElement, measured: number): void {
+    if (!unslipping.fix(video, measured)) return;
+    // 測った遅れで飛んだときだけ数える。測れない端末が測らずに飛ぶぶんはデコードの重さではない
+    decodeLag.jumped(Date.now());
+    unslipped();
+  }
+
+  /** 飛び直した (`unslip`・測れない端末が測らずに飛んだ)。「映像の遅れを補正」に数える */
+  function unslipped(): void {
     slips++;
     slip = 0;
     // これで上がる `waiting` は数えない (`quiet`)
@@ -1467,11 +1474,16 @@ export function playbackCore(options: PlaybackCoreOptions) {
     // 捨てられたコマも同じ間隔で読む (canvas で描くとき。`<video>` のぶんは `pace` が足し上げる)。**選局からの通し**
     if (engine !== null) dropped = engine.dropped;
     /*
-     * **遅れが見えない端末は、途切れたら飛び直す** (`unslipping` の下の説明)。測れた遅れ (`slip`) を待たない。
+     * **遅れが見えない端末は、途切れたら飛び直す** (`unslipping` の上の説明)。測れた遅れ (`slip`) を待たない。
      * 見える端末では飛ばない (遅れていなくても音が 0.02 秒飛ぶ。`slipHidden`)。canvas で描く経路には要らない (映像は音の時計を追うだけ)
      */
-    if (due.stalled && hidesSlip && element !== null && !canvas)
-      unslip(element);
+    if (
+      due.stalled &&
+      element !== null &&
+      !canvas &&
+      unslipping.stalled(element)
+    )
+      unslipped();
     pacer.settle(now);
     if (engine !== null) engine.target = pacer.target;
   }
@@ -3567,7 +3579,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     for (const data of made.held)
       ws.onmessage?.(new MessageEvent("message", { data }));
     video.playbackRate = 1;
-    unslipping.seeked();
+    unslipping.seeked(video);
     follow(video);
     void play(video);
   }
