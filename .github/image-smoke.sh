@@ -109,6 +109,15 @@ denpa)
     ff -i in.ts -vf bwdif,scale=-2:720,format=yuv420p10le -c:v libsvtav1 -preset 12 \
         -c:a libopus -f matroska av1.mkv
     ff -i av1.mkv -f null -
+    # エンコーダを測る (encode-measure.ts)。エンコードする回の `-benchmark` の行と、元と比べる回の xpsnr の輝度が読めるか
+    bench=$(run /usr/local/bin/ffmpeg -hide_banner -nostdin -nostats -benchmark -y -i in.ts -map 0:v:0 -an -sn \
+        -vf bwdif,format=yuv420p -c:v libx264 -preset ultrafast -f matroska measure.mkv 2>&1) || { echo "測るエンコードが失敗しました" >&2; echo "$bench" >&2; exit 1; }
+    for want in "bench: utime=" "bench: maxrss="; do
+        grep -qF "$want" <<< "$bench" || { echo "-benchmark の行がありません: $want" >&2; echo "$bench" >&2; exit 1; }
+    done
+    xpsnr=$(run /usr/local/bin/ffmpeg -hide_banner -nostdin -nostats -i in.ts -i measure.mkv \
+        -filter_complex "[0:v:0]bwdif,format=yuv420p[r];[1:v:0]format=yuv420p[d];[r][d]xpsnr" -f null - 2>&1) || { echo "xpsnr で比べられませんでした" >&2; echo "$xpsnr" >&2; exit 1; }
+    grep -qE "XPSNR +y: *[0-9]" <<< "$xpsnr" || { echo "xpsnr の値がありません" >&2; echo "$xpsnr" >&2; exit 1; }
     # ライブと録画の変換 (live.ts・playback.ts)。fMP4、主音声だけ、H.264 の mkv の変換、音声だけ
     ff -i in.ts -vf bwdif=mode=send_frame -af "pan=stereo|c0=c0|c1=c0" -c:v libx264 -preset ultrafast -g 60 \
         -c:a aac -b:a 256k -ac 2 -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof live.mp4

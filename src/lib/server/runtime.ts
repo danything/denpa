@@ -14,6 +14,7 @@ import { startCaptionIndex, stopCaptionIndex } from "./caption-index";
 import { config } from "./config";
 import { pruneDeviceAuth } from "./device-auth";
 import { checkDisk } from "./disk";
+import { startMeasuring } from "./encode-measure";
 import { pump, requeueOrphanedJobs } from "./encoder";
 import { readChannels, sync, syncPending, syncServicesOnly } from "./epg";
 import { collectOnce } from "./epg-collect";
@@ -228,6 +229,12 @@ export function start(): void {
     await tick();
     pump();
   });
+
+  /*
+   * **エンコーダを測る** (encode-measure.ts)。録画のエンコードの枠の外で 1 本ずつ動かし、ほかのジョブは待たせない。
+   * 素材 (録画から切り出したもの) が無ければ、次の録画を待つ
+   */
+  startMeasuring();
 
   /*
    * **Windows と Mac では、録画・視聴・エンコードの間スリープさせず、次の録画の前にスリープから起こす** (power.ts)。

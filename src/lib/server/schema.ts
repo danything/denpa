@@ -16,6 +16,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 
 import type { Audio } from "../arib";
+import { HW_CODECS } from "../hw";
 import {
   type ChannelType,
   DIGITAL_TV,
@@ -951,6 +952,67 @@ export const encodeJobs = sqliteTable(
     index("encode_jobs_state").on(t.state, t.id),
     // 録画一覧は 1 行ごとに「この録画の最新のジョブ」を 2 回引く (状態と失敗の理由)
     index("encode_jobs_recording").on(t.recording_id, t.id),
+  ],
+);
+
+/**
+ * 測ったものの用途。`record` は録画の引数、`live` はライブの段 0 の引数で 1 本ずつ測ったもの、
+ * `parallel` はライブの段 0 の引数で並べられる本数を測ったもの (`encode-measure.ts`)
+ */
+export const MEASURE_PURPOSES = ["record", "live", "parallel"] as const;
+
+/**
+ * **エンコーダを測った結果** (`encode-measure.ts`)。設定ではなく機械の状態なので、設定の表とは分ける。
+ * 1 行は「機材の組み合わせ × 用途 × エンコーダ × コーデック × 素材の位置」の 1 回ぶん。
+ * 機材の組み合わせが変わったら新しい行を作り、前の組み合わせの行は測り終えるまで残す (`measure-read.rigKey`)
+ */
+export const encodeMeasurements = sqliteTable(
+  "encode_measurements",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    /** 機材の組み合わせ (CPU・GPU とドライバ・ffmpeg のバージョン・エンコードの引数) の SHA-256 の先頭 (`measure-read.rigKey`) */
+    rig: text("rig").notNull(),
+    purpose: text("purpose", { enum: MEASURE_PURPOSES }).notNull(),
+    /** `software` か、GPU のデバイスの path (`hwenc.HwDevice.path`) */
+    encoder: text("encoder").notNull(),
+    /** `software` か、GPU でエンコードする方式 (`#lib/hw.ts` の `HwKind`) */
+    kind: text("kind").notNull(),
+    /** デバイスの作り手とドライバの名前 (`measure-read.deviceIdentity`)。ソフトウェアは空 */
+    identity: text("identity").notNull().default(""),
+    codec: text("codec", { enum: HW_CODECS }).notNull(),
+    /** 素材の位置 (録画の先頭からの秒。300・600)。並べられる本数の行は 300 の素材で測る */
+    point: integer("point").notNull(),
+    /** 素材の長さ ÷ かかった時間 (`-benchmark` の rtime)。1 以上なら実時間に間に合う。並べた行は、いちばん遅い 1 本 */
+    speed: real("speed"),
+    /** (utime + stime) ÷ rtime。1 本が使うコアの数 */
+    cores: real("cores"),
+    /** `-benchmark` の maxrss (バイト)。並べた行は 1 本目のもの */
+    maxrss: integer("maxrss"),
+    /** 映像だけのバイト数 (`-an`)。並べた行は持たない */
+    bytes: integer("bytes"),
+    /** 元の映像と比べた XPSNR (輝度だけ。dB) */
+    xpsnr: real("xpsnr"),
+    /** ffmpeg を起こしてから最初の出力が来るまで (ms)。ライブの行だけ */
+    latency_ms: integer("latency_ms"),
+    /** 並べられる本数 (並べた行だけ。0 は 1 本も実時間に間に合わない) */
+    parallel: integer("parallel"),
+    /** ほかのエンコード・変換と並んで測った (速さと CPU が混んでいたときの値) */
+    busy: integer("busy", { mode: "boolean" })
+      .notNull()
+      .default(sql`0`),
+    /** 測るのに失敗した理由。失敗した行は 1 日あけて測り直す */
+    error: text("error"),
+    measured_at: integer("measured_at").notNull(),
+  },
+  (t) => [
+    uniqueIndex("encode_measurements_key").on(
+      t.rig,
+      t.purpose,
+      t.encoder,
+      t.kind,
+      t.codec,
+      t.point,
+    ),
   ],
 );
 

@@ -372,6 +372,13 @@
       "when": 1795863191415,
       "tag": "0052_jikkyo-link",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "6",
+      "when": 1796501667632,
+      "tag": "0053_encode-measurements",
+      "breakpoints": true
     }
   ]
 }

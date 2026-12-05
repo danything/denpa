@@ -139,6 +139,7 @@ import {
 } from "./hwenc";
 import { MmtLive, type MmtOut } from "./live-mmt";
 import { tunerOf, yieldedTo } from "./live-yield";
+import { holdConversion } from "./measure-signals";
 import {
   InputGaps,
   PACE_CHECK,
@@ -1116,6 +1117,12 @@ export interface Light {
   gpu: boolean;
 }
 type LightStep = keyof Light;
+
+/**
+ * GPU のエンコーダを開く前に、止めたエンコーダの測定 (`encode-measure.ts`) が終わるのを待つ上限 (ms)。
+ * 殺した ffmpeg はふつう 1 秒かからずに終わる。ドライバで固まっても、ライブを開かないままにしない
+ */
+const MEASURE_YIELD_WAIT = 3_000;
 
 /** 遅れがこれだけ続いたら軽くする (ms)。画面の断り書き (`adapt.ts` の `ENCODE_LAG`) より長く、1 回の重さでは動かない */
 export const LIGHT_LAG = 5_000;
@@ -2234,6 +2241,8 @@ class Session {
           feed ??
           (this.source === undefined ? undefined : chunks(this.source()));
         if (stream === undefined) return;
+        /** 読み出し側のストリーム。PMT を読むと `stream` は読んだぶんを先頭に戻したものに替わるので、閉じるときはこちらを閉じる */
+        const read = stream;
         /*
          * **字幕があるかは起こす前に PMT で見る。** 無い放送に字幕の出力を指定すると、ffmpeg が入力を
          * 探り終えてから失敗して終了し、起こし直すぶん映像が 1.5 秒ほど遅れる。読めなければ今までどおり指定して、
@@ -2241,7 +2250,6 @@ class Session {
          */
         if (!peeked && peeks) {
           peeked = true;
-          const read = stream;
           const head = await peekPmt(
             stream,
             this.program,
@@ -2356,30 +2364,68 @@ class Session {
          * (放送からの遅れの表示・実況のコメント)。読めるまでは時計を配らない
          */
         this.startPts = Number.NaN;
-        const side = wanted === null ? null : sideOutput();
-        const proc = Bun.spawn(
-          [
-            config.ffmpeg,
-            ...encodeArgs(
-              this.program,
-              this.audio,
-              this.codec,
-              wanted,
-              hw,
-              this.rung,
-              this.light.half,
-              side?.url,
-              this.transport,
-              video,
-              this.silent,
-            ),
-          ],
-          // 字幕は 4 本目の出力 (stream.sideOutput) へ出させる。**stdio の配列でしか増やせない**
-          {
-            stdio: ["pipe", "pipe", "pipe", ...(side?.stdio ?? [])] as never,
-          },
-        );
+        /*
+         * **映像を変換するなら、エンコーダを測る流れに知らせる** (`measure-signals.ts`)。GPU でエンコードするなら、測っている ffmpeg が
+         * 終わるのを待ってから開く (GPU のセッションを取り合わない。変換する経路は遅れを詰めない方針なので待ってよい)。
+         * 数えるのは ffmpeg が終わるまで。起こせなかったときはその場で返す。
+         * 追っかけと段を下げたライブは変換の枠 (`transcode.holdTranscode`) でも数えるので 2 本になる。
+         * 測る流れは 1 本以上かどうかしか見ないので今は困らない (デバイスごとの枠を入れるときに 1 本にそろえる予定)
+         */
+        const conversion =
+          this.codec === "audio" || this.copied || this.silent
+            ? null
+            : holdConversion();
+        if (conversion !== null && hw !== null) {
+          /*
+           * 待つのは `MEASURE_YIELD_WAIT` まで。止めた ffmpeg は殺したのですぐ終わるはずだが、GPU のドライバで固まっても
+           * ライブを開かないままにしない (そのときは測る ffmpeg と並んで開く)
+           */
+          await Promise.race([
+            conversion.settled,
+            Bun.sleep(MEASURE_YIELD_WAIT),
+          ]);
+          // 待っている間に止められた。追っかけは読み出し側のストリームを閉じる (下の PMT を読んだあとと同じ)
+          if (this.stopped) {
+            conversion.release();
+            if (feed === null) void read.return(undefined);
+            return;
+          }
+        }
+        // 字幕の出口は待ったあとで開く (止められて抜けたとき、Windows の名前付きパイプを開いたままにしない)
+        let side: ReturnType<typeof sideOutput> | null = null;
+        const spawnEncode = () =>
+          Bun.spawn(
+            [
+              config.ffmpeg,
+              ...encodeArgs(
+                this.program,
+                this.audio,
+                this.codec,
+                wanted,
+                hw,
+                this.rung,
+                this.light.half,
+                side?.url,
+                this.transport,
+                video,
+                this.silent,
+              ),
+            ],
+            // 字幕は 4 本目の出力 (stream.sideOutput) へ出させる。**stdio の配列でしか増やせない**
+            {
+              stdio: ["pipe", "pipe", "pipe", ...(side?.stdio ?? [])] as never,
+            },
+          );
+        let proc: ReturnType<typeof spawnEncode>;
+        try {
+          side = wanted === null ? null : sideOutput();
+          proc = spawnEncode();
+        } catch (error) {
+          conversion?.release();
+          throw error;
+        }
         this.proc = proc;
+        if (conversion !== null) void proc.exited.finally(conversion.release);
         // 開くまでの内訳は、最初の fMP4 を出した ffmpeg のぶん (起こし直したら測り直す)
         if (this.opening.media === undefined) {
           this.opening.spawned = this.since();

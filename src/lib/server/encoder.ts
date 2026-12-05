@@ -88,6 +88,9 @@ import {
   libraryFamily,
   libraryPath,
 } from "./library";
+import { cutMaterial, wantsMaterial } from "./measure-material";
+import { parseMaxrss } from "./measure-read";
+import { noteJobRss, sendMeasureSignal } from "./measure-signals";
 import {
   removeSidecars,
   sidecarPaths,
@@ -172,7 +175,7 @@ async function measureWindow(
  * 散らせば CM に重なるのは 5 窓のうち多くて 2 つで、多数決は動かない (CM はフィルム撮りも多い)。
  * 冒頭に固めると、アバン+OP の激しい動きに引きずられる
  */
-async function measureSmoothMotion(
+export async function measureSmoothMotion(
   source: string,
   durationSec: number,
   signal: AbortSignal,
@@ -214,7 +217,7 @@ async function measureSmoothMotion(
  * `scale=trunc(iw*sar/2)*2` のように ffmpeg の式で書くと、SAR が読めない
  * 素材で `sar` が 0 になり、幅 0 で落ちる。数で渡せばその目はない
  */
-function squarePixels(
+export function squarePixels(
   size: { width: number; height: number } | undefined,
 ): string | null {
   if (size === undefined) return null;
@@ -242,7 +245,37 @@ export function encodeOrder(
 /** GPU のデバイスを回す番。1 本エンコードするごとに先頭のデバイスを入れ替える (hwenc.hwChain) */
 let hwTurn = 0;
 
-function videoArgs(
+/**
+ * **放送 (4K の局でない) の録画のエンコードの前処理** (インタレ解除と、渡されたときの引き伸ばし)。
+ * エンコードする引数 (`videoArgs`) と、測るときの比べる元 (`encode-measure.ts`) で同じものを使う
+ */
+export function encodeSteps(smooth: boolean, scale: string | null): string[] {
+  return [deinterlace(smooth), ...(scale === null ? [] : [scale])];
+}
+
+/**
+ * 画素が横長なら、正方形に直した大きさ (地上波の HD は 1440x1080 の SAR 4:3 → 1920x1080)。
+ * **もともと正方形なら undefined** (同じ大きさへの scale は仕事が増えるだけ)。エンコードと測る素材で同じ決め方にする
+ */
+export function squareSize(measured: {
+  width: number;
+  height: number;
+  sar: number;
+}): { width: number; height: number } | undefined {
+  if (
+    !Number.isFinite(measured.width) ||
+    !Number.isFinite(measured.height) ||
+    measured.sar === 1
+  )
+    return undefined;
+  const width = Math.round((measured.width * measured.sar) / 2) * 2;
+  return width > 0 && width !== measured.width
+    ? { width, height: measured.height }
+    : undefined;
+}
+
+/** 録画の映像の引数 (`-vf` のフィルタ、`-c:v` に続くもの、入力より前に置く GPU のデバイス)。測るとき (`encode-measure.ts`) も同じものを使う */
+export function videoArgs(
   codec: HwCodec,
   smooth: boolean,
   scale: string | null,
@@ -260,7 +293,7 @@ function videoArgs(
     ? hdr
       ? [HLG_PARAMS]
       : [`scale=-2:${UHD_HEIGHT}`, ...HLG_TO_SDR]
-    : [deinterlace(smooth), ...(scale === null ? [] : [scale])];
+    : encodeSteps(smooth, scale);
   if (hardware !== null) {
     /*
      * **GPU (VA-API・NVENC・QSV・AMF・VideoToolbox・MediaCodec・Rockchip MPP・V4L2 M2M)。** インタレ解除も引き伸ばしも CPU のフィルタで
@@ -640,6 +673,16 @@ export function pendingEncodes(): number {
       .where(eq(encodeJobs.state, "queued"))
       .get()?.n ?? 0;
   return runningJobs.size + queued;
+}
+
+/** 録画のエンコードの枠の使われている数 (持ち枠を含む。ffmpeg の本数で数える)。エンコーダを測り始めてよいかに使う (`encode-measure.ts`) */
+export function encodeSlotsInUse(): number {
+  return slots.inUse();
+}
+
+/** いま動いている録画のエンコードの ffmpeg のプロセス ID。メモリのピーク (VmHWM) を読むのに使う (`encode-measure.ts`) */
+export function encodePids(): number[] {
+  return [...procs.values()].flatMap((set) => [...set].map((p) => p.pid));
 }
 
 /** その録画で今生きているジョブ (待ち・実行中) の id。無ければ undefined */
@@ -1050,6 +1093,8 @@ async function runFfmpeg(
   const proc = Bun.spawn(
     [
       config.ffmpeg,
+      // 終わったときのメモリのピークを出させる (`bench: maxrss=`)。エンコーダを測るときのメモリの見積もりに使う (`measure-signals.noteJobRss`)
+      "-benchmark",
       ...buildArgs(input, output, audioType, seek, codec, {
         ...options,
         progress: side.url,
@@ -1139,6 +1184,11 @@ async function runFfmpeg(
     for await (const line of lines(proc.stderr as ReadableStream<Uint8Array>)) {
       if (reader?.line(line) === true) continue;
       if (line === "") continue;
+      if (line.startsWith("bench:")) {
+        const rss = parseMaxrss(line);
+        if (rss !== null) noteJobRss(rss);
+        continue;
+      }
       tail.push(line);
       if (tail.length > 40) tail.shift();
     }
@@ -1707,6 +1757,16 @@ async function runJob(jobId: number): Promise<void> {
   // 尺と毎秒コマ数は進み具合の分母にもなる (encodeProgress。下で probed に渡す)
   const measured = await probeVideo(sourceTs);
   /*
+   * **エンコーダを測る素材が無ければ、ここで切り出す** (`measure-material.ts`)。復号したあとなので、スクランブルが掛かったまま
+   * 録れた録画からも取れる。切り出せなくてもエンコードは続ける
+   */
+  if (
+    !tlv &&
+    wantsMaterial({ duration: measured.duration, uhd }) &&
+    (await cutMaterial(sourceTs, signal))
+  )
+    sendMeasureSignal("material");
+  /*
    * 4K の局はプログレッシブなので、フィールドを数えずに入力のコマ数のまま出す (59.94 コマなら 60 コマ。`fps` の列も 60)。
    * 実測 (`measureSmoothMotion`) はインタレの放送の 24p 系・30p を見分けるためのもの
    */
@@ -1742,16 +1802,8 @@ async function runJob(jobId: number): Promise<void> {
    * 画素が横長なら、正方形に直した大きさでエンコードする (地上波の HD は 1440x1080 の SAR 4:3)。
    * **もともと正方形なら渡さない**。同じ大きさへの scale は仕事が増えるだけ
    */
-  if (
-    Number.isFinite(measured.width) &&
-    Number.isFinite(measured.height) &&
-    measured.sar !== 1
-  ) {
-    const width = Math.round((measured.width * measured.sar) / 2) * 2;
-    if (width > 0 && width !== measured.width) {
-      encodeOptions.displaySize = { width, height: measured.height };
-    }
-  }
+  const displaySize = squareSize(measured);
+  if (displaySize !== undefined) encodeOptions.displaySize = displaySize;
 
   if (canceled.has(jobId)) return finishCanceled(jobId, decoded);
 
@@ -2833,6 +2885,8 @@ export function pump(): void {
     // ジョブの持ち枠。上の `free` で空きを確かめてから同期で取るので、取り損ねることはない
     slots.open(jobId);
     runningJobs.add(jobId);
+    // 空いている前提でエンコーダを測っていれば、ここで止める (ジョブは待たせない。`encode-measure.ts`)
+    sendMeasureSignal("encode-start");
     // 待機中が動き出したことも伝える。押した直後に何も変わらないと止まって見える
     emit("recordings");
     void (next.kind === "cm" ? runCmJob(jobId) : runJob(jobId))
@@ -2852,6 +2906,7 @@ export function pump(): void {
         emit("recordings");
         // 持ち枠を返す。空いた枠に次のジョブが入る (`slots` の `onFree` が pump を呼ぶ)
         slots.close(jobId);
+        sendMeasureSignal("encode-end");
       });
   }
 }

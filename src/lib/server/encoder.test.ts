@@ -38,6 +38,7 @@ import {
   programSpan,
   readInputPos,
   rereadArgs,
+  squareSize,
 } from "./encoder";
 import { hwBitrate, type HwWay } from "./hwenc";
 import { remuxMmts } from "./mmts";
@@ -1091,3 +1092,27 @@ test.skipIf(ffmpeg === null || ffprobeBin === null)(
   },
   120_000,
 );
+
+describe("squareSize", () => {
+  test.each([
+    [
+      "地上波の HD (1440x1080・SAR 4:3)",
+      1440,
+      1080,
+      4 / 3,
+      { width: 1920, height: 1080 },
+    ],
+    ["もともと正方形 (1920x1080)", 1920, 1080, 1, undefined],
+    [
+      "SD の横長 (720x480・SAR 32:27)",
+      720,
+      480,
+      32 / 27,
+      { width: 854, height: 480 },
+    ],
+    ["大きさを読めない", Number.NaN, 1080, 4 / 3, undefined],
+    ["直しても同じ幅", 1920, 1080, 1.0001, undefined],
+  ])("%s", (_name, width, height, sar, expected) => {
+    expect(squareSize({ width, height, sar })).toEqual(expected);
+  });
+});
