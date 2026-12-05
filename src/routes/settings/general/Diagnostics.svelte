@@ -6,7 +6,7 @@
 
   import Lead from "#lib/components/Lead.svelte";
   import Icon from "#lib/components/player/Icon.svelte";
-  import { dateTime, READER_STATE_LABEL, typeNames } from "#lib/format.js";
+  import { READER_STATE_LABEL, typeNames } from "#lib/format.js";
   import {
     agentSystem,
     CCID_DRIVER,
@@ -17,6 +17,7 @@
     sameVersion,
     stamp,
     tunerSource,
+    wakeText,
   } from "#lib/issue-report.js";
   import { held } from "#lib/live-updates.svelte.js";
   import { PHONE_FORM } from "#lib/phone-form.js";
@@ -201,6 +202,7 @@
         server: `${data.environment.os}・${data.environment.runtime}`,
         cpu: data.environment.cpu,
         gpu: data.environment.gpu,
+        wake: data.wake,
         device: device || "—",
         agents: data.agents.map((agent, at) => ({
           name: agent.name,
@@ -326,19 +328,15 @@
             >{data.environment.gpu}</span
           >
         </div>
-        <!-- 録画の前にスリープから起こすか (Windows と Mac だけ。power.ts の wakeStatus)。起こせなければ理由を出す -->
+        <!-- 録画の前にスリープから起こすか (Windows と Mac だけ。power.ts の wakeStatus)。起こせなければ理由を出す。文言は報告と同じ (wakeText) -->
         {#if data.wake !== null}
           <div class="field">
             <span class="field-label">スリープからの復帰</span>
             <span class="small" data-testid="diag-wake">
               {#if data.wake.problem !== null}
-                <span class="mismatch">
-                  ⚠ 録画の前にスリープから起こせません: {data.wake.problem}
-                </span>
-              {:else if data.wake.at !== null}
-                {dateTime(data.wake.at)} に起こします
+                <span class="mismatch">{wakeText(data.wake)}</span>
               {:else}
-                起こす予定はありません
+                {wakeText(data.wake)}
               {/if}
             </span>
           </div>
