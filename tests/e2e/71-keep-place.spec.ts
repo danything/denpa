@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { copyFileSync } from "node:fs";
 
 import type { Page } from "@playwright/test";
 
@@ -18,7 +19,9 @@ import {
  * **番組表と録画の一覧に戻ってきたら、離れる前に見ていた所を映す** (`#lib/keep-place.ts`)。
  * 戻ってきたとみなす決まり (一覧へ戻るリンク) は単体テスト (`#lib/came-back.test.ts`)。ここでは画面の上で効いているかを見る。
  *
- * 録画は DB に直に入れる (46 と同じ)。観終えた印を付けておき、開いたときに観終えていない録画へ送られないようにする
+ * 録画は DB に直に入れる (46 と同じ)。観終えた印を付けておき、開いたときに観終えていない録画へ送られないようにする。
+ * 観る画面を開く 1 本 (30 本目) だけは本物のファイルを置く (ファイルが無いと観る画面は「まだ観られません」だけになり、「一覧へ戻る」が出ない)。
+ * スマホの形は 320px の幅にする (地上波の局は 2 列で、390px では横に送れない)
  */
 const HOUR = 3_600_000;
 const COUNT = 40;
@@ -80,7 +83,7 @@ function rowTop(page: Page, key: string) {
 async function scrollList(page: Page) {
   await page
     .getByTestId("recording-row")
-    .filter({ hasText: "位置試験 30" })
+    .filter({ hasText: "戻り位置試験 30" })
     .evaluate((row) => row.scrollIntoView({ block: "center" }));
   const anchor = await topVisibleRow(page);
   expect(anchor).not.toBeNull();
@@ -101,7 +104,7 @@ async function expectRowAt(
 
 for (const [form, viewport] of [
   ["広い形", { width: 1280, height: 720 }],
-  ["スマホの形", { width: 390, height: 844 }],
+  ["スマホの形", { width: 320, height: 640 }],
 ] as const) {
   test.describe(`戻ってきたら離れる前の位置 (${form})`, () => {
     test.use({ viewport });
@@ -114,14 +117,16 @@ for (const [form, viewport] of [
       await syncEpg(request);
       await request.dispose();
       const now = Date.now();
+      const file = `${stack.root}/keep-place.mkv`;
+      copyFileSync("tests/fake/x264-bframes.mkv", file);
       sqlite(
         `${stack.root}/denpa.db`,
         `
-        db.run("DELETE FROM recordings WHERE name LIKE '位置試験%'");
+        db.run("DELETE FROM recordings WHERE name LIKE '戻り位置試験%'");
         const rec = db.prepare('INSERT INTO recordings (service_id, service_name, name, series, start_at, end_at, finished_at, library_path, error, watched_at, created_at, updated_at) VALUES (211, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${now}, ${now})');
         for (let i = 1; i <= ${COUNT}; i++) {
           const start = ${now} - i * ${3 * HOUR};
-          rec.run('BS11', '位置試験 ' + i, '位置試験 ' + i, start, start + 1800000, start + 1800000, '/media/encoded/seed/keep-' + i + '.mkv', null, ${now});
+          rec.run('BS11', '戻り位置試験 ' + i, '戻り位置試験 ' + i, start, start + 1800000, start + 1800000, i === 30 ? '${file}' : '/media/encoded/seed/keep-' + i + '.mkv', null, ${now});
         }
         `,
       );
@@ -129,7 +134,7 @@ for (const [form, viewport] of [
     test.afterAll(({ stack }) => {
       sqlite(
         `${stack.root}/denpa.db`,
-        `db.run("DELETE FROM recordings WHERE name LIKE '位置試験%'");`,
+        `db.run("DELETE FROM recordings WHERE name LIKE '戻り位置試験%'");`,
       );
     });
 
@@ -221,7 +226,7 @@ for (const [form, viewport] of [
 
       await page
         .getByTestId("recording-row")
-        .filter({ hasText: "位置試験 30" })
+        .filter({ hasText: "戻り位置試験 30" })
         .getByTestId("row-open")
         .click();
       await page.waitForURL((url) => url.pathname.startsWith("/watch/"));

@@ -631,9 +631,16 @@
    * 開いたときの位置合わせ (`place`) は、これが来たらやめる
    */
   let returned = false;
+  /**
+   * 送るたびに読み直す、見えている所のいちばん上の行 (`trackPinned`)。**離れるときにはもう測れないことがある。**
+   * 番組表へ移る途中は前の画面を隠す (`Shell.svelte` の `GuidePending`) ので、そのときは行の位置がどれも 0 になる
+   */
+  let seenRow: ReturnType<typeof topRow> = null;
   keepPlace<{ anchor: ReturnType<typeof topRow>; filter: Filter }>("home", {
     capture: () =>
-      listBox === undefined ? null : { anchor: topRow(listBox), filter },
+      listBox === undefined
+        ? null
+        : { anchor: topRow(listBox) ?? seenRow, filter },
     restore: (kept) => void putBack(kept.anchor, kept.filter),
   });
   async function putBack(
@@ -725,7 +732,9 @@
     if (pinFrame !== 0) return;
     pinFrame = requestAnimationFrame(() => {
       pinFrame = 0;
-      if (listBox !== undefined) pinned = topDay(listBox);
+      if (listBox === undefined) return;
+      pinned = topDay(listBox);
+      seenRow = topRow(listBox) ?? seenRow;
     });
   }
   // 描く行が替わったとき (足した・絞った・読み直した) も読み直す

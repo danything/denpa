@@ -22,7 +22,7 @@ export function keepPlace<T>(
   options: { capture: () => T | null; restore: (value: T) => void },
 ): void {
   const restore = (value: T | null): void => {
-    if (value !== null) options.restore(value);
+    if (value !== null && (moved || reloaded())) options.restore(value);
   };
   snapshot({ id, capture: options.capture, restore });
   beforeNavigate(({ from, to, willUnload }) => {
@@ -35,6 +35,7 @@ export function keepPlace<T>(
     });
   });
   afterNavigate(({ from, to, type }) => {
+    if (type !== "enter") moved = true;
     // 印は着いたらどの移動でも消す (戻る・読み直しで着いたときに残すと、次のリンクを戻ってきたと取り違える)
     const viaReturn = to !== null && returnTo === to.url.pathname;
     returnTo = null;
@@ -49,6 +50,22 @@ export function keepPlace<T>(
 
 /** 画面ごとに、最後に離れたときに覚えたもの (`keepPlace` の `id` ごと)。読み込み直すと消える */
 const left = new Map<string, Left<unknown>>();
+
+/**
+ * 読み込んでから SvelteKit の中で画面を移ったか。まだなら、`snapshot` が戻そうとしているのは読み込んだときの履歴の段。
+ * **同じ URL を開き直した読み込みは、ブラウザが履歴の段を置き換えるだけなので、同じ段の `snapshot` が残っている。**
+ * それを戻ってきたことにしないよう、読み込みの種類 (`reloaded`) で見分ける
+ */
+let moved = false;
+
+/** 読み込み直した・履歴で戻った読み込みか。アドレスやリンクで開いた読み込みは開き直し */
+function reloaded(): boolean {
+  const entry = performance.getEntriesByType("navigation")[0];
+  return (
+    entry instanceof PerformanceNavigationTiming &&
+    (entry.type === "reload" || entry.type === "back_forward")
+  );
+}
 
 /** 押された戻るためのリンクの行き先 (パス)。着いたら消す */
 let returnTo: string | null = null;
