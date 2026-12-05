@@ -111,6 +111,20 @@ public class AgentTlsTests
     }
 
     [Test]
+    public async Task 止める_API_は自分の証明書だけで組んだ_denpa_には許さない()
+    {
+        var tls = AgentTls.Load(Fresh(), "t");
+        tls.Clients.Add(D);
+
+        await Assert.That(tls.IsSelf(tls.Fingerprint)).IsTrue();
+        // 組んだ denpa は普通の API を通るが、止める API は 403 にする (Program.cs の POST /denpa/stop)
+        await Assert.That(tls.Decide(D, "POST", AgentTls.StopPath)).IsEqualTo(AgentTls.Gate.Pass);
+        await Assert.That(tls.IsSelf(D)).IsFalse();
+        await Assert.That(tls.IsSelf(A)).IsFalse();
+        await Assert.That(tls.IsSelf(null)).IsFalse();
+    }
+
+    [Test]
     public async Task 合言葉から作った_proof_なら組めてこちらの_proof_を返す()
     {
         var tls = AgentTls.Load(Fresh(), "token-for-test");

@@ -139,23 +139,36 @@ function Get-PairToken {
     return $token
 }
 
-# エージェントのいまの様子 (/denpa/tuners の JSON)。API は組んだ denpa (クライアント証明書) にしか答えないので、
-# denpa-agent --status に聞かせる (エージェント自身の証明書で呼ぶ)。置き場とポートは .cmd と同じものを渡す。
-# 答えなければ $null
-function Get-AgentStatus([string]$Exe) {
+# 動いているエージェントに $Exe の $Arg (--status・--stop) で聞く。API は組んだ denpa (クライアント証明書) にしか答えないので、
+# エージェント自身の証明書で呼ぶコマンドに任せる。置き場とポートは .cmd と同じものを渡す。
+# 標準出力を返す。終了コードは $LASTEXITCODE に残る
+function Invoke-AgentCommand([string]$Exe, [string]$Arg) {
     Use-Continue
-    if (-not (Test-Path -LiteralPath $Exe)) { return $null }
     $saved = @($env:AGENT_PORT, $env:TUNERS_FILE)
     $env:AGENT_PORT = [string]$Port
     $env:TUNERS_FILE = "$DenpaDir\config\tuners.json"
     try {
-        $out = & $Exe --status 2>$null | Out-String
-        if ($LASTEXITCODE -ne 0 -or -not $out.Trim()) { return $null }
-        return $out.Trim()
+        return (& $Exe $Arg 2>$null | Out-String)
     } finally {
         $env:AGENT_PORT = $saved[0]
         $env:TUNERS_FILE = $saved[1]
     }
+}
+
+# エージェントのいまの様子 (/denpa/tuners の JSON。denpa-agent --status)。答えなければ $null
+function Get-AgentStatus([string]$Exe) {
+    if (-not (Test-Path -LiteralPath $Exe)) { return $null }
+    $out = Invoke-AgentCommand $Exe '--status'
+    if ($LASTEXITCODE -ne 0 -or -not $out -or -not $out.Trim()) { return $null }
+    return $out.Trim()
+}
+
+# エージェントに止まるよう伝える (denpa-agent --stop)。エージェントは録画が終わるのを待ってから、機材を閉じて終了する。
+# 受けたら $true。前のバージョンのエージェントは --stop を知らない (404 で $false)
+function Request-AgentStop([string]$Exe) {
+    if (-not (Test-Path -LiteralPath $Exe)) { return $false }
+    Invoke-AgentCommand $Exe '--stop' | Out-Null
+    return $LASTEXITCODE -eq 0
 }
 
 # 録画中か ($Exe の --status で聞く。答えなければ録画していないことにする)
@@ -170,37 +183,75 @@ function Test-Recording([string]$Exe) {
     }
 }
 
-# 止める。**録画中なら終わるまで待つ** (Windows にはプロセスに「止まれ」を伝える手が無く、止めればその場で落ちる。
-# Linux・Mac のように録画を待ってから止められないので、ここで待つ)。
-# タスクを止めても、.cmd の下で起きたもの (bun・ffmpeg・エージェント) までは止まらないので、
-# コマンドラインに置き場が入っているもので見つけて落とす (前のバージョンの置き場のものも)。
-# 録画中かを聞く denpa-agent は $Exe (上げ直すときは取ってきた新しいほう。古いものは --status を知らない)。
+# 置き場 ($Prefix と前のバージョンの置き場) から起きた $Names のプロセス (コマンドラインに置き場が入っているもの)。
+# -Server を付けなければ、本体の .cmd (denpa.cmd) を動かしている cmd.exe・conhost.exe は入れない
+function Get-DenpaProcess([string[]]$Names, [switch]$Server) {
+    $shells = 'cmd.exe', 'conhost.exe'
+    return @(Get-CimInstance Win32_Process | Where-Object {
+            $_.Name -in $Names -and $_.CommandLine -and
+            ($_.CommandLine.IndexOf("$Prefix\", [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+            $_.CommandLine.IndexOf("$OldPrefix\", [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
+            ($Server -or $_.Name -notin $shells -or $_.CommandLine.IndexOf('denpa-agent.cmd', [StringComparison]::OrdinalIgnoreCase) -ge 0)
+        })
+}
+
+# 止める。**録画中なら終わるまで待つ。**
+# **エージェントには denpa-agent --stop で止まるよう伝え、自分で終了させる** (録画を待ち、PIX-DT295 などの機材に書いた設定を戻して閉じる)。
+# 落とすと機材を閉じる処理が動かず、PIX-DT295 は前の実行が書いた設定が機材に残る。Windows には USB のポートの電源を入れ直す手が無く、
+# 挿し直すまでカードを読めなかった。.cmd は落ちたエージェントを 5 秒後に起こし直す (Write-Loop) ので、先にタスクと .cmd を止める。
+# conhost.exe とエージェントは、エージェントが終了するまで残す。
+# -Server なら、伝える前に本体 (bun・ffmpeg) を落とす (止まる途中のエージェントに、手元の denpa が録画を始めないように)。
+# 伝えられない (前のバージョンのエージェントは --stop を知らない) か、録画が無くなってから 60 秒で終わらなければ、
+# 置き場から起きたもの (前のバージョンの置き場のものも) を落とす。
+# 聞くのに使う denpa-agent は $Exe (上げ直すときは取ってきた新しいほう。古いものは --status・--stop を知らない)。
 # -Server を付けなければエージェントだけ (-AgentOnly のとき)。エンコードの途中なら、次に起きたときにやり直す
 function Stop-Denpa([string]$Exe, [switch]$Server) {
     $tasks = @($TaskName)
     # 通知領域のアイコン (denpa-tray.exe) と ASICEN 系の機材の子プロセス (asicen\denpa-asicen.exe) もエージェントと同じ bin\ にあるので、入れ替える前に落とす。
     # siano-ts.exe と px4d.exe は前のバージョンのエージェントが起動していたもの (いまは置かない)
     $names = @('conhost.exe', 'cmd.exe', 'denpa-agent.exe', 'denpa-tray.exe', 'denpa-asicen.exe', 'siano-ts.exe', 'px4d.exe', 'px4ctl.exe')
+    $servers = @('bun.exe', 'ffmpeg.exe', 'ffprobe.exe')
     if ($Server) {
         $tasks += $DenpaTask
-        $names += 'bun.exe', 'ffmpeg.exe', 'ffprobe.exe'
+        $names += $servers
     }
     $tasks = @($tasks | Where-Object { Get-ScheduledTask -TaskName $_ -ErrorAction SilentlyContinue })
     if ($tasks.Count -eq 0) { return }
     if (Test-Recording $Exe) {
-        Say '録画中です。終わるまでここで待ちます (Windows では録画の途中で止めると、その録画は切れます)'
+        Say '録画中です。終わるまでここで待ちます (録画の途中で止めると、その録画は切れます)'
         while (Test-Recording $Exe) { Start-Sleep -Seconds 10 }
     }
     foreach ($task in $tasks) { Stop-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue }
-    $shells = 'cmd.exe', 'conhost.exe'
+    # エージェントを起こし直す cmd.exe (と -Server なら本体の denpa.cmd の cmd.exe)。conhost.exe は残す
+    $loops = @('denpa-agent.cmd')
+    if ($Server) { $loops += "$Data\denpa.cmd" }
+    foreach ($process in @(Get-CimInstance Win32_Process -Filter "Name = 'cmd.exe'")) {
+        $line = [string]$process.CommandLine
+        if (@($loops | Where-Object { $line.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count -gt 0) {
+            Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if ($Server) { Get-DenpaProcess $servers -Server | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } }
+    if (Request-AgentStop $Exe) {
+        Say 'エージェントに止まるよう伝えました。終了するのを待ちます'
+        $until = (Get-Date).AddSeconds(60)
+        $told = $false
+        while (@(Get-DenpaProcess @('denpa-agent.exe')).Count -gt 0) {
+            if (Test-Recording $Exe) {
+                if (-not $told) { Say '録画中です。終わるまで待ちます'; $told = $true }
+                $until = (Get-Date).AddSeconds(60)
+                Start-Sleep -Seconds 10
+                continue
+            }
+            if ((Get-Date) -gt $until) {
+                Say 'エージェントが 60 秒たっても終了しないので、プロセスを終了させます'
+                break
+            }
+            Start-Sleep -Seconds 1
+        }
+    }
     for ($i = 0; $i -lt 30; $i++) {
-        $left = @(Get-CimInstance Win32_Process | Where-Object {
-                $_.Name -in $names -and $_.CommandLine -and
-                ($_.CommandLine.IndexOf("$Prefix\", [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-                $_.CommandLine.IndexOf("$OldPrefix\", [StringComparison]::OrdinalIgnoreCase) -ge 0) -and
-                # エージェントだけ止めるときは、本体の .cmd (denpa.cmd) を残す
-                ($Server -or $_.Name -notin $shells -or $_.CommandLine.IndexOf('denpa-agent.cmd', [StringComparison]::OrdinalIgnoreCase) -ge 0)
-            })
+        $left = @(Get-DenpaProcess $names -Server:$Server)
         if ($left.Count -eq 0) { return }
         $left | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Start-Sleep -Seconds 1

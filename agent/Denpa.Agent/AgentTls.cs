@@ -130,17 +130,40 @@ public sealed class AgentTls
     {
         if (string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase) && path == PairPath) return Gate.Pair;
         /*
-         * **自分の証明書で来た相手も通す** (`--status`)。agent.key を読めるのはこの機械の管理者だけなので、組んだ denpa と同じに扱ってよい
+         * **自分の証明書で来た相手も通す** (`--status`・`--stop`)。agent.key を読めるのは、エージェントを動かすユーザーと
+         * tls/ を読める人 (Linux・Mac は root とその置き場の持ち主、Windows は SYSTEM・管理者と ~/denpa の持ち主) だけなので、組んだ denpa と同じに扱ってよい。
+         * 止める API (StopPath) は、さらに自分の証明書だけに絞る (IsSelf)
          */
-        return peer is not null && (peer == Fingerprint || Clients.Contains(peer)) ? Gate.Pass : Gate.Refuse;
+        return peer is not null && (IsSelf(peer) || Clients.Contains(peer)) ? Gate.Pass : Gate.Refuse;
     }
+
+    /// <summary>
+    /// 止める API。**自分の証明書 (<c>denpa-agent --stop</c>) からだけ受ける** (<see cref="IsSelf"/>)。
+    /// 組んだ denpa には止めさせない (止められるのは、この機械で agent.key を読める人だけにする)
+    /// </summary>
+    public const string StopPath = "/denpa/stop";
+
+    /// <summary>相手がこのエージェント自身の証明書で来たか (<paramref name="peer"/> は相手の証明書の指紋)</summary>
+    public bool IsSelf(string? peer) => peer is not null && peer == Fingerprint;
 
     /// <summary>
     /// <c>denpa-agent --status</c>: 動いているエージェントに自分の証明書で繋いで <c>/denpa/tuners</c> を読み、
     /// 返った JSON をそのまま標準出力に出す (インストーラが結果を確かめるため)。サーバの証明書が agent.crt と同じかも確かめる。
     /// 繋がらなければ理由を標準エラーに出して 1
     /// </summary>
-    public static async Task<int> Status(string dir, string host, int port)
+    public static Task<int> Status(string dir, string host, int port) =>
+        AsSelf(dir, host, port, HttpMethod.Get, "/denpa/tuners", 200, body => Console.Out.WriteLine(body));
+
+    /// <summary>
+    /// <c>denpa-agent --stop</c>: 動いているエージェントに自分の証明書で繋いで <c>POST /denpa/stop</c> を送る。
+    /// 受けたら (202) 0。エージェントは録画が終わるのを待ってから終了する (Program.cs の Drain)。
+    /// 繋がらない・断られた (403)・止める API を持たない前のバージョン (404) なら、理由を標準エラーに出して 1
+    /// </summary>
+    public static Task<int> Stop(string dir, string host, int port) =>
+        AsSelf(dir, host, port, HttpMethod.Post, StopPath, 202, _ => { });
+
+    /// <summary>自分の証明書で <paramref name="path"/> を呼ぶ。応答が <paramref name="expected"/> なら本文を <paramref name="done"/> に渡して 0</summary>
+    private static async Task<int> AsSelf(string dir, string host, int port, HttpMethod method, string path, int expected, Action<string> done)
     {
         if (!File.Exists(Path.Combine(dir, "agent.crt")) || !File.Exists(Path.Combine(dir, "agent.key")))
         {
@@ -148,28 +171,29 @@ public sealed class AgentTls
             return 1;
         }
         using var certificate = LoadCertificate(dir);
-        var expected = FingerprintOf(certificate);
+        var self = FingerprintOf(certificate);
         using var handler = new SocketsHttpHandler
         {
             SslOptions =
             {
                 ClientCertificates = [certificate],
                 RemoteCertificateValidationCallback = (_, server, _, _) =>
-                    server is not null && FingerprintOf(server.GetRawCertData()) == expected,
+                    server is not null && FingerprintOf(server.GetRawCertData()) == self,
             },
         };
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
-        var url = $"https://{(host.Contains(':') ? $"[{host}]" : host)}:{port}/denpa/tuners";
+        var url = $"https://{(host.Contains(':') ? $"[{host}]" : host)}:{port}{path}";
         try
         {
-            using var response = await client.GetAsync(url);
+            using var request = new HttpRequestMessage(method, url);
+            using var response = await client.SendAsync(request);
             var body = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode)
+            if ((int)response.StatusCode != expected)
             {
                 Console.Error.WriteLine($"{url}: {(int)response.StatusCode} {body}");
                 return 1;
             }
-            Console.Out.WriteLine(body);
+            done(body);
             return 0;
         }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException or IOException)
