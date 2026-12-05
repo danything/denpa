@@ -478,3 +478,68 @@ describe("ライブのエンコーダ", () => {
     ).toEqual({ devices: [A310, B], slow: false });
   });
 });
+
+/**
+ * **本番機と同じ形の機械で、上げたあと自動になっても今の割り振り (録画は svt-av1、ライブは A310 の AV1) になる。**
+ * 本番機は録画を手でソフトウェア、ライブを手で A310 にしていたが、マイグレーション 0054 で両方が自動から始まる。
+ * Xeon 22 コア・32 GB・A310 1 枚 (VA-API で AV1・H.265・H.264)、録画のコーデックは AV1、並べる本数は GPU があるときの既定の 4
+ */
+describe("本番機と同じ形の機械", () => {
+  const prod = (
+    av1: RecordCandidate[],
+    software: RecordInput["software"],
+  ): RecordInput => ({
+    codecs: ["av1", "hevc", "h264"],
+    encode: ["av1"],
+    candidates: { av1, hevc: [gpu(A310, null)], h264: [sw(null)] },
+    software,
+    manual: {},
+    // 1 日 6 時間
+    daily: 6 * 3600,
+    cores: 22,
+    concurrency: 4,
+    pressure: false,
+  });
+
+  test("測る前: 録画の AV1 は svt-av1 が先、ライブの AV1 は A310", () => {
+    const plan = chooseRecord(
+      prod([sw(null), gpu(A310, null)], { av1: null, h264: null }),
+    );
+    expect(first(plan, "av1")).toEqual(["software", A310]);
+    expect(
+      chooseLive({
+        codec: "av1",
+        gpus: [{ device: A310, speed: null }],
+        software: null,
+        manual: null,
+      }),
+    ).toEqual({ devices: [A310], slow: false });
+  });
+
+  test("測ったあと: svt-av1 が A310 の AV1 より 1.7〜2.1 倍小さく、追いつくなら svt-av1。ライブは間に合う A310", () => {
+    for (const ratio of [1.7, 2.1]) {
+      const a310 = measure({
+        bytes: 1000 * ratio,
+        speed: 8,
+        cpu: 0.3,
+        cores: 1,
+        xpsnr: [39.9, 39.95],
+      });
+      const plan = chooseRecord(
+        prod([sw(svt), gpu(A310, a310)], { av1: svt, h264: null }),
+      );
+      expect(first(plan, "av1")).toEqual(["software", A310]);
+      expect(plan.behind).toBe(false);
+      // 6 時間 × CPU 秒 30 ÷ min(22 × 0.8, 4 × 15) で 1 日に収まる
+      expect(plan.need).toBeCloseTo((6 * 3600 * 30) / 17.6);
+    }
+    expect(
+      chooseLive({
+        codec: "av1",
+        gpus: [{ device: A310, speed: 2.5 }],
+        software: null,
+        manual: null,
+      }),
+    ).toEqual({ devices: [A310], slow: false });
+  });
+});
