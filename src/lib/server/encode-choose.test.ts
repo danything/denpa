@@ -226,7 +226,7 @@ describe("録画のエンコーダ", () => {
   });
 
   test("替えても追いつかなければ、いちばん速いものにして知らせる", () => {
-    const slowGpu = measure({ bytes: 1900, speed: 0.6, cpu: 25, cores: 15 });
+    const slowGpu = measure({ bytes: 1900, speed: 0.9, cpu: 25, cores: 15 });
     const plan = chooseRecord(
       input({
         daily: 20 * 3600,
@@ -240,6 +240,20 @@ describe("録画のエンコーダ", () => {
         /^エンコードが録画に追いつきません \(1 日 20 時間の録画に \d+ 時間かかります\)$/,
       ),
     ]);
+  });
+
+  test("いちばん速いものの組にしても今より遅くなるなら、替えずに知らせる", () => {
+    // A310 は svt-av1 より速い (0.6) が 1 枚なので、20 時間 ÷ 0.6 ÷ 0.8 は svt-av1 の CPU の時間より長い
+    const slowGpu = measure({ bytes: 1900, speed: 0.6, cpu: 0.3, cores: 1 });
+    const plan = chooseRecord(
+      input({
+        daily: 20 * 3600,
+        candidates: { av1: [sw(svt), gpu(A310, slowGpu)] },
+      }),
+    );
+    expect(first(plan, "av1")).toEqual(["software", A310]);
+    expect(plan.behind).toBe(true);
+    expect(plan.need).toBeCloseTo((20 * 3600 * 30) / 17.6);
   });
 
   test("画質の劣る候補までは下げない", () => {
@@ -360,6 +374,18 @@ describe("録画のエンコーダ", () => {
       A310,
       "software",
     ]);
+  });
+
+  test("選んだソフトウェアの速さが分からなくても、待ち行列が溜まったら測った速い GPU を先にする", () => {
+    const noSpeed = { ...svt, speed: null };
+    const plan = chooseRecord(
+      input({
+        pressure: true,
+        candidates: { av1: [sw(noSpeed), gpu(A310, a310av1)] },
+        software: { av1: noSpeed, h264: x264 },
+      }),
+    );
+    expect(first(plan, "av1")).toEqual([A310, "software"]);
   });
 
   test("待ち行列が溜まっても、画質の劣る GPU には替えない", () => {

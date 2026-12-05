@@ -349,7 +349,7 @@ export function encodeTime(
  * **録画のエンコーダを選ぶ。** コーデックごとに、手で選んでいればそれ。自動なら画質を満たすうちでいちばん小さいもの (`rankRecord`)。
  *
  * - **追いつかなければ選び直す。** 「大きさの増え方あたりに減らせる時間」がいちばん大きいコーデックを、並びの次の候補 (画質を満たすもの) に替え、
- *   追いつくまで繰り返す。替えても減らないなら、画質を満たすうちでいちばん速いものにして `behind` にする。
+ *   追いつくまで繰り返す。替えても減らないなら、画質を満たすうちでいちばん速いものの組が今より速いときだけそれにし、`behind` にする。
  *   画質の劣る候補までは下げない (小ささより先に画質を守るため)
  * - **待ち行列が `RAW_DIR` を埋めつつあれば (`pressure`)、自動のコーデックは速い候補を先にする。** 測った速さがあれば画質を満たすうちでいちばん速いもの、
  *   それより速いものが無いときと測る前は測る前の GPU (今までの順の GPU → ソフトウェア)。手で選んだコーデックは替えない
@@ -412,13 +412,19 @@ export function chooseRecord(input: RecordInput): RecordPlan {
     }
     if (best === null || round > 32) {
       // 替えても減らない。32 回は止まらなかったときの備え (替えるたびに時間が減り、候補の数で止まる)。
-      // 画質を満たすうちでいちばん速いものに替える。段階的に替えた組より大きくなることがあるが、追いつかないので速さを先にする
+      // 画質を満たすうちでいちばん速いものの組を試し、今の組より速いときだけ替える (速くならないのに大きくしない)
+      const fastestSet = new Map(current);
       for (const codec of auto) {
         const fastest = fastestGood(ranks.get(codec) ?? []);
-        if (fastest !== undefined) current.set(codec, fastest);
+        if (fastest !== undefined) fastestSet.set(codec, fastest);
       }
-      time = timeOf(current);
-      behind = time !== null && time > DAY_SECONDS;
+      const fastestTime = timeOf(fastestSet);
+      if (fastestTime !== null && fastestTime < time) {
+        for (const [codec, candidate] of fastestSet)
+          current.set(codec, candidate);
+        time = fastestTime;
+      }
+      behind = time > DAY_SECONDS;
       break;
     }
     current.set(best.codec, best.next);
@@ -463,21 +469,27 @@ function fastestGood(ranked: readonly Ranked[]): RecordCandidate | undefined {
 }
 
 /**
- * 待ち行列が溜まったときに先にする候補。測った速さがあれば、画質を満たすうちでいちばん速いもの (選んだものより速いときだけ)。
- * それより速いものが無いか、選んだものの速さが分からなければ (測る前・測れない)、測る前の GPU (今までの順で GPU が先)。
- * 測る前の GPU も無ければ選んだまま。画質の劣る GPU には替えない
+ * 待ち行列が溜まったときに先にする候補。画質を満たすうちで測った速さがいちばん速いもの (選んだものより速いとき。
+ * 選んだソフトウェアの速さが分からなければ、それでも替える)。それより速いものが無ければ、ソフトウェアを選んでいるときだけ
+ * 測る前の GPU (今までの順で GPU が先)。測る前の GPU も無ければ選んだまま。画質の劣る GPU には替えない。
+ * 選んだ GPU の速さが分からないときは、そのまま (今までの順の先頭なので、測ったソフトウェアに戻さない)
  */
 function quicker(
   ranked: readonly Ranked[],
   chosen: RecordCandidate | undefined,
 ): RecordCandidate | undefined {
-  const speed = chosen?.measure?.speed ?? null;
-  if (speed !== null) {
-    const fastest = fastestGood(ranked);
-    if (fastest !== undefined && (fastest.measure?.speed ?? 0) > speed)
-      return fastest;
-  }
-  if (chosen === undefined || !isSoftware(chosen)) return chosen;
+  if (chosen === undefined) return chosen;
+  const speed = chosen.measure?.speed ?? null;
+  const fastest = fastestGood(ranked);
+  if (
+    fastest !== undefined &&
+    fastest !== chosen &&
+    (speed === null
+      ? isSoftware(chosen)
+      : (fastest.measure?.speed ?? 0) > speed)
+  )
+    return fastest;
+  if (!isSoftware(chosen)) return chosen;
   return (
     ranked.find((r) => !isSoftware(r.candidate) && r.quality === "unmeasured")
       ?.candidate ?? chosen

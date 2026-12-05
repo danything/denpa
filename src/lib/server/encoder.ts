@@ -1977,8 +1977,9 @@ async function runJob(jobId: number): Promise<void> {
       if (result.code === 0) {
         if (reader !== undefined)
           found = reader.result(0, "", measured.duration - skip);
-        // 終わったジョブの速さと CPU 秒を、測った値に混ぜる (4K の局は測らないので混ぜない)
-        if (!uhd && result.bench !== null)
+        // 終わったジョブの速さと CPU 秒を、測った値に混ぜる。4K の局は測らないので混ぜない。CM を探す出力も一緒に出した回は
+        // 速さと CPU 秒にそのぶんが入るので混ぜない
+        if (!uhd && want === undefined && result.bench !== null)
           noteJobSpeed({
             codec,
             encoder: attempt.hardware?.device ?? "software",

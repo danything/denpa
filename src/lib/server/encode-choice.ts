@@ -391,7 +391,10 @@ export function choiceView(
   const auto = recordPlan(base, { manual: false });
   const actual = recordPlan(base);
   const record: ChoiceView["record"] = {};
-  for (const plan of auto.codecs) {
+  // 自動のコーデックは、手で選んだコーデックと合わせて追いつくかを見た `actual` の先頭。手で選んだコーデックは、自動にしたときの `auto` の先頭
+  for (const autoPlan of auto.codecs) {
+    const shown = actual.codecs.find((c) => c.codec === autoPlan.codec);
+    const plan = shown === undefined || shown.manual ? autoPlan : shown;
     const first = plan.order[0];
     // 選択肢の「ソフトウェア」と同じ名前にそろえる。同じ型番の GPU は並べて出す (順に使う)
     if (first !== undefined)
