@@ -362,19 +362,39 @@ describe("観る画面の途切れ (`waited` で印を付け、`resumed` で飛�
 });
 
 describe("自分で飛んだシーク (`own`)", () => {
-  test("`jump` のあと立ち、その `<video>` の `landed` で下りる。`seeked` では下りない", () => {
+  test("`jump` のあとの `seeking` (`seeked`) で立ち、その `<video>` の `landed` で下りる", () => {
     const { fix } = hiddenFix();
     const video = fakeVideo(10);
     const spare = fakeVideo(10);
     expect(fix.own(video)).toBe(false);
     expect(fix.jump(video)).toBe(true);
-    expect(fix.own(video)).toBe(true);
-    expect(fix.own(spare)).toBe(false);
+    // 印は `seeking` を受けてから立つ
+    expect(fix.own(video)).toBe(false);
     fix.seeked(video);
     expect(fix.own(video)).toBe(true);
+    expect(fix.own(spare)).toBe(false);
     fix.landed(spare);
     expect(fix.own(video)).toBe(true);
     fix.landed(video);
+    expect(fix.own(video)).toBe(false);
+  });
+
+  test("着く前に利用者がシークしたら (次の `seeking`)、そちらは自分で飛んだものにしない", () => {
+    const { fix } = hiddenFix();
+    const video = fakeVideo(10);
+    fix.jump(video);
+    fix.seeked(video);
+    expect(fix.own(video)).toBe(true);
+    fix.seeked(video);
+    expect(fix.own(video)).toBe(false);
+  });
+
+  test("飛んでから 3 秒過ぎて受けた `seeking` は、自分で飛んだものにしない", () => {
+    const { clock, fix } = hiddenFix();
+    const video = fakeVideo(10);
+    fix.jump(video);
+    clock.now += GRACE;
+    fix.seeked(video);
     expect(fix.own(video)).toBe(false);
   });
 
@@ -382,6 +402,7 @@ describe("自分で飛んだシーク (`own`)", () => {
     const { clock, fix } = hiddenFix();
     const video = fakeVideo(10);
     fix.jump(video);
+    fix.seeked(video);
     clock.now += GRACE - 1;
     expect(fix.own(video)).toBe(true);
     clock.now += 1;
@@ -392,6 +413,7 @@ describe("自分で飛んだシーク (`own`)", () => {
     const { fix } = hiddenFix(false);
     const video = fakeVideo(10);
     expect(fix.check(video, 9)).toBe(true);
+    fix.seeked(video);
     expect(fix.own(video)).toBe(true);
   });
 });

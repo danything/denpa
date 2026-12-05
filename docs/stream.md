@@ -331,7 +331,7 @@ PT3 と同じ速さにした (手順は [agent.md](agent.md#it930x-の機材を�
 - **測れないこともある。** `mediaTime` はコンポジタへ渡した時点のコマの時刻で、Windows の Chrome / Edge は映像を
   DirectComposition の overlay に出すので、**overlay の表示の遅れは数字に出ない**。`requestVideoFrameCallback` の
   `presentationTime` と `expectedDisplayTime` も、コンポジタがそのコマを受け取った時刻と表示の見込みで、画面に出た時刻を含まない
-  (Chromium の `video_frame_compositor.cc`)。そこで Windows だけは測らずに飛び直す (`slipHidden`。元手は 1 コマぶん)。ライブ・追っかけ・観る画面で同じ
+  (Chromium の `video_frame_compositor.cc`)。そこで Windows だけは測らずに飛び直す (`slipHidden`。元手は 1 コマぶん)。ライブ・追っかけ・観る画面で同じ。
   - 途切れたとき。映像が止まった直後なので目立たない。ほかの端末で途切れのたびに飛ぶと、遅れていなくても
     音が 0.02 秒ずつ飛ぶ (回線を 200 kbit/s に絞った手元の再現で、遅れは最大 0.022 秒なのに 20 秒で 5 回飛んだ)。測れる端末の遅れは 1 コマごとに直す
   - `<video>` に動画を読み込んでから (`loadstart`) 5 秒映したところで 1 回 (`settleJump`)。選局のほか、繋ぎ直し・番組の切り替わり・

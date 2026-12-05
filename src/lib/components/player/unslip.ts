@@ -57,8 +57,10 @@ interface Watch {
   seekAt: number;
   /** 途切れた (`waited`)。動き出したら飛ぶ (`resumed`) */
   waited: boolean;
-  /** 自分で飛んだ時刻 (ms)。その `seeked` を受けたら null (`own`) */
+  /** 自分で飛んだ時刻 (ms)。その `seeking` を受けたら null (`seeked`) */
   ownAt: number | null;
+  /** 自分で飛んだシークの `seeking` を受けた時刻 (ms)。そのシークが着く (`landed`) か、次の `seeking` を受けたら null (`own`) */
+  landingAt: number | null;
 }
 
 function fresh(): Watch {
@@ -70,6 +72,7 @@ function fresh(): Watch {
     seekAt: Number.NEGATIVE_INFINITY,
     waited: false,
     ownAt: null,
+    landingAt: null,
   };
 }
 
@@ -138,11 +141,19 @@ export function unslipper(now: () => number = Date.now, hidden = false) {
     fix,
     jump,
     stalled,
-    /** 再生位置が飛んだ (`seeking`。自分で飛んだものも含む)。次の 1 コマは測らない */
+    /**
+     * 再生位置が飛んだ (`seeking`。自分で飛んだものも含む)。次の 1 コマは測らない。
+     * 自分で飛んだ印は、飛んだあと最初に受けた `seeking` 1 回にだけ使う。そのシークが着く前に利用者がシークしても、
+     * そちらを自分で飛んだものと取り違えない
+     */
     seeked(video: HTMLVideoElement): void {
       stale = true;
       const watched = watch(video);
-      watched.seekAt = now();
+      const at = now();
+      watched.seekAt = at;
+      watched.landingAt =
+        watched.ownAt !== null && at < watched.ownAt + GRACE ? at : null;
+      watched.ownAt = null;
       // シークでデコーダの積み残しは捨てられるので、その前の途切れでは飛ばない
       watched.waited = false;
     },
@@ -195,15 +206,18 @@ export function unslipper(now: () => number = Date.now, hidden = false) {
       watched.waited = false;
       return jump && stalled(video);
     },
-    /** 自分で飛んだシークの最中か。その `seeked` を受けるか (`landed`)、`GRACE` たつまで */
+    /**
+     * 自分で飛んだシークの最中か。その `seeking` を受けて (`seeked`) から、着くか (`landed`)、次の `seeking` を受けるか、
+     * `seeking` を受けてから `GRACE` が過ぎるまで
+     */
     own(video: HTMLVideoElement): boolean {
-      const at = watches.get(video)?.ownAt ?? null;
+      const at = watches.get(video)?.landingAt ?? null;
       return at !== null && now() < at + GRACE;
     },
-    /** シークが着いた (`seeked`)。自分で飛んだ印を下ろす */
+    /** シークが着いた (DOM の `seeked`)。自分で飛んだ印を下ろす */
     landed(video: HTMLVideoElement): void {
       const watched = watches.get(video);
-      if (watched !== undefined) watched.ownAt = null;
+      if (watched !== undefined) watched.landingAt = null;
     },
   };
 }

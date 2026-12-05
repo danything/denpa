@@ -2424,6 +2424,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       const target = fromFront(event);
       if (target === null) return;
       /*
+       * 飛んだ直後の 1 コマは飛ぶ前の時刻を持っていることがあるので、映像の遅れに数えない (`unslipper`)。
+       * 自分で飛んだシークかもここで決まる (`unslip.own`) ので、先に呼ぶ
+       */
+      unslip.seeked(target);
+      /*
        * シーク・CM スキップのあとは測り直す。段は持ち越す。映像の遅れを直すために自分で 0.02 秒飛んだとき (`unslip.own`) は、
        * 「読み込み中」も測り直しもしない。飛ぶたびに段の判断を消すと、回線が細いときに段を下げる判断に使う測った値が貯まらない
        */
@@ -2433,8 +2438,6 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       }
       // 飛んだ先はまだ読んでいない
       suspendAt = Number.NEGATIVE_INFINITY;
-      // 飛んだ直後の 1 コマは飛ぶ前の時刻を持っていることがあるので、映像の遅れに数えない (`unslipper`)
-      unslip.seeked(target);
     },
     canplay(event: Event): void {
       const target = fromFront(event);
