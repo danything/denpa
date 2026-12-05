@@ -57,6 +57,7 @@
     videoLossNote,
   } from "#lib/format.js";
   import { GROUPED_COOKIE } from "#lib/grouping.js";
+  import { keepPlace } from "#lib/keep-place.js";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
   import { minuteClock } from "#lib/minute-clock.svelte.js";
   import {
@@ -601,22 +602,63 @@
   let placed = false;
   async function place(): Promise<void> {
     const target = reversed ? null : catchUp(parts.past, unfinished);
-    if (target !== null) showPastUpTo(target.key);
+    if (target !== null && !returned) showPastUpTo(target.key);
     await tick();
     if (listBox === undefined) return;
     const list = listBox;
-    placeTimeline(list, target?.key ?? null, reversed);
+    if (!returned) placeTimeline(list, target?.key ?? null, reversed);
     // 字 (放送の字は後から届く) とポスターで行の高さが変わると、映した行がずれ、見出しの下で行が半分に切れる。
     // 届いてから、映した行 (無ければ「いま」の行) を元の高さに戻して合わせ直す。その間に自分で動かしていたら触らない (動かした所を奪わない)
     const before = window.scrollY;
     const restore = holdPlace(list, target?.key ?? null);
     await document.fonts.ready;
     requestAnimationFrame(() => {
-      if (Math.abs(window.scrollY - before) < 1) {
+      if (!returned && Math.abs(window.scrollY - before) < 1) {
         restore();
         alignTop(list);
       }
       ready = true;
+      fillSoon();
+    });
+  }
+
+  /*
+   * **戻ってきたら、離れる前に見ていた行を同じ高さに映す** (`#lib/keep-place.ts`)。履歴で戻ったとき・読み込み直したときと、
+   * 観る画面の「一覧へ戻る」で戻ってきたとき。開き直したとき (タブ・リンク) は上の開いたときの位置のまま。
+   * 覚えるのは見えている所のいちばん上の行と絞り込み (どちらもその場かぎりで、URL に無い)。
+   * 一覧は開いた瞬間に一部しか描かないので、ウィンドウのスクロール量だけでは戻せない (SvelteKit が戻す位置まで行が無く、先頭へ寄っていた)。
+   * 行まで描いてから送り、字とポスターが届いたら合わせ直す (`place` と同じ。その間に自分で動かしていたら触らない)。
+   * 開いたときの位置合わせ (`place`) は、これが来たらやめる
+   */
+  let returned = false;
+  /**
+   * 送るたびに読み直す、見えている所のいちばん上の行 (`trackPinned`)。**離れるときにはもう測れないことがある。**
+   * 番組表へ移る途中は前の画面を隠す (`Shell.svelte` の `GuidePending`) ので、そのときは行の位置がどれも 0 になる
+   */
+  let seenRow: ReturnType<typeof topRow> = null;
+  keepPlace<{ anchor: ReturnType<typeof topRow>; filter: Filter }>("home", {
+    capture: () =>
+      listBox === undefined
+        ? null
+        : { anchor: topRow(listBox) ?? seenRow, filter },
+    restore: (kept) => void putBack(kept.anchor, kept.filter),
+  });
+  async function putBack(
+    anchor: ReturnType<typeof topRow>,
+    shown: Filter,
+  ): Promise<void> {
+    returned = true;
+    filter = shown;
+    if (anchor !== null) showPastUpTo(anchor.key);
+    await tick();
+    if (listBox === undefined) return;
+    const list = listBox;
+    restoreRow(list, anchor, reversed);
+    const before = window.scrollY;
+    await document.fonts.ready;
+    requestAnimationFrame(() => {
+      if (Math.abs(window.scrollY - before) < 1)
+        restoreRow(list, anchor, reversed);
       fillSoon();
     });
   }
@@ -690,7 +732,9 @@
     if (pinFrame !== 0) return;
     pinFrame = requestAnimationFrame(() => {
       pinFrame = 0;
-      if (listBox !== undefined) pinned = topDay(listBox);
+      if (listBox === undefined) return;
+      pinned = topDay(listBox);
+      seenRow = topRow(listBox) ?? seenRow;
     });
   }
   // 描く行が替わったとき (足した・絞った・読み直した) も読み直す
