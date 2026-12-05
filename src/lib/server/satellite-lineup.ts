@@ -167,7 +167,7 @@ export function needsLineup(
 /**
  * 入れるべきなら入れる。入れた種別を返す (無ければ空)。
  *
- * **見るのは局の一覧を取り込むとき** (runtime.ts の `syncChannels`。起動時と、1 分ごと。`CHANNEL_SYNC_INTERVAL`)。
+ * **見るのは局の一覧を取り込むとき** (runtime.ts の `syncChannels`。起動時と `CHANNEL_SYNC_INTERVAL` (1 分) ごと)。
  * 局を入れたらエージェントが `channels` を知らせてくるので、取り込み直しと番組表の取得はその通知で走る
  */
 export function fillSatellites(
