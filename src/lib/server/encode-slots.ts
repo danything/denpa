@@ -17,6 +17,13 @@
  * その場の変換 (`transcode.ts`) とは別の枠で、こちらがあちらの枠を使うことはない
  */
 
+/**
+ * 測れないときの録画のエンコードの本数 (`ENCODE_CONCURRENCY` の既定と同じ 2)。エンコーダを測る ffmpeg は、メモリの値が 1 つも分かっていない間、
+ * 録画のエンコードがこの本数 (`ENCODE_CONCURRENCY` が小さければそちら) より少ないときだけ動く (`encode-measure.ts`)。
+ * 今は無い 3 本目の重い ffmpeg で、メモリの上限を超えないため
+ */
+export const ENCODE_DEFAULT = 2;
+
 /** 返すと枠が空く。何度呼んでも 1 回だけ */
 export type Release = () => void;
 

@@ -22,6 +22,7 @@
  */
 
 import { type HwDevice, hwEncode, liveHw } from "./hwenc";
+import { holdConversion } from "./measure-signals";
 import { settings } from "./settings";
 
 /** 既定の本数。GPU が無いとき / あるとき */
@@ -67,11 +68,14 @@ export function transcodeRoom(): number {
 export function holdTranscode(): (() => void) | null {
   if (used >= transcodeLimit()) return null;
   used++;
+  // エンコーダを測っていれば、GPU と空いている前提のものを止める (`measure-signals.ts`)
+  const conversion = holdConversion();
   let held = true;
   return () => {
     if (!held) return;
     held = false;
     used--;
+    conversion.release();
   };
 }
 

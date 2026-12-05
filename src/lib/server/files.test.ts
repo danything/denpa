@@ -411,6 +411,17 @@ describe("実体との照合", () => {
     expect(reconcile().strays).toBe(1);
   });
 
+  test("エンコーダを測る素材 (RAW_DIR/.measure) は数えず、消さない", () => {
+    fresh();
+    const material = put(config.rawDir, ".measure/300.ts");
+    const cutting = put(config.rawDir, ".measure/600.ts.cutting");
+    const note = put(config.rawDir, ".measure/300.ts.json");
+
+    expect(reconcile().strays).toBe(0);
+    for (const path of [material, cutting, note])
+      expect(existsSync(path)).toBe(true);
+  });
+
   /** AV1 と H.264 の 2 つでエンコードした録画を 1 件入れる。返り値は {av1, h264} の実パス */
   function twoCodec(): { av1: string; h264: string } {
     const av1 = put(config.encodedDir, "二本立て/二本立て - 1.mkv");

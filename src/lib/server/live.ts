@@ -139,6 +139,7 @@ import {
 } from "./hwenc";
 import { MmtLive, type MmtOut } from "./live-mmt";
 import { tunerOf, yieldedTo } from "./live-yield";
+import { holdConversion } from "./measure-signals";
 import {
   InputGaps,
   PACE_CHECK,
@@ -2356,6 +2357,23 @@ class Session {
          * (放送からの遅れの表示・実況のコメント)。読めるまでは時計を配らない
          */
         this.startPts = Number.NaN;
+        /*
+         * **映像を変換するなら、エンコーダを測る流れに知らせる** (`measure-signals.ts`)。GPU でエンコードするなら、測っている ffmpeg が
+         * 終わるのを待ってから開く (GPU のセッションを取り合わない。変換する経路は遅れを詰めない方針なので待ってよい)。
+         * 数えるのは ffmpeg が終わるまで。起こせなかったとき (ffmpeg が無い) は返さないが、そのときは測ることもできない
+         */
+        const conversion =
+          this.codec === "audio" || this.copied || this.silent
+            ? null
+            : holdConversion();
+        if (conversion !== null && hw !== null) {
+          await conversion.settled;
+          // 待っている間に止められた
+          if (this.stopped) {
+            conversion.release();
+            return;
+          }
+        }
         const side = wanted === null ? null : sideOutput();
         const proc = Bun.spawn(
           [
@@ -2380,6 +2398,7 @@ class Session {
           },
         );
         this.proc = proc;
+        if (conversion !== null) void proc.exited.finally(conversion.release);
         // 開くまでの内訳は、最初の fMP4 を出した ffmpeg のぶん (起こし直したら測り直す)
         if (this.opening.media === undefined) {
           this.opening.spawned = this.since();

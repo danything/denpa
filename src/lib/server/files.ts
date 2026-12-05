@@ -31,6 +31,7 @@ import { affected, now, orm } from "./db";
 import { emit } from "./events";
 import { pruneEmptyDirs, removeIfExists } from "./fsx";
 import { encodedCandidates, encodedPaths, libraryCandidates } from "./library";
+import { measureDir } from "./measure-material";
 import { removeSidecars, SIDECAR_SUFFIXES } from "./metadata";
 import {
   clips,
@@ -379,7 +380,8 @@ function sweepLeftovers(): { swept: number; strays: number; pruned: number } {
   let swept = 0;
   let strays = 0;
   for (const root of [config.rawDir, config.encodedDir]) {
-    const { files } = walk(root);
+    // エンコーダを測る素材 (`RAW_DIR/.measure`) は録画ではない。DB に無い動画に数えず、切り出している途中のものも消さない
+    const { files } = walk(root, measureDir());
     const videos = new Set(files.filter((path) => VIDEO.test(path)));
     for (const path of videos) {
       // 動画は消さない。手で置いたものかもしれないので、数えるだけ。
@@ -457,9 +459,10 @@ function orphan(
   );
 }
 
-/** 置き場の下を全部集める (ファイルとフォルダを分けて)。置き場がまだ無ければ空 */
+/** 置き場の下を全部集める (ファイルとフォルダを分けて)。置き場がまだ無ければ空。`skip` のフォルダは読まない */
 function walk(
   dir: string,
+  skip: string | null = null,
   out = { files: [] as string[], dirs: [] as string[] },
 ): { files: string[]; dirs: string[] } {
   let entries: Dirent[];
@@ -471,8 +474,9 @@ function walk(
   for (const entry of entries) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
+      if (path === skip) continue;
       out.dirs.push(path);
-      walk(path, out);
+      walk(path, skip, out);
     } else out.files.push(path);
   }
   return out;

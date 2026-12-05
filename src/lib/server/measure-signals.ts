@@ -1,0 +1,76 @@
+/**
+ * **エンコーダを測る流れ (`encode-measure.ts`) に、ほかの重い処理が動いたことを伝える。**
+ *
+ * 測る ffmpeg は録画のエンコードの枠の外で動き、ほかの処理を待たせない。そのかわり、録画のエンコードのジョブが始まったときと、
+ * 変換するライブ・追っかけ・その場の変換が始まったときに、測るほうが止まって結果を捨てる (docs/encode.md「エンコーダを測る」)。
+ * ライブ・変換・エンコードの側から測る流れを読み込むと循環するので、ここで合図だけを受け渡す。
+ *
+ * 変換はデバイスを問わずに数える。GPU のデバイスごとの枠はまだ無いので、変換が 1 本でもあれば、どの GPU も使っているものとして扱う
+ */
+
+/** 合図の種類。`material` は測る素材を切り出し終えたとき (`measure-material.ts`) */
+export type MeasureSignal =
+  | "encode-start"
+  | "encode-end"
+  | "conversion-start"
+  | "conversion-end"
+  | "material";
+
+const listeners = new Set<(signal: MeasureSignal) => void>();
+let conversions = 0;
+/** 測っている ffmpeg のうち、変換に譲るものが終わるのを待つ関数 (`encode-measure.ts` が置く) */
+let yielded: () => Promise<void> = () => Promise.resolve();
+
+/** 合図を受ける。返す関数で受けるのをやめる */
+export function onMeasureSignal(
+  listener: (signal: MeasureSignal) => void,
+): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** 合図を送る。受け手の例外は送り手に返さない (ライブやエンコードを止めない) */
+export function sendMeasureSignal(signal: MeasureSignal): void {
+  for (const listener of listeners) {
+    try {
+      listener(signal);
+    } catch (error) {
+      console.warn(`[measure] 合図を受けられませんでした: ${error}`);
+    }
+  }
+}
+
+/** 変換に譲る測定が終わるのを待つ関数を置く (`encode-measure.ts`) */
+export function setMeasureYield(wait: () => Promise<void>): void {
+  yielded = wait;
+}
+
+/** いま動いている変換 (変換するライブ・追っかけ・その場の変換) の数 */
+export function conversionsInUse(): number {
+  return conversions;
+}
+
+/**
+ * **変換を 1 本始める。** 測っている ffmpeg のうち GPU と、空いている前提で測っているものはここで止まる。
+ * `settled` はそれが終わったら解ける。GPU のエンコーダを開く前に待つと、測る ffmpeg とセッションを取り合わない。
+ * `release` は変換が終わったときに呼ぶ (何度呼んでも 1 回だけ数える)
+ */
+export function holdConversion(): {
+  release: () => void;
+  settled: Promise<void>;
+} {
+  conversions++;
+  sendMeasureSignal("conversion-start");
+  let held = true;
+  return {
+    release: () => {
+      if (!held) return;
+      held = false;
+      conversions--;
+      sendMeasureSignal("conversion-end");
+    },
+    settled: yielded(),
+  };
+}
