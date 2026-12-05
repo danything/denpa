@@ -30,7 +30,7 @@ describe("parseBenchmark", () => {
   ].join("\n");
 
   test("時間と maxrss を読む。maxrss はバイトにする", () => {
-    expect(parseBenchmark(stderr)).toEqual({
+    expect(parseBenchmark(stderr, "linux")).toEqual({
       utime: 52.314,
       stime: 1.208,
       rtime: 8.902,
@@ -42,6 +42,7 @@ describe("parseBenchmark", () => {
     expect(
       parseBenchmark(
         "bench: utime=1.000s stime=0.500s rtime=2.000s\nbench: maxrss=1000kB",
+        "linux",
       )?.maxrss,
     ).toBe(1000 * 1024);
   });
@@ -313,11 +314,24 @@ describe("parallelNext", () => {
 
 describe("parseMaxrss", () => {
   test.each([
-    ["ffmpeg 7 から (KiB)", "bench: maxrss=2048KiB", 2048 * 1024],
-    ["それより前 (kB)", "bench: maxrss=10kB", 10 * 1024],
-    ["行が無い", "bench: utime=1.000s stime=0.100s rtime=2.000s", null],
-  ])("%s", (_name, line, expected) => {
-    expect(parseMaxrss(line)).toBe(expected);
+    ["ffmpeg 7 から (KiB)", "bench: maxrss=2048KiB", "linux", 2048 * 1024],
+    ["それより前 (kB)", "bench: maxrss=10kB", "linux", 10 * 1024],
+    [
+      "Windows (PeakPagefileUsage を KiB で出す)",
+      "bench: maxrss=2048KiB",
+      "win32",
+      2048 * 1024,
+    ],
+    // macOS の ru_maxrss はバイト。ffmpeg が 1024 を掛けて割るので、出た数がそのままバイト
+    ["macOS", "bench: maxrss=2097152KiB", "darwin", 2097152],
+    [
+      "行が無い",
+      "bench: utime=1.000s stime=0.100s rtime=2.000s",
+      "linux",
+      null,
+    ],
+  ])("%s", (_name, line, platform, expected) => {
+    expect(parseMaxrss(line, platform)).toBe(expected);
   });
 });
 

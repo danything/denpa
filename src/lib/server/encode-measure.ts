@@ -765,15 +765,20 @@ async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
   current = own;
   const timer = setInterval(watchCurrent, WATCH);
   try {
-    watchCurrent();
-    const material = await loadMaterial(task.point, own.controller.signal);
-    // 素材を読めなければ失敗にして 1 日あける。そのままにすると、同じ素材を読み直し続ける
-    if (!own.controller.signal.aborted && material === null)
-      failed(task, "素材の長さを読めませんでした");
-    else if (!own.controller.signal.aborted && material !== null)
-      await (task.mode === "parallel"
-        ? measureParallel(task, material)
-        : measureOne(task, material));
+    try {
+      watchCurrent();
+      const material = await loadMaterial(task.point, own.controller.signal);
+      // 素材を読めなければ失敗にして 1 日あける。そのままにすると、同じ素材を読み直し続ける
+      if (!own.controller.signal.aborted && material === null)
+        failed(task, "素材の長さを読めませんでした");
+      else if (!own.controller.signal.aborted && material !== null)
+        await (task.mode === "parallel"
+          ? measureParallel(task, material)
+          : measureOne(task, material));
+    } catch (error) {
+      // 書き込めない (RAW_DIR がいっぱい) などの例外も失敗にして 1 日あける。そのままにすると、見直すたびに同じ重い測定をやり直す
+      if (!own.controller.signal.aborted) failed(task, String(error));
+    }
     if (own.controller.signal.aborted)
       console.log(
         `[measure] ほかの処理が始まったため、${taskLabel(task)} を測るのを止めました (あとで測り直します)`,

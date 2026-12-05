@@ -52,6 +52,9 @@ export function wantsMaterial(o: { duration: number; uhd: boolean }): boolean {
   );
 }
 
+/** 切り出しているか (`cutMaterial`) */
+let cutting = false;
+
 /**
  * **素材を切り出す。** 映像だけを `-c copy` で写す (測るのは映像だけ)。別名に書いてから置き換えるので、途中で落ちても半端な素材は残らない。
  * 失敗したら (空きが足りないなど) ログに 1 行出し、素材を残さずに戻る。エンコードのジョブは止めない
@@ -60,6 +63,20 @@ export async function cutMaterial(
   source: string,
   signal: AbortSignal,
 ): Promise<boolean> {
+  /*
+   * 切り出しは 1 つずつ。2 つのジョブが同じ `.cutting` に書くと、先に置き換えたあとももう片方が書き続け、
+   * 壊れた素材が残る (揃っていれば切り出し直さない)。切り出している間に来たジョブは切り出さずに進む
+   */
+  if (cutting) return false;
+  cutting = true;
+  try {
+    return await cutOnce(source, signal);
+  } finally {
+    cutting = false;
+  }
+}
+
+async function cutOnce(source: string, signal: AbortSignal): Promise<boolean> {
   try {
     mkdirSync(measureDir(), { recursive: true });
     for (const point of MEASURE_POINTS) {

@@ -22,21 +22,34 @@ const BENCH_RSS = /bench: maxrss=(\d+)(?:KiB|kB)/;
  * `bench: maxrss=…KiB`)。時間の行が無ければ null (途中で落ちた・`-benchmark` を付け忘れた)。
  * maxrss の行が無い OS では maxrss だけ null にする
  */
-export function parseBenchmark(stderr: string): Benchmark | null {
+export function parseBenchmark(
+  stderr: string,
+  platform: string = process.platform,
+): Benchmark | null {
   const time = BENCH_TIME.exec(stderr);
   if (time === null) return null;
   return {
     utime: Number(time[1]),
     stime: Number(time[2]),
     rtime: Number(time[3]),
-    maxrss: parseMaxrss(stderr),
+    maxrss: parseMaxrss(stderr, platform),
   };
 }
 
-/** `-benchmark` の `bench: maxrss=…` の行だけを読む (バイト)。録画のエンコードが終わったときのピークに使う。無ければ null */
-export function parseMaxrss(stderr: string): number | null {
+/**
+ * `-benchmark` の `bench: maxrss=…` の行だけを読む (バイト)。録画のエンコードが終わったときのピークにも使う。無ければ null。
+ *
+ * ffmpeg (`fftools/ffmpeg.c` の `getmaxrss`) は `getrusage` の `ru_maxrss` に 1024 を掛けてバイトとみなし、1024 で割って KiB として出す。
+ * Linux の `ru_maxrss` は KiB なので出た数は KiB だが、macOS の `ru_maxrss` はもともとバイトなので、出た数がそのままバイトになる。
+ * Windows は `PeakPagefileUsage` (バイト) を使うので KiB
+ */
+export function parseMaxrss(
+  stderr: string,
+  platform: string = process.platform,
+): number | null {
   const rss = BENCH_RSS.exec(stderr);
-  return rss === null ? null : Number(rss[1]) * 1024;
+  if (rss === null) return null;
+  return platform === "darwin" ? Number(rss[1]) : Number(rss[1]) * 1024;
 }
 
 /**

@@ -2364,11 +2364,12 @@ class Session {
          * (放送からの遅れの表示・実況のコメント)。読めるまでは時計を配らない
          */
         this.startPts = Number.NaN;
-        const side = wanted === null ? null : sideOutput();
         /*
          * **映像を変換するなら、エンコーダを測る流れに知らせる** (`measure-signals.ts`)。GPU でエンコードするなら、測っている ffmpeg が
          * 終わるのを待ってから開く (GPU のセッションを取り合わない。変換する経路は遅れを詰めない方針なので待ってよい)。
-         * 数えるのは ffmpeg が終わるまで。起こせなかったときはその場で返す
+         * 数えるのは ffmpeg が終わるまで。起こせなかったときはその場で返す。
+         * 追っかけと段を下げたライブは変換の枠 (`transcode.holdTranscode`) でも数えるので 2 本になる。
+         * 測る流れは 1 本以上かどうかしか見ないので今は困らない (デバイスごとの枠を入れるときに 1 本にそろえる予定)
          */
         const conversion =
           this.codec === "audio" || this.copied || this.silent
@@ -2390,6 +2391,8 @@ class Session {
             return;
           }
         }
+        // 字幕の出口は待ったあとで開く (止められて抜けたとき、Windows の名前付きパイプを開いたままにしない)
+        let side: ReturnType<typeof sideOutput> | null = null;
         const spawnEncode = () =>
           Bun.spawn(
             [
@@ -2415,6 +2418,7 @@ class Session {
           );
         let proc: ReturnType<typeof spawnEncode>;
         try {
+          side = wanted === null ? null : sideOutput();
           proc = spawnEncode();
         } catch (error) {
           conversion?.release();
