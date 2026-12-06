@@ -167,7 +167,7 @@ public class Tc90522BoardTests
     }
 
     /// <summary>
-    /// **最初の受信機を開くときは、スリープにする 3 つの TS の端子も止めてから、ブリッジの入力を開ける** (仕様書 3.5 の「止める」の値)。
+    /// **最初の受信機を開くときは、スリープにする 3 つの TS の端子も止める** (仕様書 3.5 の「止める」の値)。ブリッジの入力を開けるのは、そのあと受信機が流し始めるとき。
     /// 選局しない復調器から、開けた入力にデータが入らないようにする念のため (PX-Q3PE4 で、初期化していない TC90522 の入力を開けると溢れた。2026-11-11)
     /// </summary>
     [Test]
@@ -177,7 +177,7 @@ public class Tc90522BoardTests
         var device = Open(usb, "6-90", new FakeClock(), W3);
         try
         {
-            device.Frontend(2);
+            It930xDeviceTests.Stream(device, 2);
             List<string> log;
             lock (usb.Log) log = [.. usb.Log];
             var opened = log.FindIndex(line => line is "W DA4C=01" or "W DA4D=01" or "W DA4E=01" or "W DA4F=01");

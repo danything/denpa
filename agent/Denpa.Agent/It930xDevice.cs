@@ -28,7 +28,8 @@ public interface IIt930xFrontend
 
     /// <summary>
     /// 復調器の TS の端子を出す・止める (TC90522 の仕様書 3.5・9)。受信を始めるときに出し、終えるときに止める。
-    /// CXD2856ER は端子を操作しない (ブリッジの入力の開け閉めだけで止める) ので何もしない
+    /// CXD2856ER は端子を操作しないので何もしない。ブリッジの入力は、TS を流している受信機が無くなったときに閉じる (<see cref="It930xDevice.Pause"/>)。
+    /// ほかの受信機が流している間は、止めた受信機の TS もブリッジに入り、読み出しのスレッドが読んで捨てる
     /// </summary>
     void Stream(bool on);
 
@@ -174,7 +175,7 @@ internal sealed class CxdReceiver(Cxd2856Frontend frontend, Action keepMatching)
         return false;
     }
 
-    /// <summary>TS はブリッジの入力の開け閉めで止める (復調器の端子は操作しない)</summary>
+    /// <summary>復調器の端子は操作しない。TS を流している受信機が無くなったら、ブリッジの入力を閉じて止める (<see cref="It930xDevice.Pause"/>)</summary>
     public void Stream(bool on)
     {
     }
@@ -756,7 +757,7 @@ public sealed class It930xDevice
 
     /// <summary>
     /// ブリッジの設定と電源 (IT930x の仕様書 4.2・5・7.2・7.3)。そのあと受信を始める (<see cref="StartStream"/>)。
-    /// 入力は、最初の受信機を開いたときに機種が使うものを全部開ける (<see cref="OpenInputs"/>)
+    /// 入力は、TS を流している受信機があるときだけ、機種が使うものを全部開ける (<see cref="Attach"/>・<see cref="Pause"/>)
     /// </summary>
     /// <param name="rebooted">開いたときに前のファームウェアが動いていた (REBOOT した)。溢れていたときに記録に出す (<see cref="RecoverOverflow"/>)</param>
     private void Setup(bool rebooted)
@@ -853,7 +854,7 @@ public sealed class It930xDevice
 
     /// <summary>
     /// 受信をやり直す (IT930x の仕様書 6.4・6.5)。入力を開けていれば全部閉じ (<see cref="CloseInputs"/>)、転送要求を全部取り消してから、受信を始める手順 (<see cref="StartStream"/>) をし、
-    /// 閉じた入力を開け直す。仕様書の公開の実装で、溢れたあとにブリッジの側で戻す操作は受信の始めのバッファを捨てることだけで、そのあと TS が戻るかは確かめられていない (仕様書 12)。
+    /// TS を流している受信機があれば入力を開け直す。仕様書の公開の実装で、溢れたあとにブリッジの側で戻す操作は受信の始めのバッファを捨てることだけで、そのあと TS が戻るかは確かめられていない (仕様書 12)。
     /// 流しているほかの受信機の TS も、その間は欠ける。閉じた機材・読み出しが失敗した機材では何もせずに false を返す。
     /// 途中で失敗したら、読む側のいない入力を閉じ、機材を使えないものにしてから例外を送出する
     /// </summary>
@@ -875,20 +876,23 @@ public sealed class It930xDevice
             {
                 // 欠けを数えているほかの受信機は、ここから数え直す (It930xTuner.Watch)。止める前に足すので、やり直しの飛びは数え直したあとに来る
                 Interlocked.Increment(ref _restarts);
-                // 入力をまだ開けていない (受信機を開く前に --tune などから呼ばれた) ときは、TS が入らないので閉じも開け直しもしない
+                // 入力を開けていない (TS を流している受信機が無い) ときは、TS が入らないので閉じない
                 if (_inputsOpen)
                 {
                     if (!CloseInputs()) throw new IOException($"{Label} の TS の入力を閉じられませんでした");
+                    _inputsOpen = false;
                     // やり直す前の溢れを記録に残す (このあとに読む溢れと比べ、やり直しの間に立ったのかを分ける)
                     // 入力を閉じても溢れの印は消えない (DRV_ResetRxPort でも消えなかった。PX-MLT5PE。2026-11-11。It930xBridge.ResetTs)
                     WatchOverflow("受信をやり直すために TS の入力を閉じたとき");
                 }
                 if (!StopReader()) throw new IOException($"{Label} の TS (EP 0x{It930xBridge.TsIn:X2}) の読み出しを止められませんでした");
                 StartStream();
-                if (_inputsOpen)
+                // 開け直すのは、TS を流している受信機があるときだけ (流している受信機が無ければ閉じたままにする。Pause)
+                if (_streaming.Count > 0)
                 {
+                    _inputsOpen = true;
                     Bridge.EnableTsInputs();
-                    // 開け直す前後に読み出しが失敗していたら、読む側のいない入力を開けたままにしない (下で閉じる。OpenInputs と同じ)
+                    // 開け直す前後に読み出しが失敗していたら、読む側のいない入力を開けたままにしない (下で閉じる。Flow と同じ)
                     if (_faulted) throw new IOException($"{Label} の TS (EP 0x{It930xBridge.TsIn:X2}) の読み出しが、受信をやり直している間に失敗しました");
                 }
                 return true;
@@ -1278,7 +1282,6 @@ public sealed class It930xDevice
                     }
                     frontend = _board.Open(receiver);
                 }
-                OpenInputs();
                 if (AddOpen(receiver)) Log.Write($"[{Label}] 受信機 {receiver} を開きました ({frontend.Chips})");
                 return frontend;
             }
@@ -1291,30 +1294,109 @@ public sealed class It930xDevice
         }
     }
 
-    /// <summary>ブリッジの入力を開けたか (<see cref="OpenInputs"/>)。<c>_gate</c> の中で読み書きする</summary>
+    /// <summary>
+    /// ブリッジの入力を開けているか。<c>_gate</c> の中で読み書きする。
+    /// 閉じられなかったときは開けたままとみなす (次に TS を流している受信機が無くなったときと、機材を閉じるときに閉じ直す)
+    /// </summary>
     private bool _inputsOpen;
 
     /// <summary>
-    /// 機種が使う入力を全部開ける (<see cref="It930xBridge.EnableTsInputs"/>)。最初の受信機を開いたときの 1 回で、閉じるまで開けたままにし、受信機ごとには開け閉めしない
-    /// (SDK も受信を始める・止めるときは EP 0x84 の転送要求だけを出し入れする)。
-    /// 機材を開いただけ (Q3 でもう片方の側に電源を入れるため、カードのため) では開けない。PX-Q3PE4 で、電源を入れただけで初期化していない TC90522 の入力が溢れ、
-    /// そのブリッジは電源を抜くまで TS を出さなくなった (2026-11-11。受信機を開いた側は、初期化のあとに入力を開けても溢れなかった)
+    /// TS を流している受信機 (出口を付けていて、止めていないもの)。<see cref="Attach"/>・<see cref="Resume"/> で入れ、<see cref="Detach"/>・<see cref="Pause"/> で外す。
+    /// <c>_gate</c> の中で読み書きする。入力は、ここが空でないときだけ開ける
     /// </summary>
-    private void OpenInputs()
+    private readonly HashSet<int> _streaming = [];
+
+    /// <summary>
+    /// 受信機を、TS を流している受信機に入れる。0 から 1 になるときに、機種が使う入力を全部開ける (<see cref="It930xBridge.EnableTsInputs"/>)。受信機ごとには開け閉めしない
+    /// (SDK も受信を始める・止めるときは EP 0x84 の転送要求だけを出し入れする)。
+    /// 開けるのは受信機を初期化して選局したあとで、機材を開いただけ (Q3 でもう片方の側に電源を入れるため、カードのため) では開けない。PX-Q3PE4 で、電源を入れただけで初期化していない TC90522 の入力が溢れ、
+    /// そのブリッジは電源を抜くまで TS を出さなくなった (2026-11-11。受信機を開いた側は、初期化のあとに入力を開けても溢れなかった)。
+    /// 閉じた機材と読み出しが失敗した機材では、入れずに <see cref="IOException"/> を送出する
+    /// </summary>
+    private void Flow(int receiver)
     {
         lock (_gate)
         {
-            if (_inputsOpen || _closed) return;
-            Bridge.EnableTsInputs();
-            _inputsOpen = true;
-            // 開ける前後に読み出しが失敗していたら、読む側のいない入力を開けたままにしない (読み出しのスレッドが閉じるのと前後しても、最後に閉じる)
-            if (_faulted)
+            if (_closed) throw new IOException($"{Label} は閉じています");
+            if (_faulted) throw new IOException(ReaderFailed);
+            if (!_inputsOpen)
             {
-                CloseInputs();
-                throw new IOException($"{Label} の TS (EP 0x{It930xBridge.TsIn:X2}) の読み出しが、開いている間に失敗しました");
+                // 書き込みの途中で失敗すると、開いた入力が残ることがある。開けたものとして扱い、流している受信機が無ければ閉じ直す
+                _inputsOpen = true;
+                try
+                {
+                    Bridge.EnableTsInputs();
+                }
+                catch (Exception error) when (error is IOException or ObjectDisposedException)
+                {
+                    if (_streaming.Count == 0) ShutInputs();
+                    throw;
+                }
+                // 開ける前後に読み出しが失敗していたら、読む側のいない入力を開けたままにしない (読み出しのスレッドが閉じるのと前後しても、最後に閉じる)
+                if (_faulted)
+                {
+                    CloseInputs();
+                    throw new IOException(ReaderFailed);
+                }
             }
+            _streaming.Add(receiver);
         }
     }
+
+    /// <summary>読み出しが失敗した機材で、入力を開けようとしたときの文</summary>
+    private string ReaderFailed => $"{Label} の TS (EP 0x{It930xBridge.TsIn:X2}) の読み出しが、開いている間に失敗しました";
+
+    /// <summary>
+    /// 受信機を、TS を流している受信機から外す。1 から 0 になるときに、入力を全部閉じて (<see cref="ShutInputs"/>) 溢れを読む (<paramref name="when"/> は記録に出す操作)。閉じたら true。
+    /// 閉じた機材と読み出しが失敗した機材には書かない (閉じる側と読み出しのスレッドが閉じる)。閉じられなければ、その失敗を <paramref name="failed"/> に返す
+    /// (<see cref="Fail"/> は <c>_gate</c> の外で呼ぶ。ファームウェアを確かめるロックは、ブリッジのロックを持たずに取るため)
+    /// </summary>
+    private bool Unflow(int receiver, string when, out Exception? failed)
+    {
+        failed = null;
+        lock (_gate)
+        {
+            if (!_streaming.Remove(receiver) || _streaming.Count > 0 || !_inputsOpen || _closed || _faulted) return false;
+            failed = ShutInputs();
+            if (failed is not null) return false;
+            WatchOverflow(when);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// 入力を全部閉じる (<see cref="It930xBridge.CloseTsInputs"/>)。EP 0x84 はリセットせず、読み出しも続ける。<c>_gate</c> の中で呼ぶ。
+    /// 閉じられなければ記録に出し、開けたままとみなして失敗を返す
+    /// </summary>
+    private Exception? ShutInputs()
+    {
+        try
+        {
+            Bridge.CloseTsInputs();
+            _inputsOpen = false;
+            return null;
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException)
+        {
+            Log.Write($"[{Label}] TS を流している受信機が無くなったときに、TS の入力を閉じられませんでした ({error.Message})");
+            return error;
+        }
+    }
+
+    /// <summary>
+    /// 受信機の TS を、出口を付けたまま止める (<see cref="It930xTuner.Pause"/>)。TS を流している受信機が無くなったら、ブリッジの入力を閉じる。
+    /// 入力を開けたままにすると、使い終えた受信機もロックしたまま TS を出し続ける。起きている間は読み出しのスレッドが読み捨てるが、
+    /// OS のスリープの間は EP 0x84 を誰も読まず、ブリッジのバッファが溢れたと推定している (#3522。入力を閉じれば溢れないことは確かめていない)。
+    /// 例外を送出しない。閉じられなければ <see cref="Fail"/> に渡す (ファームウェアが止まっていれば、次に使うときに開き直す)
+    /// </summary>
+    public void Pause(int receiver)
+    {
+        Unflow(receiver, $"受信機 {receiver} を使い終え、TS の入力を閉じたとき", out var failed);
+        if (failed is not null) Fail(failed);
+    }
+
+    /// <summary><see cref="Pause"/> で止めた受信機の TS を流し直す。TS を流している受信機が 0 から 1 になるときに入力を開ける。開けられなければ <see cref="IOException"/></summary>
+    public void Resume(int receiver) => Flow(receiver);
 
     /// <summary>
     /// 初期化の失敗のあと、電源を入れ直してよいか。この機材で開いている受信機が無く、使っている側がいまの 1 つだけのとき
@@ -1359,26 +1441,32 @@ public sealed class It930xDevice
         ?? throw new IOException($"{Model.Name} に受信機 {receiver} はありません (0〜{Model.Receivers.Count - 1})");
 
     /// <summary>
-    /// 受信機の TS を <paramref name="output"/> に流し始める。ブリッジには書かない (入力は最初の受信機を開いたときから全部開いている。<see cref="OpenInputs"/>)。
+    /// 受信機の TS を <paramref name="output"/> に流し始める。TS を流している受信機が 0 から 1 になるときだけ入力を全部開け (<see cref="Flow"/>)、ほかのときはブリッジに書かない。
     /// 5 つの入力は 1 つの経路にまとまるので、ほかの受信機が流している間にブリッジの TS の経路を書き換えないため。
-    /// 流し始める前に溢れを読み、立っていれば記録に出す (<see cref="WatchOverflow"/>)
+    /// 流し始める前に溢れを読み、立っていれば記録に出す (<see cref="WatchOverflow"/>)。入力を開けられなければ、出口を付けずに <see cref="IOException"/>
     /// </summary>
     internal void Attach(int receiver, It930xTsOutput output)
     {
         var input = Wiring(receiver).TsInput;
         WatchOverflow($"受信機 {receiver} の TS を流し始めるとき");
+        Flow(receiver);
         _demux.Attach(input, output)?.Complete();
     }
 
-    /// <summary>受信機の TS を止める (出口を外して止める)。ブリッジには書かず、その入力のパケットはこのあと捨てる。止めたあとに溢れを読む</summary>
+    /// <summary>
+    /// 受信機の TS を止める (出口を外して止める)。TS を流している受信機が無くなれば入力を全部閉じ (<see cref="Unflow"/>)、ほかの受信機が流していればブリッジに書かず、
+    /// その入力のパケットはこのあと捨てる。止めたあとに溢れを読む。例外を送出しない (入力を閉じられなければ <see cref="Fail"/> に渡す)
+    /// </summary>
     public void Detach(int receiver)
     {
         var input = Wiring(receiver).TsInput;
+        var closed = Unflow(receiver, $"受信機 {receiver} の TS を止め、TS の入力を閉じたとき", out var failed);
         if (_demux.Detach(input) is { } output)
         {
             output.Complete();
-            WatchOverflow($"受信機 {receiver} の TS を止めるとき");
+            if (!closed) WatchOverflow($"受信機 {receiver} の TS を止めるとき");
         }
+        if (failed is not null) Fail(failed);
     }
 
     /// <summary>
@@ -2319,8 +2407,8 @@ public sealed class It930xTuner : ITuneDevice
     }
 
     /// <summary>
-    /// 流している TS を止める (出口を外してから、復調器の TS の端子を止める。TC90522 の仕様書 9.2)。ブリッジの入力は開けたままで、EP 0x84 の読み出しも続ける
-    /// (入力を閉じるのは機材を閉じるとき。<see cref="It930xDevice.Detach"/>)
+    /// 流している TS を止める (出口を外してから、復調器の TS の端子を止める。TC90522 の仕様書 9.2)。EP 0x84 の読み出しは続ける。
+    /// ブリッジの入力は、TS を流している受信機が無くなったときに機材が閉じる (<see cref="It930xDevice.Detach"/>)
     /// </summary>
     private void StopOutput()
     {
@@ -2339,6 +2427,43 @@ public sealed class It930xTuner : ITuneDevice
         catch (ObjectDisposedException)
         {
             // 止める前に機材が閉じられた (閉じるときに出口を終わらせ、受信機も止めている)
+        }
+    }
+
+    /// <summary>
+    /// 選局したまま、この受信機の TS を止める (TunerPool が、読み出しが止まりきったあとに呼ぶ。<see cref="ITuneDevice.Pause"/>)。
+    /// 出口は付けたままにするので、合っている印 (<see cref="Tuned"/>) は残り、同じチャンネルの次の選局は選局し直さずに <see cref="Resume"/> で流し直す。
+    /// 受信機はスリープにしない (選局し直しは 0.6〜0.8 秒、使い回しは 10 ms)。TS を流している受信機が無くなれば、機材がブリッジの入力を閉じる (<see cref="It930xDevice.Pause"/>)。
+    /// 例外を送出しない
+    /// </summary>
+    public void Pause()
+    {
+        lock (_gate)
+        {
+            if (_output is null || _device is not { } device) return;
+            device.Pause(_receiver);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Pause"/> で止めた TS を流し直す (TunerPool が、選局し直さずに使い回すときに、読み出しを始める前に呼ぶ。<see cref="ITuneDevice.Resume"/>)。
+    /// 流し直せなければ出口を外して (次の選局は選局し直す) <see cref="IOException"/> を送出する
+    /// </summary>
+    public void Resume()
+    {
+        lock (_gate)
+        {
+            if (_output is not { Closed: false } || _device is not { } device) throw new IOException($"{_name} は選局していません");
+            try
+            {
+                device.Resume(_receiver);
+            }
+            catch (IOException error)
+            {
+                device.Fail(error);
+                StopOutput();
+                throw;
+            }
         }
     }
 

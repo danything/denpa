@@ -51,6 +51,24 @@ public interface ITuneDevice : IDisposable
     bool Tuned { get; }
 
     /// <summary>
+    /// **選局したまま、TS を止める。** TunerPool が、読み出しが止まりきったあとに呼ぶ (利用者がいなくなった・選局を終えた)。
+    /// 合っている印 (<see cref="Tuned"/>) は残し、同じチャンネルの次の選局は選局し直さずに <see cref="Resume"/> で流し直す。
+    /// 例外を送出しない (失敗は機材の側で記録に出す)。既定は何もしない。
+    /// IT930x の機材は、TS を流している受信機が無くなるとブリッジの入力を閉じる (<see cref="It930xDevice.Pause"/>)
+    /// </summary>
+    void Pause()
+    {
+    }
+
+    /// <summary>
+    /// <see cref="Pause"/> で止めた TS を流し直す。TunerPool が、選局し直さずに使い回すときに、読み出しを始める前に呼ぶ。
+    /// 流し直せなければ <see cref="IOException"/> (TunerPool は選局の失敗として扱い、次は選局し直す)。既定は何もしない
+    /// </summary>
+    void Resume()
+    {
+    }
+
+    /// <summary>
     /// 最後の選局で受信の確認が通ると完了する。<see cref="Tune"/> の中で確認を済ませる機材は、戻った時点で完了している。
     /// PIX-DT295 の地上波は確認の前に TS を出し始めるので、<see cref="Tune"/> のあとで完了し、通らなければ完了しない
     /// </summary>
