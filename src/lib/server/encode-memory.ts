@@ -121,7 +121,7 @@ export function recordRss(): number {
 }
 
 /** いまの機材の組み合わせの行の、maxrss のいちばん大きいもの。用途とエンコーダで絞れる。無ければ 0 */
-export function measuredRss(
+function measuredRss(
   purpose?: MeasureRow["purpose"],
   encoder?: string,
 ): number {

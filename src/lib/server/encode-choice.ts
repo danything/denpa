@@ -270,13 +270,13 @@ let turn = 0;
  * 録画で試す 1 段。`ways` はその段の方式 (同じ型番の GPU は並べて入る。`undefined` はソフトウェア)。
  * `good` は画質の劣る候補でないか (待ち行列の決まりで替えてよい先か)
  */
-export interface RecordStep {
+interface RecordStep {
   ways: (HwWay | undefined)[];
   good: boolean;
 }
 
 /** 録画で試す段と、手で選んだか (手で選んだ GPU は「次の候補が無いコーデック」と同じに扱う。`encoder.pump`) */
-export interface RecordSteps {
+interface RecordSteps {
   steps: RecordStep[];
   manual: boolean;
 }
@@ -429,7 +429,7 @@ function encoderLabel(
 }
 
 /** 候補の 1 行 (設定の画面の「詳しく」) */
-export interface ChoiceDetailRow {
+interface ChoiceDetailRow {
   label: string;
   /** 大きさ (選んだものとの比)。測る前は空 */
   size: string;
@@ -442,7 +442,7 @@ export interface ChoiceDetailRow {
 }
 
 /** 設定の画面に出す、選び方の見え方 */
-export interface ChoiceView {
+interface ChoiceView {
   /** 録画の「自動 (…)」に出す、自動で選んだもの */
   record: Partial<Record<HwCodec, string>>;
   /** ライブの「自動 (…)」 */

@@ -15,7 +15,7 @@ import {
  * **画質の目標より、これだけ低い所が 1 か所でもあれば「画質の劣る候補」にする (dB)。** GPU の値を選んだときに 2 か所とも
  * 許した幅 (−0.26 dB 以内) と、1 段粗くしたときに外れた幅 (−0.38〜−0.58 dB) の間 (docs/encode.md「GPU でエンコードする (VA-API)」)
  */
-export const QUALITY_MARGIN = 0.3;
+const QUALITY_MARGIN = 0.3;
 
 /** 1 日の秒数。追いつくかは 1 日あたりで見る */
 export const DAY_SECONDS = 24 * 60 * 60;
@@ -158,7 +158,7 @@ export interface RecordCandidate {
 }
 
 /** 候補の画質。`unmeasured` は測る前 (目標か、その候補の値が無い) */
-export type Quality = "good" | "poor" | "unmeasured";
+type Quality = "good" | "poor" | "unmeasured";
 
 export interface Ranked {
   candidate: RecordCandidate;
@@ -232,7 +232,7 @@ export interface Slot {
   devices: string[];
 }
 
-export interface CodecPlan {
+interface CodecPlan {
   codec: HwCodec;
   /** 手で選んだエンコーダを使う */
   manual: boolean;
@@ -571,7 +571,7 @@ function hours(seconds: number): string {
 }
 
 /** ライブの GPU の候補 1 つ */
-export interface LiveGpu {
+interface LiveGpu {
   device: string;
   /** ライブの段 0 の引数で測った速さ (`liveSpeed`)。測る前は null */
   speed: number | null;

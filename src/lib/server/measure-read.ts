@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 
 /** `-benchmark` の値。時間は秒、maxrss はバイト */
-export interface Benchmark {
+interface Benchmark {
   utime: number;
   stime: number;
   rtime: number;
@@ -350,7 +350,7 @@ export interface DueTask<C extends DueCandidate> {
 }
 
 /** 仕事に当たる行 */
-export function rowFor<R extends DueRow>(
+function rowFor<R extends DueRow>(
   rows: R[],
   task: DueTask<DueCandidate>,
 ): R | undefined {
