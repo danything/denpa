@@ -865,7 +865,7 @@ public partial class It930xConcurrencyTests
         await Assert.That(Lines("11-50").Any(text => text.Contains("TS の入力を閉じました"))).IsTrue();
     }
 
-    /// <summary>**入力を閉じるのは、流している受信機が全部止めたときだけ。** 1 つでも流していれば書かない。止めた受信機を捨てるときも同じ</summary>
+    /// <summary>**入力を閉じるのは、流している受信機が無くなったときだけ。** 1 つでも流していれば書かない。止めた受信機を捨てるときも同じ</summary>
     [Test]
     public async Task 入力を閉じるのは流している受信機が無くなったときだけ()
     {
@@ -979,7 +979,7 @@ public partial class It930xConcurrencyTests
             // 入力を閉じる最初の書き込みに応答しない
             usb.Silent = 1;
             tuner.Pause();
-            await Assert.That(Lines("11-54").Any(text => text.Contains("TS を流している受信機が無くなったときに、TS の入力を閉じられませんでした"))).IsTrue();
+            await Assert.That(Lines("11-54").Any(text => text.Contains("TS の入力を閉じられませんでした"))).IsTrue();
             // ファームウェアは動いているので、機材は使い続ける
             await Assert.That(device.Faulted).IsFalse();
             await Assert.That(tuner.Tuned).IsTrue();

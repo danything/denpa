@@ -1336,7 +1336,7 @@ public sealed class It930xDevice
                 // 開ける前後に読み出しが失敗していたら、読む側のいない入力を開けたままにしない (読み出しのスレッドが閉じるのと前後しても、最後に閉じる)
                 if (_faulted)
                 {
-                    CloseInputs();
+                    if (CloseInputs()) _inputsOpen = false;
                     throw new IOException(ReaderFailed);
                 }
             }
@@ -1379,7 +1379,7 @@ public sealed class It930xDevice
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException)
         {
-            Log.Write($"[{Label}] TS を流している受信機が無くなったときに、TS の入力を閉じられませんでした ({error.Message})");
+            Log.Write($"[{Label}] TS の入力を閉じられませんでした ({error.Message})");
             return error;
         }
     }
