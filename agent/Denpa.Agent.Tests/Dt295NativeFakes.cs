@@ -63,7 +63,8 @@ internal sealed class Dt295Fake : IUsbDevice
 {
     public const uint RingBase = 0x8138EC00;
 
-    public readonly Dictionary<uint, byte> Bytes = [];
+    /// <summary>機材のメモリ。テストのスレッド (Reboot など) と取り込みのスレッドが同時に読み書きするので、ConcurrentDictionary にする</summary>
+    public readonly ConcurrentDictionary<uint, byte> Bytes = new();
     public readonly NativeDemod Terrestrial = new();
     public readonly NativeDemod Satellite = new();
 
@@ -136,7 +137,7 @@ internal sealed class Dt295Fake : IUsbDevice
     /// </summary>
     public void Reboot()
     {
-        foreach (var address in Bytes.Keys.Where(address => address < RingBase).ToList()) Bytes.Remove(address);
+        foreach (var address in Bytes.Keys.Where(address => address < RingBase).ToList()) Bytes.TryRemove(address, out _);
         PowerOn();
         _cardPower = false;
         _cardTx.Clear();
