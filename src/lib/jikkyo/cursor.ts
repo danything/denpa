@@ -22,7 +22,7 @@ const BACK_MS = 1_000;
 
 /**
  * 放送時刻が飛んだか (シーク・局の切り替え。流すほうの `Cursor` と右の一覧で同じ)。一覧は、飛んだら
- * 上へ巻いていてもいちばん下 (飛んだ先のいま) へ戻す
+ * 上へスクロールしていてもいちばん下 (飛んだ先のいま) へ戻す
  */
 export function jumped(last: number | null, w: number): boolean {
   return last !== null && (w < last - BACK_MS || w - last > JUMP_MS);

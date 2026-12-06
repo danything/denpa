@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * **「denpa の 1 年」の数と、出した年を覚えるところ** (`season.ts`)。DB は一時ファイルへ (ranking.test.ts と同じ)
+ * **「denpa の 1 年」の数と、チップを閉じた年を覚えるところ** (`season.ts`)。DB は一時ファイルへ (ranking.test.ts と同じ)
  */
 const dir = mkdtempSync(join(tmpdir(), "denpa-season-"));
 const { config } = await import("./config");

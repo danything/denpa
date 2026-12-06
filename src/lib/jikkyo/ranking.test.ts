@@ -95,7 +95,7 @@ describe("ListHold", () => {
     expect(released).toBe(0);
   });
 
-  test("巻いたら、止まってから待つ。閉じたら待つのをやめ、理由も忘れる", async () => {
+  test("スクロールしたら、止まってから待つ。閉じたら待つのをやめ、理由も忘れる", async () => {
     let released = 0;
     const hold = new ListHold(() => released++, SETTLE);
     hold.poke();

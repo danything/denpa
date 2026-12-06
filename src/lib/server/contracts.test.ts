@@ -390,7 +390,7 @@ describe("契約の更新 (EMM) のあとの確かめ直し", () => {
 });
 
 describe("testDecode", () => {
-  test("スクランブルが解除されているストリームで decodeOk: true", async () => {
+  test("スクランブルを復号したストリームで decodeOk: true", async () => {
     // その局のパケットは復号できている。同じ中継器の別の局は掛かったまま (数えない)
     const buf = channelStream(103, 100, "clear", "scrambled");
 

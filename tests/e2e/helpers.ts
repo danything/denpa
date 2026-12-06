@@ -37,8 +37,8 @@ export async function goto(page: Page, url: string): Promise<void> {
   }
   /*
    * **ホームの一覧は少しずつしか描かない** (`#lib/paging.svelte`)。テストは行を
-   * 番号で名指ししたり件数を数えたりするので、開いた時点で全部出させておく —
-   * 61 件目から先は、巻き取って初めて描かれる
+   * 番号で名指ししたり件数を数えたりするので、開いた時点で全部出させておく。
+   * 61 件目から先は、スクロールして初めて描かれる
    */
   if (pathname === "/") {
     await revealAll(page, "timeline", "recording-more");
@@ -53,7 +53,7 @@ async function guideDrawn(page: Page): Promise<void> {
 }
 
 /**
- * 投げた先が断ったときに、何を言われたのかまで出す。
+ * リクエストした先が断ったときに、何を言われたのかまで出す。
  * 「false であるはず」とだけ出ても、状態番号も本文も分からず追いようがない
  */
 async function ok(res: APIResponse, what: string): Promise<void> {
@@ -324,7 +324,7 @@ export function cellOf(page: Page, programId: string) {
  * 指定した局の「少し先の番組」を予約する。
  *
  * BS の偽番組は 5 秒しかなく、番組表のグリッドではマスが潰れて押せない。
- * ここで見たいのは録画そのものなので、予約は画面ではなくアクションに直接投げる。
+ * ここで見たいのは録画そのものなので、予約は画面ではなくアクションへ直接送る。
  */
 export async function reserveSoon(
   page: Page,
@@ -343,7 +343,7 @@ export async function reserveSoon(
 }
 
 /**
- * 1 回開いて、行の状態が変わるのを待つ。**開き直さない** — 画面はサーバからの
+ * 1 回開いて、行の状態が変わるのを待つ。**開き直さない。** 画面はサーバからの
  * 通知 (liveUpdates) で自分で書き換わるので、待っている間は裏の録画とエンコードに
  * CPU を回せる。`waitWatchable` はこれの「視聴可能」専用で、あちらは開き直す
  * (行が通知で書き換わらない場面 = 予約が録画の行に化けるところ を跨ぐため)
@@ -460,7 +460,7 @@ export function setParallel(db: string, parallel: number | null): void {
 
 /**
  * 録画のしかたを変える。全体で 1 つの設定なので、番組ごとの指定は無い。
- * 設定画面のフォームと同じものを投げる (チェックを外した状態はキーごと消える)。
+ * 設定画面のフォームと同じものを送る (チェックを外した状態はキーごと消える)。
  * エンコードしないときは codec に 'none' を渡す (専用のチェックは無い)
  */
 export async function setRecording(
@@ -544,15 +544,15 @@ async function saveRecordingPart(
   body: URLSearchParams,
 ): Promise<void> {
   /*
-   * **1 回だけ投げ直す。**
+   * **1 回だけ送り直す。**
    *
    * CI で 1 回、**中身の空の 400** が返って落ちました (保存の action は
    * 不正な値でしか 400 を出さず、そのときは理由の入ったページを返すので、
    * 出どころはこちらのフォームではない)。手元では同じ条件で走らせても出ず、
    * 4 つ並べて走らせている CI でだけ出ています。
    *
-   * ここは**確かめたいことではなく前準備**なので、1 回投げ直す。それでも
-   * 駄目なら落とす — 本当に壊れているならどのみち後の assert が落ちる
+   * ここは**確かめたいことではなく前準備**なので、1 回送り直す。それでも
+   * 駄目なら落とす。本当に壊れているなら、どのみち後の assert が落ちる
    */
   for (let 回 = 0; ; 回++) {
     const res = await request.post(`/settings/recording?/${action}`, {
@@ -630,7 +630,7 @@ export async function clearRules(page: Page): Promise<void> {
  * (`<一覧>-more`。`use:sentinel`) が画面に入るたびに続きを足す。件数を数える・
  * 行を番号で名指しするテストは、その前にこれを呼ぶ (ホームは `goto` が呼ぶ)。
  *
- * **印を巻き取って見せる**のはブラウザの `scrollIntoView` で。足されたかどうかは
+ * **印までスクロールして見せる**のはブラウザの `scrollIntoView` で。足されたかどうかは
  * **行の数**で見る (印の文言で見ていた頃は、読む前に足されると比べる相手が同じになって
  * 5 秒ずつ空回りし、テストごと時間切れになった)。
  *
@@ -706,7 +706,7 @@ export async function cancelAllReservations(page: Page): Promise<void> {
  * **待ちを挟んだ先でボタンは、ここで起こしてから押すこと。**
  *
  * 同じ場所への `pointermove` は捨てられるので (止まっているカーソルの下で
- * 中身が動いただけでもブラウザは投げてくる)、**2 回、違う場所へ動かします**
+ * 中身が動いただけでもブラウザは送ってくる)、**2 回、違う場所へ動かします**
  */
 export async function wakeControls(page: Page, stage: string): Promise<void> {
   const box = await page.getByTestId(stage).boundingBox();
@@ -1196,7 +1196,7 @@ export async function holdCaptions(page: Page, testid: string): Promise<void> {
  *
  * 描く画素 (`width`/`height` 属性) と、実際に見えている字幕の面 (`getBoundingClientRect`。
  * 祖先の `transform: scale` 込み。`object-fit: contain` なら収めた中身) × `devicePixelRatio` を
- * 比べる。食い違うと、描いた画像がブラウザに引き伸ばされて字がぼやける — データ放送の小窓の中で
+ * 比べる。食い違うと、描いた画像がブラウザに引き伸ばされて字がぼやける。データ放送の小窓の中で
  * 字幕がぼやけていた (面ごと `scale` で伸ばしていた頃と、`%` の大きさで端数が出るとき)。
  * `holdCaptions` で取ってから呼ぶ。描いていない (`data-drawn` が無い) うちは待つ
  */
@@ -1435,8 +1435,8 @@ export async function homeFilter(page: Page, id: string): Promise<void> {
  * **目に見える映像の上端と、右の列の最初のもの (の外枠) の上端がそろっている** (1px まで)。
  * 観る・ライブ・追っかけで同じ 1 つの値 (`PlayerLayout` の `--dp-side-top`) から決まるので、片方だけ動くとここで分かる。
  *
- * 映像は枠 (舞台) ではなく、**絵の出ている所** を測る — `media` の要素 (video か、ライブの MPEG-2 の canvas) の
- * 中で、絵の縦横比 (`videoWidth`/`width`) を `object-fit: contain` で収めた矩形。絵の大きさがまだ分からなければ
+ * 映像は枠 (舞台) ではなく、**映像の出ている所**を測る。`media` の要素 (video か、ライブの MPEG-2 の canvas) の
+ * 中で、映像の縦横比 (`videoWidth`/`width`) を `object-fit: contain` で収めた矩形。映像の大きさがまだ分からなければ
  * 要素そのもの。列の最初のものは外枠 (枠線を含む `getBoundingClientRect`)
  */
 export async function expectSideAligned(

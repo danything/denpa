@@ -122,7 +122,7 @@ describe("付いていくか", () => {
     expect(atNow(800, now)).toBe(true);
     expect(atNow(800 - BOTTOM_SLACK, now)).toBe(true);
     expect(atNow(700, now)).toBe(false);
-    // 巻くほど無い
+    // スクロールするほど無い
     expect(
       atNow(0, nowTop({ scrollHeight: 100, clientHeight: 200 }, null)),
     ).toBe(true);
@@ -135,16 +135,16 @@ describe("付いていくか", () => {
     expect(now).toBe(400);
     expect(atNow(400, now)).toBe(true);
     expect(atNow(400 + BOTTOM_SLACK, now)).toBe(true);
-    // 下へ巻いて、この先を読んでいる
+    // 下へスクロールして、この先を読んでいる
     expect(atNow(500, now)).toBe(false);
-    // 上へ巻いて、読み返している
+    // 上へスクロールして、読み返している
     expect(atNow(300, now)).toBe(false);
-    // 巻ける幅は超えない
+    // スクロールできる幅は超えない
     expect(nowTop(box, 1200)).toBe(800);
     expect(nowTop(box, 100)).toBe(0);
   });
 
-  test("一覧から押して飛んだ直後は、乗っていても、押す前に巻いて離れていても付いていく", () => {
+  test("一覧から押して飛んだ直後は、乗っていても、押す前にスクロールして離れていても付いていく", () => {
     expect(follows(true, true, 10, true)).toBe(true);
     expect(follows(false, true, 10, true)).toBe(true);
     expect(follows(true, true, 10, false)).toBe(false);

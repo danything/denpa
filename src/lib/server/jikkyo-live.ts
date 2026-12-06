@@ -132,7 +132,7 @@ class Channel {
 
   /** 新しいものか状態の変化が来るまで待つ (`ms` まで) */
   wait(ms: number, signal: AbortSignal | undefined): Promise<void> {
-    // もう止められていれば待たない (受け手を足す前に済んだ abort のイベントは届かない)
+    // もう止められていれば待たない (リスナーを足す前に済んだ abort のイベントは届かない)
     if (signal?.aborted) return Promise.resolve();
     return new Promise((resolve) => {
       const done = () => {
@@ -215,7 +215,7 @@ class Channel {
         if (signal.aborted) return;
       }
       this.setHub("down");
-      // 待ち終えたら abort の受け手を外す (繋ぎ直すたびに足さない)
+      // 待ち終えたら abort のリスナーを外す (繋ぎ直すたびに足さない)
       await new Promise<void>((resolve) => {
         const done = () => {
           this.deps.clearTimeout(timer);

@@ -15,7 +15,7 @@ export type HoldReason = "pointer" | "touch" | "focus";
 
 /**
  * **一覧を使っている間は並べ直しを待つ。** 理由が全部外れてから `settle` ミリ秒たったら `release` を呼ぶ。
- * 待っている間に理由が立ち直したら呼ばない。巻いたとき (`poke`) も待ち直す
+ * 待っている間に理由が立ち直したら呼ばない。スクロールしたとき (`poke`) も待ち直す
  */
 export class ListHold {
   private readonly reasons = new Set<HoldReason>();
@@ -40,7 +40,7 @@ export class ListHold {
     }
   }
 
-  /** 巻いた。理由が無くても、止まってから `settle` ミリ秒は待つ (指を離した後の惰性で巻いている間に替えない) */
+  /** スクロールした。理由が無くても、止まってから `settle` ミリ秒は待つ (指を離した後の惰性でスクロールしている間に替えない) */
   poke(): void {
     if (this.reasons.size === 0) this.wait();
   }

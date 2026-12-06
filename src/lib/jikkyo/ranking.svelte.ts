@@ -63,7 +63,7 @@ export class JikkyoRanking {
     this.holder.set(reason, on);
   }
 
-  /** 一覧を巻いた。止まってしばらくは並べ直さない */
+  /** 一覧をスクロールした。止まってしばらくは並べ直さない */
   scrolled(): void {
     if (this.next !== null) this.holder.poke();
   }

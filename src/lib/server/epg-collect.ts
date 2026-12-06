@@ -58,7 +58,7 @@ export const EPG_CHANNEL_INTERVAL = 6 * 60 * MIN;
 /** 取得した直後は、どれだけ薄く見えても取得し直さない下限 (ms)。EIT が来ない局を毎周回選ばないため。使えなかった回は数えない (`collectChannel`) */
 export const EPG_CHANNEL_RETRY = 2 * 60 * MIN;
 /** 番組表がここまで埋まっていない局は周期を待たずに取得し直す (ms)。スキャンの直後や初回起動では全部が空なので、ここで先に埋まる */
-export const EPG_MIN_COVERAGE = 3 * 24 * 60 * MIN;
+const EPG_MIN_COVERAGE = 3 * 24 * 60 * MIN;
 /** 1 チャンネルを開いておく上限 (ms)。普段は EIT が揃った時点で閉じる。5 分では先の日ぶんのセクションが一度も回ってこないことがある */
 const EPG_CHANNEL_TIMEOUT = testTiming("EPG_CHANNEL_TIMEOUT", 10 * MIN);
 /** 衛星の全局ぶんを 1 中継で読むとき (BS の初回と CS)、新しい局が出てこなくなってから閉じるまで (ms)。局ごとに流れてくる順がばらばらなため */

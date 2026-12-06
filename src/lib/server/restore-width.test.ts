@@ -7,7 +7,7 @@ import { eitSection, packetize, stream } from "@danything/arib/synth";
 
 /**
  * 半角に寄せて取り込んでいた頃の録画を、元の TS の EIT から放送のとおりの幅に戻す。
- * 環境変数ではなく設定そのものを書き換えている (files.test.ts と同じ理由)
+ * 環境変数ではなく設定そのものを書き換えている (`config` は読み込んだときに 1 度だけ環境変数を読むため)
  */
 const { config } = await import("./config");
 const dir = mkdtempSync(join(tmpdir(), "denpa-restore-width-"));
