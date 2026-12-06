@@ -212,7 +212,7 @@ var sharing = cardLan.Port is { } sharePort ? new CardShareServer(cardLan, share
  * CARD_URL は「手元にカードが無い拠点」だけ。指定しなければ自分に挿さって
  * いるカードを読む (CardShare.cs)。
  */
-var cardUrl = Environment.GetEnvironmentVariable("CARD_URL");
+var cardUrl = Config.Given("CARD_URL");
 Keys.Configure(cardUrl, cardLan.Hops);
 var tune = new TuneOptions(Config.Given("FAKE_TUNE"));
 

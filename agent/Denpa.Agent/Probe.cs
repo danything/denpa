@@ -94,7 +94,7 @@ public static class Probe
 
         if (CardHops() is not { } hops) return 2;
         LoadCardChoice(Config.FromEnvironment());
-        Keys.Configure(Environment.GetEnvironmentVariable("CARD_URL"), hops);
+        Keys.Configure(Config.Given("CARD_URL"), hops);
         var b25 = new Descrambler(Keys.Source);
         using var input = File.OpenRead(source);
         using var output = File.Create(destination);
@@ -244,7 +244,7 @@ public static class Probe
         if (CardHops() is not { } hops) return 2;
         // 機材を名指ししたときのその機材のリーダーは、「使わない」でも使う (KeysFor)
         LoadCardChoice(Config.FromEnvironment());
-        Keys.Configure(cardUrl ?? Environment.GetEnvironmentVariable("CARD_URL"), hops);
+        Keys.Configure(cardUrl ?? Config.Given("CARD_URL"), hops);
 
         var seconds = givenSeconds is { } given ? TimeSpan.FromSeconds(given) : Read;
         if (Zd1j.Parse(device) is { } zd1j)

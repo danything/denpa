@@ -38,7 +38,7 @@ internal sealed record SianoFirmware(uint Address, uint Length, byte[] Data)
     /// </summary>
     public static SianoFirmware Default()
     {
-        var configured = Environment.GetEnvironmentVariable("SIANO_FIRMWARE");
+        var configured = Config.Given("SIANO_FIRMWARE");
         if (!string.IsNullOrEmpty(configured)) return Load(configured);
         try
         {
