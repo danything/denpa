@@ -325,6 +325,46 @@ public class It930xCardTests
         await Assert.That(usb.Log).IsEquivalentTo(new[] { "UART MODE 1", "UART BAUD 1", "UART W 5" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
+    /// <summary>
+    /// **機材のファームウェアが止まっていたら (スリープからの復帰で初期化された)、次のリセットで開き直してリセットし直す。**
+    /// 準備した ATR をそのまま返すときも、先に QUERYINFO で確かめる。止まったあとの APDU は失敗にし、機材を返す (#3522)
+    /// </summary>
+    [Test]
+    public async Task ファームウェアが止まっていたら次のリセットで開き直してリセットし直す()
+    {
+        var port = new FakeIt930xPort { Prepare = usb => { usb.CardAtr = BcasAtr; usb.CardResponder = Respond; } };
+        var clock = new FakeClock();
+        var card = new It930xCard("テストのカード",
+            () => It930xDevice.Acquire("8-30", () => (port.Open(), Pe), clock.Sleep, () => clock.Now, () => It930xFirmware.Code),
+            () => It930xDevice.CloseIfIdle("8-30", TimeSpan.Zero), clock.Sleep);
+        try
+        {
+            await Assert.That(card.Reset()).IsEquivalentTo(BcasAtr);
+            var before = card.Device!;
+            port.Last.PowerLoss();
+            // 準備した ATR を返す前に確かめ、開き直してからリセットし直す
+            await Assert.That(card.Reset()).IsEquivalentTo(BcasAtr);
+            await Assert.That(port.Opens).IsEqualTo(2);
+            await Assert.That(before.Lost).IsTrue();
+            await Assert.That(card.Device).IsNotSameReferenceAs(before);
+            await Assert.That(CardLog(port.Last)).Contains("UART MODE 1");
+            await Assert.That(card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00])).IsEquivalentTo(new byte[] { 0x90, 0x00 });
+
+            // APDU の途中で止まっていたら、その APDU は失敗にして機材を返し、次のリセットで開き直す
+            port.Last.PowerLoss();
+            clock.Sleep(It930xDevice.FirmwareRecheckMs);
+            Assert.Throws<IOException>(() => card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
+            await Assert.That(card.Device).IsNull();
+            clock.Sleep(It930xDevice.LostReopenWindowMs);
+            await Assert.That(card.Reset()).IsEquivalentTo(BcasAtr);
+            await Assert.That(port.Opens).IsEqualTo(3);
+        }
+        finally
+        {
+            card.Dispose();
+        }
+    }
+
     [Test]
     public async Task カードリーダーは挿さっている機材のぶんだけ並べる()
     {

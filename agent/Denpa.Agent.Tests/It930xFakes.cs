@@ -85,7 +85,30 @@ internal sealed class FakeIt930x : IUsbDevice
     public uint Running { get; set; }
 
     /// <summary>BOOT しても起動しない</summary>
-    public bool BootFails { get; init; }
+    public bool BootFails { get; set; }
+
+    /// <summary>
+    /// 電源が落ちて戻った (<see cref="PowerLoss"/>)。次の BOOT まで、ファームウェアが要るコマンド (次の段の I2C と UART) に状態 0xFF を返す。
+    /// **この振る舞いは偽物で決めたもの** (ファームウェアの無いブリッジが何を返すかは確かめていない。#3522 の記録の状態 0xFF に合わせた)
+    /// </summary>
+    private volatile bool _powerLost;
+
+    /// <summary>
+    /// OS のスリープからの復帰で、ブリッジと受信機の電源が落ちて戻った形にする。ファームウェアは止まり (QUERYINFO は 0)、レジスタと読み込んだファームウェアは消え、
+    /// まだ読まれていない応答も消える。USB のハンドルはそのまま使える
+    /// </summary>
+    public void PowerLoss()
+    {
+        Running = 0;
+        Registers.Clear();
+        Loaded.Clear();
+        _replies.Clear();
+        _late.Clear();
+        _powerLost = true;
+    }
+
+    /// <summary>次の BOOT まで、ファームウェアが要るコマンドに状態 0xFF を返すか (<see cref="PowerLoss"/>)</summary>
+    private bool NoFirmware(ushort command) => _powerLost && command is 0x002A or 0x002B or 0x0033 or 0x0034 or 0x0035 or 0x0037;
 
     /// <summary>REBOOT してもファームウェアが動いたまま</summary>
     public bool RebootKeepsRunning { get; init; }
@@ -102,7 +125,7 @@ internal sealed class FakeIt930x : IUsbDevice
     /// <summary>この数のコマンドに応答しない。<see cref="KeepLate"/> なら、その応答は次の読み出しで遅れて届く</summary>
     public int Silent { get; set; }
 
-    public bool KeepLate { get; init; }
+    public bool KeepLate { get; set; }
 
     /// <summary>次の応答のチェックサムを壊す</summary>
     public bool CorruptNext { get; set; }
@@ -184,6 +207,14 @@ internal sealed class FakeIt930x : IUsbDevice
         var command = (ushort)((data[1] << 8) | data[2]);
         var payload = data[4..^2];
         var sequence = data[3];
+        if (NoFirmware(command))
+        {
+            // データを付けずに状態 0xFF を返す (偽物で決めた形。PowerLoss)
+            Note($"0xFF 0x{command:X4}");
+            StatusNext = 0xFF;
+            Reply(sequence, []);
+            return;
+        }
         switch (command)
         {
             case 0x0000:
@@ -286,6 +317,7 @@ internal sealed class FakeIt930x : IUsbDevice
             case 0x0023:
                 Note("BOOT");
                 Running = BootFails ? 0 : BootVersion;
+                if (Running != 0) _powerLost = false;
                 Reply(sequence, []);
                 break;
             case 0x0029:
@@ -428,4 +460,49 @@ internal sealed class FakeIt930x : IUsbDevice
     public bool DisposedThrows { get; init; }
 
     public void Dispose() => Disposed = true;
+}
+
+/// <summary>
+/// USB のポート 1 つ。開くたびに新しい偽の IT930x (<see cref="FakeIt930x"/>) を返す (USB のハンドルを開き直した形)。どれも同じ偽の受信機 (I2C のバス) につなぐ。
+/// 閉じたハンドルの読み書きは ObjectDisposedException にする (UsbFsDevice・WinUsbDevice と同じ)
+/// </summary>
+internal sealed class FakeIt930xPort(params (byte Bus, ICxdBus Target)[] buses)
+{
+    private readonly List<FakeIt930x> _opened = [];
+
+    /// <summary>開いた偽物の数</summary>
+    public int Opens
+    {
+        get
+        {
+            lock (_opened) return _opened.Count;
+        }
+    }
+
+    /// <summary>開いた偽物 (開いた順)</summary>
+    public FakeIt930x this[int index]
+    {
+        get
+        {
+            lock (_opened) return _opened[index];
+        }
+    }
+
+    /// <summary>最後に開いた偽物</summary>
+    public FakeIt930x Last => this[Opens - 1];
+
+    /// <summary>開くたびに、渡す前に呼ぶ (偽物の振る舞いを決める)</summary>
+    public Action<FakeIt930x>? Prepare { get; set; }
+
+    /// <summary>EP 0x84 の読み出しが返すバイト列を作る (開いた偽物みなに渡す)</summary>
+    public Func<byte[]?>? TsSource { get; set; }
+
+    public FakeIt930x Open()
+    {
+        var usb = new FakeIt930x { DisposedThrows = true, TsSource = TsSource };
+        foreach (var (bus, target) in buses) usb.I2c[bus] = target;
+        Prepare?.Invoke(usb);
+        lock (_opened) _opened.Add(usb);
+        return usb;
+    }
 }

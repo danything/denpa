@@ -8,8 +8,33 @@ namespace Denpa.Agent;
  * コメントの関数名は SDK のもの。
  */
 
+/// <summary>IT930x のコマンドの失敗の種類 (<see cref="It930xException.Failure"/>)</summary>
+public enum It930xFailure
+{
+    /// <summary>コマンドの応答のほか (ファームウェアが起動しない・REBOOT のあとも動いているなど)</summary>
+    Other,
+
+    /// <summary>応答が無い (時間切れ)</summary>
+    Timeout,
+
+    /// <summary>応答の長さかチェックサムが合わない</summary>
+    Broken,
+
+    /// <summary>応答の状態が 0 でない (ブリッジのエラー)</summary>
+    Status,
+}
+
 /// <summary>IT930x のコマンドが失敗した (時間切れ・壊れた応答・ブリッジのエラー)</summary>
-public sealed class It930xException(string message) : IOException(message);
+/// <param name="command">失敗したコマンドの番号。コマンドの応答のほかの失敗なら null</param>
+/// <param name="status">応答の状態のバイト (<see cref="It930xFailure.Status"/> のとき)</param>
+public sealed class It930xException(string message, It930xFailure failure = It930xFailure.Other, ushort? command = null, byte status = 0) : IOException(message)
+{
+    public It930xFailure Failure { get; } = failure;
+
+    public ushort? Command { get; } = command;
+
+    public byte Status { get; } = status;
+}
 
 /// <summary>
 /// IT930x のコマンドのフレームを組み立てて、応答を検査する。**状態を持たない** (シーケンス番号は呼ぶ側が持つ)。
@@ -88,25 +113,37 @@ public static class It930xFrame
 
     /// <summary>
     /// 応答を検査してデータを返す。長さが <see cref="ReplyOverhead"/> + <paramref name="dataLength"/> でない・チェックサムが合わない・
-    /// 状態が 0 でないときは <see cref="It930xException"/>
+    /// 状態が 0 でないときは <see cref="It930xException"/>。
+    /// データの無い応答 (<see cref="ReplyOverhead"/> バイト) で、長さのバイトとチェックサムが合っていて状態が 0 でなければ、長さの違いより先に状態のエラーにする。
+    /// ブリッジはエラーのときにデータを付けずに返すと推定している (QUERYINFO に 5 バイトの応答が返った記録がある。#3522)
     /// </summary>
     /// <param name="command">記録に出すコマンドの番号</param>
-    public static byte[] Parse(ReadOnlySpan<byte> reply, int dataLength, ushort command)
+    /// <param name="sequence">送ったシーケンス番号 (記録に出す。応答の位置 1 と比べられるように)。null なら出さない</param>
+    public static byte[] Parse(ReadOnlySpan<byte> reply, int dataLength, ushort command, byte? sequence = null)
     {
         var expected = ReplyOverhead + dataLength;
+        var where = sequence is { } sent && reply.Length > 1
+            ? $"コマンド 0x{command:X4}、送ったシーケンス番号 0x{sent:X2}、応答の位置 1 は 0x{reply[1]:X2}"
+            : $"コマンド 0x{command:X4}";
+        if (reply.Length == ReplyOverhead && reply.Length != expected && reply[0] == reply.Length - 1 && Valid(reply) && reply[2] != 0)
+        {
+            throw new It930xException($"IT930x がエラーを返しました ({where}、状態 0x{reply[2]:X2}。データの無い応答)", It930xFailure.Status, command, reply[2]);
+        }
         if (reply.Length != expected)
         {
-            throw new It930xException($"IT930x の応答が壊れています (コマンド 0x{command:X4}。長さ {reply.Length} バイト、期待は {expected} バイト)");
+            throw new It930xException($"IT930x の応答が壊れています ({where}。長さ {reply.Length} バイト、期待は {expected} バイト)", It930xFailure.Broken, command);
         }
-        var checksum = (ushort)((reply[^2] << 8) | reply[^1]);
-        if (Checksum(reply[1..^2]) != checksum)
+        if (!Valid(reply))
         {
-            throw new It930xException($"IT930x の応答が壊れています (コマンド 0x{command:X4}。チェックサムが合いません)");
+            throw new It930xException($"IT930x の応答が壊れています ({where}。チェックサムが合いません)", It930xFailure.Broken, command);
         }
         if (reply[2] != 0)
         {
-            throw new It930xException($"IT930x がエラーを返しました (コマンド 0x{command:X4}、状態 0x{reply[2]:X2})");
+            throw new It930xException($"IT930x がエラーを返しました ({where}、状態 0x{reply[2]:X2})", It930xFailure.Status, command, reply[2]);
         }
         return reply.Slice(3, dataLength).ToArray();
     }
+
+    /// <summary>応答のチェックサムが合うか (<see cref="ReplyOverhead"/> バイト以上の応答)</summary>
+    private static bool Valid(ReadOnlySpan<byte> reply) => Checksum(reply[1..^2]) == (ushort)((reply[^2] << 8) | reply[^1]);
 }

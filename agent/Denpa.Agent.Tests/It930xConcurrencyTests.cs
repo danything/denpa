@@ -39,8 +39,12 @@ public partial class It930xConcurrencyTests
         public void Sleep(int ms)
         {
             Interlocked.Add(ref _now, ms);
+            OnSleep?.Invoke();
             Thread.Yield();
         }
+
+        /// <summary>待つたびに呼ぶ (テストが割り込みの機会を作る)</summary>
+        public Action? OnSleep { get; set; }
     }
 
     private static It930xTuner Tuner(FakeIt930x usb, string port, SharedClock clock, int receiver) =>
@@ -689,6 +693,113 @@ public partial class It930xConcurrencyTests
         {
             device.Release();
             It930xDevice.CloseIfIdle("11-7", TimeSpan.Zero);
+        }
+    }
+}
+
+public partial class It930xConcurrencyTests
+{
+    // ---------------------------------------------------------------------
+    // スリープからの復帰 (#3522)。ファームウェアが止まった機材を、並べて選局している受信機が開き直す
+    // ---------------------------------------------------------------------
+
+    /// <summary>PX-MLT5PE の偽の受信機につなぐポート。開くたびに新しい偽のブリッジを返す</summary>
+    private static FakeIt930xPort Port() => new((1, new FakeCxdBus(0x6C, 0x64)), (3, new FakeCxdBus(0x65, 0x6C, 0x64)));
+
+    private static It930xTuner Tuner(FakeIt930xPort port, string name, SharedClock clock, int receiver) =>
+        new($"test {receiver}", receiver,
+            () => It930xDevice.Acquire(name, () => (port.Open(), Pe), clock.Sleep, () => clock.Now, () => It930xFirmware.Code),
+            () => It930xDevice.CloseIfIdle(name, TimeSpan.Zero));
+
+    /// <summary>
+    /// **ファームウェアが止まった機材で、2 つの受信機がそろって選局に失敗しても、開き直すのは 1 回で、どちらも開き直した機材で選局する。**
+    /// ファームウェアを確かめるのは 1 つずつで、あとの受信機は前の結果を使う
+    /// </summary>
+    [Test]
+    public async Task ファームウェアが止まった機材で_2_つの受信機がそろって失敗しても開き直すのは_1_回()
+    {
+        await Task.Yield();
+        var port = Port();
+        var clock = new SharedClock();
+        var tuners = new[] { Tuner(port, "11-40", clock, 0), Tuner(port, "11-40", clock, 1) };
+        try
+        {
+            foreach (var tuner in tuners) tuner.Tune(ChannelTable.Parse("T27")!);
+            var old = port.Last;
+            old.PowerLoss();
+            var errors = Together(tuners.Length, index => tuners[index].Tune(ChannelTable.Parse("T22")!));
+            await Assert.That(errors.Select(error => error.ToString())).IsEmpty();
+            await Assert.That(tuners.All(tuner => tuner.Tuned)).IsTrue();
+            await Assert.That(port.Opens).IsEqualTo(2);
+            await Assert.That(tuners[0].Device).IsSameReferenceAs(tuners[1].Device);
+            List<string> log;
+            lock (old.Log) log = [.. old.Log];
+            // 確かめた QUERYINFO は 1 回 (開いたときの 2 回のほか)
+            await Assert.That(log.Count(line => line == "QUERYINFO")).IsEqualTo(3);
+            await Assert.That(old.Disposed).IsTrue();
+        }
+        finally
+        {
+            foreach (var tuner in tuners) tuner.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// **選局の途中で、ほかの受信機が開き直すために機材を閉じたら、開き直した機材で 1 回だけ選局し直す。**
+    /// 止めるために閉じたとき (「止めるので…」の失敗のまま返す) と分ける
+    /// </summary>
+    [Test]
+    public async Task 選局の途中でほかの受信機が開き直すために閉じたら_開き直した機材で選局し直す()
+    {
+        await Task.Yield();
+        var port = Port();
+        var clock = new SharedClock();
+        var reopening = Tuner(port, "11-41", clock, 0);
+        var tuning = Tuner(port, "11-41", clock, 1);
+        try
+        {
+            reopening.Tune(ChannelTable.Parse("T27")!);
+            tuning.Tune(ChannelTable.Parse("T27")!);
+            var old = reopening.Device!;
+            Exception? failure = null;
+            var armed = 1;
+            var testThread = Thread.CurrentThread;
+            // 受信機 1 がロックを待っている間に、ファームウェアが止まり、受信機 0 がそれに気付いて開き直す
+            clock.OnSleep = () =>
+            {
+                if (Thread.CurrentThread != testThread || Interlocked.Exchange(ref armed, 0) != 1) return;
+                port.Last.PowerLoss();
+                var other = new Thread(() =>
+                {
+                    try
+                    {
+                        reopening.Tune(ChannelTable.Parse("T22")!);
+                    }
+                    catch (Exception error)
+                    {
+                        failure = error;
+                    }
+                })
+                { IsBackground = true };
+                other.Start();
+                if (!other.Join(Stuck)) throw new TimeoutException("開き直す選局が終わりません");
+            };
+            tuning.Tune(ChannelTable.Parse("T22")!);
+            clock.OnSleep = null;
+            await Assert.That(armed).IsEqualTo(0);
+            await Assert.That(failure).IsNull();
+            await Assert.That(old.Lost).IsTrue();
+            await Assert.That(old.Closed).IsTrue();
+            await Assert.That(tuning.Tuned).IsTrue();
+            await Assert.That(reopening.Tuned).IsTrue();
+            await Assert.That(tuning.Device).IsSameReferenceAs(reopening.Device);
+            await Assert.That(port.Opens).IsEqualTo(2);
+        }
+        finally
+        {
+            clock.OnSleep = null;
+            reopening.Dispose();
+            tuning.Dispose();
         }
     }
 }
