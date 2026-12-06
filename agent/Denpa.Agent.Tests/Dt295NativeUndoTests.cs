@@ -2,7 +2,7 @@ namespace Denpa.Agent.Tests;
 
 /*
  * PIX-DT295 (dt295:) を閉じるときに設定を戻す処理 (Dt295NativeDevice.Undo) を、偽の機材 (Dt295Fake) で確かめる。
- * 時間切れは偽物が投げる IOException で、実機の WinUSB の時間切れ (ERROR_SEM_TIMEOUT) と同じ型。
+ * 時間切れは偽物が送出する IOException で、実機の WinUSB の時間切れ (ERROR_SEM_TIMEOUT) と同じ型。
  */
 public class Dt295NativeUndoTests
 {

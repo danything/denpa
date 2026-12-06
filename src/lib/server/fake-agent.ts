@@ -2,8 +2,8 @@
  * テストと開発用の偽のエージェントに要る TLS と「組む」受け答え (`tests/fake/agent.ts` と単体テストで使う)。
  *
  * 本物 (agent/Denpa.Agent/AgentTls.cs) との違いは 1 つで、**相手の証明書を見ない。** Bun.serve からは
- * クライアント証明書を読めないので、denpa が名乗った指紋 (`client`) をそのまま信じて証しを返す。
- * denpa 側の確かめ (証しを確かめて証明書を覚える) は本物と同じに通る。
+ * クライアント証明書を読めないので、denpa が名乗った指紋 (`client`) をそのまま信じて proof を返す。
+ * denpa 側の確かめ (proof を確かめて証明書を覚える) は本物と同じに通る。
  */
 import { createIdentity, type Identity, pairProof } from "./agent-identity";
 

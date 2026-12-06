@@ -17,21 +17,21 @@ export const AGENT_FAULT_KEEP = 500;
 /** 残す日数。これより古い行を消す */
 export const AGENT_FAULT_DAYS = 180;
 
-/** 送られてくる形 (`{"at":ミリ秒,"text":"…","context":[{"at":ミリ秒,"text":"…"}]}`。agent の `Events.FaultData`) */
+/** 送られてくる形式 (`{"at":ミリ秒,"text":"…","context":[{"at":ミリ秒,"text":"…"}]}`。agent の `Events.FaultData`) */
 interface Fault {
   at: number;
   text: string;
   context: { at: number; text: string }[];
 }
 
-/** 形を確かめて読む。違えば理由を返す */
+/** 形式を確かめて読む。違えば理由を返す */
 function parse(data: unknown): Fault | string {
   if (typeof data !== "object" || data === null) return "中身がありません";
   const { at, text, context } = data as Record<string, unknown>;
   if (typeof at !== "number" || !Number.isFinite(at))
     return "at が数ではありません";
   if (typeof text !== "string" || text === "") return "text がありません";
-  // 前の記録は手がかりなので、形が違えば捨てて行だけ残す
+  // 前の記録は手がかりなので、形式が違えば捨てて行だけ残す
   const lines = Array.isArray(context)
     ? context.filter(
         (line): line is { at: number; text: string } =>
@@ -50,7 +50,7 @@ function parse(data: unknown): Fault | string {
 
 /**
  * 1 行残す。初めての行なら true (同じ行が前に残っていれば false)。
- * 形が違えば記録に出して残さない (エージェントとバージョンがずれているかもしれない)。書けなくても (ディスクが満杯など) 通知の受け取りは止めない
+ * 形式が違えば記録に出して残さない (エージェントとバージョンがずれているかもしれない)。書けなくても (ディスクが満杯など) 通知の受け取りは止めない
  */
 export function recordAgentFault(
   agentId: number,
