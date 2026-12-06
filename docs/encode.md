@@ -481,7 +481,7 @@ Container Toolkit がライブラリを差し込めるか (Toolkit は差し込�
 (nv-codec-headers・AMF のヘッダ・libvpl) で、nonfree にならず、ffmpeg は Linux と同じ GPL-3.0-or-later のままです。
 ドライバのライブラリ (`nvEncodeAPI64.dll`・Intel のメディアランタイム・`amfrt64.dll`) は GPU のドライバが入れるもので、zip には入れません。
 
-**GPU があれば起動時に自分で見つけて使い、無ければソフトウェアでエンコードします。** Windows には `/dev` のデバイスファイルが無く、
+**GPU は起動時に自分で見つけます。** 録画とライブにどれを使うかは、測った結果で選びます ([下](#エンコーダの選び方))。Windows には `/dev` のデバイスファイルが無く、
 GPU の一覧を ffmpeg に問い合わせる方法も無いので、`hwenc.probeWindows` が番号を順に試します。
 
 - NVENC は `-gpu 0` から順に、H.264 を 1 コマエンコードして確かめます。落ちた番号で止め、通った番号は AV1・H.265 も試して `nvidia0 (NVIDIA)` のような行にします
@@ -562,7 +562,7 @@ Windows の QSV でデコードから GPU に載せたときに試しのエン�
 VideoToolbox は macOS の一部なので、配布物には何も足さず、ffmpeg は Linux と同じ GPL-3.0-or-later のままです。
 **AV1 は VideoToolbox でエンコードできない**ので、SVT-AV1 (ソフトウェア) だけです。
 
-**使えれば起動時に自分で見つけて使い、使えなければソフトウェアでエンコードします。** Apple Silicon のメディアエンジンは
+**使えるかは起動時に自分で確かめます。** 録画とライブにどれを使うかは、測った結果で選びます ([下](#エンコーダの選び方))。Apple Silicon のメディアエンジンは
 VideoToolbox が選ぶので、番号もデバイスファイルもありません。`hwenc.probeMac` が H.265 と H.264 を 1 コマずつ試し、
 通ったものを `videotoolbox (Apple)` の 1 行にします。
 
@@ -593,7 +593,7 @@ denpa が渡すオプション (`profile`・`prio_speed`・`realtime`) を持つ
 ## Android でエンコードする
 
 **Android のアプリ ([install-android.md](install-android.md)) の ffmpeg は、ソフトウェアのエンコーダ (SVT-AV1・x264・Opus) を Linux と同じに入れ、MediaCodec のエンコーダも組み込んであります。**
-端末のハードウェアのエンコーダで H.264・H.265・AV1 をエンコードできれば、Mac の VideoToolbox と同じく起動時に自分で見つけて使い、使えなければソフトウェアでエンコードします。
+端末のハードウェアのエンコーダで H.264・H.265・AV1 をエンコードできるかは、Mac の VideoToolbox と同じく起動時に自分で確かめます。どれを使うかは、Linux と同じく測った結果で選びます ([下](#エンコーダの選び方))。
 エンコードの本数は、Linux と同じく測った値から決めます ([下](#同時に動かす本数))。
 
 - 組むのは CI で、NDK (API 29) で Dockerfile の `ffmpeg` 段と同じバージョンと部品を組みます (`.github/ffmpeg-android.sh`)。
