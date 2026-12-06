@@ -336,7 +336,6 @@ export async function boot(
       END_MARGIN: "500",
       // 録画が終わるまで待たれるとテストが終わらない
       SHUTDOWN_WAIT: "0",
-      ENCODE_CONCURRENCY: "2",
       // ローカルからの接続は信頼するネットワークとして素通しにする。
       // 認証の手段の無い構成 (全部断る) は 14-serve が別のインスタンスで確かめる
       TRUSTED_NETWORKS: "127.0.0.1",

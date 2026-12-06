@@ -97,6 +97,7 @@ import { programSpec } from "./captions";
 import { cleanFrom, FAR } from "./clean-start";
 import { chapterList } from "./cm";
 import { config } from "./config";
+import { CPU } from "./encode-room";
 import { aribServiceId, programSpan } from "./encoder";
 import { keepNewest } from "./expiring";
 import { lacksExtradata, type LiveHw, nvencBusy } from "./hwenc";
@@ -105,13 +106,16 @@ import {
   audioArgs,
   blameLiveHw,
   HEVC_COPY,
+  holdTranscode,
   liveHwAvailable,
   liveRungCodec,
+  MEASURE_YIELD_WAIT,
   panArgs,
   parsePlayable,
   pickLiveHw,
   rungCodec,
   SILENCE,
+  type Slot,
   softwareEncodes,
   uhdVideoArgs,
   videoArgs,
@@ -128,7 +132,7 @@ import {
   recordingStream,
 } from "./recording-io";
 import { endInput, run } from "./stream";
-import { holdTranscode, ownTranscode, yieldTranscodes } from "./transcode";
+import { ownTranscode, yieldTranscodes } from "./transcode";
 import { tsProbe } from "./ts-probe";
 
 /** エンコード済みのファイル 1 本の中身 (ffprobe で読む。`probeMedia`) */
@@ -1037,6 +1041,8 @@ interface Attempt {
    * (段を下げた AV1・H.265) が、失敗した方式を覚えるのに使う (`withFallback`)
    */
   gaveUp?: (failed: string) => void;
+  /** 前の手に替えて起こすときに呼ぶ (数えた場所をソフトウェアへ移す。`withFallback`) */
+  started?: () => void;
 }
 
 /**
@@ -1060,6 +1066,7 @@ export function transcodeBody(
   idle = { limit: IDLE_LIMIT, every: IDLE_CHECK },
   pace: StreamPace | null = null,
   stop: AbortSignal | null = null,
+  ready: Promise<void> | null = null,
 ): ReadableStream<Uint8Array> {
   let index = 0;
   let proc: ReturnType<typeof spawnAttempt> | null = null;
@@ -1081,7 +1088,20 @@ export function transcodeBody(
   };
 
   return new ReadableStream<Uint8Array>({
-    start(controller) {
+    async start(controller) {
+      /*
+       * GPU で変換するなら、止めたエンコーダの測定が終わるのを待ってから起こす (`live.MEASURE_YIELD_WAIT` まで。ライブと同じ)。
+       * 待っている間に閉じられたら起こさない
+       */
+      if (ready !== null)
+        await Promise.race([ready, Bun.sleep(MEASURE_YIELD_WAIT)]);
+      if (finished) return;
+      // 待っている間に枠を譲らせた (`stop` が中断された)。あとから足す `abort` の受け手は呼ばれないので、ここで止める
+      if (stop?.aborted === true) {
+        finish();
+        controller.error(new Error("yielded"));
+        return;
+      }
       // 起こせなければ (ffmpeg が無いなど) 枠を返してから断る。返さないと変換の枠が減ったままになる
       try {
         proc = spawnAttempt(attempts[0]!);
@@ -1170,6 +1190,7 @@ export function transcodeBody(
         // 待っている間に接続が切れた。ここで次を起こすと、その ffmpeg は止められずに残る
         if (finished) return;
         index++;
+        attempts[index]!.started?.();
         try {
           proc = spawnAttempt(attempts[index]!);
         } catch (error) {
@@ -1422,12 +1443,17 @@ export async function streamResponse(
         ? liveRungCodec(playable, "hevc")
         : rungCodec(playable, source === undefined);
 
-  const held = holdTranscode();
+  /*
+   * **残りのある場所 (間に合う GPU → ソフトウェア) を選んで枠を取る** (`live.holdTranscode`)。どこにも無ければ 503 で断る。
+   * 断るのはここだけで、読み出しの途中で GPU からソフトウェアに替わったときは、数えた場所を移して続ける (もう 200 を返している)
+   */
+  const interlaced = source === undefined && !uhd;
+  const held = holdTranscode(output, rung, interlaced);
   if (held === null) error(503, BUSY);
   const pace = new StreamPace(true);
   const opened = openPace(() => pace.read());
   const release = () => {
-    held();
+    held.release();
     opened.close();
   };
   let attempts: Attempt[] | null;
@@ -1440,15 +1466,18 @@ export async function streamResponse(
             audioIndex(query.get("audio")),
             output,
             rung,
+            false,
+            held,
           )
         : plan.mmts !== null
-          ? mmtsAttempts(plan.mmts, plan.program, from, output, rung)
+          ? mmtsAttempts(plan.mmts, plan.program, from, output, rung, held)
           : await tsAttempts(
               plan,
               from,
               pickTrack(plan.tracks, query.get("audio") ?? undefined),
               output,
               rung,
+              held,
             );
   } catch (failure) {
     // TS を読めなかった (消されたなど)。取った枠は返す
@@ -1460,7 +1489,15 @@ export async function streamResponse(
     error(404, "再生できない形式です");
   }
   return new Response(
-    transcodeBody(attempts, `${label} の変換`, release, undefined, pace),
+    transcodeBody(
+      attempts,
+      `${label} の変換`,
+      release,
+      undefined,
+      pace,
+      null,
+      held.settled,
+    ),
     { headers: mp4Headers(output, rung, opened.id) },
   );
 }
@@ -1559,20 +1596,35 @@ async function audioResponse(
  *
  * **段を下げた AV1・H.265 はソフトウェアに切り替えない** (`live.softwareEncodes`)。GPU が失敗したらそこで止め、失敗した方式を覚える (`gaveUp`)。
  * 画面が同じ段をリクエストし直すと、覚えている間は次のコーデックになる (`live.rungCodec`)
+ *
+ * `slot` は取った変換の枠 (`live.holdTranscode`)。枠を取ったときに選んだ場所を先に試し、使えなければ選び直して、数えた場所を移す。
+ * ソフトウェアに替えて起こすときも移す (上限を超えてもよい。もう 200 を返している)
  */
 function withFallback(
   codec: LiveCodec,
   interlaced: boolean,
   build: (hw: LiveHw | null) => Attempt,
   rung: Rung,
+  slot: Slot | null,
 ): Attempt[] {
-  const hw = pickLiveHw(codec, interlaced);
+  const hw =
+    slot?.place === CPU && softwareEncodes(codec, rung)
+      ? null
+      : slot !== null && slot.hw !== null
+        ? slot.hw.full && !interlaced
+          ? { ...slot.hw, full: false }
+          : slot.hw
+        : pickLiveHw(codec, interlaced);
+  slot?.move(hw, codec);
   if (hw === null) return [build(null)];
   const blame = (failed: string) => {
     blameLiveHw(codec, hw, nvencBusy(failed));
   };
   if (!softwareEncodes(codec, rung)) return [{ ...build(hw), gaveUp: blame }];
-  return [build(hw), { ...build(null), blame }];
+  return [
+    build(hw),
+    { ...build(null), blame, started: () => slot?.move(null, codec) },
+  ];
 }
 
 /**
@@ -1599,8 +1651,9 @@ function missingStart(
   // 見るだけなので GPU の振り分けの順は進めない (`live.liveHwAvailable`。進めると、変換するときに同じ GPU に寄る)
   if (!softwareEncodes(codec, 0) && liveHwAvailable(codec, false) === null)
     return "encoder";
+  // 譲らせた変換は止めたデバイスの枠を返すので、そのあと残りのある場所を選ぶ
   if (owner !== null) yieldTranscodes(owner);
-  const held = holdTranscode();
+  const held = holdTranscode(codec, 0, false);
   if (held === null) return "busy";
   console.log(
     `${label}: ${from.toFixed(3)} 秒の手前に始められるキーフレームが無いので、変換して送ります`,
@@ -1612,17 +1665,18 @@ function missingStart(
     owner === null ? () => undefined : ownTranscode(owner, () => stop.abort());
   const release = () => {
     forget();
-    held();
+    held.release();
     opened.close();
   };
   return new Response(
     transcodeBody(
-      fileAttempts(file, decodeFrom, audio, codec, 0, true),
+      fileAttempts(file, decodeFrom, audio, codec, 0, true, held),
       `${label} の変換`,
       release,
       undefined,
       pace,
       stop.signal,
+      held.settled,
     ),
     { headers: mp4Headers(codec, 0, opened.id) },
   );
@@ -1635,6 +1689,7 @@ function fileAttempts(
   codec: LiveCodec,
   rung: Rung,
   anywhere = false,
+  slot: Slot | null = null,
 ): Attempt[] {
   return withFallback(
     codec,
@@ -1656,6 +1711,7 @@ function fileAttempts(
       ],
     }),
     rung,
+    slot,
   );
 }
 
@@ -1666,6 +1722,7 @@ function mmtsAttempts(
   from: number,
   codec: LiveCodec,
   rung: Rung,
+  slot: Slot | null = null,
 ): Attempt[] {
   const offset = mmtsOffset(mmts, from);
   return withFallback(
@@ -1676,6 +1733,7 @@ function mmtsAttempts(
       input: () => mmtsFmp4(mmts, program, offset),
     }),
     rung,
+    slot,
   );
 }
 
@@ -1727,6 +1785,7 @@ async function tsAttempts(
   audio: AudioTrack,
   codec: LiveCodec,
   rung: Rung,
+  slot: Slot | null = null,
 ): Promise<Attempt[] | null> {
   const ts = plan.ts;
   if (ts === null) return null;
@@ -1753,7 +1812,7 @@ async function tsAttempts(
   if (plan.broadcast === "hevc" && codec === "hevc" && rung === 0)
     return [build(null)];
   // 4K の局はプログレッシブなので、GPU はインタレ解除の無いものを選ぶ (`mmtsAttempts` と同じ)
-  return withFallback(codec, plan.broadcast !== "hevc", build, rung);
+  return withFallback(codec, plan.broadcast !== "hevc", build, rung, slot);
 }
 
 /**

@@ -75,8 +75,8 @@ config.ffprobe = PROBE;
 
 const { orm } = await import("./db");
 const { recordings, services } = await import("./schema");
-const { saveSettings } = await import("./settings");
-const { holdTranscode, transcodesInUse } = await import("./transcode");
+const { transcodesInUse } = await import("./device-use");
+const { holdTranscode } = await import("./live");
 const { readPace } = await import("./pace");
 const {
   audioOnlyArgs,
@@ -96,6 +96,23 @@ const {
   tsTranscodeArgs,
   watchProgress,
 } = await import("./playback");
+
+/**
+ * **その場の変換の残りが `room` 本になるまで枠を取る。** 返す関数で返す。
+ * 本数は測る前の 1 つの枠 (GPU が無ければ 2 本。`encode-room.transcodeRoom`) から出るので、テストは残りの本数で書く
+ */
+function fillTo(room: number): () => void {
+  const held: NonNullable<ReturnType<typeof holdTranscode>>[] = [];
+  for (;;) {
+    const slot = holdTranscode("h264");
+    if (slot === null) break;
+    held.push(slot);
+  }
+  for (let i = 0; i < room; i++) held.pop()?.release();
+  return () => {
+    for (const slot of held) slot.release();
+  };
+}
 
 const media = join(dir, "media");
 mkdirSync(media);
@@ -749,9 +766,7 @@ describe("流す (streamResponse)", () => {
   });
 
   test("変換は枠を使い、埋まっていれば 503。詰め替えは数えない", async () => {
-    saveSettings({ transcodeLimit: 1 });
-    const held = holdTranscode();
-    expect(held).not.toBeNull();
+    const release = fillTo(0);
     const rec = seed({ ts_path: ts });
     await expect(
       streamResponse(rec, new URLSearchParams({ codec: "h264" })),
@@ -765,9 +780,8 @@ describe("流す (streamResponse)", () => {
       new URLSearchParams({ codec: "h264" }),
     );
     await copy.body?.cancel();
-    held?.();
+    release();
     expect(transcodesInUse()).toBe(0);
-    saveSettings({ transcodeLimit: null });
   });
 
   test("段を下げるなら同じコーデックでも変換し、選んだコーデック・段・具合の id をヘッダで返す", async () => {
@@ -818,22 +832,19 @@ describe("流す (streamResponse)", () => {
   });
 
   test("段を下げる変換も、枠が埋まっていれば 503", async () => {
-    saveSettings({ transcodeLimit: 1 });
-    const held = holdTranscode();
+    const release = fillTo(0);
     await expect(
       streamResponse(
         seed({ library_path: h264 }),
         new URLSearchParams({ codec: "h264", rung: "3" }),
       ),
     ).rejects.toMatchObject({ status: 503 });
-    held?.();
-    saveSettings({ transcodeLimit: null });
+    release();
   });
 
   test("TS で送る 4K の局の元の TS: H.265 は写すので枠を使わない。段を下げた H.265 は H.265 を外して選ぶ。MPEG-2 は 404", async () => {
     config.ffmpeg = "true";
-    saveSettings({ transcodeLimit: 1 });
-    const held = holdTranscode();
+    const release = fillTo(0);
     const rec = hevcTsRecording();
     const copy = await streamResponse(
       rec,
@@ -842,7 +853,7 @@ describe("流す (streamResponse)", () => {
     expect(copy.headers.get(CODEC_HEADER)).toBe("hevc");
     expect(copy.headers.get(RUNG_HEADER)).toBe("0");
     await copy.body?.cancel();
-    held?.();
+    release();
     const lowered = await streamResponse(
       rec,
       new URLSearchParams({ codec: "hevc", rung: "1", playable: "hevc,h264" }),
@@ -850,7 +861,6 @@ describe("流す (streamResponse)", () => {
     expect(lowered.headers.get(CODEC_HEADER)).toBe("h264");
     expect(lowered.headers.get(RUNG_HEADER)).toBe("1");
     await lowered.body?.cancel();
-    saveSettings({ transcodeLimit: null });
     await expect(
       streamResponse(rec, new URLSearchParams({ codec: "mpeg2" })),
     ).rejects.toMatchObject({ status: 404 });
@@ -882,33 +892,33 @@ describe("流す (streamResponse)", () => {
     test("変換して送る。同じ観る画面の前の変換は止めて枠を譲らせ、ほかの観る画面のものは止めない", async () => {
       rmSync(log, { force: true });
       config.ffmpeg = fake;
-      saveSettings({ transcodeLimit: 1 });
+      const release = fillTo(1);
+      const base = transcodesInUse();
       const rec = seed({ library_path: longH264 });
       const first = await ask(rec, { from: "70", viewer: "viewer-a1" });
       expect(await argv(1)).not.toContain("-c:v copy");
-      expect(transcodesInUse()).toBe(1);
+      expect(transcodesInUse()).toBe(base + 1);
       // 同じ観る画面が別の位置をリクエストし直した。前の変換を止めて、また変換する
       const second = await ask(rec, { from: "72", viewer: "viewer-a1" });
       expect(await argv(2)).not.toContain("-c:v copy");
-      expect(transcodesInUse()).toBe(1);
+      expect(transcodesInUse()).toBe(base + 1);
       await expect(first.body!.getReader().read()).rejects.toThrow("yielded");
       // ほかの観る画面は止めない。枠が埋まっているので、前と同じく印を直さずにその位置から詰め替える
       const other = await ask(rec, { from: "74", viewer: "viewer-b1" });
       const copy = await argv(3);
       expect(copy).toContain("-c:v copy");
       expect(ss(copy)).toBe(74);
-      expect(transcodesInUse()).toBe(1);
+      expect(transcodesInUse()).toBe(base + 1);
       await other.body?.cancel();
       await second.body?.cancel();
+      release();
       expect(transcodesInUse()).toBe(0);
-      saveSettings({ transcodeLimit: null });
     });
 
     test("枠が埋まっていて clean=1 なら、50 秒手前までの始めてよいキーフレームから詰め替える。それも無ければ 503", async () => {
       rmSync(log, { force: true });
       config.ffmpeg = fake;
-      saveSettings({ transcodeLimit: 1 });
-      const held = holdTranscode();
+      const release = fillTo(0);
       const rec = seed({ library_path: longH264 });
       const far = await ask(rec, { from: "40", clean: "1" });
       const copy = await argv(1);
@@ -920,16 +930,14 @@ describe("流す (streamResponse)", () => {
       await expect(ask(rec, { from: "70", clean: "1" })).rejects.toMatchObject({
         status: 503,
       });
-      held?.();
+      release();
       expect(transcodesInUse()).toBe(0);
-      saveSettings({ transcodeLimit: null });
     });
   });
 
   test("音声だけは枠を使わない", async () => {
     config.ffmpeg = "true";
-    saveSettings({ transcodeLimit: 1 });
-    const held = holdTranscode();
+    const release = fillTo(0);
     const res = await streamResponse(
       seed({ ts_path: ts }),
       new URLSearchParams({ codec: "audio" }),
@@ -937,8 +945,7 @@ describe("流す (streamResponse)", () => {
     expect(res.headers.get("Content-Type")).toBe("audio/mp4");
     expect(res.headers.get(CODEC_HEADER)).toBe("audio");
     await res.body?.cancel();
-    held?.();
-    saveSettings({ transcodeLimit: null });
+    release();
   });
 });
 

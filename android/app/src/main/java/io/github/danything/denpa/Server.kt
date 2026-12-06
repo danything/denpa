@@ -40,7 +40,7 @@ internal object Server {
     private const val ENTRY = "app/server.js"
     private const val ENV_FILE = "denpa.env"
 
-    /** denpa.env が無いときに書く中身。Mac の install.sh と同じ既定 (ENCODE_CONCURRENCY は実機で決めるまで既定のまま) */
+    /** denpa.env が無いときに書く中身。Mac の install.sh と同じ既定 (エンコードの本数は測った値から決めるので書かない) */
     private val ENV_DEFAULT = """
         |# denpa 本体の環境変数 (docs/config.md)。アプリは無いときだけ作り、あとは触らない。
         |# 直したら、通知の「終了」のあとホーム画面の「denpa」で始め直す。置き場・ffmpeg・エージェントの宛先・ポートはアプリが決めるので、書いても効かない

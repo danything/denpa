@@ -202,6 +202,7 @@
         server: `${data.environment.os}・${data.environment.runtime}`,
         cpu: data.environment.cpu,
         gpu: data.environment.gpu,
+        concurrency: data.environment.concurrency,
         wake: data.wake,
         device: device || "—",
         agents: data.agents.map((agent, at) => ({
@@ -326,6 +327,13 @@
           <span class="field-label">GPU</span>
           <span class="small" data-testid="diag-gpu"
             >{data.environment.gpu}</span
+          >
+        </div>
+        <!-- 同時に動かす本数 (録画のエンコードとその場の変換。測った値から出す。`server/transcode.ts`) -->
+        <div class="field">
+          <span class="field-label">同時に動かす本数</span>
+          <span class="small" data-testid="diag-concurrency"
+            >{data.environment.concurrency}</span
           >
         </div>
         <!-- 録画の前にスリープから起こすか (Windows と Mac だけ。power.ts の wakeStatus)。起こせなければ理由を出す。文言は報告と同じ (wakeText) -->

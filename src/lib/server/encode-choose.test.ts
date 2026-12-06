@@ -79,6 +79,8 @@ describe("行をまとめる", () => {
       // CPU 秒が無い行は cores ÷ speed (= (utime + stime) ÷ 素材の長さ)
       cpu: (4 / 1 + 4 / 3) / 2,
       cores: 4,
+      // maxrss の無い行だけなら null (録画のエンコードの上限ではメモリで絞らない)
+      maxrss: null,
     });
   });
 
@@ -188,6 +190,15 @@ const x264 = measure({ bytes: 2400, speed: 4, cpu: 5, cores: 10 });
 const a310av1 = measure({ bytes: 1900, speed: 8, cpu: 0.3, cores: 1 });
 const a310h264 = measure({ bytes: 2200, speed: 9, cpu: 0.3, cores: 1 });
 
+/** メモリと環境変数では絞らない (本数はコアの数と 1 本が使うコアから出す) */
+const NO_LIMITS: RecordInput["limits"] = {
+  budget: Number.POSITIVE_INFINITY,
+  rss: null,
+  jobsKnown: true,
+  crashCap: null,
+  env: null,
+};
+
 function input(values: Partial<RecordInput> = {}): RecordInput {
   return {
     codecs: ["av1", "h264"],
@@ -201,7 +212,7 @@ function input(values: Partial<RecordInput> = {}): RecordInput {
     // 1 日 4 時間
     daily: 4 * 3600,
     cores: 22,
-    concurrency: 2,
+    limits: NO_LIMITS,
     pressure: false,
     ...values,
   };
@@ -523,7 +534,7 @@ describe("本番機と同じ形の機械", () => {
     // 1 日 6 時間
     daily: 6 * 3600,
     cores: 22,
-    concurrency: 4,
+    limits: NO_LIMITS,
     pressure: false,
   });
 

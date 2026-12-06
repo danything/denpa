@@ -1,5 +1,6 @@
 /**
- * **録画をエンコードする枠。数えるのはジョブではなく、エンコードする ffmpeg の本数** (`ENCODE_CONCURRENCY`)。
+ * **録画をエンコードする枠。数えるのはジョブではなく、エンコードする ffmpeg の本数。** 上限は測った値から出す
+ * (`encode-choice.recordLimitNow`。`ENCODE_CONCURRENCY` があればその本数以下)。
  *
  * コーデックをいくつも選んだ録画は、コーデックごとに ffmpeg を 1 本ずつ同時に動かす (`encoder.runJob`)。
  * ジョブで数えると、3 つ選んだ録画 1 本で ffmpeg が 3 本になり、ライブや追っかけ再生と CPU (GPU) を取り合う。
@@ -16,13 +17,6 @@
  * 再エンコードせずに書き直すだけのもの (チャプターを足す。`-c copy`) は数えない (軽い)。
  * その場の変換 (`transcode.ts`) とは別の枠で、こちらがあちらの枠を使うことはない
  */
-
-/**
- * **`ENCODE_CONCURRENCY` の既定** (`config.ts`)。エンコーダを測る ffmpeg は、メモリの値が 1 つも分かっていない間、
- * 録画のエンコードがこの本数 (`ENCODE_CONCURRENCY` が小さければそちら) より少ないときだけ動く (`encode-measure.ts`)。
- * 今は無い 3 本目の重い ffmpeg で、メモリの上限を超えないため
- */
-export const ENCODE_DEFAULT = 2;
 
 /** 返すと枠が空く。何度呼んでも 1 回だけ */
 export type Release = () => void;

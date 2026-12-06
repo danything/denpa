@@ -4,19 +4,18 @@
  */
 
 import { CODEC_LABEL, HW_EVERY, HW_SOFTWARE, type HwCodec } from "../hw";
+import {
+  HEADROOM,
+  type Limit,
+  type LimitInput,
+  recordLimit,
+} from "./encode-room";
 
 /**
  * **画質の目標より、これだけ低い所が 1 か所でもあれば「画質の劣る候補」にする (dB)。** GPU の値を選んだときに 2 か所とも
  * 許した幅 (−0.26 dB 以内) と、1 段粗くしたときに外れた幅 (−0.38〜−0.58 dB) の間 (docs/encode.md「GPU でエンコードする (VA-API)」)
  */
 export const QUALITY_MARGIN = 0.3;
-
-/**
- * **録画のエンコードに使ってよい CPU と GPU の割合。** 残りの 2 割はライブとその場の変換に残す。測った値ではなく、
- * 設計で決めた初期値 (ライブの記録から出す仕組みは作らない)。録画のエンコードは nice 19 で動くが、SMT の同じ物理コアの
- * もう一方は取り返せず、GPU には nice が効かないため、使い切る前提では見積もらない
- */
-export const HEADROOM = 0.8;
 
 /** 1 日の秒数。追いつくかは 1 日あたりで見る */
 export const DAY_SECONDS = 24 * 60 * 60;
@@ -29,6 +28,8 @@ export interface ChoiceRow {
   cpu_seconds: number | null;
   bytes: number | null;
   xpsnr: number | null;
+  /** メモリのピーク (バイト)。録画のエンコードの上限に使う */
+  maxrss?: number | null;
   busy: boolean;
   error: string | null;
 }
@@ -45,6 +46,8 @@ export interface RecordMeasure {
   cpu: number | null;
   /** 1 本が使うコアの数 (位置の平均)。ほかと並んで測った値 (`busy`) があれば null (小さく出るため) */
   cores: number | null;
+  /** メモリのピーク (位置のいちばん大きいもの。バイト)。分からなければ null */
+  maxrss?: number | null;
 }
 
 function mean(values: number[]): number {
@@ -53,6 +56,14 @@ function mean(values: number[]): number {
 
 function known(values: (number | null)[]): values is number[] {
   return values.every((v) => v !== null && Number.isFinite(v));
+}
+
+/** 行のメモリのピークのいちばん大きいもの。1 つも無ければ null */
+function rssOf(rows: readonly ChoiceRow[]): number | null {
+  const values = rows
+    .map((r) => r.maxrss ?? null)
+    .filter((v): v is number => v !== null && v > 0);
+  return values.length === 0 ? null : Math.max(...values);
 }
 
 /**
@@ -93,6 +104,7 @@ export function recordMeasure(
     speed: known(speeds) ? mean(speeds) : null,
     cpu: known(cpu) ? mean(cpu) : null,
     cores: known(cores) ? mean(cores) : null,
+    maxrss: rssOf(all),
   };
 }
 
@@ -240,6 +252,8 @@ export interface RecordPlan {
   need: number | null;
   /** 画質を満たすうちでいちばん速いものにしても追いつかない */
   behind: boolean;
+  /** 新しく始めるジョブの組で出した、録画のエンコードの上限 (`setLimit`) */
+  limit: Limit;
 }
 
 export interface RecordInput {
@@ -257,10 +271,37 @@ export interface RecordInput {
   daily: number;
   /** 使えるコアの数 (cgroup の上限があればそちら) */
   cores: number;
-  /** 録画のエンコードを並べる本数 */
-  concurrency: number;
+  /**
+   * 録画のエンコードの上限を出す材料 (`encode-room.recordLimit`)。並べる本数は候補の組ごとに出す。`rss` は実際のジョブのピーク
+   * (選んだエンコーダの測った値と大きいほうを使う)
+   */
+  limits: Omit<LimitInput, "avgCores" | "cores">;
   /** 待っている録画の元の TS が `RAW_DIR` の空きを埋めつつある (新しく始めるジョブだけ速い候補にする) */
   pressure: boolean;
+}
+
+/**
+ * **選んだ組の、録画のエンコードの上限** (`encode-room.recordLimit`)。1 本が使うコアの数は分かっているものの平均、
+ * メモリは選んだものの maxrss と実際のジョブのピークのいちばん大きいもの
+ */
+export function setLimit(
+  chosen: readonly (RecordCandidate | undefined)[],
+  o: { cores: number; limits: Omit<LimitInput, "avgCores" | "cores"> },
+): Limit {
+  const cores: number[] = [];
+  let rss = o.limits.rss ?? 0;
+  for (const candidate of chosen) {
+    const measure = candidate?.measure;
+    if (measure === null || measure === undefined) continue;
+    if (measure.cores !== null && measure.cores > 0) cores.push(measure.cores);
+    rss = Math.max(rss, measure.maxrss ?? 0);
+  }
+  return recordLimit({
+    ...o.limits,
+    cores: o.cores,
+    avgCores: cores.length === 0 ? null : mean(cores),
+    rss: rss > 0 ? rss : null,
+  });
 }
 
 function slotOf(candidate: RecordCandidate): Slot {
@@ -376,11 +417,15 @@ export function chooseRecord(input: RecordInput): RecordPlan {
   }
   const encoded = input.encode.filter((codec) => current.has(codec));
   const auto = encoded.filter((codec) => !manualOrders.has(codec));
-  const timeOf = (picked: Map<HwCodec, RecordCandidate | undefined>) =>
-    encodeTime(
-      encoded.map((codec) => picked.get(codec)),
-      input,
-    );
+  // 並べる本数は組ごとに出す (選んだエンコーダで 1 本が使うコアの数とメモリが変わるため)
+  const timeOf = (picked: Map<HwCodec, RecordCandidate | undefined>) => {
+    const chosen = encoded.map((codec) => picked.get(codec));
+    return encodeTime(chosen, {
+      daily: input.daily,
+      cores: input.cores,
+      concurrency: setLimit(chosen, input).limit,
+    });
+  };
 
   let time = timeOf(current);
   let behind = false;
@@ -431,6 +476,8 @@ export function chooseRecord(input: RecordInput): RecordPlan {
     time = best.time;
   }
 
+  /** 新しく始めるジョブが使う組 (待ち行列の決まりで替えたあと)。録画のエンコードの上限はこの組で出す */
+  const starting = new Map(current);
   const codecs = input.codecs.map((codec): CodecPlan => {
     const ranked = ranks.get(codec) ?? [];
     const manual = manualOrders.get(codec);
@@ -439,6 +486,7 @@ export function chooseRecord(input: RecordInput): RecordPlan {
     let chosen = current.get(codec);
     // 待ち行列の決まりは溜まっている間だけの一時の替え先なので、`need`・`behind` (ふだんの組で追いつくか) には入れない
     if (input.pressure) chosen = quicker(ranked, chosen);
+    starting.set(codec, chosen);
     const rest = ranked.filter((r) => r.candidate !== chosen);
     const first = ranked.find((r) => r.candidate === chosen);
     const good = ranked.some((r) => r.quality === "good");
@@ -453,7 +501,11 @@ export function chooseRecord(input: RecordInput): RecordPlan {
       short: !good && first?.quality === "poor" ? (first.short ?? null) : null,
     };
   });
-  return { codecs, daily: input.daily, need: time, behind };
+  const limit = setLimit(
+    encoded.map((codec) => starting.get(codec)),
+    input,
+  );
+  return { codecs, daily: input.daily, need: time, behind, limit };
 }
 
 /** 画質を満たすうちで、測った速さがいちばん速いもの */
