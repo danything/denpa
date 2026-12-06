@@ -137,7 +137,7 @@ describe("fetchAgent", () => {
     }
   });
 
-  test("合言葉の違う相手 (証しを返せない) は保存しない", async () => {
+  test("合言葉の違う相手 (proof を返せない) は保存しない", async () => {
     const liar = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",

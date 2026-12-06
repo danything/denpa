@@ -1,5 +1,5 @@
 /**
- * エージェントと組むときの鍵・証明書・証し (docs/agent.md「denpa とは TLS で組む」)。
+ * エージェントと組むときの鍵・証明書・proof (docs/agent.md「denpa とは TLS で組む」)。
  * DB にも置き場にも触らない (偽のエージェント `fake-agent.ts` が Node の Playwright からも読むため)
  */
 import {
@@ -112,7 +112,7 @@ export function createIdentity(name: string): Identity {
   };
 }
 
-/** 組むときの証し。base64url(HMAC-SHA256(合言葉, `denpa-pair/<役>\n<A>\n<D>`)) */
+/** 組むときの proof。base64url(HMAC-SHA256(合言葉, `denpa-pair/<役>\n<A>\n<D>`)) */
 export function pairProof(
   token: string,
   role: "client" | "agent",

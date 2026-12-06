@@ -76,8 +76,6 @@ RUN bash /src/asicen/build.sh /opt/asicen-userland --firmware
 # エージェントが要るのはこれで全部。実行ファイルが直に繋ぐのは libc と libm だけで、libssl は .NET が読む。
 # ASICEN の子プロセス (/opt/asicen-userland/denpa-asicen) は libstdc++ と libgcc_s も繋ぐ (土台にある)。
 # エージェントのポート (AGENT_PORT) は denpa と証明書で確かめ合う HTTPS なので、libssl を常に使う (AgentTls.cs)。
-# CARD_URL を https で指したときも .NET の HttpClient が libssl を読み、
-# 相手の証明書は ca-certificates で確かめる。
 # 子プロセスは ASICEN の機材の denpa-asicen と、適合テストの偽の選局 (`FAKE_TUNE`。`setsid sh -c`。ホストで組んだ
 # 実行ファイルで回すのでイメージには要らない)。時刻はどこも UTC で扱うので TZ も渡さない。
 #

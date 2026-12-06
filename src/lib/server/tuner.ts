@@ -346,7 +346,7 @@ const lastLists = new Map<number, AgentTuner[]>();
 
 /**
  * 全部のエージェントの、最後に返した一覧。**エージェントには訊かない** (ホームを開くたびに待たせないため)。
- * 予約の割り振り (`scheduler.resolveConflicts`) が割り振るたびに訊く。起動してから一度も返していなければ空
+ * 一覧は、エージェントに訊いたとき (`tunerList`。予約の割り振り・振り分け・設定の「チューナー」など) に新しくなる。起動してから一度も返していなければ空
  */
 export function lastTuners(): AgentTuner[] {
   return [...lastLists.values()].flat();

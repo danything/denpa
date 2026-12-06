@@ -88,7 +88,7 @@ function peerCertificate(
         servername: /^[\d.]+$|:/.test(url.hostname) ? undefined : url.hostname,
         /*
          * ここでは確かめない (まだ覚えていない相手の証明書を取得するので)。取った証明書は、このあと
-         * 合言葉の証し (pairProof) で相手が同じ合言葉を持つと確かめてからしか覚えない
+         * 合言葉から作った proof (`pairProof`) で相手が同じ合言葉を持つと確かめてからしか覚えない
          */
         rejectUnauthorized: false, // lgtm[js/disabling-certificate-validation]
         cert: identity.cert,
@@ -159,7 +159,7 @@ const agentText = (text: string): string =>
 
 /**
  * **合言葉で組み、相手の証明書を返す。** 保存はしない (環境変数のエージェントは `pair` が行に、画面から登録するものは
- * `agent-admin.ts` が新しい行に保存する)。相手の証明書は確かめずに取り、合言葉の証し (pairProof) が合ったときだけ返す
+ * `agent-admin.ts` が新しい行に保存する)。相手の証明書は確かめずに取り、合言葉から作った proof (`pairProof`) が合ったときだけ返す
  */
 export async function handshake(
   origin: string,
@@ -270,22 +270,19 @@ async function notPaired(res: Response): Promise<boolean> {
 
 /**
  * **画面から登録したエージェントと、保存した証明書で繋がらない** (合言葉を持たないので組み直せない)。
- * `changed` は相手の証明書が変わった、`unpaired` はエージェントに組んでいないと断られた (`tls/clients` から消された)。
- * どちらも登録用の URL を貼り直してもらう (設定の「エージェント」の「URL を変える」)
+ * 相手の証明書が変わったときに送出する。登録用の URL を貼り直してもらう (設定の「エージェント」の「URL を変える」)
  */
 export class AgentTrustError extends Error {
-  constructor(readonly kind: "changed" | "unpaired") {
+  constructor() {
     super(
-      kind === "changed"
-        ? "エージェントの証明書が変わりました。登録用の URL を貼り直してください"
-        : "エージェントにこの denpa の登録がありません。登録用の URL を貼り直してください",
+      "エージェントの証明書が変わりました。登録用の URL を貼り直してください",
     );
   }
 }
 
 /**
  * 保存した証明書 (`cert`) で、行の無い宛先を呼ぶ。付け替え (`agent-admin.moveAgent`) で、新しいアドレスの相手が
- * 同じエージェントかを確かめるときに使う。証明書が合わなければ `AgentTrustError` (`changed`)
+ * 同じエージェントかを確かめるときに使う。証明書が合わなければ `AgentTrustError`
  */
 export async function fetchAt(
   origin: string,
@@ -299,7 +296,7 @@ export async function fetchAt(
       tls: tlsOptions(ownIdentity(), cert),
     });
   } catch (error) {
-    if (isTrustError(error)) throw new AgentTrustError("changed");
+    if (isTrustError(error)) throw new AgentTrustError();
     throw error;
   }
 }
@@ -340,7 +337,7 @@ export async function fetchAgent(
   } catch (error) {
     if (!(error instanceof NeedsPairing)) throw error;
     if (target.pair === null && agentCert(target.id) !== null)
-      throw new AgentTrustError("changed");
+      throw new AgentTrustError();
   }
   if (init.signal?.aborted) throw init.signal.reason;
   await pair(target);

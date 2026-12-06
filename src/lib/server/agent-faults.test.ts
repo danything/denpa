@@ -56,7 +56,7 @@ describe("エージェントが知らせた機材の異常", () => {
     expect(rows()).toHaveLength(2);
   });
 
-  test("形が違えば残さず、前の記録の形が違うものは捨てて行だけ残す", () => {
+  test("形式が違えば残さず、前の記録の形式が違うものは捨てて行だけ残す", () => {
     expect(recordAgentFault(1, "main", null, NOW)).toBe(false);
     expect(recordAgentFault(1, "main", { at: "x", text: "a" }, NOW)).toBe(
       false,

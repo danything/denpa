@@ -60,7 +60,7 @@ export interface AudioEs {
  * **TS のパケットを順に受け取り、音声の ES が現れる位置を記録する。** ファイルを読むのは `scanAudioEs`。
  * 1 局に絞った TS を渡す (録画の TS は 1 局。PAT の最初の局を追う)
  */
-export class AudioEsScanner {
+class AudioEsScanner {
   private readonly pmt = new PmtTracker();
   /** PMT に挙がった音声の ES。PES を見る前のものも入る */
   private readonly listed = new Map<

@@ -50,7 +50,7 @@ export async function readAbout(agent: Agent): Promise<About> {
   } catch (error) {
     return {
       ...none,
-      trouble: error instanceof AgentTrustError ? error.kind : null,
+      trouble: error instanceof AgentTrustError ? "changed" : null,
     };
   }
 }

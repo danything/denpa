@@ -78,6 +78,8 @@ PR を出して自分でマージします。急ぐときは Actions から手�
 **ワーカーごとに denpa と偽エージェントと偽通知先と偽 EPGStation と偽 EpgTimerSrv を 1 式ずつ立てます** (`tests/stack.ts`)。
 ポートも置き場も DB も別なので、同時に走るファイル同士は互いに見えません (12 コアで 2 分半 → 50 秒)。
 
+- 定期処理 (番組表の取得・局の取り込み・片付けなど) は止め、テストがボタンや API で走らせる。間隔と番組表を読む待ち時間は、
+  テストだけが使う `DENPA_TEST_TIMING` で差し替える (`src/lib/server/test-timing.ts`。使う人向けの設定ではないので config.md には載せない)
 - ファイルの中は順番 (`fullyParallel: false`)。前のテストが作った予約や録画を次が当てにしてよい
 - ファイルをまたいでは当てにできない。実体のある録画が要るテストは `recordOne()` で自分のぶんを録る
 - アプリは開発サーバではなく組んだもの (`bun run build` → `adapter-bun`) をワーカーの数だけ
@@ -273,7 +275,7 @@ docker compose run --rm docs bun scripts/capture-demo.ts jikkyo-comments   # 実
 世帯は偽の hub でニコニコと連携してから撮ります。勢いは画面からの呼び出しに作り物の数を返すので、denpa のサーバは NX-Jikkyo に繋ぎません。
 
 出力は `docs/images/.capture/demo/<場面>.mp4` で、コミットしません。1920×1080・30 fps・H.264・音声なしで、140 秒を超えると止まります。
-カーソルはページに描いた矢印で、押すときはそこまで動かしてから同じ座標で押します。場面を足すときは `SCENES` に足します
+カーソルはページに描いた矢印で、押すときはそこまで動かしてから同じ座標で押します。場面を足すときは `SCENES` に足します。
 
 ### Windows のエージェントの署名
 
@@ -319,7 +321,7 @@ CM 検出 (`cm-decide`・`logo-detect` など) の調整も `packages/arib/` の
 乗っ取られた workflow から勝手に公開されないよう、npm 側ではこの workflow に `npm stage publish` だけを許しています。
 ステージに置いた時点で `arib-v<バージョン>` のタグが付くので、確定せずに却下したら、次は `version` を上げて出し直します。
 リポジトリの中では `exports` が TypeScript のまま (`src/*.ts`) を指していて、出すときだけ `packages/arib/scripts/manifest.ts` が
-組んだ `dist/` に向け直します
+組んだ `dist/` に向け直します。
 
 ## イメージ
 

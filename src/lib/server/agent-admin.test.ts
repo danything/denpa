@@ -99,7 +99,7 @@ describe("addAgent", () => {
     }
   });
 
-  test("形が違う・合言葉が無い・合言葉が違う・繋がらないなら、何をすればよいかを言って断る", async () => {
+  test("形式が違う・合言葉が無い・合言葉が違う・繋がらないなら、何をすればよいかを言って断る", async () => {
     await expect(addAgent("http://a:25252#pair=x")).rejects.toThrow(
       "https://ホスト:ポート#pair=… の形式で貼ってください",
     );
