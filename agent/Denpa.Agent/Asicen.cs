@@ -35,7 +35,7 @@ public static class AsicenUserland
     /// 無ければ Linux は <c>/opt/asicen-userland</c> (agent/Dockerfile)、Windows と macOS はエージェントの実行ファイルの隣の <c>asicen/</c>
     /// </summary>
     public static string Dir =>
-        Environment.GetEnvironmentVariable("ASICEN_USERLAND_DIR")
+        Config.Given("ASICEN_USERLAND_DIR")
         ?? (OperatingSystem.IsLinux() ? "/opt/asicen-userland" : Path.Combine(AppContext.BaseDirectory, "asicen"));
 
     /// <summary>ファームウェアのファイルの名前</summary>
@@ -62,7 +62,7 @@ public static class AsicenUserland
     {
         get
         {
-            if (Environment.GetEnvironmentVariable("ASICEN_FIRMWARE") is { Length: > 0 } given) return given;
+            if (Config.Given("ASICEN_FIRMWARE") is { Length: > 0 } given) return given;
             string[] places = [Path.Combine(Config.FromEnvironment().Dir, "firmware", FirmwareName), Path.Combine(Dir, "firmware", FirmwareName)];
             return places.FirstOrDefault(File.Exists) ?? places[0];
         }

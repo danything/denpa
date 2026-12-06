@@ -89,7 +89,7 @@ public static class UsbHost
     public static IUsbHost Current { get; } =
         OperatingSystem.IsWindows() ? new WinUsbHost()
         : OperatingSystem.IsMacOS() ? new IoKitUsbHost()
-        : OperatingSystem.IsLinux() && Environment.GetEnvironmentVariable("USB_BROKER") is { Length: > 0 } broker ? new BrokerUsbHost(broker)
+        : OperatingSystem.IsLinux() && Config.Given("USB_BROKER") is { Length: > 0 } broker ? new BrokerUsbHost(broker)
         : new SysfsUsbHost(UsbSysfs.Devices, UsbSysfs.DevUsb);
 
     /// <summary>アプリから USB を受け取っているか (Android で動いている印)</summary>
