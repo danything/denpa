@@ -278,7 +278,13 @@ public sealed class It930xBridge
     private readonly Action<string>? _trace;
     private readonly Lock _gate = new();
     private byte _sequence;
-    private bool _stale;
+
+    /// <summary>
+    /// 次のコマンドの前に、EP 0x81 に残っている応答を捨てる (<see cref="Drain"/>)。作ったときは true (最初のコマンドの前にも捨てる)。
+    /// 開き直す前の USB のハンドルで送ったコマンドの応答が残っていると、最初のコマンド (QUERYINFO) の応答と取り違えるため。
+    /// スリープからの復帰のあとに開き直したとき、QUERYINFO に 5 バイトの応答が返った記録がある (#3522。残っていた応答かは確かめていない)
+    /// </summary>
+    private bool _stale = true;
 
     /// <param name="sleep">待つ (ms)。テストは時計を進めるだけにする</param>
     /// <param name="trace">コマンドを 1 行ずつ出す先 (<c>--trace</c>)</param>
@@ -314,14 +320,15 @@ public sealed class It930xBridge
                 // 遅れて届いた応答を、次のコマンドの応答と取り違えないように捨てる (Drain)
                 _stale = true;
                 _trace?.Invoke($"応答なし 0x{command:X4} #{sequence:X2} ({timeoutMs} ms)");
-                throw new It930xException($"IT930x の応答がありません (コマンド 0x{command:X4}、{timeoutMs} ms)");
+                throw new It930xException(
+                    $"IT930x の応答がありません (コマンド 0x{command:X4}、送ったシーケンス番号 0x{sequence:X2}、{timeoutMs} ms)", It930xFailure.Timeout, command);
             }
             var reply = buffer[..got];
-            // 位置 1 は送ったシーケンス番号が返ると推定している (SDK は読まない)。実機で確かめるまでは記録に出すだけにする
+            // 位置 1 は送ったシーケンス番号が返ると推定している (SDK は読まない)。実機で確かめるまでは記録と失敗の文に出すだけにする
             _trace?.Invoke($"応答 #{(got > 1 ? reply[1] : 0):X2} {Convert.ToHexString(reply)} ({Stopwatch.GetElapsedTime(started).TotalMilliseconds:F1} ms)");
             try
             {
-                return It930xFrame.Parse(reply, replyLength, command);
+                return It930xFrame.Parse(reply, replyLength, command, sequence);
             }
             catch (It930xException)
             {
@@ -765,6 +772,30 @@ public sealed class It930xBridge
     {
         var reply = Command(It930xFrame.QueryInfo, [1], 4, timeoutMs);
         return (uint)((reply[0] << 24) | (reply[1] << 16) | (reply[2] << 8) | reply[3]);
+    }
+
+    /// <summary>
+    /// 動いているファームウェアのバージョンを確かめる (コマンドが失敗したあとに、機材が初期化されたかを見分けるため。<see cref="It930xDevice.Fail"/>)。
+    /// EP 0x81 に残っている応答を捨ててから QUERYINFO を送り、応答が無いか壊れていれば、もう 1 回だけ送る。
+    /// 2 回とも <see cref="It930xException"/> なら null を返す。USB の抜けなどほかの失敗は、そのまま呼ぶ側に返す
+    /// </summary>
+    public uint? Firmware()
+    {
+        It930xException? last = null;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                lock (_gate) _stale = true;
+                return Version();
+            }
+            catch (It930xException error)
+            {
+                last = error;
+            }
+        }
+        _trace?.Invoke($"QUERYINFO が 2 回とも失敗しました ({last?.Message})");
+        return null;
     }
 
     /// <summary>

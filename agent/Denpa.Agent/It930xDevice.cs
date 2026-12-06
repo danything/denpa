@@ -304,7 +304,9 @@ internal sealed class CxdBoard : IIt930xBoard
 /// <see cref="It930xTuner"/> の <c>_gate</c> → 受信機ごとの <c>_receiverGates</c> (<see cref="Frontend"/>・<see cref="CxdBoard.KeepMatching"/>) → <see cref="Cxd2856Frontend"/> の受信機の操作 →
 /// 同じバスの受信機で 1 つのバスのロック (<c>_buses</c>) → <see cref="It930xBridge"/> のコマンドのロック。<see cref="RestartStream"/> は <c>_gate</c> を持ったままブリッジのコマンドを送り、読み出しのスレッドが止まるのを待つ (読み出しのスレッドは <c>_gate</c> を取らない) (<c>_gate</c> → ブリッジのコマンドのロック)。LNB の給電の <c>_lnbGate</c> → ブリッジのコマンドのロック。
 /// <see cref="CxdBoard.KeepMatching"/> はほかの受信機の <c>_receiverGates</c> と受信機の操作を取るが、その受信機の <see cref="It930xTuner"/> の <c>_gate</c> は取らない
-/// (選局の途中なら、受信機の操作のロックで選局が終わるのを待つ)。I2C の並びが同じバスで交わらないことは It930xConcurrencyTests.cs で確かめる
+/// (選局の途中なら、受信機の操作のロックで選局が終わるのを待つ)。I2C の並びが同じバスで交わらないことは It930xConcurrencyTests.cs で確かめる。
+/// ファームウェアを確かめる <c>_firmwareGate</c> (<see cref="CheckFirmware"/>) は、受信機・バス・ブリッジのロックを持たずに取り (<see cref="It930xTuner"/> の <c>_gate</c>・<c>_openGate</c>・カードのセッションの中から)、
+/// 中でブリッジのコマンドのロックと <c>Holds</c> を取る。<c>Registry</c> → <c>Holds</c> の順もある
 /// </para>
 /// </summary>
 public sealed class It930xDevice
@@ -421,6 +423,31 @@ public sealed class It930xDevice
     /// <summary>USB が抜けた (<see cref="UsbGoneException"/>)。閉じるときに何も書かない。抜けていない失敗なら、閉じるときに受信機をスリープにして電源を切る</summary>
     private volatile bool _gone;
 
+    /// <summary>
+    /// ファームウェアが止まっている (<see cref="Fail"/> が QUERYINFO で確かめた)。開いたあとで機材が初期化された (OS のスリープからの復帰など) とみなす。
+    /// 閉じるときは入力を閉じるのを 1 回だけ試し、受信機のスリープ (次の段の I2C はファームウェアが要る) は送らない
+    /// </summary>
+    private volatile bool _lost;
+
+    /// <summary>エージェントを止めるために閉じた (<see cref="Shutdown(Func{string, bool})"/>)。選局の途中で閉じられたチューナーが、選局し直すかを分けるため</summary>
+    private volatile bool _shutdown;
+
+    private readonly Func<long> _nowMs;
+
+    /// <summary>開いたときに起動したファームウェアのバージョン (<see cref="It930xBoot.Version"/>)。<see cref="Fail"/> がこの値と比べる</summary>
+    private uint _firmware;
+
+    /// <summary>ファームウェアが動いているかを確かめるのを 1 つずつ通す (<see cref="CheckFirmware"/>)。ロックの順は「これ → ブリッジのコマンドのロック」</summary>
+    private readonly Lock _firmwareGate = new();
+
+    /// <summary>最後にファームウェアが動いていると確かめた時刻 (ms)。<see cref="_firmwareGate"/> の中で読み書きする</summary>
+    private long? _firmwareCheckedAt;
+
+    /// <summary>
+    /// ファームウェアが動いていると確かめたあと、確かめ直さずにその結果を使う間 (ms)。並べて選局している受信機が続けて失敗したときに、QUERYINFO を受信機の数だけ送らないため
+    /// </summary>
+    internal const int FirmwareRecheckMs = 1000;
+
     public string Port { get; }
     public It930xModel Model { get; }
     public It930xBridge Bridge { get; }
@@ -483,6 +510,18 @@ public sealed class It930xDevice
     /// <summary>閉じた (<see cref="Shutdown()"/> で、使っている側がいるまま閉じたときも)。閉じた機材の受信機には書かない</summary>
     public bool Closed => Volatile.Read(ref _closed);
 
+    /// <summary>ファームウェアが止まっていると確かめた (<see cref="Fail"/>)。使っている側は機材を返し、次に取る側が開き直す</summary>
+    public bool Lost => _lost;
+
+    /// <summary>エージェントを止めるために閉じた (<see cref="Shutdown()"/>)。このあとは開かない</summary>
+    public bool Stopped => _shutdown;
+
+    /// <summary>
+    /// 使っている側が、選局などを開き直した機材で 1 回だけやり直してよいか。ファームウェアが止まっていると確かめたか、
+    /// エージェントを止めるためではなく閉じられた (ほかの利用者が開き直すために閉じた) とき
+    /// </summary>
+    internal bool Reopenable => _lost || (Closed && !_shutdown);
+
     private It930xDevice(string port, It930xModel model, IUsbDevice usb, It930xBridge bridge, Action<int> sleep, Func<long> nowMs, Func<It930xDevice?>? link)
     {
         Port = port;
@@ -490,6 +529,7 @@ public sealed class It930xDevice
         _usb = usb;
         Bridge = bridge;
         _sleep = sleep;
+        _nowMs = nowMs;
         _link = model.Paired ? link : null;
         _demux = new It930xTsDemux(model.SyncBytes);
         _board = model.Demod switch
@@ -540,7 +580,24 @@ public sealed class It930xDevice
                 Devices.Remove(port);
                 device.Close();
             }
-            device = Open(port, open, sleep, nowMs, firmware, link);
+            lock (Holds)
+            {
+                if (Holds.TryGetValue(port, out var hold) && nowMs() < hold.UntilMs) throw new IOException(hold.Message);
+                Holds.Remove(port);
+            }
+            try
+            {
+                device = Open(port, open, sleep, nowMs, firmware, link);
+            }
+            catch (IOException error)
+            {
+                lock (Holds)
+                {
+                    Holds[port] = (nowMs() + OpenFailureHoldMs,
+                        $"{It930x.Model} ({port}) を開けなかったので、続けて電源を入れ直さないよう、{OpenFailureHoldMs / 1000} 秒は開き直しません (開けなかった理由: {error.Message})");
+                }
+                throw;
+            }
             device._users = 1;
             Devices[port] = device;
             return device;
@@ -548,9 +605,71 @@ public sealed class It930xDevice
     }
 
     /// <summary>
-    /// 開く。ファームウェアを起動し、次の段の I2C と GPIO と TS の経路を設定する (IT930x の仕様書 4.2・5・7.2)。
-    /// REBOOT で USB がつなぎ直されたときは、機材が戻るのを待って 1 回だけ開き直す
+    /// 開けなかったポートを、しばらく開き直さずに断る間 (ms)。開くたびに受信機の電源 (GPIOH7) を切って入れ直すので、
+    /// 同じ機材のほかの受信機やカードが続けて開こうとしても、短い間にオン/オフを繰り返さないため (短い間のオン/オフで TS が止まった記録がある。<see cref="IdleGrace"/>)
     /// </summary>
+    internal const int OpenFailureHoldMs = 5000;
+
+    /// <summary>
+    /// ファームウェアが止まった機材を開き直す間隔の下限 (ms)。前に止まってからこの間にまた止まったら、前に止まったときからこの長さがたつまで開き直さずに断る。
+    /// 断ったあとは、開き直せるようになる時刻を次の基準にする (<see cref="HoldAfterLost"/>)。
+    /// 開き直しのたびに電源をオン/オフするので、止まり続ける機材で繰り返さないため。長さは <see cref="IdleGrace"/> と同じにする
+    /// </summary>
+    internal const int LostReopenWindowMs = 30_000;
+
+    /// <summary>
+    /// ポートごとの、開き直さずに断る期限と、断るときの文 (<see cref="OpenFailureHoldMs"/>・<see cref="LostReopenWindowMs"/>)。
+    /// プロセスで 1 つなので、テストは機材ごとに別のポートの名前を使う
+    /// </summary>
+    private static readonly Dictionary<string, (long UntilMs, string Message)> Holds = [];
+
+    /// <summary>ポートごとの、最後にファームウェアが止まっていると確かめた時刻 (ms)</summary>
+    private static readonly Dictionary<string, long> LostAt = [];
+
+    /// <summary>
+    /// ファームウェアが止まっていると確かめたときに呼ぶ。前に止まってから <see cref="LostReopenWindowMs"/> の間にまた止まったなら、
+    /// その間は開き直さずに断るようにする (<see cref="Acquire(string)"/>)。断るようにしたら true。
+    /// 期限を過ぎたほかのポートの項目は、ここで消す (機材を挿し直してポートの名前が変わっても残らないように)
+    /// </summary>
+    private bool HoldAfterLost(long now)
+    {
+        lock (Holds)
+        {
+            foreach (var (port, seen) in LostAt.ToList())
+            {
+                if (port != Port && now - seen >= LostReopenWindowMs) LostAt.Remove(port);
+            }
+            foreach (var (port, hold) in Holds.ToList())
+            {
+                if (port != Port && now >= hold.UntilMs) Holds.Remove(port);
+            }
+            if (LostAt.TryGetValue(Port, out var at) && now - at < LostReopenWindowMs)
+            {
+                // 次に開き直せる時刻を、次の基準にする。止まり続けても、開き直しは LostReopenWindowMs ごとに 1 回になる。
+                // 断っている間は Acquire が開かないので、at より前にまた止まることは無い。あっても at までは断る
+                var until = now < at ? at : at + LostReopenWindowMs;
+                var message = $"[{Label}] ファームウェアが {LostReopenWindowMs / 1000} 秒のうちにまた止まりました。続けて電源を入れ直さないよう、"
+                    + $"あと {(until - now + 999) / 1000} 秒は開き直しません。続くときは、エージェントを再起動するか、PC の電源を入れ直してください";
+                Holds[Port] = (until, message);
+                LostAt[Port] = until;
+                Log.Fault(message);
+                return true;
+            }
+            LostAt[Port] = now;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 開く。ファームウェアを起動し、次の段の I2C と GPIO と TS の経路を設定する (IT930x の仕様書 4.2・5・7.2)。
+    /// REBOOT で USB がつなぎ直されたときは、機材が戻るのを待って 1 回だけ開き直す。
+    /// ブリッジのコマンドが失敗したら (<see cref="It930xException"/>)、USB を閉じて <see cref="OpenRetryWaitMs"/> 待ち、USB を開き直して 1 回だけやり直す (<see cref="OpenOnce"/>)
+    /// </summary>
+    /// <remarks>
+    /// スリープからの復帰のあと、エージェントの中で開き直すと 2 回とも失敗し (QUERYINFO に 5 バイトの応答、レジスタの書き込みに状態 0xFF)、
+    /// エージェントを再起動すると使えた記録がある (#3522)。違いは USB のハンドルを開き直したかと推定し (確かめていない)、やり直すときは USB から開き直す。
+    /// REBOOT は送らない (動いているファームウェアがあれば、起動の手順 (<see cref="It930xBridge.Start"/>) が送る)
+    /// </remarks>
     private static It930xDevice Open(
         string port, Func<(IUsbDevice Usb, It930xModel Model)> open, Action<int> sleep, Func<long> nowMs, Func<byte[]> firmware, Func<It930xDevice?>? link)
     {
@@ -564,9 +683,47 @@ public sealed class It930xDevice
             throw new IOException(error.Message, error);
         }
         var started = Stopwatch.StartNew();
+        try
+        {
+            return OpenOnce(port, open, sleep, nowMs, code, link, started, retry: false);
+        }
+        catch (It930xException error)
+        {
+            Log.Write($"[{It930x.Model} {port}] 開けませんでした ({error.Message})。USB を閉じて {OpenRetryWaitMs} ms 待ち、USB から開き直してもう一度試します");
+            sleep(OpenRetryWaitMs);
+            return OpenOnce(port, open, sleep, nowMs, code, link, started, retry: true);
+        }
+    }
+
+    /// <summary>開くのをやり直すまでの待ち (ms。仕様書に無い。REBOOT で USB がつなぎ直されるのを待つ <see cref="It930xProbe.Reopen"/> の最初の待ちと同じ)</summary>
+    internal const int OpenRetryWaitMs = 500;
+
+    /// <summary>
+    /// USB を開いて、機材を 1 回開く (<see cref="Open"/>)。失敗したら USB を閉じてから例外を送出する。
+    /// やり直しのとき (<paramref name="retry"/>) は、最初のコマンドの前に EP 0x02 と EP 0x81 のストールをクリアする (Windows は WinUsb_ResetPipe。ホストの側のデータトグルも戻る)。
+    /// どちらのときも、ブリッジは最初のコマンドの前に EP 0x81 に残っている応答を捨てる (<see cref="It930xBridge"/>)
+    /// </summary>
+    private static It930xDevice OpenOnce(
+        string port, Func<(IUsbDevice Usb, It930xModel Model)> open, Action<int> sleep, Func<long> nowMs, byte[] code, Func<It930xDevice?>? link,
+        Stopwatch started, bool retry)
+    {
         var (usb, model) = open();
         try
         {
+            if (retry)
+            {
+                foreach (var endpoint in new[] { It930xBridge.CommandOut, It930xBridge.ReplyIn })
+                {
+                    try
+                    {
+                        usb.ClearHalt(endpoint);
+                    }
+                    catch (IOException error) when (error is not UsbGoneException)
+                    {
+                        Log.Write($"[{model.Name} {port}] EP 0x{endpoint:X2} のストールをクリアできませんでした ({error.Message})。続けます");
+                    }
+                }
+            }
             var bridge = new It930xBridge(usb, sleep);
             It930xBoot boot;
             // 開いたときに前のファームウェアが動いていたか (REBOOT した)。REBOOT で USB がつなぎ直されたときは、開き直したあとの起動では動いていないと読むので、ここで覚える
@@ -584,10 +741,10 @@ public sealed class It930xDevice
                 boot = bridge.Start(code);
                 rebooted = true;
             }
-            var device = new It930xDevice(port, model, usb, bridge, sleep, nowMs, link);
+            var device = new It930xDevice(port, model, usb, bridge, sleep, nowMs, link) { _firmware = boot.Version };
             device.Setup(rebooted);
             device.OpenMs = started.ElapsedMilliseconds;
-            Log.Write($"[{device.Label}] 開きました (ファームウェア {It930xBoot.Format(boot.Version)}{(rebooted ? "、REBOOT した" : "")}、{device.OpenMs} ms)");
+            Log.Write($"[{device.Label}] 開きました (ファームウェア {It930xBoot.Format(boot.Version)}{(rebooted ? "、REBOOT した" : "")}{(retry ? "、やり直して開いた" : "")}、{device.OpenMs} ms)");
             return device;
         }
         catch
@@ -1051,6 +1208,8 @@ public sealed class It930xDevice
         {
             // 止めている途中・閉じている途中の失敗 (転送要求の取り消し、入力を閉じて EP 0x84 をリセットした読み出し) は、止める側・閉じる側が片付ける
             if (_stopping || _closing) return;
+            // ファームウェアが止まっていると確かめた機材は、出口を終わらせて記録も送ってある。入力は閉じるときに 1 回だけ閉じる (Close)
+            if (_lost) return;
             // IOException でない失敗 (受信機ごとに分ける処理の不具合など) も同じく片付ける。スレッドごと落ちると、入力を開けたまま読む側がいなくなる
             // EP 0x84 の読み出しは全部の受信機で 1 本なので、読めなくなったら機材ごと使えないものとし、次の選局で開き直す
             _faulted = true;
@@ -1309,12 +1468,86 @@ public sealed class It930xDevice
     /// <summary>電源の連動のために、Q3 のもう片方の側を取っているか (テストのため)</summary>
     internal bool Linked => _linked is not null;
 
-    /// <summary>失敗が USB の抜けなら使えないものとする (次に取る側は開き直す)</summary>
+    /// <summary>
+    /// 受信機やカードの操作の失敗を伝える。USB の抜けなら使えないものとする (次に取る側は開き直す)。
+    /// ブリッジのコマンドの失敗 (<see cref="It930xException"/>。中の例外も見る) なら、ファームウェアが開いたときのまま動いているかを確かめ (<see cref="CheckFirmware"/>)、
+    /// 止まっていれば使えないものとする。動いていれば、その受信機かカードだけの失敗のままにする (ほかの受信機は流し続ける)。
+    /// 閉じた・閉じている途中・もう使えないものとした機材では、確かめない
+    /// </summary>
     public void Fail(Exception error)
     {
-        if (error is not UsbGoneException && error.InnerException is not UsbGoneException) return;
-        _gone = true;
-        _faulted = true;
+        if (error is UsbGoneException || error.InnerException is UsbGoneException)
+        {
+            _gone = true;
+            _faulted = true;
+            return;
+        }
+        if (_faulted || _closing || Closed) return;
+        for (var inner = error; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is not It930xException failure) continue;
+            CheckFirmware(failure.Message);
+            return;
+        }
+    }
+
+    /// <summary>
+    /// ファームウェアが開いたときのまま動いているかを確かめる (<see cref="It930xBridge.Firmware"/>)。止まっていれば true を返す。
+    /// 止まっていれば、機材を使えないものにし (<see cref="Lost"/>)、流している出口を全部、理由を付けて終わらせ、denpa に記録を送る。
+    /// 並べて呼ばれたら 1 つずつ確かめ、あとの呼び出しは前の結果を使う (止まっていればもう使えないものになっていて、動いていれば <see cref="FirmwareRecheckMs"/> の間は確かめ直さない)
+    /// </summary>
+    /// <param name="why">確かめるきっかけ (記録に出す失敗の文)</param>
+    internal bool CheckFirmware(string why)
+    {
+        lock (_firmwareGate)
+        {
+            if (_lost) return true;
+            if (_faulted || _closing || Closed) return false;
+            var now = _nowMs();
+            if (_firmwareCheckedAt is { } checkedAt && now - checkedAt >= 0 && now - checkedAt < FirmwareRecheckMs) return false;
+            string seen;
+            try
+            {
+                var version = Bridge.Firmware();
+                if (version == _firmware)
+                {
+                    _firmwareCheckedAt = now;
+                    return false;
+                }
+                seen = version switch
+                {
+                    null => "QUERYINFO に 2 回とも応答が無いか、壊れた応答が返りました",
+                    0 => "QUERYINFO のバージョンが 0 です",
+                    { } other => $"QUERYINFO のバージョンが {It930xBoot.Format(other)} に変わっています",
+                };
+            }
+            catch (UsbGoneException)
+            {
+                _gone = true;
+                _faulted = true;
+                return false;
+            }
+            catch (ObjectDisposedException)
+            {
+                // 確かめている間に閉じられた。閉じた機材は次に取る側が開き直す
+                return false;
+            }
+            catch (IOException error)
+            {
+                seen = $"QUERYINFO を送れません ({error.Message})";
+            }
+            // 確かめている間に閉じられたなら、閉じたために応答が無かったこともある (USB を閉じたあとの失敗は ObjectDisposedException とは限らない)
+            if (_closing || Closed) return false;
+            _lost = true;
+            _faulted = true;
+            var next = HoldAfterLost(_nowMs()) ? "続けて止まったため、しばらく開き直しません" : "次に使うときに開き直します";
+            var reason = $"{Label} のファームウェアが止まっています。{next}";
+            for (var input = 0; input < It930xBridge.TsInputs; input++) _demux.Detach(input)?.Complete(reason);
+            FaultOnce("lost",
+                $"[{Label}] ファームウェアが止まっています (開いたときのバージョン {It930xBoot.Format(_firmware)}。{seen})。"
+                + $"スリープからの復帰などで機材が初期化されたとみなし、{next} (きっかけ: {why})");
+            return true;
+        }
     }
 
     /// <summary>返す。開いたままにする (USB が抜けていれば閉じる)</summary>
@@ -1451,6 +1684,8 @@ public sealed class It930xDevice
             _stopped = before is null ? which : port => before(port) || which(port);
             var open = Devices.Keys.Where(which).ToList();
             if (open.Count > 0) Log.Write($"止めるので、{It930x.Model} を閉じます (USB のポート {string.Join("、", open)})");
+            // 選局の途中で閉じられたチューナーが、開き直して選局し直さないように印を付ける (It930xTuner.Tune)
+            foreach (var port in open) Devices[port]._shutdown = true;
             CloseAll(which);
         }
     }
@@ -1474,9 +1709,20 @@ public sealed class It930xDevice
          * 書かずに閉じると、受信機の電源と LNB の給電が入ったまま残る
          */
         var write = !_gone;
+        var lost = _lost && write;
         // 入力を閉じて EP 0x84 をリセットしてから読み出しを止める (SDK の DRV_ResetRxPort)。読む側がいないまま、ブリッジに TS を溜めない
         var inputsClosed = write && CloseInputs();
-        if (inputsClosed)
+        if (lost)
+        {
+            /*
+             * ファームウェアが止まった機材も、入力を閉じるのは 1 回だけ試す (入力が開いたまま読み出しを止めると、電源を抜くまで戻らない溢れが残るため。It930xOverflow)。
+             * 受信機のスリープは次の段の I2C で、ファームウェアが要るので送らない。閉じられなければ、ほかには何も書かない
+             */
+            Log.Write(inputsClosed
+                ? $"[{Label}] ファームウェアが止まっているので、TS の入力を閉じたあと、受信機をスリープにせずに LNB の給電と電源を切ります"
+                : $"[{Label}] ファームウェアが止まっていて TS の入力も閉じられなかったので、ほかには何も書かずに閉じます");
+        }
+        else if (inputsClosed)
         {
             // 次に開いたときに溢れていたら、閉じる前から溢れていたのか、閉じたあとに溢れたのかを記録で分ける
             var overflow = WatchOverflow("閉じるとき");
@@ -1489,11 +1735,33 @@ public sealed class It930xDevice
         }
         StopReader();
         for (var input = 0; input < It930xBridge.TsInputs; input++) _demux.Detach(input)?.Complete();
-        if (inputsClosed) Quiet();
+        if (inputsClosed)
+        {
+            if (lost) PowerOffLost();
+            else Quiet();
+        }
         _usb.Dispose();
         Log.Write($"[{Label}] 閉じました");
         // 取っていたもう片方の側を返す (USB を閉じたあと。一覧のロックは持っている)
         Unlink();
+    }
+
+    /// <summary>
+    /// ファームウェアが止まった機材の LNB の給電と電源を切る (<see cref="Close"/>)。ブリッジのレジスタの書き込みだけで、受信機には書かない。
+    /// 電源が GPIOH3 の機種も、受信機を閉じる代わりにここで切る
+    /// </summary>
+    private void PowerOffLost()
+    {
+        try
+        {
+            if (Model.Lnb && LnbUsers > 0) Bridge.Gpio(11, false);
+            Power(false);
+            _sleep(PowerOffWaitMs);
+        }
+        catch (IOException error)
+        {
+            Log.Write($"[{Label}] 電源を切れませんでした ({error.Message})");
+        }
     }
 
     /// <summary>受信機を全部スリープにし、電源を切る (<see cref="Close"/>)。受信機 1 つのスリープに失敗しても、ほかの受信機と電源は切る</summary>
@@ -1603,12 +1871,17 @@ public sealed class It930xTuner : ITuneDevice
         if (!_gate.TryEnter()) return null;
         try
         {
-            if (_frontend is not { } frontend || _output is null) return null;
+            if (_frontend is not { } frontend || _output is null || _device is { Closed: true } or { Lost: true }) return null;
             return frontend.Signal();
         }
         catch (IOException error)
         {
             _device?.Fail(error);
+            return null;
+        }
+        catch (ObjectDisposedException)
+        {
+            // 読んでいる間に機材が閉じられた (開き直すため・止めるため)
             return null;
         }
         finally
@@ -1642,11 +1915,15 @@ public sealed class It930xTuner : ITuneDevice
         {
             try
             {
-                return _output is null ? null : _frontend?.SatelliteStreams();
+                return _output is null || _device is { Closed: true } or { Lost: true } ? null : _frontend?.SatelliteStreams();
             }
             catch (IOException error)
             {
                 _device?.Fail(error);
+                return null;
+            }
+            catch (ObjectDisposedException)
+            {
                 return null;
             }
         }
@@ -1659,7 +1936,7 @@ public sealed class It930xTuner : ITuneDevice
         {
             try
             {
-                if (_output is null || _frontend is null || _device is null) return [];
+                if (_output is null || _frontend is null || _device is null or { Closed: true } or { Lost: true }) return [];
                 var notes = _frontend.Notes();
                 // 給電しているときは、短絡の検出の入力も出す (TC90522 の仕様書 12 の 15)
                 return _device.LnbSense() is { } ok
@@ -1669,6 +1946,10 @@ public sealed class It930xTuner : ITuneDevice
             catch (IOException error)
             {
                 _device?.Fail(error);
+                return [];
+            }
+            catch (ObjectDisposedException)
+            {
                 return [];
             }
         }
@@ -1689,6 +1970,10 @@ public sealed class It930xTuner : ITuneDevice
             catch (IOException error)
             {
                 _device?.Fail(error);
+                return [];
+            }
+            catch (ObjectDisposedException)
+            {
                 return [];
             }
         }
@@ -1736,85 +2021,103 @@ public sealed class It930xTuner : ITuneDevice
         }
         lock (_gate)
         {
-            _attempted = false;
-            // 受けられない種別は、機材に触る前に断る。機種は開かずに調べ、分からなければ開いたあとに確かめる
-            _model ??= _device?.Model ?? _identify?.Invoke();
-            if (_model is { } known) Check(tuning, known);
-            StopOutput();
-            IsdbcLocked = false;
-            Tsmf = null;
-            Tlv = null;
-            IsdbcFailedSignal = null;
-            IsdbcLockFailures = [];
-            // 抜けた・TS を読めなくなった・止めるときに閉じた機材は返して、開き直す (止めたあとは開かずに断る)
-            if (_device is { Faulted: true } or { Closed: true }) Drop();
+            /*
+             * 開いたままの機材のファームウェアが止まっていた (OS のスリープからの復帰などで初期化された) ときと、ほかの利用者が開き直すために
+             * 選局の途中で機材を閉じたときは、開き直した機材で 1 回だけ選局し直す (It930xDevice.Reopenable)。1 回目の失敗が機材を返すので、2 回目は Acquire が開き直す
+             */
+            if (!TuneOnce(tuning, last: false)) TuneOnce(tuning, last: true);
+        }
+    }
+
+    /// <summary>
+    /// 1 回選局する (<see cref="Tune"/>)。<c>_gate</c> の中で呼ぶ。開き直した機材で選局し直してよい失敗で、<paramref name="last"/> でなければ、機材を返して false を返す
+    /// </summary>
+    private bool TuneOnce(ChannelTable.Tuning tuning, bool last)
+    {
+        _attempted = false;
+        // 受けられない種別は、機材に触る前に断る。機種は開かずに調べ、分からなければ開いたあとに確かめる
+        _model ??= _device?.Model ?? _identify?.Invoke();
+        if (_model is { } known) Check(tuning, known);
+        StopOutput();
+        IsdbcLocked = false;
+        Tsmf = null;
+        Tlv = null;
+        IsdbcFailedSignal = null;
+        IsdbcLockFailures = [];
+        // 抜けた・TS を読めなくなった・ファームウェアが止まった・閉じた機材は返して、開き直す (止めたあとは開かずに断る)
+        if (_device is { Faulted: true } or { Closed: true }) Drop();
+        try
+        {
+            _device ??= _acquire();
+            if (_model != _device.Model)
+            {
+                _model = _device.Model;
+                Check(tuning, _model);
+            }
+            // 全体の溢れが立ったまま TS が届かないと確かめた機材は、受信機に触らずに断り、30 秒待たせずにほかのチューナーへ回させる (TunerPool)。
+            // 使っている側 (ほかの受信機・カード) がいなくなって閉じたあとに取るときは、開き直して溢れを読み直す
+            if (_device.Jammed is { } jammed) Refuse(jammed);
+            _frontend = _device.Frontend(_receiver);
+            // 給電を入れてから選局する (順は IT930x の仕様書 8。LNB が出力を出すまでの待ちは仕様書に無く、ロックの待ち (3 秒) に含める)
+            _device.Lnb(_receiver, tuning.Satellite && _lnb == Lnb15v);
+            _attempted = true;
+            var locked = _frontend.Tune(tuning);
+            if (tuning.IsdbC) IsdbcLocked = locked;
+            // ずらした周波数でロックしたときは、表の周波数の失敗を残さない (選局は成功したので記録に出さない)
+            if (tuning.IsdbC && !locked) IsdbcLockFailures = _frontend.IsdbcLockFailures;
+            if (!locked) throw new IOException(ITuneDevice.SyncFailed);
+            // 選局 (起動・RT710・ロック) のあいだに溢れが立ったかを、流し始める前に記録で絞る (PX-Q3PE4 の衛星。2026-11-11)
+            _device.WatchOverflow($"受信機 {_receiver} を選局したあと");
+            // TSMF で TS を選ぶ処理は ISDB-C のときだけ通す (CXD2856 の仕様書 10.1)。ロックのあとで作る (CXD2856 の仕様書 8.7 の「パケットごとの処理」の 1)。
+            // TSMF の判定の状態は、選局のたびに TsmfSelector を作り直して最初に戻す
+            var tsmf = tuning.IsdbC ? new TsmfSelector(tuning.TsmfIndex) : null;
+            Tsmf = tsmf;
+            // 選んだ TS が分割 TLV なら TLV パケットに組み立てる (どちらかは TSMF の判定で決まるので、ISDB-C なら作っておく)
+            var tlv = tsmf is null ? null : new SplitTlv();
+            Tlv = tlv;
+            var output = new It930xTsOutput(tsmf, tlv);
+            var before = _device.InputPackets(_receiver);
+            _device.Attach(_receiver, output);
+            _output = output;
+            // 受信を始めるときに、復調器の TS の端子を出す (TC90522 の仕様書 9.1)
+            _frontend.Stream(true);
+            // 全体の溢れが立っていて、TS が届くかを確かめていなければ、この受信機の TS が届くかを確かめる (流し始める前に読んだ溢れで決める)
+            if (_device.Unconfirmed is { } suspect) Probe(_device, suspect, output, before, countLoss: tsmf is null);
+            if (tsmf is not null) WaitTsmf(_frontend, tsmf);
+        }
+        catch (ObjectDisposedException error) when (_device is { Closed: true } device)
+        {
+            // 選局の途中で機材を閉じられた。止めるために閉じた (Shutdown は選局が終わるのを待たない) なら、閉じた USB に書いた失敗は、止めたことが分かる文にして返す
+            if (device.Stopped) throw new IOException($"止めるので、選局の途中で {device.Model.Name} ({device.Port}) を閉じました", error);
+            // ほかの利用者が、ファームウェアが止まった機材を開き直すために閉じた。機材を返し、開き直した機材で選局し直す
+            Drop();
+            if (!last) return false;
+            throw new IOException($"選局の途中で {device.Model.Name} ({device.Port}) が閉じられました (ほかの利用者が開き直したため)", error);
+        }
+        catch (IOException error)
+        {
+            if (_device is not { } device) throw;
+            /*
+             * 選局できなかった受信機は給電の要求を取り下げる (受けていない受信機のために LNB を入れたままにしない。IT930x の仕様書 8 は前の指定に戻すと書く)。
+             * 閉じた機材とファームウェアが止まった機材には書かない (閉じるときに電源を切る)。確かめたあとに閉じられて書けなくても、元の失敗を返す
+             */
             try
             {
-                _device ??= _acquire();
-                if (_model != _device.Model)
-                {
-                    _model = _device.Model;
-                    Check(tuning, _model);
-                }
-                // 全体の溢れが立ったまま TS が届かないと確かめた機材は、受信機に触らずに断り、30 秒待たせずにほかのチューナーへ回させる (TunerPool)。
-                // 使っている側 (ほかの受信機・カード) がいなくなって閉じたあとに取るときは、開き直して溢れを読み直す
-                if (_device.Jammed is { } jammed) Refuse(jammed);
-                _frontend = _device.Frontend(_receiver);
-                // 給電を入れてから選局する (順は IT930x の仕様書 8。LNB が出力を出すまでの待ちは仕様書に無く、ロックの待ち (3 秒) に含める)
-                _device.Lnb(_receiver, tuning.Satellite && _lnb == Lnb15v);
-                _attempted = true;
-                var locked = _frontend.Tune(tuning);
-                if (tuning.IsdbC) IsdbcLocked = locked;
-                // ずらした周波数でロックしたときは、表の周波数の失敗を残さない (選局は成功したので記録に出さない)
-                if (tuning.IsdbC && !locked) IsdbcLockFailures = _frontend.IsdbcLockFailures;
-                if (!locked) throw new IOException(ITuneDevice.SyncFailed);
-                // 選局 (起動・RT710・ロック) のあいだに溢れが立ったかを、流し始める前に記録で絞る (PX-Q3PE4 の衛星。2026-11-11)
-                _device.WatchOverflow($"受信機 {_receiver} を選局したあと");
-                // TSMF で TS を選ぶ処理は ISDB-C のときだけ通す (CXD2856 の仕様書 10.1)。ロックのあとで作る (CXD2856 の仕様書 8.7 の「パケットごとの処理」の 1)。
-                // TSMF の判定の状態は、選局のたびに TsmfSelector を作り直して最初に戻す
-                var tsmf = tuning.IsdbC ? new TsmfSelector(tuning.TsmfIndex) : null;
-                Tsmf = tsmf;
-                // 選んだ TS が分割 TLV なら TLV パケットに組み立てる (どちらかは TSMF の判定で決まるので、ISDB-C なら作っておく)
-                var tlv = tsmf is null ? null : new SplitTlv();
-                Tlv = tlv;
-                var output = new It930xTsOutput(tsmf, tlv);
-                var before = _device.InputPackets(_receiver);
-                _device.Attach(_receiver, output);
-                _output = output;
-                // 受信を始めるときに、復調器の TS の端子を出す (TC90522 の仕様書 9.1)
-                _frontend.Stream(true);
-                // 全体の溢れが立っていて、TS が届くかを確かめていなければ、この受信機の TS が届くかを確かめる (流し始める前に読んだ溢れで決める)
-                if (_device.Unconfirmed is { } suspect) Probe(_device, suspect, output, before, countLoss: tsmf is null);
-                if (tsmf is not null) WaitTsmf(_frontend, tsmf);
+                if (!device.Closed && !device.Lost) device.Lnb(_receiver, false);
             }
-            catch (ObjectDisposedException error) when (_device is { Closed: true } device)
+            catch (Exception cleanup) when (cleanup is IOException or ObjectDisposedException)
             {
-                // 選局の途中で、止めるために機材を閉じられた (Shutdown は選局が終わるのを待たない)。閉じた USB に書いた失敗は、止めたことが分かる文にして返す
-                throw new IOException($"止めるので、選局の途中で {device.Model.Name} ({device.Port}) を閉じました", error);
+                // 元の失敗を返す
             }
-            catch (IOException error)
-            {
-                if (_device is { } device)
-                {
-                    /*
-                     * 選局できなかった受信機は給電の要求を取り下げる (受けていない受信機のために LNB を入れたままにしない。IT930x の仕様書 8 は前の指定に戻すと書く)。
-                     * 止めるために閉じた機材には書かない (閉じたときに電源を切っている)。確かめたあとに閉じられて書けなくても、元の失敗を返す
-                     */
-                    try
-                    {
-                        if (!device.Closed) device.Lnb(_receiver, false);
-                    }
-                    catch (Exception cleanup) when (cleanup is IOException or ObjectDisposedException)
-                    {
-                        // 元の失敗を返す
-                    }
-                    device.Fail(error);
-                    if (device.Faulted) Drop();
-                }
-                if (error is UsbGoneException) throw new IOException($"{error.Message}。挿し直してください", error);
-                throw;
-            }
+            // ブリッジのコマンドの失敗なら、ファームウェアが止まっていないかを確かめる (止まっていれば Faulted になる)
+            device.Fail(error);
+            if (device.Faulted) Drop();
+            // 閉じられた機材は、次の選局の始めに返す
+            if (!last && device.Reopenable) return false;
+            if (error is UsbGoneException) throw new IOException($"{error.Message}。挿し直してください", error);
+            throw;
         }
+        return true;
     }
 
     /// <summary>最後の J.83B か ISDB-C の選局で受けた周波数 (Hz。<c>--tune</c> が出す)。どちらでもなければ null</summary>
@@ -2033,6 +2336,10 @@ public sealed class It930xTuner : ITuneDevice
             _device?.Fail(error);
             Log.Write($"[{_name}] TS を止められませんでした ({error.Message})");
         }
+        catch (ObjectDisposedException)
+        {
+            // 止める前に機材が閉じられた (閉じるときに出口を終わらせ、受信機も止めている)
+        }
     }
 
     /// <summary>受信機を閉じ、LNB の給電の要求を取り下げる (<see cref="It930xDevice.Rest(int)"/>)。失敗は機材に記録して続ける (このあと機材を返すため)</summary>
@@ -2046,6 +2353,10 @@ public sealed class It930xTuner : ITuneDevice
         {
             device.Fail(error);
             Log.Write($"[{_name}] スリープにできませんでした ({error.Message})");
+        }
+        catch (ObjectDisposedException)
+        {
+            // 閉じられた機材は、閉じるときに受信機をスリープにしている
         }
     }
 

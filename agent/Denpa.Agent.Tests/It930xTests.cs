@@ -68,6 +68,51 @@ public class It930xTests
         await Assert.That(checksum.Message).Contains("チェックサム");
         var status = Assert.Throws<It930xException>(() => It930xFrame.Parse(Reply(0x05, 0x12, 0x34), 2, 0x0001));
         await Assert.That(status.Message).Contains("状態 0x05");
+        await Assert.That(status.Failure).IsEqualTo(It930xFailure.Status);
+        await Assert.That(shortReply.Failure).IsEqualTo(It930xFailure.Broken);
+    }
+
+    /// <summary>
+    /// **データの無い応答 (5 バイト) で状態が 0 でなければ、長さの違いより先に状態のエラーにする。** 失敗の文には、送ったシーケンス番号と応答の位置 1 を添える (#3522)
+    /// </summary>
+    [Test]
+    public async Task データの無い応答で状態が_0_でなければ状態のエラーにし_シーケンス番号を添える()
+    {
+        var error = Assert.Throws<It930xException>(() => It930xFrame.Parse(Reply(0xFF), 4, It930xFrame.QueryInfo, 7));
+        await Assert.That(error.Failure).IsEqualTo(It930xFailure.Status);
+        await Assert.That(error.Status).IsEqualTo((byte)0xFF);
+        await Assert.That(error.Command).IsEqualTo(It930xFrame.QueryInfo);
+        await Assert.That(error.Message).IsEqualTo("IT930x がエラーを返しました (コマンド 0x0022、送ったシーケンス番号 0x07、応答の位置 1 は 0x03、状態 0xFF。データの無い応答)");
+        // 状態が 0 なら、長さの違いのまま
+        var broken = Assert.Throws<It930xException>(() => It930xFrame.Parse(Reply(0), 4, It930xFrame.QueryInfo, 7));
+        await Assert.That(broken.Message).Contains("長さ 5 バイト、期待は 9 バイト");
+    }
+
+    /// <summary>**作ったばかりのブリッジも、最初のコマンドの前に EP 0x81 に残っている応答を捨てる** (前のハンドルの応答と取り違えない)</summary>
+    [Test]
+    public async Task 作ったばかりのブリッジも最初のコマンドの前に残っている応答を捨てる()
+    {
+        var usb = new FakeIt930x { Running = 0x01020304 };
+        usb.Late(Reply(0xFF));
+        var (bridge, _) = Bridge(usb);
+        await Assert.That(bridge.Version()).IsEqualTo(0x01020304u);
+    }
+
+    /// <summary>
+    /// **ファームウェアを確かめる QUERYINFO は、応答が無いか壊れていれば 1 回だけ送り直す。** 2 回とも失敗したら null。遅れて届いた応答は先に捨てる
+    /// </summary>
+    [Test]
+    public async Task ファームウェアを確かめる_QUERYINFO_は失敗したら_1_回だけ送り直す()
+    {
+        var usb = new FakeIt930x { Running = 0x01020304, KeepLate = true };
+        var (bridge, _) = Bridge(usb);
+        usb.Silent = 1;
+        await Assert.That(bridge.Firmware()).IsEqualTo(0x01020304u);
+        usb.Log.Clear();
+        usb.Silent = 2;
+        usb.KeepLate = false;
+        await Assert.That(bridge.Firmware()).IsNull();
+        await Assert.That(usb.Log).IsEquivalentTo(new[] { "QUERYINFO", "QUERYINFO" });
     }
 
     // ---------------------------------------------------------------------

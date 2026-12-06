@@ -107,22 +107,42 @@ public sealed class It930xCard : ICardLink
     /// <summary>
     /// リセットして ATR を返す。**T=1 の準備が済んでいて、カードがあれば、リセットし直さずにその ATR を返す**。送受信が失敗したあとはリセットし直す
     /// </summary>
+    /// <remarks>
+    /// 機材のファームウェアが止まっていたら (OS のスリープからの復帰などで初期化された。<see cref="It930xDevice.Lost"/>)、
+    /// ほかの利用者が開き直すために機材を閉じていたら、開き直した機材で 1 回だけリセットし直す。
+    /// 準備した ATR をそのまま返すときも、ファームウェアが動いているかを確かめる (初期化された機材では、UART の設定も消えている)
+    /// </remarks>
     public byte[] Reset()
     {
         lock (_session)
         {
-            try
+            for (var attempt = 0; ; attempt++)
             {
-                var bridge = Bridge();
-                if (_t1 is not null && _atr is { } ready && Present(bridge)) return ready;
-                return _atr = ResetCore(bridge);
-            }
-            catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException)
-            {
-                Forget(error);
-                throw;
+                try
+                {
+                    return ResetOnce();
+                }
+                catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException or ObjectDisposedException)
+                {
+                    var reopen = Forget(error);
+                    if (reopen && attempt == 0) continue;
+                    if (error is ObjectDisposedException) throw new IOException($"{Name} の機材が閉じられました", error);
+                    throw;
+                }
             }
         }
+    }
+
+    private byte[] ResetOnce()
+    {
+        var bridge = Bridge();
+        if (_t1 is not null && _atr is { } ready && Present(bridge))
+        {
+            // 準備した ATR を返す前に、ファームウェアが開いたときのまま動いているかを確かめる (止まっていれば、使えないものにして開き直す)
+            if (_device!.CheckFirmware("カードの準備した ATR を返す前の確認")) throw new IOException($"{Name} の機材のファームウェアが止まっています");
+            return ready;
+        }
+        return _atr = ResetCore(bridge);
     }
 
     private byte[] ResetCore(It930xBridge bridge)
@@ -181,23 +201,28 @@ public sealed class It930xCard : ICardLink
                 }
                 return _t1.Transmit(apdu);
             }
-            catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException)
+            catch (Exception error) when (error is IOException and not CardAbsentException or TimeoutException or ObjectDisposedException)
             {
-                // T=1 のやり取りの状態が崩れたかもしれない。次の Reset はリセットからやり直す
+                // T=1 のやり取りの状態が崩れたかもしれない。次の Reset はリセットからやり直す (ファームウェアが止まっていれば、開き直してから)
                 Forget(error);
+                if (error is ObjectDisposedException) throw new IOException($"{Name} の機材が閉じられました", error);
                 throw;
             }
         }
     }
 
-    /// <summary>失敗のあと。T=1 の準備を捨て、USB が抜けていれば機材を返す (次に使うときに開き直す)</summary>
-    private void Forget(Exception error)
+    /// <summary>
+    /// 失敗のあと。T=1 の準備を捨て、USB が抜けたかファームウェアが止まっていれば機材を返す (次に使うときに開き直す)。
+    /// 開き直した機材でやり直してよいか (<see cref="It930xDevice.Reopenable"/>) を返す
+    /// </summary>
+    private bool Forget(Exception error)
     {
         _t1 = null;
         _atr = null;
-        if (_device is not { } device) return;
+        if (_device is not { } device) return false;
         device.Fail(error);
-        if (device.Faulted) Drop();
+        if (device.Faulted || device.Closed) Drop();
+        return device.Reopenable;
     }
 
     /// <summary>受けた数が増えなくなったとみなすまでの間隔 (ms)。19200 ボーの 1 バイトは約 0.6 ms、ATR の 9600 ボーは約 1.3 ms</summary>
