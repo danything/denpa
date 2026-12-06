@@ -19,6 +19,7 @@ import {
 } from "./encode-memory";
 import {
   CPU,
+  type Limit,
   type RoomInput,
   transcodeRoom as roomOf,
   transcodeTotal,
@@ -138,19 +139,20 @@ export function yieldTranscodes(owner: string): number {
   return stopped;
 }
 
-/** 設定の画面と「バージョンと環境」に出す、同時に動かす本数 */
-export interface ConcurrencyView {
-  /** 「録画のエンコード 3 本・その場の変換 6 本 (12 月 6 日に測りました)」 */
-  line: string;
-  /** 録画のエンコードを絞っている理由。絞っていなければ null */
-  reason: string | null;
-}
+/** 録画のエンコードを絞っている理由 (`encode-room.Limit` の `by`) を、画面の 1 行に続ける文 */
+const LIMIT_REASONS: Record<NonNullable<Limit["by"]>, string> = {
+  crash: "前の起動がエンコードの途中で終了したため、本数を減らしています",
+  unknown: "録画のエンコードのメモリを確かめるまで 2 本にしています",
+  memory: "録画のエンコードの本数は、使えるメモリで抑えています",
+  env: "録画のエンコードの本数は、ENCODE_CONCURRENCY で抑えています",
+};
 
 /**
- * **いま同時に動かせる本数。** 録画のエンコードは `encode-choice.recordLimitNow`、その場の変換は何も動いていないときの残りの和
- * (`encode-room.transcodeTotal`)。測った日は並べられる本数を測った行のいちばん新しいもの
+ * **いま同時に動かせる本数** (設定の画面と「バージョンと環境」に出す 1 行)。録画のエンコードは `encode-choice.recordLimitNow`、
+ * その場の変換は何も動いていないときの残りの和 (`encode-room.transcodeTotal`)。測った日は並べられる本数を測った行のいちばん新しいもの。
+ * 録画のエンコードを絞っていれば、その理由を続ける
  */
-export function concurrencyView(): ConcurrencyView {
+export function concurrencyView(): string {
   const { limit, by } = recordLimitNow();
   const input = roomInput();
   const transcodes = transcodeTotal(input);
@@ -161,13 +163,6 @@ export function concurrencyView(): ConcurrencyView {
     input.parallel === null || at === 0
       ? "まだ測っていません"
       : `${jstDate(at).month} 月 ${jstDate(at).day} 日に測りました`;
-  return {
-    line: `録画のエンコード ${limit} 本・その場の変換 ${transcodes} 本 (${when})`,
-    reason:
-      by === "memory"
-        ? "録画のエンコードの本数は、使えるメモリで抑えています"
-        : by === "env"
-          ? "録画のエンコードの本数は、ENCODE_CONCURRENCY で抑えています"
-          : null,
-  };
+  const line = `録画のエンコード ${limit} 本・その場の変換 ${transcodes} 本 (${when})`;
+  return by === null ? line : `${line}。${LIMIT_REASONS[by]}`;
 }

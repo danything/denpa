@@ -28,6 +28,7 @@ const {
   cancel,
   ENCODE_MAX_ATTEMPTS,
   isCanceling,
+  nextQueuedJob,
   pendingEncodes,
   pump,
   requeueOrphanedJobs,
@@ -157,4 +158,34 @@ test("残っているエンコードの本数には、待ち行列で待って�
   await cancel(jobId);
   // 終わったジョブ (中止・失敗・完了) は数えない
   expect(pendingEncodes()).toBe(0);
+});
+
+/*
+ * **空き待ちで飛ばしたジョブの録画は、ほかのジョブも飛ばす** (`pump` の `skipped`)。
+ * 同じ録画のジョブを先に始めると、飛ばしたジョブを追い越して同じ元の TS を読むため
+ */
+test("飛ばした録画のジョブは取り出さず、次の録画のジョブを返す", () => {
+  reset();
+  orm()
+    .insert(recordings)
+    .values({
+      id: 2,
+      service_id: 1,
+      name: "次の番組",
+      start_at: now,
+      end_at: now,
+      created_at: now,
+      updated_at: now,
+    })
+    .run();
+  const first = seedJob(0);
+  seedJob(0);
+  const other = orm()
+    .insert(encodeJobs)
+    .values({ recording_id: 2, state: "queued", attempts: 0, created_at: now })
+    .returning({ id: encodeJobs.id })
+    .get()!.id;
+  expect(nextQueuedJob()?.id).toBe(first);
+  expect(nextQueuedJob([1])?.id).toBe(other);
+  expect(nextQueuedJob([1, 2])).toBeUndefined();
 });

@@ -184,8 +184,11 @@ export interface LimitInput {
 /** 録画のエンコードの上限と、何で絞ったか (画面の 1 行に添える) */
 export interface Limit {
   limit: number;
-  /** `memory` はメモリで、`env` は `ENCODE_CONCURRENCY` で、CPU で出した本数より少なくした */
-  by: "memory" | "env" | null;
+  /**
+   * CPU で出した本数より少なくした理由。`crash` は前の起動がエンコードの途中で終了した、`unknown` は録画のエンコードのメモリを
+   * まだ確かめていない、`memory` は使えるメモリ、`env` は `ENCODE_CONCURRENCY`
+   */
+  by: "crash" | "unknown" | "memory" | "env" | null;
 }
 
 /**
@@ -202,14 +205,24 @@ export function recordLimit(o: LimitInput): Limit {
     o.avgCores === null || !(o.avgCores > 0)
       ? (o.env ?? ENCODE_DEFAULT)
       : Math.max(Math.floor((o.cores * HEADROOM) / o.avgCores), ENCODE_DEFAULT);
-  let byMemory = Infinity;
-  if (o.rss !== null && o.rss > 0)
-    byMemory = Math.max(1, Math.floor(o.budget / o.rss));
-  if (!o.jobsKnown) byMemory = Math.min(byMemory, ENCODE_DEFAULT);
+  // 同じ本数なら先に並べた理由を出す (落ちた・まだ確かめていない・メモリ)
+  const caps: [number, NonNullable<Limit["by"]>][] = [];
   if (o.crashCap !== null)
-    byMemory = Math.min(byMemory, ENCODE_DEFAULT, Math.max(1, o.crashCap));
-  let limit = Math.min(byCpu, byMemory);
-  let by: Limit["by"] = byMemory < byCpu ? "memory" : null;
+    caps.push([Math.min(ENCODE_DEFAULT, Math.max(1, o.crashCap)), "crash"]);
+  if (!o.jobsKnown) caps.push([ENCODE_DEFAULT, "unknown"]);
+  if (o.rss !== null && o.rss > 0)
+    caps.push([Math.max(1, Math.floor(o.budget / o.rss)), "memory"]);
+  let limit = byCpu;
+  let by: Limit["by"] = null;
+  let least = Infinity;
+  for (const [cap, reason] of caps)
+    if (cap < least) {
+      least = cap;
+      if (cap < byCpu) {
+        limit = cap;
+        by = reason;
+      }
+    }
   if (o.env !== null && o.env < limit) {
     limit = o.env;
     by = "env";
@@ -229,4 +242,114 @@ export function recordBudget(o: {
 }): number {
   const one = o.transcode ?? 0;
   return o.half - TRANSCODE_DEFAULT.cpu * one - o.measure - o.lives * one;
+}
+
+/** 録画のエンコードを始める方式を選ぶ材料 (`pickStart`)。`W` は方式 (GPU のデバイスを持つ)。`undefined` はソフトウェア */
+export interface StartInput<W extends { device: string }> {
+  /** 試す段 (`encode-choice.recordSteps`)。`good` は画質の劣る候補でないか */
+  steps: readonly { ways: readonly (W | undefined)[]; good: boolean }[];
+  /** 手で選んだか (次の候補が無いのと同じに扱う) */
+  manual: boolean;
+  /** ジョブの 1 本目のコーデック (`encoder.pump` が選ぶ)。2 本目からは上限だけを見る */
+  lead: boolean;
+  /** 元の TS が置き場を埋めつつあるか (画質の劣らない次の段も選べる) */
+  pressure: boolean;
+  /** そのデバイスで数える録画の本数 (録画のエンコード・測っている ffmpeg・先に空きを待っているコーデック) */
+  busy: (device: string) => number;
+  /** そのデバイスの上限 (`recordCap`) */
+  cap: (device: string) => number;
+  /** 並べられる本数を測ったデバイスで、ライブかその場の変換が動いているか */
+  live: (device: string) => boolean;
+}
+
+/**
+ * **録画のエンコードを始める方式を選ぶ。** 空いていなければ null。段ごとに、上限より下の GPU (かソフトウェア) を選ぶ。
+ *
+ * - 選ぶのは先頭の段だけ。`lead` で `pressure` なら、画質の劣らない次の段も選べる
+ * - `lead` は、同じ段の中でライブの無い GPU を先に選ぶ。全部にライブがあれば、次の候補が無いコーデック (段が 1 つだけ・手で選んだ)
+ *   だけ選ぶ (ほかへ逃がせない)。そうでなければ次の段を見る (無ければ null)
+ * - 2 本目からのコーデックは上限だけを見る
+ */
+export function pickStart<W extends { device: string }>(
+  o: StartInput<W>,
+): { way: W | undefined } | null {
+  if (o.steps.length === 0) return { way: undefined };
+  const noNext = o.manual || o.steps.length === 1;
+  const tried =
+    o.lead && o.pressure
+      ? o.steps.filter((step, i) => i === 0 || step.good)
+      : o.steps.slice(0, 1);
+  for (const step of tried) {
+    const open = step.ways.filter(
+      (way) => way === undefined || o.busy(way.device) < o.cap(way.device),
+    );
+    if (open.length === 0) continue;
+    if (!o.lead) return { way: open[0] };
+    const quiet = open.findIndex(
+      (way) => way === undefined || !o.live(way.device),
+    );
+    if (quiet >= 0) return { way: open[quiet] };
+    if (noNext) return { way: open[0] };
+  }
+  return null;
+}
+
+/** デバイスの空きを待っている 1 つ (`waitQueue`)。`devices` は待っているデバイス (選んだ段の GPU) */
+export interface Waiter {
+  devices: ReadonlySet<string>;
+}
+
+/**
+ * **デバイスの空きを待っている、録画の 2 本目からのコーデックの列** (待ち始めた順)。`ahead` をデバイスの本数に足して選び
+ * (`pickStart` の `busy`)、空いたデバイスを、新しいジョブの 1 本目より先に、先に待っていたコーデックへ回す
+ */
+export function waitQueue() {
+  const list: Waiter[] = [];
+  return {
+    join(waiter: Waiter): void {
+      list.push(waiter);
+    },
+    leave(waiter: Waiter): void {
+      const at = list.indexOf(waiter);
+      if (at >= 0) list.splice(at, 1);
+    },
+    /** そのデバイスを待っている数。`self` を渡せば、それより先に待ち始めたものだけ */
+    ahead(device: string, self: Waiter | null = null): number {
+      let n = 0;
+      for (const waiter of list) {
+        if (waiter === self) break;
+        if (waiter.devices.has(device)) n++;
+      }
+      return n;
+    },
+  };
+}
+
+/** 4K の局の録画を同時にエンコードする本数。4K の svt-av1 は 1 本で 1080p の数倍のメモリを使い、測っていない (4K の局は測らない) ため */
+export const UHD_MOST = 2;
+
+/**
+ * **待っているジョブを今始めてよいか** (`encoder.pump`。方式を選ぶ前に見る)。始めてよければ null。
+ *
+ * - `uhd`: 4K の局の録画が `UHD_MOST` 本動いている。そのジョブ (同じ録画のジョブも) を飛ばして次を見る
+ * - `memory`: 動いているジョブのメモリに見積もりを足すと予算を超える。そこで止める (後ろのジョブも始めない)。
+ *   動いているジョブが無ければ始める (1 本も動かせなくならないため)
+ */
+export function admitJob(o: {
+  uhd: boolean;
+  /** 動いている 4K の局の録画の本数 */
+  uhdRunning: number;
+  /** 動いているジョブの本数 */
+  running: number;
+  /** 動いているジョブのメモリの和 (バイト。`encoder.runningRss`) */
+  rss: number;
+  /** このジョブの見積もり (バイト。`encode-memory.recordEstimate`。分からなければ 0) */
+  estimate: number;
+  /** 録画のエンコードに使ってよいメモリ (バイト。`recordBudget`) */
+  budget: number;
+}): "uhd" | "memory" | null {
+  if (o.uhd && o.uhdRunning >= UHD_MOST) return "uhd";
+  if (o.running > 0 && o.estimate > 0 && o.rss + o.estimate > o.budget)
+    return "memory";
+  return null;
 }

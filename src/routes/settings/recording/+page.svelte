@@ -333,16 +333,10 @@
                   {/each}
                 {/snippet}
               </Lead>
-              <!-- 選び方の注意 (画質の目標に届かない・追いつかない・測れなかった・測るのを待っている) -->
-              <!-- 同時に動かす本数 (`server/transcode.ts` の `concurrencyView`)。測った値から出す -->
+              <!-- 同時に動かす本数 (`server/transcode.ts` の `concurrencyView`)。測った値から出し、絞っていれば理由を続ける -->
               <Lead>
-                <span data-testid="encode-concurrency"
-                  >{hw.concurrency.line}</span
-                >
+                <span data-testid="encode-concurrency">{hw.concurrency}</span>
                 {#snippet more()}
-                  {#if hw.concurrency.reason !== null}
-                    <p>{hw.concurrency.reason}。</p>
-                  {/if}
                   <p>
                     録画のエンコードは CPU
                     のコアの数と測ったメモリから、その場の変換
@@ -352,6 +346,7 @@
                   </p>
                 {/snippet}
               </Lead>
+              <!-- 選び方の注意 (画質の目標に届かない・追いつかない・測れなかった・測るのを待っている) -->
               {#each hw.choice.notes as note (note)}
                 <Lead><span data-testid="encode-note">{note}</span></Lead>
               {/each}

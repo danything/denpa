@@ -130,9 +130,9 @@ test("減ったら空きを待つものに伝える。場所を移しても伝�
 });
 
 test("同時に動かす本数の行は、測った日を添える。測る前はそう書く", () => {
-  expect(concurrencyView().line).toContain("まだ測っていません");
+  expect(concurrencyView()).toContain("まだ測っていません");
   measured(4);
-  expect(concurrencyView().line).toContain("12 月 6 日に測りました");
+  expect(concurrencyView()).toContain("12 月 6 日に測りました");
 });
 
 test("譲らせると、同じ持ち主の変換だけを止める。忘れたものは止めない", () => {

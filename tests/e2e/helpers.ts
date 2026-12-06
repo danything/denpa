@@ -410,26 +410,52 @@ export async function recordOne(
   };
 }
 
+/** `setParallel` で書き換える前の行 (JSON)。書き換えていなければ null */
+let parallelBefore: string | null = null;
+
 /**
  * **CPU で並べられる本数を測ったことにする** (表 `encode_measurements` に直に書く)。書くと、その場の変換の枠がデバイスごとになり、
- * CPU には測った本数にかかわらず 2 本残る (`encode-room.transcodeRoom`)。`null` で消す (測る前の 1 つの枠に戻る)。
- * サーバは枠を取るたびに表を読むので、書いたらすぐ効く
+ * CPU には測った本数にかかわらず 2 本残る (`encode-room.transcodeRoom`)。`null` で戻す (測る前なら 1 つの枠に戻る)。
+ * サーバは枠を取るたびに表を読むので、書いたらすぐ効く。
+ *
+ * サーバの機材の組み合わせ (`measure-store.measuredRows` の `rig`) の行が優先されるので、表にある組み合わせ全部と `e2e` に書く
+ * (サーバが自分で測った行があっても上書きされないため)。書く前の行は覚えておき、`null` で書き戻す。
+ * 書き換えていないとき (前のテストが途中で落ちた) の `null` は、`e2e` の行だけを消す
  */
 export function setParallel(db: string, parallel: number | null): void {
+  const where =
+    "purpose = 'parallel' AND encoder = 'software' AND kind = 'software' AND codec = 'h264' AND point = 300";
   const script =
     parallel === null
-      ? `db.run("DELETE FROM encode_measurements WHERE rig = 'e2e'");`
-      : `db.run("INSERT OR REPLACE INTO encode_measurements (rig, purpose, encoder, kind, identity, codec, point, parallel, busy, measured_at) VALUES ('e2e', 'parallel', 'software', 'software', '', 'h264', 300, ${parallel}, 0, ${Date.now()})");`;
+      ? parallelBefore === null
+        ? `db.run("DELETE FROM encode_measurements WHERE rig = 'e2e'");`
+        : `db.run("DELETE FROM encode_measurements WHERE ${where}");
+         for (const row of JSON.parse(process.env.BEFORE)) {
+           const keys = Object.keys(row);
+           db.prepare("INSERT INTO encode_measurements (" + keys.join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")").run(...keys.map((k) => row[k]));
+         }`
+      : `const before = db.query("SELECT * FROM encode_measurements WHERE ${where}").all();
+         const rigs = new Set(db.query("SELECT DISTINCT rig FROM encode_measurements").all().map((r) => r.rig));
+         rigs.add("e2e");
+         db.run("DELETE FROM encode_measurements WHERE ${where}");
+         for (const rig of rigs)
+           db.prepare("INSERT INTO encode_measurements (rig, purpose, encoder, kind, identity, codec, point, parallel, busy, measured_at) VALUES (?, 'parallel', 'software', 'software', '', 'h264', 300, ${parallel}, 0, ${Date.now()})").run(rig);
+         console.log(JSON.stringify(before));`;
   const done = spawnSync(
     "bun",
     [
       "-e",
       `import { Database } from 'bun:sqlite'; const db = new Database(process.env.SEED_DB); db.exec('PRAGMA busy_timeout = 5000'); ${script}`,
     ],
-    { env: { ...process.env, SEED_DB: db }, encoding: "utf8" },
+    {
+      env: { ...process.env, SEED_DB: db, BEFORE: parallelBefore ?? "[]" },
+      encoding: "utf8",
+    },
   );
   if (done.status !== 0)
     throw new Error(`DB に書けませんでした: ${done.stderr}`);
+  if (parallel === null) parallelBefore = null;
+  else parallelBefore ??= done.stdout.trim() || "[]";
 }
 
 /**

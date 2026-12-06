@@ -1694,7 +1694,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   let buffering = $state(false);
   /**
    * 観られないわけ (幕の文言)。無ければ空。
-   * サーバが混んでいて、その場の変換を断られた (同時に変換する本数の上限) ときは、待っても空くとは限らないので、
+   * サーバが混んでいて、その場の変換を断られた (CPU・GPU に変換を始める空きが無い) ときは、待っても空くとは限らないので、
    * サーバに変換させずに観られるもの (`lighter`) を勧める。
    * 互換モードで出せないとき (`canvasProblem`) は、互換モードが `<video>` の止まる端末のためのものなので、ほかのブラウザを勧めない
    */

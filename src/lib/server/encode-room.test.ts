@@ -1,15 +1,20 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  admitJob,
   CPU,
   type LimitInput,
+  pickStart,
   recordBudget,
   recordCap,
   recordLimit,
   type RoomInput,
+  type StartInput,
   transcodeRoom,
   transcodeTotal,
+  UHD_MOST,
   type Usage,
+  waitQueue,
 } from "./encode-room";
 
 /** 同時に動かす本数を決める純粋な関数 (`encode-room.ts`。docs/encode.md「同時に動かす本数」) */
@@ -154,10 +159,23 @@ describe("録画のエンコードの上限", () => {
   });
 
   test("実際のジョブの値が無い間は 2 本まで。落ちたあとは落ちた本数 − 1", () => {
-    expect(recordLimit({ ...base, jobsKnown: false }).limit).toBe(2);
+    expect(recordLimit({ ...base, jobsKnown: false })).toEqual({
+      limit: 2,
+      by: "unknown",
+    });
     expect(recordLimit({ ...base, crashCap: 1 })).toEqual({
       limit: 1,
-      by: "memory",
+      by: "crash",
+    });
+    // 同じ本数なら、落ちたことを理由に出す
+    expect(recordLimit({ ...base, jobsKnown: false, crashCap: 3 })).toEqual({
+      limit: 2,
+      by: "crash",
+    });
+    // CPU で出した本数より少なくしていなければ、理由を出さない
+    expect(recordLimit({ ...base, avgCores: 15, jobsKnown: false })).toEqual({
+      limit: 2,
+      by: null,
     });
   });
 
@@ -178,5 +196,123 @@ describe("録画のエンコードの上限", () => {
     expect(
       recordBudget({ half: 16 * GB, transcode: null, measure: 0, lives: 3 }),
     ).toBe(16 * GB);
+  });
+});
+
+describe("録画のエンコードを始める方式", () => {
+  type Way = { device: string };
+  const A: Way = { device: "/dev/dri/renderD128" };
+  const B: Way = { device: "/dev/dri/renderD129" };
+
+  function start(values: Partial<StartInput<Way>> = {}): StartInput<Way> {
+    return {
+      steps: [
+        { ways: [A, B], good: true },
+        { ways: [undefined], good: true },
+      ],
+      manual: false,
+      lead: true,
+      pressure: false,
+      busy: () => 0,
+      cap: () => 1,
+      live: () => false,
+      ...values,
+    };
+  }
+
+  test("上限に達した GPU は飛ばし、全部埋まっていれば null (そのジョブを飛ばす)", () => {
+    const busy = (device: string) => (device === A.device ? 1 : 0);
+    expect(pickStart(start({ busy }))).toEqual({ way: B });
+    expect(pickStart(start({ busy: () => 1 }))).toBeNull();
+  });
+
+  test("1 本目は同じ段でライブの無い GPU を先に選ぶ", () => {
+    const live = (device: string) => device === A.device;
+    expect(pickStart(start({ live }))).toEqual({ way: B });
+  });
+
+  test("全部の GPU にライブがあれば、次の候補があるコーデックは選ばない", () => {
+    expect(pickStart(start({ live: () => true }))).toBeNull();
+    // 元の TS が置き場を埋めつつあれば、画質の劣らない次の段 (ソフトウェア) へ
+    expect(pickStart(start({ live: () => true, pressure: true }))).toEqual({
+      way: undefined,
+    });
+  });
+
+  test("次の候補が無いコーデック (段が 1 つだけ・手で選んだ) は、ライブがあっても選ぶ", () => {
+    const only = [{ ways: [A, B], good: true }];
+    expect(pickStart(start({ steps: only, live: () => true }))).toEqual({
+      way: A,
+    });
+    expect(pickStart(start({ manual: true, live: () => true }))).toEqual({
+      way: A,
+    });
+  });
+
+  test("2 本目からのコーデックは上限だけを見る", () => {
+    expect(pickStart(start({ lead: false, live: () => true }))).toEqual({
+      way: A,
+    });
+  });
+
+  test("段が無ければソフトウェア", () => {
+    expect(pickStart(start({ steps: [] }))).toEqual({ way: undefined });
+  });
+
+  test("空いた GPU は、新しいジョブの 1 本目より先に、先に待っていた 2 本目のコーデックへ回す", () => {
+    const only = [{ ways: [A], good: true }];
+    const queue = waitQueue();
+    const first = { devices: new Set([A.device]) };
+    const second = { devices: new Set([A.device]) };
+    queue.join(first);
+    queue.join(second);
+    const pick = (lead: boolean, self: typeof first | null) =>
+      pickStart(
+        start({
+          steps: only,
+          lead,
+          busy: (device) => queue.ahead(device, self),
+        }),
+      );
+    // A が空いても (録画のエンコード 0 本)、待っているコーデックを数えるので新しいジョブは始めない
+    expect(pick(true, null)).toBeNull();
+    // 先に待っていたほうが取る。後から待ったほうは、先のぶんを数えて待つ
+    expect(pick(false, first)).toEqual({ way: A });
+    expect(pick(false, second)).toBeNull();
+    queue.leave(first);
+    expect(pick(false, second)).toEqual({ way: A });
+    queue.leave(second);
+    expect(pick(true, null)).toEqual({ way: A });
+  });
+});
+
+describe("待っているジョブを今始めてよいか", () => {
+  const base = {
+    uhd: false,
+    uhdRunning: 0,
+    running: 1,
+    rss: 4 * GB,
+    estimate: 2 * GB,
+    budget: 8 * GB,
+  };
+
+  test("メモリが予算に収まれば始める", () => {
+    expect(admitJob(base)).toBeNull();
+  });
+
+  test("予算を超えれば止める。動いているジョブが無ければ始める", () => {
+    expect(admitJob({ ...base, rss: 7 * GB })).toBe("memory");
+    expect(
+      admitJob({ ...base, rss: 0, running: 0, budget: 1 * GB }),
+    ).toBeNull();
+  });
+
+  test("4K の局の録画は同時に UHD_MOST 本まで", () => {
+    expect(
+      admitJob({ ...base, uhd: true, uhdRunning: UHD_MOST - 1 }),
+    ).toBeNull();
+    expect(admitJob({ ...base, uhd: true, uhdRunning: UHD_MOST })).toBe("uhd");
+    // 1080p の録画は 4K の本数で止めない
+    expect(admitJob({ ...base, uhdRunning: UHD_MOST })).toBeNull();
   });
 });

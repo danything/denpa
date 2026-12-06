@@ -198,7 +198,7 @@ export function serverEnvironment(): {
     runtime: bun === undefined ? `Node ${process.version}` : `Bun ${bun}`,
     cpu: cpuText(cpus()),
     gpu: gpuText(hwEncode()),
-    concurrency: concurrencyView().line,
+    concurrency: concurrencyView(),
   };
 }
 

@@ -85,7 +85,15 @@ import {
   setRecordRss,
   transcodeRss,
 } from "./encode-memory";
-import { CPU, recordBudget, recordCap } from "./encode-room";
+import {
+  admitJob,
+  CPU,
+  pickStart,
+  recordBudget,
+  recordCap,
+  type Waiter,
+  waitQueue,
+} from "./encode-room";
 import { slotPool } from "./encode-slots";
 import { type ChaptersChanged, emit, type EncodeProgress } from "./events";
 import { usedByOther } from "./files";
@@ -382,12 +390,10 @@ const PROGRESS_INTERVAL = 2000;
 
 /** 走っているジョブの ID。ffmpeg の起動前から入る */
 const runningJobs = new Set<number>();
-/** 走っているジョブのうち 4K の局の録画。メモリを 1080p の何倍かで見積もり、同時に `UHD_MOST` 本まで */
+/** 走っているジョブのうち 4K の局の録画。メモリを 1080p の何倍かで見積もり、同時に `encode-room.UHD_MOST` 本まで */
 const runningUhd = new Set<number>();
-/**
- * **4K の局の録画を同時にエンコードする本数。** 4K の svt-av1 は 1 本で 1080p の数倍のメモリを使い、測っていない (4K の局は測らない) ため
- */
-const UHD_MOST = 2;
+/** 走っているジョブのうち CM 検出だけのもの。録画のエンコードのメモリ (`runningRss`) には数えない */
+const runningCm = new Set<number>();
 /**
  * 同時に走らせるエンコードの枠。**数えるのは ffmpeg の本数** (コーデックをいくつも選んだ録画は、コーデックごとに
  * 1 本ずつ同時に動く)。決め方は `encode-slots.ts`
@@ -719,16 +725,23 @@ export function encodeSlotsInUse(): number {
 
 /**
  * **動いている録画のエンコードの ffmpeg のメモリのピークの和** (`encode-memory.recordRss`)。Linux は VmHWM を読み、そのジョブのピークとして覚える。
- * 読めないもの (Windows・Mac) は見積もり (`encode-memory.recordEstimate`) で数える
+ * 始めたばかりの ffmpeg はピークに届いていないので、見積もり (`encode-memory.recordEstimate`) より小さければ見積もりで数える。
+ * 読めないもの (Windows・Mac) と、まだ ffmpeg を起動していない実行中のジョブも見積もりで数える
  */
 function runningRss(): number {
   let sum = 0;
-  for (const [jobId, set] of procs) {
+  for (const jobId of runningJobs) {
+    if (runningCm.has(jobId)) continue;
     const uhd = runningUhd.has(jobId);
+    const set = procs.get(jobId);
+    if (set === undefined || set.size === 0) {
+      sum += recordEstimate(uhd);
+      continue;
+    }
     for (const proc of set) {
       const peak = parseVmHwm(readText(`/proc/${proc.pid}/status`));
       if (peak !== null) noteJobPeak(peak, uhd);
-      sum += peak ?? recordEstimate(uhd);
+      sum += Math.max(peak ?? 0, recordEstimate(uhd));
     }
   }
   return sum;
@@ -776,6 +789,36 @@ function deviceCap(device: string, manual: boolean): number {
   return recordCap(parallelCounts()?.get(device) ?? null, manual);
 }
 
+/**
+ * **録画のエンコードを始める方式を選ぶ** (`encode-room.pickStart`)。空いていなければ null。
+ * `lead` はジョブの 1 本目のコーデック (`pump` が選ぶ)。2 本目からは `waitWay` が、自分より先に待っているコーデックも数えて選ぶ
+ */
+function pickWay(
+  codec: HwCodec,
+  uhd: boolean,
+  lead: boolean,
+  waiter: Waiter | null = null,
+): { way: HwWay | undefined } | null {
+  const { steps, manual } = recordSteps(codec, uhd);
+  const counts = parallelCounts();
+  if (waiter !== null)
+    waiter.devices = new Set(
+      (steps[0]?.ways ?? []).flatMap((way) =>
+        way === undefined ? [] : [way.device],
+      ),
+    );
+  return pickStart({
+    steps,
+    manual,
+    lead,
+    pressure: lead && queuePressure(),
+    busy: (device) => recordsOn(device) + waiters.ahead(device, waiter),
+    cap: (device) => deviceCap(device, manual),
+    live: (device) =>
+      counts?.has(device) === true && conversionsInUse(device) > 0,
+  });
+}
+
 /** その方式で、もう 1 本始めてよいか (ソフトウェアはいつもよい。CPU の本数は `slots` が数える) */
 function underCap(way: HwWay | undefined, manual: boolean): boolean {
   return (
@@ -783,62 +826,42 @@ function underCap(way: HwWay | undefined, manual: boolean): boolean {
   );
 }
 
-/**
- * **録画のエンコードを始める方式を選ぶ。** 空いていなければ null。選んだ段 (`encode-choice.recordSteps` の先頭) の中で、
- * 上限より下の GPU (かソフトウェア) を選ぶ。待ち行列の決まりで替えてよいとき (元の TS の置き場が足りない) は、画質の劣らない次の段も選べる。
- *
- * `lead` (ジョブの 1 本目のコーデック。`pump` が選ぶ) は、並べられる本数を測った GPU でライブかその場の変換が動いていれば選ばない
- * (ライブを優先する)。次の候補が無いコーデック (段が 1 つだけ・手で選んだ) は、ほかへ逃がせないので選ぶ。
- * 2 本目からのコーデックは、ジョブが動き出してから上限だけを見て待つ (`waitWay`)
- */
-function pickWay(
-  codec: HwCodec,
-  uhd: boolean,
-  lead: boolean,
-): { way: HwWay | undefined } | null {
-  const { steps, manual } = recordSteps(codec, uhd);
-  if (steps.length === 0) return { way: undefined };
-  const noNext = manual || steps.length === 1;
-  const counts = parallelCounts();
-  const tried =
-    lead && queuePressure()
-      ? steps.filter((step, i) => i === 0 || step.good)
-      : steps.slice(0, 1);
-  for (const step of tried)
-    for (const way of step.ways) {
-      if (!underCap(way, manual)) continue;
-      if (
-        lead &&
-        way !== undefined &&
-        !noNext &&
-        counts?.has(way.device) === true &&
-        conversionsInUse(way.device) > 0
-      )
-        continue;
-      return { way };
-    }
-  return null;
-}
+/** デバイスの空きを待っている 2 本目からのコーデック (`encode-room.waitQueue`) */
+const waiters = waitQueue();
 
-/** 2 本目からのコーデックの方式。上限より下の GPU が空くまで待つ。中止されたら null */
+/**
+ * 2 本目からのコーデックの方式。上限より下の GPU が空くまで待ち、選んだデバイスに数えてから返す
+ * (待ちの列から外れる前に数え、`pump` に先を越されないため)。中止されたら null
+ */
 async function waitWay(
   codec: HwCodec,
   uhd: boolean,
   signal: AbortSignal,
-): Promise<{ way: HwWay | undefined } | null> {
-  for (;;) {
-    if (signal.aborted) return null;
-    const found = pickWay(codec, uhd, false);
-    if (found !== null) return found;
-    await new Promise<void>((resolve) => {
-      const done = () => {
-        off();
-        signal.removeEventListener("abort", done);
-        resolve();
-      };
-      const off = onFreed(done);
-      signal.addEventListener("abort", done, { once: true });
-    });
+): Promise<Placed | null> {
+  const self: Waiter = { devices: new Set() };
+  waiters.join(self);
+  try {
+    for (;;) {
+      if (signal.aborted) return null;
+      const found = pickWay(codec, uhd, false, self);
+      if (found !== null)
+        return {
+          codec,
+          way: found.way,
+          held: holdUse(placeOfWay(found.way), "record", codec),
+        };
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          off();
+          signal.removeEventListener("abort", done);
+          resolve();
+        };
+        const off = onFreed(done);
+        signal.addEventListener("abort", done, { once: true });
+      });
+    }
+  } finally {
+    waiters.leave(self);
   }
 }
 
@@ -2249,15 +2272,16 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     let placed = decided;
     if (placed === null) {
       const found = await waitWay(codec, uhd, signal);
-      if (found === null || canceled.has(jobId)) {
+      if (found === null) {
         release();
         return null;
       }
-      placed = {
-        codec,
-        way: found.way,
-        held: holdUse(placeOfWay(found.way), "record", codec),
-      };
+      if (canceled.has(jobId)) {
+        found.held.release();
+        release();
+        return null;
+      }
+      placed = found;
     }
     /*
      * **段階をエンコードに戻す。** 枠を待っている間に 1 本目が「CM の境目を決めています」(cm) に
@@ -3111,10 +3135,11 @@ function recordMemory(): number {
  * 枠の空きぶんだけキューを消化する。録画完了時・定期 tick・デバイスが空いたとき (`device-use.onFreed`) に呼ばれる。
  * 空きは ffmpeg の本数で数え、動き出したジョブの 2 本目以降のコーデックが枠を待っていれば新しいジョブは始めない (`encode-slots.ts`)。
  *
- * - **1 本目のコーデックの方式をここで決める** (`pickWay`)。選んだ GPU が上限に達しているか、ライブを優先して空けておくなら、
+ * - **1 本目のコーデックの方式をここで決める** (`pickWay`)。空きを待っている 2 本目からのコーデック (`waitWay`) もデバイスの本数に数え、
+ *   空いたデバイスは先に待っていたコーデックへ回す。選んだ GPU が上限に達しているか、ライブを優先して空けておくなら、
  *   そのジョブと同じ録画のジョブを飛ばして次のジョブを見る
  * - **メモリが足りなければ、そこで止める** (後ろのジョブも始めない。前のジョブを追い越して始めない)。動いているジョブが無ければ始める
- * - 4K の局の録画は同時に `UHD_MOST` 本まで (飛ばして次を見る)
+ * - 4K の局の録画は同時に `encode-room.UHD_MOST` 本まで (飛ばして次を見る)
  * - GPU を確かめる前は決めずに取り出す (`runJob` が確かめ終わるのを待ち、デバイスの空きを待って選ぶ)
  */
 export function pump(): void {
@@ -3155,17 +3180,20 @@ export function pump(): void {
     if (probed && next.kind !== "cm") {
       plan = planStart(next.id);
       if (plan !== null) {
-        if (plan.uhd && runningUhd.size >= UHD_MOST) {
+        const refused = admitJob({
+          uhd: plan.uhd,
+          uhdRunning: runningUhd.size,
+          running: runningJobs.size,
+          rss: runningJobs.size > 0 ? runningRss() : 0,
+          estimate: recordEstimate(plan.uhd),
+          budget: recordMemory(),
+        });
+        if (refused === "uhd") {
           skipped.push(next.recordingId);
           blocked = true;
           continue;
         }
-        const estimate = recordEstimate(plan.uhd);
-        if (
-          runningJobs.size > 0 &&
-          estimate > 0 &&
-          runningRss() + estimate > recordMemory()
-        ) {
+        if (refused === "memory") {
           blocked = true;
           break;
         }
@@ -3202,6 +3230,7 @@ export function pump(): void {
             held: holdUse(placeOfWay(way), "record", plan.codec),
           };
     if (plan?.uhd === true) runningUhd.add(jobId);
+    if (next.kind === "cm") runningCm.add(jobId);
     // ジョブの持ち枠。上の `free` で空きを確かめてから同期で取るので、取り損ねることはない
     slots.open(jobId);
     runningJobs.add(jobId);
@@ -3221,6 +3250,7 @@ export function pump(): void {
         start?.held.release();
         runningJobs.delete(jobId);
         runningUhd.delete(jobId);
+        runningCm.delete(jobId);
         watchPeaks();
         procs.delete(jobId);
         aborts.delete(jobId);

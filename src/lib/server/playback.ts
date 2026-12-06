@@ -1096,6 +1096,12 @@ export function transcodeBody(
       if (ready !== null)
         await Promise.race([ready, Bun.sleep(MEASURE_YIELD_WAIT)]);
       if (finished) return;
+      // 待っている間に枠を譲らせた (`stop` が中断された)。あとから足す `abort` の受け手は呼ばれないので、ここで止める
+      if (stop?.aborted === true) {
+        finish();
+        controller.error(new Error("yielded"));
+        return;
+      }
       // 起こせなければ (ffmpeg が無いなど) 枠を返してから断る。返さないと変換の枠が減ったままになる
       try {
         proc = spawnAttempt(attempts[0]!);
