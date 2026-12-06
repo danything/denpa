@@ -1374,7 +1374,7 @@ function findLiveHw(
 }
 
 /** 数える場所 (`transcode.ts`)。GPU ならデバイスの path、ソフトウェアなら CPU */
-export function placeOf(hw: LiveHw | null): string {
+function placeOf(hw: LiveHw | null): string {
   return hw?.way.device ?? CPU;
 }
 
@@ -1421,7 +1421,7 @@ function transcodePlaces(
  * どこにも残りが無ければ残りで選ばない (使える最初の GPU)。選び方が替わると、同じ段のセッションを共有できなくなるため
  * (断るかは `attend` が決める)。順番 (`liveTurn`) は進めない
  */
-export function roomyLiveHw(
+function roomyLiveHw(
   codec: LiveCodec,
   interlaced: boolean,
 ): LiveHw | null {
@@ -1434,7 +1434,7 @@ export function roomyLiveHw(
 }
 
 /** そのコーデックと段の変換を、あと何本始められるか (場所ごとの残りのいちばん大きいもの。`attend` の `rungPlan`) */
-export function transcodeRoomFor(
+function transcodeRoomFor(
   codec: LiveCodec,
   rung: Rung,
   interlaced: boolean,
