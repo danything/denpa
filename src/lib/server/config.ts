@@ -9,7 +9,6 @@
 import { dirname, join } from "node:path";
 
 import type { VideoCodec } from "../types";
-import { ENCODE_DEFAULT } from "./encode-slots";
 
 function str(key: string, fallback: string): string {
   const v = process.env[key];
@@ -65,6 +64,15 @@ function num(
   range?: { min?: number; integer?: boolean },
 ): number {
   return parseNum(key, process.env[key], fallback, range);
+}
+
+/** 数を書く変数を読む。空か空白だけなら null (書いていない) */
+function optionalNum(
+  key: string,
+  range?: { min?: number; integer?: boolean },
+): number | null {
+  const n = parseNum(key, process.env[key], Number.NaN, range);
+  return Number.isNaN(n) ? null : n;
 }
 
 function bool(key: string, fallback: boolean): boolean {
@@ -156,8 +164,11 @@ export const config = {
    * Mac と Windows はインストーラが、Android はアプリが配布物の中を指す。無ければ 404 を返し、画面は端末の字で描く
    */
   fontDir: str("FONT_DIR", "/usr/share/denpa-font"),
-  /** 録ったあとのエンコードを同時に走らせる本数。**ジョブではなく ffmpeg の本数で数える** (コーデックごとに 1 本。`encode-slots.ts`) */
-  encodeConcurrency: num("ENCODE_CONCURRENCY", ENCODE_DEFAULT, {
+  /**
+   * **録ったあとのエンコードを同時に走らせる本数の上限** (ffmpeg の本数。コーデックごとに 1 本。`encode-slots.ts`)。本数は測った値から出し
+   * (`encode-room.recordLimit`)、書いてあればその本数以下にする (ほかのソフトに CPU を残したいとき)。書かなければ上限なし (null)
+   */
+  encodeConcurrency: optionalNum("ENCODE_CONCURRENCY", {
     min: 1,
     integer: true,
   }),

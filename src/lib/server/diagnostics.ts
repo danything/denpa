@@ -12,6 +12,7 @@ import { describeDevice, type HwEncode, hwEncode } from "./hwenc";
 import { serverLogs } from "./log-buffer";
 import { pwaNames } from "./manifest";
 import { agentFaults, webhooks } from "./schema";
+import { concurrencyView } from "./transcode";
 
 /**
  * **設定の「その他」の「バージョンと環境」と「ログ」に出すもの。** サーバとエージェントのログ、動いている環境。
@@ -179,7 +180,8 @@ export function serverLogLines(known: Known): LogLine[] {
 
 /**
  * サーバの動いている環境。CPU は型番とコア数 (論理コア)、GPU はデバイスごとにエンコードできるもの (`hwenc.ts` の確かめた結果。
- * 起動直後でまだ確かめ終わっていなければ、そう書く)。どちらもライブで画質を下げた理由を切り分けるのに使う
+ * 起動直後でまだ確かめ終わっていなければ、そう書く)。同時に動かす本数は測った値から出したもの (`transcode.concurrencyView`)。
+ * どれもライブで画質を下げた理由や、再生を断った理由を切り分けるのに使う
  */
 export function serverEnvironment(): {
   version: string;
@@ -187,6 +189,7 @@ export function serverEnvironment(): {
   runtime: string;
   cpu: string;
   gpu: string;
+  concurrency: string;
 } {
   const bun = (globalThis as { Bun?: { version: string } }).Bun?.version;
   return {
@@ -195,6 +198,7 @@ export function serverEnvironment(): {
     runtime: bun === undefined ? `Node ${process.version}` : `Bun ${bun}`,
     cpu: cpuText(cpus()),
     gpu: gpuText(hwEncode()),
+    concurrency: concurrencyView().line,
   };
 }
 

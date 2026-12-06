@@ -78,11 +78,6 @@ interface Settings {
    */
   bmlNetwork: boolean;
   /**
-   * **その場で変換する本数の上限** (`server/transcode.ts`)。録画をエンコード済みと違う形式で流す
-   * (`/api/recordings/<id>/stream`) のと追っかけ再生を数える。null は自動 (GPU が無ければ 2、あれば 4)
-   */
-  transcodeLimit: number | null;
-  /**
    * **実況のコメントを流せるようにするか。既定はオフ。** オンのときだけ、局の一覧に実況のチャンネル (`jikkyo`) が入り、
    * 端末の ⚙ に「実況」の行が出る。コメントは denpa のサーバが denpa-hub から受けて端末に渡す (`server/jikkyo-live.ts`)。
    * hub には、どの局をいつ観ているかが届く。書き込みは hub へ (ニコニコと連携していれば公式の実況へ。`server/niconico-live.ts`)
@@ -106,18 +101,6 @@ interface Settings {
    * (`server/season.ts`。docs/screens.md「季節の演出」)。世帯で 1 つ
    */
   seasonal: boolean;
-}
-
-/** 本数の上限に選べる幅 */
-export const TRANSCODE_LIMIT_MAX = 16;
-
-/** 本数の上限を読む。1〜`TRANSCODE_LIMIT_MAX` の整数でなければ自動 (null) */
-export function parseTranscodeLimit(
-  value: string | null | undefined,
-): number | null {
-  if (value === undefined || value === null || value.trim() === "") return null;
-  const n = Number(value);
-  return Number.isInteger(n) && n >= 1 && n <= TRANSCODE_LIMIT_MAX ? n : null;
 }
 
 /**
@@ -181,7 +164,6 @@ const SETTING_KEYS = [
   "postalCode",
   "prefecture",
   "bmlNetwork",
-  "transcodeLimit",
   "jikkyo",
   "jikkyoNg",
   "indoorHosts",
@@ -217,7 +199,6 @@ export function settings(): Settings {
     prefecture: normalizePrefecture(stored("prefecture")),
     // テレビと同じく通信できるのが既定。設定画面の説明の 1 行目で、視聴の記録が送られうることを出す
     bmlNetwork: flag("bmlNetwork", true),
-    transcodeLimit: parseTranscodeLimit(stored("transcodeLimit")),
     jikkyo: flag("jikkyo", false),
     jikkyoNg: readNg(stored("jikkyoNg")),
     indoorHosts: readIndoorHosts(stored("indoorHosts")),

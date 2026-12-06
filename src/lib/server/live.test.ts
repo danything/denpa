@@ -44,6 +44,7 @@ import {
   missingMedia,
   missingMediaMessage,
   nextLight,
+  NO_SLOT,
   openingLine,
   parseCommand,
   parsePlayable,
@@ -56,6 +57,7 @@ import {
   rungSlot,
   servedFormat,
   sessionStream,
+  type Slot,
   softwareEncodes,
   takeLight,
   videoArgs,
@@ -1234,13 +1236,20 @@ describe("段を下げるときのコーデック", () => {
   });
 });
 
+/** テストの枠。返すと `release` を呼ぶ */
+const fakeSlot = (release: () => void): Slot => ({
+  ...NO_SLOT,
+  held: true,
+  release,
+});
+
 /** **段を下げたライブの枠** (`rungSlot`)。段 0 と共有は使わず、新しく段を下げてエンコードするときだけ 1 つ使う */
 describe("段を下げたライブの枠", () => {
   test("段 0 と、同じ段のセッションに入るときは枠を取らない", () => {
     let asked = 0;
     const hold = () => {
       asked++;
-      return () => undefined;
+      return fakeSlot(() => undefined);
     };
     expect(rungSlot(0, false, hold)).not.toBeNull();
     expect(rungSlot(2, true, hold)).not.toBeNull();
@@ -1252,14 +1261,14 @@ describe("段を下げたライブの枠", () => {
     const hold = () => {
       if (held >= 1) return null;
       held++;
-      return () => {
+      return fakeSlot(() => {
         held--;
-      };
+      });
     };
-    const release = rungSlot(1, false, hold);
-    expect(release).not.toBeNull();
+    const slot = rungSlot(1, false, hold);
+    expect(slot).not.toBeNull();
     expect(rungSlot(3, false, hold)).toBeNull();
-    release?.();
+    slot?.release();
     expect(rungSlot(3, false, hold)).not.toBeNull();
   });
 
@@ -1268,17 +1277,23 @@ describe("段を下げたライブの枠", () => {
    * (段 0 で開き直していた)
    */
   test("空いていれば取る。共有するなら空きを見ない", () => {
-    expect(rungPlan({ shared: false, room: 1, leaving: false })).toBe("hold");
-    expect(rungPlan({ shared: true, room: 0, leaving: false })).toBe("hold");
+    expect(rungPlan({ shared: false, room: 1, afterLeaving: null })).toBe(
+      "hold",
+    );
+    expect(rungPlan({ shared: true, room: 0, afterLeaving: null })).toBe(
+      "hold",
+    );
   });
 
   test("埋まっていても、自分だけの段のセッションから移るなら抜けてから取る", () => {
-    expect(rungPlan({ shared: false, room: 0, leaving: true })).toBe("leave");
+    expect(rungPlan({ shared: false, room: 0, afterLeaving: 1 })).toBe("leave");
   });
 
-  test("抜けても空かないなら抜けずに今の段のまま (上限を下げた直後は空きが負)", () => {
-    expect(rungPlan({ shared: false, room: -1, leaving: true })).toBe("stay");
-    expect(rungPlan({ shared: false, room: 0, leaving: false })).toBe("stay");
+  test("抜けても空かないなら抜けずに今の段のまま (CPU に残す 2 本で埋まっているときは、段 0 のライブが抜けても空かない)", () => {
+    expect(rungPlan({ shared: false, room: -1, afterLeaving: 0 })).toBe("stay");
+    expect(rungPlan({ shared: false, room: 0, afterLeaving: null })).toBe(
+      "stay",
+    );
   });
 
   test("ソフトウェアでエンコードしてよいのは H.264 と段 0 の AV1 だけ", () => {

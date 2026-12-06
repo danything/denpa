@@ -229,6 +229,28 @@
                   class="text-button"
                   data-testid="hw-probe">再確認</button
                 >
+                <!-- エンコーダを測り直す。押したあとは、測っているか何を待っているかを出す (`server/encode-measure.ts`) -->
+                {#if hw.measure.measuring}
+                  <span class="hint" data-testid="encode-measure-status"
+                    >測っています…</span
+                  >
+                {:else}
+                  <button
+                    type="submit"
+                    form="measure-encoders"
+                    class="text-button"
+                    data-testid="encode-measure">再測定</button
+                  >
+                  {#if hw.measure.waiting === "conversion"}
+                    <span class="hint" data-testid="encode-measure-status"
+                      >ライブの変換が終わってから測ります</span
+                    >
+                  {:else if hw.measure.waiting === "encode"}
+                    <span class="hint" data-testid="encode-measure-status"
+                      >録画のエンコードが終わってから測ります</span
+                    >
+                  {/if}
+                {/if}
                 {#snippet more()}
                   <p>
                     使える GPU は Intel・AMD (VA-API)・NVIDIA (NVENC)・Rockchip
@@ -312,6 +334,24 @@
                 {/snippet}
               </Lead>
               <!-- 選び方の注意 (画質の目標に届かない・追いつかない・測れなかった・測るのを待っている) -->
+              <!-- 同時に動かす本数 (`server/transcode.ts` の `concurrencyView`)。測った値から出す -->
+              <Lead>
+                <span data-testid="encode-concurrency"
+                  >{hw.concurrency.line}</span
+                >
+                {#snippet more()}
+                  {#if hw.concurrency.reason !== null}
+                    <p>{hw.concurrency.reason}。</p>
+                  {/if}
+                  <p>
+                    録画のエンコードは CPU
+                    のコアの数と測ったメモリから、その場の変換
+                    (録画を別の形式で再生する・追っかけ再生・画質を下げたライブ)
+                    は並べて測った本数から決めます。埋まっているときにリクエストされた再生は断り、エンコード済みの動画か元の
+                    TS での再生を勧めます。
+                  </p>
+                {/snippet}
+              </Lead>
               {#each hw.choice.notes as note (note)}
                 <Lead><span data-testid="encode-note">{note}</span></Lead>
               {/each}
@@ -352,38 +392,6 @@
             </Lead>
           {/if}
         </fieldset>
-        <!--
-          その場で変換する本数の上限 (`server/transcode.ts`)。既定が GPU の有無で変わるので、
-          エンコーダのすぐ下に置く
-        -->
-        <div class="field">
-          <span class="field-label">同時に変換する本数</span>
-          <select
-            name="transcodeLimit"
-            class="narrow"
-            aria-label="同時に変換する本数"
-          >
-            <option value="" selected={recording.transcodeLimit === null}>
-              自動 ({data.transcode.auto} 本)
-            </option>
-            {#each data.transcode.choices as n (n)}
-              <option
-                value={String(n)}
-                selected={recording.transcodeLimit === n}>{n} 本</option
-              >
-            {/each}
-          </select>
-          <Lead>
-            録画を別の形式で再生するときと、追っかけ再生で使います。ライブは数えません
-            {#snippet more()}
-              <p>
-                自動では GPU が無ければ 2 本、あれば 4
-                本です。埋まっているときにリクエストされた再生は断り、
-                エンコード済みの動画か元の TS での再生を勧めます。
-              </p>
-            {/snippet}
-          </Lead>
-        </div>
         <div class="field">
           <span class="field-label">元の TS</span>
           <CheckRow
@@ -399,6 +407,14 @@
         id="probe-hw"
         method="POST"
         action="?/probeHw"
+        use:submitting={keepValues}
+        hidden
+      ></form>
+      <!-- 「再測定」が送るフォーム -->
+      <form
+        id="measure-encoders"
+        method="POST"
+        action="?/measure"
         use:submitting={keepValues}
         hidden
       ></form>

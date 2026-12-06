@@ -1,12 +1,11 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 /**
- * **その場で変換する本数の枠** (`transcode.ts`)。DB は一時ファイルへ。
- * GPU の見立て (`hwenc`) は動かす機械で変わるので、既定の本数は
- * `transcodeAuto` の答えで比べる
+ * **その場で変換する本数の枠** (`transcode.ts`・`device-use.ts`・`live.holdTranscode`)。DB は一時ファイルへ。
+ * テストを動かす機械に GPU があっても使わないよう、GPU の見立ては空のまま (確かめていない) にする
  */
 const dir = mkdtempSync(join(tmpdir(), "denpa-transcode-"));
 const { config } = await import("./config");
@@ -17,57 +16,123 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const { parseTranscodeLimit, saveSettings, settings } =
-  await import("./settings");
-const {
-  holdTranscode,
-  ownTranscode,
-  TRANSCODE_DEFAULT,
-  transcodeAuto,
-  transcodeLimit,
-  transcodesInUse,
-  yieldTranscodes,
-} = await import("./transcode");
+const { orm } = await import("./db");
+const { encodeMeasurements } = await import("./schema");
+const { setMeasureRig } = await import("./measure-store");
+const { conversionsInUse, holdUse, onFreed, transcodesInUse } =
+  await import("./device-use");
+const { concurrencyView, ownTranscode, perDevice, yieldTranscodes } =
+  await import("./transcode");
+const { holdTranscode } = await import("./live");
 
-test("既定は GPU の有無で 2 本か 4 本", () => {
-  const defaults: number[] = [TRANSCODE_DEFAULT.cpu, TRANSCODE_DEFAULT.gpu];
-  expect(defaults).toContain(transcodeAuto());
-  expect(transcodeLimit()).toBe(transcodeAuto());
-});
+setMeasureRig("test", new Map());
 
-test("上限まで取ったら断り、返せばまた取れる。2 回返しても 1 本ぶん", () => {
-  saveSettings({ transcodeLimit: 2 });
-  const a = holdTranscode();
-  const b = holdTranscode();
+/** CPU で並べられる本数を測った行を置く (`parallel` が null なら消す) */
+function measured(parallel: number | null): void {
+  orm().delete(encodeMeasurements).run();
+  if (parallel === null) return;
+  orm()
+    .insert(encodeMeasurements)
+    .values({
+      rig: "test",
+      purpose: "parallel",
+      encoder: "software",
+      kind: "software",
+      identity: "",
+      codec: "h264",
+      point: 300,
+      parallel,
+      measured_at: Date.UTC(2026, 11, 5, 15),
+    })
+    .run();
+}
+
+beforeEach(() => measured(null));
+
+test("測る前は 1 つの枠で 2 本 (GPU が無いとき)。返せばまた取れる。2 回返しても 1 本ぶん", () => {
+  expect(perDevice()).toBe(false);
+  const a = holdTranscode("h264");
+  const b = holdTranscode("h264");
   expect(a).not.toBeNull();
   expect(b).not.toBeNull();
-  expect(holdTranscode()).toBeNull();
-  a?.();
-  a?.();
+  expect(holdTranscode("h264")).toBeNull();
+  a?.release();
+  a?.release();
   expect(transcodesInUse()).toBe(1);
-  const c = holdTranscode();
+  const c = holdTranscode("h264");
   expect(c).not.toBeNull();
-  b?.();
-  c?.();
+  b?.release();
+  c?.release();
   expect(transcodesInUse()).toBe(0);
 });
 
-test("設定で変えられる。空に戻せば自動", () => {
-  saveSettings({ transcodeLimit: 3 });
-  expect(settings().transcodeLimit).toBe(3);
-  expect(transcodeLimit()).toBe(3);
-  saveSettings({ transcodeLimit: null });
-  expect(settings().transcodeLimit).toBeNull();
-  expect(transcodeLimit()).toBe(transcodeAuto());
+test("測る前は、ライブの変換を数えない", () => {
+  const live = holdUse("software", "live", "h264");
+  const a = holdTranscode("h264");
+  const b = holdTranscode("h264");
+  expect(b).not.toBeNull();
+  a?.release();
+  b?.release();
+  live.release();
 });
 
-test("本数の読み方: 1〜16 の整数だけ。ほかは自動", () => {
-  expect(parseTranscodeLimit("4")).toBe(4);
-  expect(parseTranscodeLimit("")).toBeNull();
-  expect(parseTranscodeLimit("0")).toBeNull();
-  expect(parseTranscodeLimit("17")).toBeNull();
-  expect(parseTranscodeLimit("2.5")).toBeNull();
-  expect(parseTranscodeLimit(undefined)).toBeNull();
+test("測ったあとは、並べられる本数が 1 でも CPU に 2 本は残す。ライブが動いていても断らない", () => {
+  measured(1);
+  expect(perDevice()).toBe(true);
+  const live = holdUse("software", "live", "h264");
+  const a = holdTranscode("h264");
+  const b = holdTranscode("h264");
+  expect(a).not.toBeNull();
+  expect(b).not.toBeNull();
+  expect(holdTranscode("h264")).toBeNull();
+  expect(conversionsInUse("software")).toBe(3);
+  a?.release();
+  b?.release();
+  live.release();
+});
+
+test("測ったあとは、並べられる本数からライブのぶんを引いた残りまで取れる", () => {
+  measured(5);
+  const live = holdUse("software", "live", "h264");
+  const held = [1, 2, 3, 4].map(() => holdTranscode("h264"));
+  expect(held.every((h) => h !== null)).toBe(true);
+  expect(holdTranscode("h264")).toBeNull();
+  for (const h of held) h?.release();
+  live.release();
+});
+
+test("CPU の AV1 は 2 本まで", () => {
+  measured(8);
+  const a = holdTranscode("av1");
+  const b = holdTranscode("av1");
+  expect(b).not.toBeNull();
+  expect(holdTranscode("av1")).toBeNull();
+  // H.264 はまだ取れる
+  const c = holdTranscode("h264");
+  expect(c).not.toBeNull();
+  a?.release();
+  b?.release();
+  c?.release();
+});
+
+test("減ったら空きを待つものに伝える。場所を移しても伝える", async () => {
+  let freed = 0;
+  const off = onFreed(() => freed++);
+  const held = holdUse("/dev/dri/renderD128", "record", "h264");
+  held.move("software");
+  await Promise.resolve();
+  expect(freed).toBe(1);
+  held.release();
+  held.release();
+  await Promise.resolve();
+  expect(freed).toBe(2);
+  off();
+});
+
+test("同時に動かす本数の行は、測った日を添える。測る前はそう書く", () => {
+  expect(concurrencyView().line).toContain("まだ測っていません");
+  measured(4);
+  expect(concurrencyView().line).toContain("12 月 6 日に測りました");
 });
 
 test("譲らせると、同じ持ち主の変換だけを止める。忘れたものは止めない", () => {

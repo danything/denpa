@@ -254,6 +254,8 @@ describe("環境の欄", () => {
     server: "Linux 6.12.0 (x64)・Bun 1.4.4",
     cpu: "AMD Ryzen 7 5700G (16 コア)",
     gpu: "renderD128 (AMD): VA-API: H.264",
+    concurrency:
+      "録画のエンコード 2 本・その場の変換 2 本 (まだ測っていません)",
     wake: null,
     device:
       "Chrome 131・Android 14・画面 412×915・ウィンドウ 412×800・倍率 2.63・指で操作",
@@ -286,11 +288,11 @@ describe("環境の欄", () => {
     about: { about: AgentAbout | null; error: string | null } | undefined,
   ) => [{ name: "tuner-agent", about }];
 
-  test("サーバ・CPU・GPU・端末・エージェント・チューナー・カードリーダー・ブラウザの順に 1 行で", () => {
+  test("サーバ・CPU・GPU・同時に動かす本数・端末・エージェント・チューナー・カードリーダー・ブラウザの順に 1 行で", () => {
     expect(
       environmentText({ ...parts, agents: one({ about: linux, error: null }) }),
     ).toBe(
-      "サーバ: Linux 6.12.0 (x64)・Bun 1.4.4 / CPU: AMD Ryzen 7 5700G (16 コア) / GPU: renderD128 (AMD): VA-API: H.264 / 端末: Chrome 131・Android 14・画面 412×915・ウィンドウ 412×800・倍率 2.63・指で操作 / エージェント「tuner-agent」: v1.2.3・Linux 6.12.0 #1 SMP (x64) / チューナー: PX-Q3U4 (GR) / カードリーダー: Reader (使用中) / ブラウザ: Firefox",
+      "サーバ: Linux 6.12.0 (x64)・Bun 1.4.4 / CPU: AMD Ryzen 7 5700G (16 コア) / GPU: renderD128 (AMD): VA-API: H.264 / 同時に動かす本数: 録画のエンコード 2 本・その場の変換 2 本 (まだ測っていません) / 端末: Chrome 131・Android 14・画面 412×915・ウィンドウ 412×800・倍率 2.63・指で操作 / エージェント「tuner-agent」: v1.2.3・Linux 6.12.0 #1 SMP (x64) / チューナー: PX-Q3U4 (GR) / カードリーダー: Reader (使用中) / ブラウザ: Firefox",
     );
   });
 
@@ -332,7 +334,7 @@ describe("環境の欄", () => {
     );
   });
 
-  test("スリープからの復帰は、サーバが Windows か Mac のときだけ GPU の次に入れる。伏せても文言が残る", () => {
+  test("スリープからの復帰は、サーバが Windows か Mac のときだけ同時に動かす本数の次に入れる。伏せても文言が残る", () => {
     const at = new Date("2026-12-06T21:00:00+09:00").getTime();
     // power.ts と awake.ts が返す、起こせない理由
     const problems = [
@@ -352,7 +354,7 @@ describe("環境の欄", () => {
       expect(wakeText(wake)).toBe(text);
       const environment = environmentText({ ...parts, agents: [], wake });
       expect(environment).toContain(
-        ` / GPU: ${parts.gpu} / スリープからの復帰: ${text} / 端末: `,
+        ` / 同時に動かす本数: ${parts.concurrency} / スリープからの復帰: ${text} / 端末: `,
       );
       expect(redact(environment, { hosts: ["mac"] })).toBe(environment);
     }

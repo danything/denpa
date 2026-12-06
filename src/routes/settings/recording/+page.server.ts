@@ -10,20 +10,15 @@ import {
 } from "#lib/hw.js";
 import { LIVE_CODECS } from "#lib/live.js";
 import { choiceView } from "#lib/server/encode-choice.js";
-import { measureStatus } from "#lib/server/encode-measure.js";
+import { measureStatus, requestMeasure } from "#lib/server/encode-measure.js";
 import {
   describeDevice,
   type HwEncode,
   hwEncode,
   probe,
 } from "#lib/server/hwenc.js";
-import {
-  parseTranscodeLimit,
-  saveSettings,
-  settings,
-  TRANSCODE_LIMIT_MAX,
-} from "#lib/server/settings.js";
-import { transcodeAuto } from "#lib/server/transcode.js";
+import { saveSettings, settings } from "#lib/server/settings.js";
+import { concurrencyView } from "#lib/server/transcode.js";
 
 /**
  * 画面に渡す形式。GPU ごとの一言 (`summary`) と、エンコーダの選び方 (`choice`。「自動 (…)」に出す自動で選んだものと注意。
@@ -37,6 +32,9 @@ function forScreen(hw: HwEncode) {
       summary: describeDevice(device),
     })),
     choice: choiceView(measureStatus().waiting),
+    /** 同時に動かす本数と、測っているか (「再測定」の横に出す) */
+    concurrency: concurrencyView(),
+    measure: measureStatus(),
   };
 }
 
@@ -49,18 +47,13 @@ export function load() {
      * promise のまま渡す。画面は「GPU を確かめています…」を出して待つ
      */
     hw: hw.probed ? forScreen(hw) : probe().then(forScreen),
-    /** その場で変換する本数 (`server/transcode.ts`)。自動のときの本数と、選べる本数 */
-    transcode: {
-      auto: transcodeAuto(),
-      choices: Array.from({ length: TRANSCODE_LIMIT_MAX }, (_, i) => i + 1),
-    },
   };
 }
 
 export const actions = {
   /**
    * エンコード。番組ごとに変えたくなることが実際にはほとんど無いので全体で 1 つ。
-   * コーデックごとのエンコーダ (GPU)・その場で変換する本数・元の TS も同じ節で受ける。
+   * コーデックごとのエンコーダ (GPU) と元の TS も同じ節で受ける。
    * **節ごとにフォームが分かれている** (視聴は別の action)。ここで受けない値には触らない
    */
   saveEncoding: async ({ request }) => {
@@ -77,17 +70,6 @@ export const actions = {
         ? settings().codecs.includes("hevc")
         : picked.includes(codec),
     );
-    // その場で変換する本数の上限。空は自動 (GPU の有無で決める)。欄が無ければ前のまま
-    const rawLimit = form.get("transcodeLimit");
-    const transcodeLimit =
-      rawLimit === null ? undefined : parseTranscodeLimit(String(rawLimit));
-    if (
-      rawLimit !== null &&
-      String(rawLimit).trim() !== "" &&
-      transcodeLimit === null
-    ) {
-      return fail(400, { message: "本数が不正です" });
-    }
     /*
      * **コーデックごとのエンコーダ** (`hw.av1` / `hw.hevc` / `hw.h264`。自動 (`auto`)・ソフトウェア・デバイスの path・順番に使う。
      * 録画の H.265 にソフトウェアは無い)。自動はそのコーデックを消す (`applyChoice`)。欄が無いコーデック (GPU を
@@ -131,7 +113,6 @@ export const actions = {
       keepOriginal: form.get("keepOriginal") === "on",
       hwChoice,
       liveHwChoice,
-      ...(transcodeLimit === undefined ? {} : { transcodeLimit }),
     });
     return { success: true, saved: true };
   },
@@ -149,5 +130,11 @@ export const actions = {
   probeHw: async () => {
     await probe();
     return { success: true, probed: true };
+  },
+
+  /** エンコーダを測り直す (「再測定」)。ライブの変換と録画のエンコードが終わってから測る (`server/encode-measure.ts`) */
+  measure: () => {
+    requestMeasure();
+    return { success: true, measuring: true };
   },
 };

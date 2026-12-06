@@ -1,0 +1,232 @@
+/**
+ * **同時に動かす本数を決める純粋な関数** (録画のエンコードの上限・GPU に載せる録画の本数・その場の変換の残り)。
+ * 測った値と、いま動いているものを受け取り、ファイルも時計も DB も見ずに決める。数えるのは `transcode.ts`、
+ * 考え方は docs/encode.md「同時に動かす本数」
+ */
+
+import { HW_SOFTWARE } from "../hw";
+
+/**
+ * **録画のエンコードに使ってよい CPU と GPU の割合。** 残りの 2 割はライブとその場の変換に残す。測った値ではなく、
+ * 設計で決めた初期値 (ライブの記録から出す仕組みは作らない)。録画のエンコードは nice 19 で動くが、SMT の同じ物理コアの
+ * もう一方は取り返せず、GPU には nice が効かないため、使い切る前提では見積もらない
+ */
+export const HEADROOM = 0.8;
+
+/**
+ * **測る前と、測れないときの本数。** 録画のエンコードは 2 本 (`ENCODE_CONCURRENCY` があればその本数)。
+ * その場の変換は GPU が無ければ 2 本、あれば 4 本。GPU の API から同時に何本エンコードできるかを聞く方法は無く
+ * (VA-API のドライバはセッション数の上限を言わず、NVENC の消費者向けの上限もドライバには聞けない)、今までの既定をそのまま使う。
+ * 測ったあとも、録画の CPU の本数とその場の変換の CPU の枠の下限に使う (2 本並べた合わせた速さは測らないので、今より減らす根拠が無い)
+ */
+export const ENCODE_DEFAULT = 2;
+export const TRANSCODE_DEFAULT = { cpu: 2, gpu: 4 } as const;
+
+/** CPU の場所の名前 (表 `encode_measurements` の `encoder` と同じ)。GPU はデバイスの path */
+export const CPU = HW_SOFTWARE;
+
+/**
+ * 数えるものの種類。
+ *
+ * - `live` … 段 0 を変換しているライブ (同じ局を何人で観ていてもエンコードが 1 本なら 1)
+ * - `transcode` … その場の変換・追っかけ・段を下げたライブ (枠を取って断るもの)
+ * - `record` … 録画のエンコード (GPU のデバイスでだけ数える)
+ * - `measure` … エンコーダを測っている GPU の ffmpeg
+ */
+export type Use = "live" | "transcode" | "record" | "measure";
+
+/** 動いているもの 1 つ */
+export interface Usage {
+  /** `CPU` か GPU のデバイスの path */
+  place: string;
+  use: Use;
+  /** 変換のコーデック (CPU の AV1 を数えるのに使う)。録画と測るものは null */
+  codec: string | null;
+}
+
+/** その場の変換の残りを出す材料 */
+export interface RoomInput {
+  /**
+   * 並べられる本数 (場所ごと)。null は並べられる本数をまだ測っていない (CPU の値が無い)。
+   * そのときは今までの 1 つの枠 (`TRANSCODE_DEFAULT`) で数え、ライブと録画は数えない
+   */
+  parallel: ReadonlyMap<string, number> | null;
+  /** GPU の変換 1 本が使う CPU を、x264 の変換 1 本を 1 として表したもの (デバイスごと)。分からないデバイスは 0 */
+  share: ReadonlyMap<string, number>;
+  /** いま動いているもの */
+  uses: readonly Usage[];
+  /** 測る前の枠を決める、ライブで GPU を使えるか */
+  gpuAny: boolean;
+  /**
+   * メモリ。`half` は使えるメモリの半分、`held` は動いている録画のエンコードと測る ffmpeg の maxrss の和、
+   * `transcode` は変換 1 本の maxrss (分からなければ null。メモリでは絞らない)。単位はバイト
+   */
+  memory: { half: number; held: number; transcode: number | null };
+}
+
+/** 変換のうち、CPU の AV1 (svt-av1) に許す本数。x264 より重く nice も付かないので、今の既定の本数まで */
+export const CPU_AV1_MOST = TRANSCODE_DEFAULT.cpu;
+
+const isConversion = (u: Usage) => u.use === "live" || u.use === "transcode";
+
+/** 場所ごとの数 */
+function countOn(
+  uses: readonly Usage[],
+  place: string,
+  match: (u: Usage) => boolean,
+): number {
+  return uses.filter((u) => u.place === place && match(u)).length;
+}
+
+/** 測ったあとの、その場所の残り (メモリを見る前) */
+function placeRoom(input: RoomInput, place: string, codec: string): number {
+  const parallel = input.parallel as ReadonlyMap<string, number>;
+  const { uses } = input;
+  if (place !== CPU) {
+    // 並べられる本数を測れなかった GPU は、測る前の GPU の枠と同じ本数とみる
+    const most = parallel.get(place) ?? TRANSCODE_DEFAULT.gpu;
+    return most - countOn(uses, place, () => true);
+  }
+  const most = parallel.get(CPU) ?? TRANSCODE_DEFAULT.cpu;
+  let used = countOn(uses, CPU, isConversion);
+  for (const u of uses)
+    if (u.place !== CPU && isConversion(u))
+      used += input.share.get(u.place) ?? 0;
+  // 下限の 2 本からはライブを引かない (今の数え方と同じ)。x264 の段 0 が 1 本でも間に合わない機械で、追っかけと変換が全部閉じないため
+  const transcodes = countOn(uses, CPU, (u) => u.use === "transcode");
+  let room = Math.max(
+    Math.floor(most - used),
+    TRANSCODE_DEFAULT.cpu - transcodes,
+  );
+  if (codec === "av1")
+    room = Math.min(
+      room,
+      CPU_AV1_MOST -
+        countOn(uses, CPU, (u) => u.use === "transcode" && u.codec === "av1"),
+    );
+  return room;
+}
+
+/**
+ * **その場所で、あと何本変換を始められるか。** 0 以下なら始めない (負になりうる)。
+ *
+ * - 測る前 (`parallel` が null) は今までの 1 つの枠。GPU が無ければ 2 本、あれば 4 本から、その場の変換・追っかけ・段を下げたライブの本数を引く
+ * - 測ったあとの GPU は、並べられる本数から、そのデバイスで動いているもの全部 (ライブ・変換・録画・測っているもの) を引く
+ * - 測ったあとの CPU は、並べられる本数から CPU の変換とライブ、GPU の変換が使う CPU (`share`) を引く。録画は nice 19 で譲るので引かない。
+ *   今の既定の 2 本を下限にし (下限からはライブを引かない)、AV1 は 2 本まで
+ * - メモリは全部の場所で 1 つ。半分から録画と測るもののぶんを引き、変換 1 本ぶんで割った本数から、動いている変換を全部引く。
+ *   CPU の下限より優先する (超えて OOM になると、録っている途中の録画も切れるため)
+ */
+export function transcodeRoom(
+  input: RoomInput,
+  place: string,
+  codec: string,
+): number {
+  if (input.parallel === null)
+    return (
+      (input.gpuAny ? TRANSCODE_DEFAULT.gpu : TRANSCODE_DEFAULT.cpu) -
+      input.uses.filter((u) => u.use === "transcode").length
+    );
+  const room = placeRoom(input, place, codec);
+  const { transcode, half, held } = input.memory;
+  if (transcode === null || !(transcode > 0)) return room;
+  const memory =
+    Math.floor((half - held) / transcode) -
+    input.uses.filter(isConversion).length;
+  return Math.min(room, memory);
+}
+
+/**
+ * **画面に出す、その場の変換の本数。** 何も動いていないときに、全部の場所で始められる本数の和。
+ * 測る前は今の 1 つの枠の本数
+ */
+export function transcodeTotal(input: RoomInput): number {
+  const idle: RoomInput = { ...input, uses: [] };
+  if (input.parallel === null) return transcodeRoom(idle, CPU, "h264");
+  const places = new Set([CPU, ...input.parallel.keys()]);
+  let sum = 0;
+  for (const place of places)
+    sum += Math.max(0, placeRoom(idle, place, "h264"));
+  const { transcode, half, held } = input.memory;
+  if (transcode !== null && transcode > 0)
+    sum = Math.min(sum, Math.max(0, Math.floor((half - held) / transcode)));
+  return sum;
+}
+
+/**
+ * **GPU に載せる録画の本数の上限** (デバイスごと)。min(並べられる本数 − 1, 2) で、少なくとも 1 本。1 本はライブのために残す。
+ * 2 を超えないのは、並べられる本数はライブの引数で測った値で、録画の引数はそれより重いため。
+ * 並べられる本数をまだ測っていないデバイスと、手で選んだ GPU は 2 本 (今と同じ本数)
+ */
+export function recordCap(parallel: number | null, manual: boolean): number {
+  if (manual || parallel === null) return ENCODE_DEFAULT;
+  return Math.max(1, Math.min(parallel - 1, ENCODE_DEFAULT));
+}
+
+/** 録画のエンコードの上限を出す材料 */
+export interface LimitInput {
+  /** 使えるコアの数 (cgroup の上限があればそちら) */
+  cores: number;
+  /** 選んだエンコーダの、1 本が使うコアの数の平均。分からなければ null (測る前) */
+  avgCores: number | null;
+  /** 録画のエンコードに使ってよいメモリ (バイト。`recordBudget`) */
+  budget: number;
+  /** 録画のエンコード 1 本の maxrss の見積もり (バイト)。分からなければ null */
+  rss: number | null;
+  /** 実際のジョブの maxrss を 1 つでも覚えているか */
+  jobsKnown: boolean;
+  /** 前の起動で落ちたときの上限 (落ちた本数 − 1)。無ければ null */
+  crashCap: number | null;
+  /** 環境変数 `ENCODE_CONCURRENCY`。無ければ null */
+  env: number | null;
+}
+
+/** 録画のエンコードの上限と、何で絞ったか (画面の 1 行に添える) */
+export interface Limit {
+  limit: number;
+  /** `memory` はメモリで、`env` は `ENCODE_CONCURRENCY` で、CPU で出した本数より少なくした */
+  by: "memory" | "env" | null;
+}
+
+/**
+ * **録画のエンコードの上限** (ffmpeg の本数)。
+ *
+ * - CPU: 使えるコア × `HEADROOM` ÷ 1 本が使うコアの数の平均を切り捨て、`ENCODE_DEFAULT` を下限にする。分からなければ
+ *   `ENCODE_CONCURRENCY` (無ければ 2)
+ * - メモリ: 予算 ÷ 1 本の maxrss を切り捨て、少なくとも 1 本。実際のジョブの値を 1 つも覚えていない間は 2 本まで、前の起動で落ちたら
+ *   落ちた本数 − 1 まで (2 本まで)。CPU の下限より優先する
+ * - 最後に `ENCODE_CONCURRENCY` 以下にする (下限の 2 より優先)
+ */
+export function recordLimit(o: LimitInput): Limit {
+  const byCpu =
+    o.avgCores === null || !(o.avgCores > 0)
+      ? (o.env ?? ENCODE_DEFAULT)
+      : Math.max(Math.floor((o.cores * HEADROOM) / o.avgCores), ENCODE_DEFAULT);
+  let byMemory = Infinity;
+  if (o.rss !== null && o.rss > 0)
+    byMemory = Math.max(1, Math.floor(o.budget / o.rss));
+  if (!o.jobsKnown) byMemory = Math.min(byMemory, ENCODE_DEFAULT);
+  if (o.crashCap !== null)
+    byMemory = Math.min(byMemory, ENCODE_DEFAULT, Math.max(1, o.crashCap));
+  let limit = Math.min(byCpu, byMemory);
+  let by: Limit["by"] = byMemory < byCpu ? "memory" : null;
+  if (o.env !== null && o.env < limit) {
+    limit = o.env;
+    by = "env";
+  }
+  return { limit: Math.max(1, limit), by };
+}
+
+/**
+ * **録画のエンコードに使ってよいメモリ** (バイト)。使えるメモリの半分から、その場の変換の下限 2 本ぶん、測る ffmpeg 1 本ぶん、
+ * 動いている段 0 を変換しているライブのぶんを先に引いた残り
+ */
+export function recordBudget(o: {
+  half: number;
+  transcode: number | null;
+  measure: number;
+  lives: number;
+}): number {
+  const one = o.transcode ?? 0;
+  return o.half - TRANSCODE_DEFAULT.cpu * one - o.measure - o.lives * one;
+}

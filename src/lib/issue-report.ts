@@ -360,6 +360,7 @@ export function environmentText(parts: {
   server: string;
   cpu: string;
   gpu: string;
+  concurrency: string;
   wake: WakeStatus | null;
   device: string;
   agents: readonly AgentEnvironment[];
@@ -371,6 +372,7 @@ export function environmentText(parts: {
     `サーバ: ${parts.server}`,
     `CPU: ${parts.cpu}`,
     `GPU: ${parts.gpu}`,
+    `同時に動かす本数: ${parts.concurrency}`,
     ...(parts.wake === null
       ? []
       : [`スリープからの復帰: ${wakeText(parts.wake)}`]),

@@ -137,7 +137,6 @@ describe("設定をまとめて読む", () => {
     store("postalCode", "1234567");
     store("prefecture", "14");
     store("bmlNetwork", "false");
-    store("transcodeLimit", "3");
     store("jikkyo", "true");
     store("jikkyoNg", JSON.stringify(["ネタバレ"]));
     store("indoorHosts", JSON.stringify(["nas.lan"]));
@@ -152,7 +151,6 @@ describe("設定をまとめて読む", () => {
       postalCode: "1234567",
       prefecture: 14,
       bmlNetwork: false,
-      transcodeLimit: 3,
       jikkyo: true,
       jikkyoNg: ["ネタバレ"],
       indoorHosts: ["nas.lan"],

@@ -1,6 +1,6 @@
 import { rmSync, writeFileSync } from "node:fs";
 
-import { expect, recordOne, setRecording, test } from "./helpers";
+import { expect, recordOne, setParallel, setRecording, test } from "./helpers";
 
 /**
  * **録画をその場で流す API** (`GET /api/recordings/<id>/playback`・`/stream`。`server/playback.ts`)。
@@ -39,9 +39,9 @@ function firstTfdt(bytes: Uint8Array): number | null {
 }
 
 test.describe("録画をその場で流す", () => {
-  test.afterAll(async ({ request, stack }) => {
+  test.afterAll(({ stack }) => {
     rmSync(stack.slowFile, { force: true });
-    await setRecording(request, { transcodeLimit: "" });
+    setParallel(`${stack.root}/denpa.db`, null);
   });
 
   test("元の TS だけの録画: 何で観られるかを返し、飛び先から物差しの時刻で流す", async ({
@@ -105,19 +105,19 @@ test.describe("録画をその場で流す", () => {
     controller.abort();
 
     /*
-     * **枠が埋まっていれば断る。** 上限を 1 本にして、流しっぱなしの 1 本 (偽 ffmpeg を長引かせる) を
-     * 開いたまま、もう 1 本リクエストする。閉じれば枠が返る
+     * **枠が埋まっていれば断る。** CPU で並べられる本数を 1 本と測ったことにし (CPU には 2 本残る)、流しっぱなしの 2 本
+     * (偽 ffmpeg を長引かせる) を開いたまま、もう 1 本リクエストする。閉じれば枠が返る
      */
-    await setRecording(request, { codecs: [], transcodeLimit: "1" });
+    setParallel(`${stack.root}/denpa.db`, 1);
     writeFileSync(stack.slowFile, "1");
     const holding = new AbortController();
-    const held = await fetch(
-      `${baseURL}/api/recordings/${id}/stream?codec=av1`,
-      {
-        signal: holding.signal,
-      },
-    );
-    expect(held.status).toBe(200);
+    for (let i = 0; i < 2; i++) {
+      const held = await fetch(
+        `${baseURL}/api/recordings/${id}/stream?codec=av1`,
+        { signal: holding.signal },
+      );
+      expect(held.status).toBe(200);
+    }
     const busy = await request.get(`/api/recordings/${id}/stream?codec=h264`);
     expect(busy.status()).toBe(503);
     expect((await busy.json()).message).toBe("サーバが混んでいます");
@@ -130,6 +130,7 @@ test.describe("録画をその場で流す", () => {
 
     holding.abort();
     rmSync(stack.slowFile, { force: true });
+    setParallel(`${stack.root}/denpa.db`, null);
     await expect(async () => {
       const res = await request.get(`/api/recordings/${id}/stream?codec=h264`);
       expect(res.status()).toBe(200);

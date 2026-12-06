@@ -124,7 +124,9 @@ import { config } from "./config";
 import { scrambledLiveNotice } from "./contracts";
 import { AutoStartWatch, DataBroadcast } from "./databroadcast";
 import { orm } from "./db";
+import { type Held, holdUse } from "./device-use";
 import { liveDevices } from "./encode-choice";
+import { CPU } from "./encode-room";
 import { aribServiceId, deinterlace } from "./encoder";
 import { followOnAir } from "./epg";
 import { emit, type Yielded } from "./events";
@@ -140,7 +142,7 @@ import {
 } from "./hwenc";
 import { MmtLive, type MmtOut } from "./live-mmt";
 import { tunerOf, yieldedTo } from "./live-yield";
-import { holdConversion } from "./measure-signals";
+import { measureYield } from "./measure-signals";
 import {
   InputGaps,
   PACE_CHECK,
@@ -162,7 +164,7 @@ import { hasVideo, programs, recordings, services } from "./schema";
 import { LastingScramble, mediaPids } from "./scramble";
 import { settings } from "./settings";
 import { chunks, endInput, lines, sideOutput } from "./stream";
-import { holdTranscode, transcodeRoom } from "./transcode";
+import { perDevice, transcodeRoom } from "./transcode";
 import {
   openWhenFree,
   pinGone,
@@ -845,18 +847,16 @@ export function uhdVideoArgs(
 
 /**
  * **段を下げた変換のコーデック。** `autoOrder` (エンコード済みの順。AV1 → H.265 → H.264) のうち、端末が再生できて (`playable`)
- * GPU でエンコードできる最初のもの。無ければソフトウェアの H.264 (`rungVideo`)。
+ * 変換の残りのある GPU でエンコードできる最初のもの (`roomyLiveHw`)。無ければ H.264 (残りのある GPU か、ソフトウェア。`rungVideo`)。
  *
  * 回線が細いときの話なので、同じ画質で小さい順に採る。RK3588 なら AV1 はエンコードできないので飛ばし、端末が H.265 を
- * 再生できれば hevc_rkmpp、できなければ h264_rkmpp になる。`pick` はテストで差し替えるときだけ渡す
+ * 再生できれば hevc_rkmpp、できなければ h264_rkmpp になる。GPU が録画とライブで埋まっていれば、AV1 と H.265 は飛ばす
+ * (空きの無い GPU を選ぶと、段を下げられないか 503 になる)。`pick` はテストで差し替えるときだけ渡す
  */
 export function rungCodec(
   playable: readonly LiveCodec[],
   interlaced: boolean,
-  pick: (
-    codec: LiveCodec,
-    interlaced: boolean,
-  ) => LiveHw | null = liveHwAvailable,
+  pick: (codec: LiveCodec, interlaced: boolean) => LiveHw | null = roomyLiveHw,
 ): LiveCodec {
   for (const codec of autoOrder("encoded")) {
     if (playable.includes(codec) && pick(codec, interlaced) !== null)
@@ -923,15 +923,15 @@ export function parsePlayable(value: unknown, codec: LiveCodec): LiveCodec[] {
 
 /**
  * **段を下げたライブのセッションに要る枠** (`transcode.ts`)。段 0 と、もう動いている同じ段のセッションに入るとき (`shared`) は
- * 使わない (何もしない関数を返す)。段 1〜3 を新しくエンコードするときは 1 本ぶん取り、埋まっていれば null。
- * 段 0 のライブは今までどおり数えない。`hold` はテストで差し替えるときだけ渡す
+ * 使わない (`NO_SLOT`)。段 1〜3 を新しくエンコードするときは 1 本ぶん取り (`hold`。ふつうは `holdTranscode`)、どこにも残りが無ければ null。
+ * 段 0 のライブは枠を取らない (断らない)
  */
 export function rungSlot(
   rung: Rung,
   shared: boolean,
-  hold: () => (() => void) | null = holdTranscode,
-): (() => void) | null {
-  if (rung === 0 || shared) return () => undefined;
+  hold: () => Slot | null,
+): Slot | null {
+  if (rung === 0 || shared) return NO_SLOT;
   return hold();
 }
 
@@ -940,18 +940,19 @@ export function rungSlot(
  * を起こさないため (抜けると映像が切れ、今の段にも戻れない)。
  *
  * - `hold` … 同じ段を共有するか、枠が空いている。そのまま取る
- * - `leave` … 空いていないが、観ているのが自分だけの段を下げたセッションから移る (`leaving`)。抜ければ 1 つ空くので、抜けてから取る
+ * - `leave` … 空いていないが、観ているのが自分だけのセッションから移り、抜ければ空く (`afterLeaving`)。抜けてから取る
  * - `stay` … 空かない。段を下げずに今のまま
  *
- * @param room いま空いている本数 (`transcode.transcodeRoom`。上限を下げた直後は負になりうる)
+ * @param room いま空いている本数 (`transcode.transcodeRoom`)
+ * @param afterLeaving 今のセッションから抜けたときに空いている本数。抜けられない (ほかの人も観ている) なら null
  */
 export function rungPlan(o: {
   shared: boolean;
   room: number;
-  leaving: boolean;
+  afterLeaving: number | null;
 }): "hold" | "leave" | "stay" {
   if (o.shared || o.room > 0) return "hold";
-  if (o.leaving && o.room + 1 > 0) return "leave";
+  if (o.afterLeaving !== null && o.afterLeaving > 0) return "leave";
   return "stay";
 }
 
@@ -1123,7 +1124,7 @@ type LightStep = keyof Light;
  * GPU のエンコーダを開く前に、止めたエンコーダの測定 (`encode-measure.ts`) が終わるのを待つ上限 (ms)。
  * 殺した ffmpeg はふつう 1 秒かからずに終わる。ドライバで固まっても、ライブを開かないままにしない
  */
-const MEASURE_YIELD_WAIT = 3_000;
+export const MEASURE_YIELD_WAIT = 3_000;
 
 /** 遅れがこれだけ続いたら軽くする (ms)。画面の断り書き (`adapt.ts` の `ENCODE_LAG`) より長く、1 回の重さでは動かない */
 export const LIGHT_LAG = 5_000;
@@ -1370,6 +1371,138 @@ function findLiveHw(
   if (found === null) return null;
   const hw = interlaced ? found : { ...found, full: false };
   return liveHwFailed(codec, hw) ? null : hw;
+}
+
+/** 数える場所 (`transcode.ts`)。GPU ならデバイスの path、ソフトウェアなら CPU */
+export function placeOf(hw: LiveHw | null): string {
+  return hw?.way.device ?? CPU;
+}
+
+/**
+ * **そのデバイスでライブのエンコードができるか。** ライブの選び方で使ってよい GPU (`encode-choice.liveDevices`) に入っていて、
+ * 試しのエンコードが通り、最近落ちていないとき。できなければ null
+ */
+function hwOn(
+  codec: LiveCodec,
+  interlaced: boolean,
+  path: string,
+): LiveHw | null {
+  const device = liveDevices(codec).find((d) => d.path === path);
+  if (device === undefined) return null;
+  const found = liveHw(codec, 0, [device]);
+  if (found === null) return null;
+  const hw = interlaced ? found : { ...found, full: false };
+  return liveHwFailed(codec, hw) ? null : hw;
+}
+
+/**
+ * **変換を始められる場所の候補、順に。** ライブと同じ順 (ライブの選び方で使ってよい GPU を `turn` から回した順 → ソフトウェア)。
+ * ソフトウェアは、そのコーデックと段でソフトウェアにしてよいときだけ (`softwareEncodes`)
+ */
+function transcodePlaces(
+  codec: LiveCodec,
+  rung: Rung,
+  interlaced: boolean,
+  turn: number,
+): { place: string; hw: LiveHw | null }[] {
+  const devices = liveDevices(codec);
+  const out: { place: string; hw: LiveHw | null }[] = [];
+  for (let i = 0; i < devices.length; i++) {
+    const device = devices[(turn + i) % devices.length]!;
+    const hw = hwOn(codec, interlaced, device.path);
+    if (hw !== null) out.push({ place: hw.way.device, hw });
+  }
+  if (softwareEncodes(codec, rung)) out.push({ place: CPU, hw: null });
+  return out;
+}
+
+/**
+ * **段を下げた変換の GPU を、残りのあるデバイスから選ぶ** (`rungCodec` の既定)。残りのある GPU が無く、ソフトウェアの H.264 に残りがあれば null。
+ * どこにも残りが無ければ残りで選ばない (使える最初の GPU)。選び方が替わると、同じ段のセッションを共有できなくなるため
+ * (断るかは `attend` が決める)。順番 (`liveTurn`) は進めない
+ */
+export function roomyLiveHw(
+  codec: LiveCodec,
+  interlaced: boolean,
+): LiveHw | null {
+  const gpus = transcodePlaces(codec, 1, interlaced, 0).filter(
+    (p) => p.hw !== null,
+  );
+  const roomy = gpus.find((p) => transcodeRoom(p.place, codec) > 0);
+  if (roomy !== undefined) return roomy.hw;
+  return transcodeRoom(CPU, "h264") > 0 ? null : (gpus[0]?.hw ?? null);
+}
+
+/** そのコーデックと段の変換を、あと何本始められるか (場所ごとの残りのいちばん大きいもの。`attend` の `rungPlan`) */
+export function transcodeRoomFor(
+  codec: LiveCodec,
+  rung: Rung,
+  interlaced: boolean,
+  except: readonly Held[] = [],
+): number {
+  let best = -Infinity;
+  for (const p of transcodePlaces(codec, rung, interlaced, 0))
+    best = Math.max(best, transcodeRoom(p.place, codec, except));
+  return best === -Infinity ? 0 : best;
+}
+
+/**
+ * **変換の枠。** その場の変換・追っかけ・段を下げたライブが取る (`transcode.ts` の `transcode`)。`release` で返す (何度呼んでも 1 回だけ)。
+ * `place`・`hw` は枠を取ったときに選んだ場所で、エンコードするときはそこを先に試す。`move` で、実際に使う場所へ数えた場所を移す
+ */
+export interface Slot {
+  /** 枠を取っているか (段 0 のライブ・共有するセッションは取らない) */
+  readonly held: boolean;
+  readonly place: string | null;
+  /** 数えているもの (枠を取っていなければ null)。抜けたときの残りを出すのに使う (`attend`) */
+  readonly own: Held | null;
+  readonly hw: LiveHw | null;
+  move(hw: LiveHw | null, codec: string): void;
+  release(): void;
+  /** 変換に譲る測定が終わるまで。GPU のエンコーダを開く前に待つ */
+  settled: Promise<void>;
+}
+
+/** 枠を取らないもの (段 0 のライブ・共有するセッション) */
+export const NO_SLOT: Slot = {
+  held: false,
+  place: null,
+  hw: null,
+  own: null,
+  move: () => undefined,
+  release: () => undefined,
+  settled: Promise.resolve(),
+};
+
+/** 数えたもの (`transcode.holdUse`) を枠にする */
+function slotOf(held: Held, hw: LiveHw | null): Slot {
+  return {
+    held: true,
+    get place() {
+      return held.place;
+    },
+    hw,
+    own: held,
+    move: (next, codec) => held.move(placeOf(next), codec),
+    release: () => held.release(),
+    settled: held.settled,
+  };
+}
+
+/**
+ * **変換の枠を 1 つ取る。** ライブと同じ順 (間に合う GPU → ソフトウェア) で、残り (`transcode.transcodeRoom`) のある場所を選んで数える。
+ * どこにも残りが無ければ null (呼ぶ側が断る)。GPU の振り分けの順 (`liveTurn`) を進める
+ */
+export function holdTranscode(
+  codec: LiveCodec,
+  rung: Rung = 0,
+  interlaced = true,
+): Slot | null {
+  const pick = transcodePlaces(codec, rung, interlaced, liveTurn++).find(
+    (p) => transcodeRoom(p.place, codec) > 0,
+  );
+  if (pick === undefined) return null;
+  return slotOf(holdUse(pick.place, "transcode", codec), pick.hw);
 }
 
 /** しばらくソフトウェアにしている (`blameLiveHw` で覚えた) 経路か */
@@ -1644,6 +1777,56 @@ class Session {
   private mmtOnAir: MmtPresentFollowing | null = null;
   /** 最後に番組表と突き合わせた時刻 (`ON_AIR_EVERY`) */
   private followedAt = 0;
+  /**
+   * 追っかけと段を下げたライブが取った変換の枠 (`holdTranscode`)。枠を取ったときに選んだ場所でエンコードし、
+   * 使えなければ選び直して、数えた場所を移す。段 0 のライブは枠を取らない (`NO_SLOT`)
+   */
+  slot: Slot = NO_SLOT;
+
+  /**
+   * **ffmpeg 1 本ぶんの変換を数える。** 枠を取ったセッションは、数えた場所を実際に使う場所 (`hw`) へ移すだけ。
+   * 段 0 のライブはその場所に `live` として数える。映像を変換しないなら数えない
+   */
+  private convert(
+    hw: LiveHw | null,
+  ): { release: () => void; settled: Promise<void> } | null {
+    if (this.codec === "audio" || this.copied || this.silent) return null;
+    if (this.slot.held) {
+      this.slot.move(hw, this.codec);
+      return { release: () => undefined, settled: measureYield() };
+    }
+    const held = holdUse(placeOf(hw), "live", this.codec);
+    this.lives.add(held);
+    return {
+      release: () => {
+        this.lives.delete(held);
+        held.release();
+      },
+      settled: held.settled,
+    };
+  }
+
+  /** 段 0 のライブとして変換を数えている ffmpeg (`convert`) */
+  private readonly lives = new Set<Held>();
+
+  /** このセッションが数えているもの (段 0 のライブの変換と、段を下げた枠)。抜けたときの残りを出すのに使う (`attend` の `rungPlan`) */
+  get counted(): Held[] {
+    return [...this.lives, ...(this.slot.own === null ? [] : [this.slot.own])];
+  }
+
+  /** このセッションをどこでエンコードするか。枠を取ったセッションは、枠を取ったときに選んだ場所を先に試す */
+  private pickHw(codec: LiveCodec, interlaced: boolean): LiveHw | null {
+    const place = this.slot.place;
+    if (this.slot.held && place !== null) {
+      if (place === CPU) {
+        if (softwareEncodes(codec, this.rung)) return null;
+      } else {
+        const hw = hwOn(codec, interlaced, place);
+        if (hw !== null) return hw;
+      }
+    }
+    return pickLiveHw(codec, interlaced);
+  }
   /** 最後に伝えた Hybridcast。**同じものを伝え直さない** */
   private toldApps = "";
   /** 最後に伝えた番組。**同じものを伝え直さない** (`programInfo`) */
@@ -2206,7 +2389,7 @@ class Session {
       const pickHw = () =>
         this.codec === "audio" || copiesVideo(this.transport, video, this.codec)
           ? null
-          : pickLiveHw(this.codec, video !== "hevc");
+          : this.pickHw(this.codec, video !== "hevc");
       let hw = pickHw();
       /*
        * H.265 と段を下げた AV1 はソフトウェアに切り替えられない (`softwareEncodes`)。画面はその形式をやめて次の形式をリクエストし直す
@@ -2368,14 +2551,11 @@ class Session {
         /*
          * **映像を変換するなら、エンコーダを測る流れに知らせる** (`measure-signals.ts`)。GPU でエンコードするなら、測っている ffmpeg が
          * 終わるのを待ってから開く (GPU のセッションを取り合わない。変換する経路は遅れを詰めない方針なので待ってよい)。
-         * 数えるのは ffmpeg が終わるまで。起こせなかったときはその場で返す。
-         * 追っかけと段を下げたライブは変換の枠 (`transcode.holdTranscode`) でも数えるので 2 本になる。
-         * 測る流れは 1 本以上かどうかしか見ないので今は困らない (デバイスごとの枠を入れるときに 1 本にそろえる予定)
+         * 段 0 のライブは、使うデバイスに `live` として 1 本数える (`transcode.ts`)。数えるのは ffmpeg が終わるまで。起こせなかったときはその場で返す。
+         * 追っかけと段を下げたライブは、枠 (`holdTranscode`) を取ったときにもう数えているので、数えた場所を実際に使う場所へ移すだけにする
+         * (2 本に数えない)
          */
-        const conversion =
-          this.codec === "audio" || this.copied || this.silent
-            ? null
-            : holdConversion();
+        const conversion = this.convert(hw);
         if (conversion !== null && hw !== null) {
           /*
            * 待つのは `MEASURE_YIELD_WAIT` まで。止めた ffmpeg は殺したのですぐ終わるはずだが、GPU のドライバで固まっても
@@ -3849,7 +4029,7 @@ interface Want {
 }
 
 /** エンコードし始めて一覧に載せる。終えるのは見ている人がいなくなったとき。ここでは待たない */
-function begin(want: Want): Session {
+function begin(want: Want, slot: Slot = NO_SLOT): Session {
   const session = new Session(
     want.channelType,
     want.channel,
@@ -3868,6 +4048,7 @@ function begin(want: Want): Session {
   );
   session.audios = want.now.audios;
   session.playable = want.playable ?? null;
+  session.slot = slot;
   session.video = want.video !== false;
   sessions.set(session.id, session);
   void session.run();
@@ -3894,18 +4075,14 @@ function sharedSession(want: Want): Session | undefined {
 /**
  * 見に行く。既に同じものをエンコードしていれば、そのセッションを共有する。
  *
- * `release` は段を下げたもの (`rung` が 1〜3) のために呼ぶ側が取った枠 (`rungSlot`)。新しくエンコードし始めたら
- * 終えたときに返し、共有したならその場で返す
+ * `slot` は段を下げたもの (`rung` が 1〜3) のために呼ぶ側が取った枠 (`rungSlot`)。新しくエンコードし始めたら
+ * そのセッションが使い (`Session.slot`)、終えたときに返す。共有したならその場で返す
  */
-function watch(
-  want: Want,
-  viewer: Viewer,
-  release: () => void = () => undefined,
-): Session {
+function watch(want: Want, viewer: Viewer, slot: Slot = NO_SLOT): Session {
   const shared = sharedSession(want);
-  const session = shared ?? begin(want);
-  if (shared === undefined) session.whenStopped(release);
-  else release();
+  const session = shared ?? begin(want, slot);
+  if (shared === undefined) session.whenStopped(() => slot.release());
+  else slot.release();
   session.add(viewer);
   return session;
 }
@@ -3951,9 +4128,13 @@ export function liveStream(
   const want = httpWant(serviceId, codec, audio, rung, playable !== null);
   if (want === null) return null;
   if (playable !== null) want.playable = playable;
-  const release = rungSlot(
-    want.codec === "audio" ? 0 : want.rung,
-    sharedSession(want) !== undefined,
+  const lowered = want.codec === "audio" ? 0 : want.rung;
+  const release = rungSlot(lowered, sharedSession(want) !== undefined, () =>
+    holdTranscode(
+      want.codec as LiveCodec,
+      lowered,
+      want.now.transport !== "tlv",
+    ),
   );
   if (release === null) return "busy";
   const opened: { session?: Session } = {};
@@ -4068,15 +4249,16 @@ export function chaseStream(
   }
   // 4K の局の録画の H.265 は放送の HEVC を写す (`chaseForm`)。エンコードしないので枠を使わない。映像の無い録画は音声だけで、これも使わない
   const program = aribServiceId(source.rec.service_id);
+  const broadcast = recordedBroadcast(source.path, program);
   const { copy } = chaseForm(
     { codec, raw: false, rung, playable: [codec] },
     recordedTransport(source.path),
-    recordedBroadcast(source.path, program),
+    broadcast,
   );
   const release =
     copy || !recordedMedia(source.path, program).video
-      ? () => undefined
-      : holdTranscode();
+      ? NO_SLOT
+      : holdTranscode(codec, rung, broadcast !== "hevc");
   if (release === null) return "busy";
   return sessionStream((viewer, hold) =>
     openChase(
@@ -4948,25 +5130,41 @@ export function attend(connection: Connection): void {
       rung,
       video,
     });
-    let release: (() => void) | null = () => undefined;
+    let release: Slot | null = NO_SLOT;
     let refused = false;
     if (rung !== 0 && !same && codec !== "audio") {
       const shared = () => sharedSession(want()) !== undefined;
+      const lowered = codec;
+      const interlaced = broadcast !== "hevc";
       const plan = rungPlan({
         shared: shared(),
-        room: transcodeRoom(),
-        // 音声だけ (`codec: "audio"`) は段を下げても枠を使わないので、抜けても空かない
-        leaving:
+        // 選べる場所 (GPU・ソフトウェア) ごとの残りのいちばん大きいもの
+        room: transcodeRoomFor(lowered, rung, interlaced),
+        /*
+         * 抜けたときの残り。段を下げたセッションは枠が空き、段 0 のライブも、並べられる本数を測ったあとはそのエンコードが空く
+         * (数えないと、本数が小さい機械で段 0 のライブが残りを使い切り、回線が悪くても段を下げられない)。
+         * 抜けても空かないこともある (CPU に残す 2 本が段を下げた変換で埋まっている) ので、残りは抜けたことにして出し直す。
+         * 音声だけ (`codec: "audio"`) は段を下げても枠を使わないので、抜けても空かない
+         */
+        afterLeaving:
           current !== null &&
           current.codec !== "audio" &&
-          current.rung !== 0 &&
-          current.alone(viewer),
+          current.alone(viewer) &&
+          (current.rung !== 0 || perDevice())
+            ? transcodeRoomFor(lowered, rung, interlaced, current.counted)
+            : null,
       });
       if (plan === "leave") leave();
-      release = plan === "stay" ? null : rungSlot(rung, shared());
+      const rungNow = rung;
+      release =
+        plan === "stay"
+          ? null
+          : rungSlot(rungNow, shared(), () =>
+              holdTranscode(lowered, rungNow, interlaced),
+            );
       if (release === null) {
         refused = true;
-        release = () => undefined;
+        release = NO_SLOT;
         const kept = current;
         /*
          * 音声だけからは段 0 へ戻す。その段の映像を枠なしでエンコードし始めないため。
@@ -5043,7 +5241,7 @@ export function attend(connection: Connection): void {
      * その場で渡すので、映像は 0.2 秒ほどで戻る
      */
     if (same && current !== null) {
-      release();
+      release.release();
       current.add(viewer);
       return;
     }
@@ -5116,7 +5314,7 @@ function openChase(
   asked: ChaseAsked,
   viewer: Viewer,
   hold?: () => boolean,
-  held?: () => void,
+  held?: Slot,
 ): Session | null {
   const tell = (notice: Notice) =>
     viewer.connection.send(CHANNEL.control, 0n, json(notice));
@@ -5125,7 +5323,7 @@ function openChase(
     return null;
   };
   const refuseHeld = (text: string): null => {
-    held?.();
+    held?.release();
     return refuse(text);
   };
 
@@ -5157,8 +5355,8 @@ function openChase(
   // 段を下げた追っかけも使う枠は 1 つ (下げないときと同じ)。コーデックは呼ぶ側 (`attend`・`chaseStream`) と `chaseForm` が選んである。音声だけは枠を使わない
   const release =
     raw || copy || codec === "audio"
-      ? (held ?? (() => undefined))
-      : (held ?? holdTranscode());
+      ? (held ?? NO_SLOT)
+      : (held ?? holdTranscode(codec, rung, broadcast !== "hevc"));
   if (release === null) return refuse(BUSY);
   /*
    * **終えたら読むのをやめる** (`session.whenStopped` で立てる)。止めている間 (`hold`) に終わると、`followFile` は
@@ -5239,10 +5437,11 @@ function openChase(
     );
   } catch (failure) {
     // 起こせなかった。取った枠は返す
-    release();
+    release.release();
     throw failure;
   }
-  session.whenStopped(release);
+  session.slot = release;
+  session.whenStopped(() => release.release());
   session.whenStopped(() => {
     reading.stopped = true;
   });

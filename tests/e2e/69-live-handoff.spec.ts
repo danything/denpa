@@ -7,7 +7,7 @@ import {
   expect,
   feedNotice,
   goto,
-  setRecording,
+  setParallel,
   syncEpg,
   test,
 } from "./helpers";
@@ -63,9 +63,9 @@ test.describe("ライブの段の入れ替え", () => {
     await syncEpg(request);
     writeFileSync(stack.liveFmp4File, JSON.stringify({ clock: true }));
   });
-  test.afterEach(async ({ request, stack }) => {
+  test.afterEach(({ stack }) => {
     rmSync(stack.liveFmp4File, { force: true });
-    await setRecording(request, { transcodeLimit: "" });
+    setParallel(`${stack.root}/denpa.db`, null);
   });
 
   /** 選局して (`nth` 番目の局)、H.264 が映り始めるまで */
@@ -104,14 +104,20 @@ test.describe("ライブの段の入れ替え", () => {
 
   test("変換の枠が空いていなければ、これまでどおり前のコマで覆ってリクエストし直す", async ({
     page,
-    request,
+    stack,
   }) => {
-    test.setTimeout(180_000);
-    // 段を下げた変換は 1 本だけ。別の画面が別の局で段を下げて、その 1 本を使う
-    await setRecording(request, { transcodeLimit: "1" });
+    test.setTimeout(240_000);
+    /*
+     * CPU で並べられる本数を 1 本と測ったことにする。段を下げた変換は CPU に残す 2 本まで。
+     * ほかの 2 つの画面が、この画面と別の局で段を下げて (720p と、そこからさらに 540p。同じ段なら共有して数えない)、その 2 本を使う
+     */
+    setParallel(`${stack.root}/denpa.db`, 1);
     const other = await page.context().newPage();
     await open(other, 1);
-    await lower(other, /自動 \(H\.264 \d+p\)/);
+    await lower(other, /自動 \(H\.264 720p\)/);
+    const third = await page.context().newPage();
+    await open(third, 1);
+    await lower(third, /自動 \(H\.264 540p\)/);
     // この画面の裏はサーバに断られる (段が下がらない) ので、いまの接続でリクエストし直す (前のコマで覆う)
     await open(page);
     await expect(async () => {
@@ -120,6 +126,7 @@ test.describe("ライブの段の入れ替え", () => {
       ]);
       expect(await held(page)).toBe(true);
     }).toPass({ timeout: 60_000 });
+    await third.close();
     await other.close();
   });
 });

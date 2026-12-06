@@ -29,8 +29,9 @@ imageMarks:
   agent: ""
 
 denpa:
-  # 同時にエンコードする ffmpeg の本数 (ENCODE_CONCURRENCY。docs/encode.md)
-  encodeConcurrency: 2
+  # 同時にエンコードする ffmpeg の本数の上限 (ENCODE_CONCURRENCY。docs/encode.md)。空なら測った値から決める。
+  # ほかのものに CPU を残したいときだけ書く
+  encodeConcurrency: ""
   timezone: Asia/Tokyo
   # ログインなしで通すネットワーク (CIDR のカンマ区切り。下の allowedHosts などの名前で来たときだけ)。docs/auth.md。
   # 空だと (OIDC も無ければ) 全部 403 で断る。0.0.0.0/0 で全部開くが、
@@ -62,9 +63,9 @@ denpa:
   # ノードごとフリーズさせないための頭打ち。ffmpeg (エンコード + ライブ視聴) が
   # 積み上がると 46 GB + swap を食い潰してノードごと固まった (2026-08 の事故)。
   # 上限があれば溢れてもこの Pod だけ OOM-kill されて再起動する。
-  # 平常は 100Mi ほど。録ったあとのエンコード (ENCODE_CONCURRENCY、既定 2) とその場の変換の ffmpeg を積んでも収まり、
+  # 平常は 100Mi ほど。録ったあとのエンコードとその場の変換の ffmpeg を積んでも収まり、
   # 32 GB のノードでほかのものと並べられる大きさにする (2026-11 に 24Gi から下げた)。
-  # 大きいノードで同時に変換する本数を増やすなら、ここも上げる
+  # 同時に動かす本数は、この上限 (cgroup の memory.max) の半分に収まるよう denpa が決める (docs/encode.md「同時に動かす本数」)
   resources:
     requests:
       cpu: 500m

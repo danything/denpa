@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
 import type {
@@ -410,6 +411,28 @@ export async function recordOne(
 }
 
 /**
+ * **CPU で並べられる本数を測ったことにする** (表 `encode_measurements` に直に書く)。書くと、その場の変換の枠がデバイスごとになり、
+ * CPU には測った本数にかかわらず 2 本残る (`encode-room.transcodeRoom`)。`null` で消す (測る前の 1 つの枠に戻る)。
+ * サーバは枠を取るたびに表を読むので、書いたらすぐ効く
+ */
+export function setParallel(db: string, parallel: number | null): void {
+  const script =
+    parallel === null
+      ? `db.run("DELETE FROM encode_measurements WHERE rig = 'e2e'");`
+      : `db.run("INSERT OR REPLACE INTO encode_measurements (rig, purpose, encoder, kind, identity, codec, point, parallel, busy, measured_at) VALUES ('e2e', 'parallel', 'software', 'software', '', 'h264', 300, ${parallel}, 0, ${Date.now()})");`;
+  const done = spawnSync(
+    "bun",
+    [
+      "-e",
+      `import { Database } from 'bun:sqlite'; const db = new Database(process.env.SEED_DB); db.exec('PRAGMA busy_timeout = 5000'); ${script}`,
+    ],
+    { env: { ...process.env, SEED_DB: db }, encoding: "utf8" },
+  );
+  if (done.status !== 0)
+    throw new Error(`DB に書けませんでした: ${done.stderr}`);
+}
+
+/**
  * 録画のしかたを変える。全体で 1 つの設定なので、番組ごとの指定は無い。
  * 設定画面のフォームと同じものを投げる (チェックを外した状態はキーごと消える)。
  * エンコードしないときは codec に 'none' を渡す (専用のチェックは無い)
@@ -420,8 +443,6 @@ export async function setRecording(
     /** エンコードするコーデック。いくつもエンコードするなら `["av1", "hevc", "h264"]`、エンコードしないなら `[]`。省けば av1 */
     codecs?: string[];
     keepOriginal?: boolean;
-    /** その場で変換する本数の上限 (空は自動)。省けば前のまま */
-    transcodeLimit?: string;
     /**
      * 録画のエンコーダ (コーデックごとに `software`・デバイスの path・`every`)。渡せば、書いていないコーデックは自動にする。省けば前のまま
      */
@@ -442,8 +463,6 @@ export async function setRecording(
   // H.265 の行を出した画面から送ったことにする (出していない画面から来ると、H.265 のチェックは前のまま)
   encoding.append("codecsShown", "hevc");
   if (patch.keepOriginal === true) encoding.append("keepOriginal", "on");
-  if (patch.transcodeLimit !== undefined)
-    encoding.append("transcodeLimit", patch.transcodeLimit);
   for (const [prefix, choice] of [
     ["hw", patch.hwChoice],
     ["liveHw", patch.liveHwChoice],

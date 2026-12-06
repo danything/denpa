@@ -7,6 +7,7 @@ import { packetize, patSection, programMap } from "@danything/arib/synth";
 
 import { CHANNEL } from "#lib/live.js";
 
+import type { Held } from "./device-use";
 import type { HwDevice } from "./hwenc";
 
 /**
@@ -87,22 +88,16 @@ mock.module("./hwenc", () => ({
   hwEncode: () => ({ probed: true, devices: [GPU], message: "" }),
 }));
 
-/** その場で変換する本数の枠。1 本だけ */
-let used = 0;
+/** その場で変換する本数の枠。どの場所も合わせて 1 本だけ (数えるのは本物の `device-use.ts`) */
+const { transcodesInUse, usesNow } = await import("./device-use");
 const actualTranscode = await import("./transcode");
 mock.module("./transcode", () => ({
   ...actualTranscode,
-  transcodeRoom: () => 1 - used,
-  holdTranscode: () => {
-    if (used >= 1) return null;
-    used++;
-    let held = true;
-    return () => {
-      if (!held) return;
-      held = false;
-      used--;
-    };
-  },
+  transcodeRoom: (
+    _place: string,
+    _codec: string,
+    except: readonly Held[] = [],
+  ) => 1 - usesNow(except).filter((u) => u.use === "transcode").length,
 }));
 
 const { now, orm } = await import("./db");
@@ -183,7 +178,7 @@ describe("段を下げる枠が空かないとき", () => {
       ),
     );
     expect(tunes).toBe(1);
-    expect(used).toBe(1);
+    expect(transcodesInUse()).toBe(1);
     // もう 1 人が同じ段で観る (同じセッションを共有する)。a が抜けても枠は空かない
     b.connection.onmessage?.(tune(1));
     expect(tunes).toBe(1);
@@ -202,7 +197,7 @@ describe("段を下げる枠が空かないとき", () => {
     });
     await Bun.sleep(100);
     expect(tunes).toBe(1);
-    expect(used).toBe(1);
+    expect(transcodesInUse()).toBe(1);
 
     a.connection.finish();
     b.connection.finish();

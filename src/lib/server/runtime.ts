@@ -15,6 +15,7 @@ import { config } from "./config";
 import { pruneDeviceAuth } from "./device-auth";
 import { checkDisk } from "./disk";
 import { startMeasuring } from "./encode-measure";
+import { markCleanStop, noteBoot } from "./encode-memory";
 import { pump, requeueOrphanedJobs } from "./encoder";
 import { readChannels, sync, syncPending, syncServicesOnly } from "./epg";
 import { collectOnce } from "./epg-collect";
@@ -174,6 +175,8 @@ export function start(): void {
 
   const recovered = recoverOrphanedRecordings();
   const orphanedJobs = requeueOrphanedJobs();
+  // 正常に止まった印が無く、戻したジョブがあれば落ちたものとして、録画のエンコードの本数を減らす (`encode-memory.ts`)
+  noteBoot(orphanedJobs);
   if (recovered.resumed > 0 || recovered.failed > 0 || orphanedJobs > 0) {
     console.log(
       `[boot] 前回の異常終了を回収: 録画 ${recovered.resumed} 件を再開 / ` +
@@ -489,6 +492,8 @@ function listenToAgent(agent: Agent): () => void {
 }
 
 function stop(): void {
+  // 正常に止まった印を書く。次の起動で、待ち行列に戻したジョブを落ちたものと数えない (`encode-memory.noteBoot`)
+  markCleanStop();
   // 観ている画面に、このあと途切れるのは入れ替えのためだと知らせる (画面は段を下げない。`live.announceRestart`)
   announceRestart();
   for (const timer of timers) clearInterval(timer);

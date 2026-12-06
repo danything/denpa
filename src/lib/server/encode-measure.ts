@@ -16,23 +16,29 @@
  *   始めてよいか・止めるかは `measure-read.measureGate`・`measureAbort`。ほかと並んで測った速さと CPU には印 (`busy`) を付け、
  *   録画のエンコードも変換も無いときに速さと CPU だけを測り直して印を外す
  *
- * 測った結果は録画とライブのエンコーダの選び方が読む (`encode-choice.ts`)。本数はまだ今の決め方のまま (この表を読むように直す予定)
+ * 測った結果は録画とライブのエンコーダの選び方 (`encode-choice.ts`) と、同時に動かす本数 (`encode-room.ts`・`transcode.ts`) が読む
  */
 
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { basename, join } from "node:path";
 
-import { and, desc, eq, isNotNull, max, ne } from "drizzle-orm";
+import { and, desc, eq, max, ne } from "drizzle-orm";
 
 import { HW_CODECS, type HwCodec, type HwKind, SOFTWARE_CODECS } from "../hw";
 import { probeVideo } from "./cm";
 import { config } from "./config";
 import { now, orm } from "./db";
-import { ENCODE_DEFAULT } from "./encode-slots";
+import { conversionsInUse, type Held, holdUse, livesInUse } from "./device-use";
+import {
+  largestRss,
+  recordRss,
+  setMeasuring,
+  transcodeRss,
+} from "./encode-memory";
+import { ENCODE_DEFAULT, recordBudget } from "./encode-room";
 import {
   deinterlace,
-  encodePids,
   encodeSlotsInUse,
   encodeSteps,
   failureReason,
@@ -62,13 +68,10 @@ import {
   type MeasureKind,
   parallelNext,
   parseBenchmark,
-  parseVmHwm,
   parseXpsnr,
   rigKey,
 } from "./measure-read";
 import {
-  conversionsInUse,
-  jobRssSeen,
   type MeasureSignal,
   onMeasureSignal,
   setMeasureYield,
@@ -137,6 +140,10 @@ interface Current {
   controller: AbortController;
   /** 始めてから一度でも、ほかの録画のエンコードか変換と並んだか */
   busy: boolean;
+  /** 測っている GPU のデバイス (ソフトウェアは null) */
+  device: string | null;
+  /** GPU を使っている間、そのデバイスに数えたもの (`transcode.holdUse` の `measure`) */
+  use: Held | null;
 }
 
 let started = false;
@@ -149,8 +156,6 @@ let stepping: Promise<void> | null = null;
 let current: Current | null = null;
 /** 待っている理由 (`measureStatus`) */
 let waiting: GateWait | "material" | null = null;
-/** 実際の録画のエンコードで見たメモリのピーク (バイト)。測った値が無い間の目安と、和の見積もりに使う */
-let jobPeak = 0;
 /** 古い組み合わせの行を消したか (組み合わせが変わるたびに 1 回) */
 let pruned: string | null = null;
 /** 読んだ素材と、そのときの更新時刻。素材を切り出し直したら読み直す */
@@ -294,68 +299,38 @@ function rowsOf(key: string): Row[] {
     .all();
 }
 
-/** 動いている録画のエンコードの ffmpeg のメモリのピーク。読めないもの (Windows・Mac) は `fallback` で数える */
-function runningRss(fallback: number): number {
-  let sum = 0;
-  for (const pid of encodePids()) {
-    const peak = parseVmHwm(readText(`/proc/${pid}/status`));
-    if (peak !== null) jobPeak = Math.max(jobPeak, peak);
-    sum += peak ?? fallback;
-  }
-  return sum;
-}
-
-/** この組み合わせで分かっている maxrss のいちばん大きいもの (測った値と、実際のジョブのピーク)。用途とエンコーダで絞れる */
-function largestRss(purpose?: Row["purpose"], encoder?: string): number {
-  // 実際のジョブのピーク。Linux は動いている ffmpeg の VmHWM、ほかの OS は終わったジョブの `-benchmark` (`noteJobRss`)
-  const jobs = Math.max(jobPeak, jobRssSeen() ?? 0);
-  if (rig === null) return purpose === undefined ? jobs : 0;
-  const found = orm()
-    .select({ rss: max(encodeMeasurements.maxrss) })
-    .from(encodeMeasurements)
-    .where(
-      and(
-        eq(encodeMeasurements.rig, rig),
-        isNotNull(encodeMeasurements.maxrss),
-        ...(purpose === undefined
-          ? []
-          : [eq(encodeMeasurements.purpose, purpose)]),
-        ...(encoder === undefined
-          ? []
-          : [eq(encodeMeasurements.encoder, encoder)]),
-      ),
-    )
-    .get()?.rss;
-  return purpose === undefined ? Math.max(jobs, found ?? 0) : (found ?? 0);
-}
-
 /**
- * その場の変換 1 本の maxrss。並べられる本数を測った値 (1 本目)。まだ無ければ、ライブの x264 を 1 本ずつ測った値。
- * 動いているライブの変換のぶんは数えていない (ライブの側から ffmpeg を見られるようにしてから足す予定)
+ * **始めてよいか・止めるかの材料を、いまの様子から作る。** `device` は測る GPU のデバイス (ソフトウェアは null)。
+ * GPU は、そのデバイスの変換だけを数える (ほかのデバイスの変換とはセッションを取り合わない)。空いている前提のものは全部を数える
  */
-function transcodeRss(): number {
-  const parallel = largestRss("parallel");
-  return parallel > 0 ? parallel : largestRss("live", "software");
-}
-
-/** 始めてよいか・止めるかの材料を、いまの様子から作る */
-function gateInput(kind: MeasureKind, gpu: boolean): GateInput {
+function gateInput(kind: MeasureKind, device: string | null): GateInput {
   const largest = largestRss();
-  const running = runningRss(largest);
-  // 録画のエンコードと測る ffmpeg に使ってよい量。使えるメモリの半分から、その場の変換の下限 2 本ぶんを先に引く
   const transcode = transcodeRss();
   return {
     kind,
-    gpu,
+    gpu: device !== null,
     encodes: encodeSlotsInUse(),
-    conversions: conversionsInUse(),
+    conversions:
+      kind === "one" && device !== null
+        ? conversionsInUse(device)
+        : conversionsInUse(),
     sinceConversion: sinceConversionEnd(),
-    firstLimit: Math.min(config.encodeConcurrency, ENCODE_DEFAULT),
+    firstLimit: Math.min(
+      config.encodeConcurrency ?? ENCODE_DEFAULT,
+      ENCODE_DEFAULT,
+    ),
     memory: {
       known: largest > 0,
-      running,
+      // 動いている録画のエンコードのピーク (読めないものは見積もり。`encoder.ts`)
+      running: recordRss(),
       estimate: largest,
-      budget: usableMemory() / 2 - 2 * transcode,
+      // 録画のエンコードと測る ffmpeg に使ってよい量。半分から、その場の変換の下限 2 本ぶんと、段 0 を変換しているライブのぶんを先に引く
+      budget: recordBudget({
+        half: usableMemory() / 2,
+        transcode,
+        measure: 0,
+        lives: livesInUse(),
+      }),
     },
   };
 }
@@ -363,7 +338,7 @@ function gateInput(kind: MeasureKind, gpu: boolean): GateInput {
 /** 測っている仕事を、いまの様子で止めるか見る。並んでいれば印を付ける */
 function watchCurrent(): void {
   if (current === null || current.controller.signal.aborted) return;
-  const input = gateInput(current.kind, current.gpu);
+  const input = gateInput(current.kind, current.gpu ? current.device : null);
   if (input.encodes > 0 || input.conversions > 0) current.busy = true;
   if (measureAbort(input)) current.controller.abort();
 }
@@ -643,6 +618,8 @@ async function measureOne(task: Task, material: Material): Promise<void> {
     }
     // 2 回目は CPU だけを使う。GPU の印を外し、変換が始まっても止めない
     own.gpu = false;
+    own.use?.release();
+    own.use = null;
     const compared = await compare(
       task.candidate,
       material,
@@ -735,14 +712,21 @@ async function measureParallel(task: Task, material: Material): Promise<void> {
 
 /** 1 つ測る。止められたら結果を捨てて (行を書かずに) true を返す */
 async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
+  const device =
+    task.candidate.encoder === "software" ? null : task.candidate.encoder;
   const own: Current = {
     task,
     kind,
-    gpu: task.candidate.encoder !== "software",
+    gpu: device !== null,
     controller: new AbortController(),
     busy: false,
+    device,
+    // 測る GPU の ffmpeg もそのデバイスの本数に数える。止めるより先にライブがエンコーダを開いても、セッションの上限で開けなくならないため
+    use: device === null ? null : holdUse(device, "measure"),
   };
   current = own;
+  // 録画のエンコードの上限とその場の変換の残りは、測る ffmpeg 1 本ぶんのメモリを先に引く
+  setMeasuring(largestRss());
   const timer = setInterval(watchCurrent, WATCH);
   try {
     try {
@@ -777,6 +761,8 @@ async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
     return own.controller.signal.aborted;
   } finally {
     clearInterval(timer);
+    own.use?.release();
+    setMeasuring(0);
     current = null;
   }
 }
@@ -822,8 +808,6 @@ function pruneRigs(key: string): void {
  */
 async function step(): Promise<void> {
   if (rig === null) return;
-  // 実際のジョブのピークを覚える (測る前の目安)
-  runningRss(0);
   if (!hasMaterial()) {
     waiting = "material";
     return;
@@ -846,7 +830,10 @@ async function step(): Promise<void> {
   for (const task of tasks) {
     const kind: MeasureKind = task.mode === "new" ? "one" : "idle";
     const wait = measureGate(
-      gateInput(kind, task.candidate.encoder !== "software"),
+      gateInput(
+        kind,
+        task.candidate.encoder === "software" ? null : task.candidate.encoder,
+      ),
     );
     if (wait !== null) {
       reason ??= wait;
@@ -877,10 +864,21 @@ function onSignal(signal: MeasureSignal): void {
   if (signal === "conversion-end")
     setTimeout(kick, CONVERSION_QUIET + 1_000).unref();
   if (current !== null) {
+    /*
+     * 始められる録画のエンコードのジョブを、デバイスかメモリの空き待ちで飛ばした (`encoder.pump`)。空いている前提で測っているものは
+     * 止めて捨てる。GPU に何本も開いたまま、録画のエンコードとライブが待たないため
+     */
+    if (signal === "encode-blocked" && current.kind === "idle")
+      current.controller.abort();
     watchCurrent();
     return;
   }
-  if (signal !== "encode-start" && signal !== "conversion-start") kick();
+  if (
+    signal !== "encode-start" &&
+    signal !== "conversion-start" &&
+    signal !== "encode-blocked"
+  )
+    kick();
 }
 
 /**
@@ -891,7 +889,7 @@ export function startMeasuring(): void {
   if (started) return;
   started = true;
   onMeasureSignal(onSignal);
-  // 変換が GPU のエンコーダを開く前に待つもの。止めた測定が終わるまで (`measure-signals.holdConversion`)
+  // 変換が GPU のエンコーダを開く前に待つもの。止めた測定が終わるまで (`measure-signals.measureYield`)
   setMeasureYield(() =>
     current !== null && (current.gpu || current.kind === "idle")
       ? (stepping ?? Promise.resolve())

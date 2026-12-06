@@ -30,6 +30,7 @@ import {
 } from "../hw";
 import { config } from "./config";
 import { now, orm } from "./db";
+import { livesInUse } from "./device-use";
 import { freeBytes } from "./disk";
 import {
   chooseLive,
@@ -42,6 +43,15 @@ import {
   recordNotes,
   type RecordPlan,
 } from "./encode-choose";
+import {
+  crashLimit,
+  jobPeak,
+  jobsKnown,
+  largestRss,
+  memoryHalf,
+  transcodeRss,
+} from "./encode-memory";
+import { type Limit, recordBudget } from "./encode-room";
 import { hwChain, type HwDevice, hwEncode, type HwWay } from "./hwenc";
 import { MEASURE_POINTS } from "./measure-material";
 import { deviceModel } from "./measure-read";
@@ -226,7 +236,7 @@ function recordBase(devices: readonly HwDevice[]): RecordBase {
     },
     daily: dailySeconds(),
     cores: usableCores(),
-    concurrency: config.encodeConcurrency,
+    limits: limitsNow(),
     chosen,
     rows,
   };
@@ -247,7 +257,7 @@ function recordPlan(
     software: base.software,
     daily: base.daily,
     cores: base.cores,
-    concurrency: base.concurrency,
+    limits: base.limits,
     manual: o.manual === false ? {} : base.chosen,
     pressure: o.pressure ?? false,
   });
@@ -257,44 +267,120 @@ function recordPlan(
 let turn = 0;
 
 /**
- * **録画をエンコードするときに試す方式、順に** (`encoder.ts` の `encodeWays`)。`undefined` はソフトウェア。
+ * 録画で試す 1 段。`ways` はその段の方式 (同じ型番の GPU は並べて入る。`undefined` はソフトウェア)。
+ * `good` は画質の劣る候補でないか (待ち行列の決まりで替えてよい先か)
+ */
+export interface RecordStep {
+  ways: (HwWay | undefined)[];
+  good: boolean;
+}
+
+/** 録画で試す段と、手で選んだか (手で選んだ GPU は「次の候補が無いコーデック」と同じに扱う。`encoder.pump`) */
+export interface RecordSteps {
+  steps: RecordStep[];
+  manual: boolean;
+}
+
+/**
+ * **録画をエンコードするときに試す段、順に** (`encoder.ts` の `pump`・`encodeWays`)。先頭が選んだもの。
  *
  * **4K の局の録画は測らないので、今までの決め方** (AV1 はソフトウェアだけ。ほかは手で選んだもの、無ければ GPU → ソフトウェア)。
  * GPU の経路は 8 ビット (nv12) で組んであり、2160p・10 ビットのまま GPU に渡す組み方を確かめていないため
  */
-export function recordWays(
-  codec: HwCodec,
-  uhd: boolean,
-): (HwWay | undefined)[] {
+export function recordSteps(codec: HwCodec, uhd: boolean): RecordSteps {
   const devices = hwEncode().devices;
-  const software = SOFTWARE_CODECS.includes(codec) ? [undefined] : [];
+  const software = SOFTWARE_CODECS.includes(codec)
+    ? [{ ways: [undefined], good: true }]
+    : [];
   const step = turn++;
+  const choice = manualChoice(
+    settings().hwChoice,
+    devices,
+    codec,
+    SOFTWARE_CODECS.includes(codec),
+  );
   if (uhd) {
-    if (codec === "av1") return [undefined];
-    const choice = manualChoice(
-      settings().hwChoice,
-      devices,
-      codec,
-      SOFTWARE_CODECS.includes(codec),
-    );
-    if (choice === HW_SOFTWARE) return software;
+    if (codec === "av1")
+      return { steps: [{ ways: [undefined], good: true }], manual: false };
+    if (choice === HW_SOFTWARE) return { steps: software, manual: true };
     const usable =
       choice === null || choice === HW_EVERY
         ? devices
         : devices.filter((d) => d.path === choice);
-    return [...hwChain(codec, step, usable), ...software];
+    const gpu = hwChain(codec, step, usable);
+    return {
+      steps: [
+        ...(gpu.length === 0 ? [] : [{ ways: gpu, good: true }]),
+        ...software,
+      ],
+      manual: choice !== null,
+    };
   }
   const plan = recordPlan(recordBase(devices), { pressure: queuePressure() });
-  const order = plan.codecs.find((c) => c.codec === codec)?.order ?? [];
-  return order.flatMap((slot) =>
-    slot.encoder === HW_SOFTWARE
-      ? [undefined]
-      : hwChain(
-          codec,
-          step,
-          devices.filter((d) => slot.devices.includes(d.path)),
-        ),
-  );
+  const found = plan.codecs.find((c) => c.codec === codec);
+  if (found === undefined) return { steps: [], manual: false };
+  const steps = found.order.flatMap((slot): RecordStep[] => {
+    const ways =
+      slot.encoder === HW_SOFTWARE
+        ? [undefined]
+        : hwChain(
+            codec,
+            step,
+            devices.filter((d) => slot.devices.includes(d.path)),
+          );
+    if (ways.length === 0) return [];
+    const ranked = found.ranked.find(
+      (r) =>
+        r.candidate.encoder === slot.encoder ||
+        slot.devices.some((d) => r.candidate.devices.includes(d)),
+    );
+    return [{ ways, good: ranked?.quality !== "poor" }];
+  });
+  return { steps, manual: found.manual };
+}
+
+/** **録画をエンコードするときに試す方式、順に** (`recordSteps` を並べたもの)。`undefined` はソフトウェア */
+export function recordWays(
+  codec: HwCodec,
+  uhd: boolean,
+): (HwWay | undefined)[] {
+  return recordSteps(codec, uhd).steps.flatMap((s) => s.ways);
+}
+
+/** 録画のエンコードの上限を出す材料 (`encode-room.recordLimit`。コアの数と、選んだエンコーダの値は `encode-choose.setLimit` が足す) */
+function limitsNow(): RecordInput["limits"] {
+  const peak = jobPeak();
+  return {
+    budget: recordBudget({
+      half: memoryHalf(),
+      transcode: transcodeRss(),
+      measure: largestRss(),
+      lives: livesInUse(),
+    }),
+    rss: peak > 0 ? peak : null,
+    jobsKnown: jobsKnown(),
+    crashCap: crashLimit(),
+    env: config.encodeConcurrency,
+  };
+}
+
+/** 上限を出し直す間隔 (ms)。枠の空きを見るたびに DB を読み直さない */
+const LIMIT_TTL = 2_000;
+let limitCache: { at: number; limit: Limit } | null = null;
+
+/**
+ * **いまの録画のエンコードの上限** (ffmpeg の本数。`encode-slots.ts` の上限)。新しく始めるジョブが使う組 (待ち行列の決まりで替えたあと) で出す。
+ * 2 秒は覚えておく
+ */
+export function recordLimitNow(): Limit {
+  const at = performance.now();
+  if (limitCache !== null && at - limitCache.at < LIMIT_TTL)
+    return limitCache.limit;
+  const plan = recordPlan(recordBase(hwEncode().devices), {
+    pressure: queuePressure(),
+  });
+  limitCache = { at, limit: plan.limit };
+  return plan.limit;
 }
 
 /** ライブの GPU の候補と x264 の速さ。そのコーデックをエンコードできる GPU だけ */
