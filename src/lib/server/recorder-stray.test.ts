@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
  * (どちらの振り分けも `recordings.state = 'recording'` で決まる) ので、放送が終わって
  * いるものは失敗に倒す。
  *
- * 環境変数ではなく設定そのものを書き換えている (files.test.ts と同じ理由)。
+ * 環境変数ではなく設定そのものを書き換えている (`config` は読み込んだときに 1 度だけ環境変数を読むため)。
  */
 const { config } = await import("./config");
 config.dbPath = join(mkdtempSync(join(tmpdir(), "denpa-stray-")), "denpa.db");

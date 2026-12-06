@@ -1234,5 +1234,5 @@ export function broadcastTlv(
   };
 }
 
-/** 偽の 4K の局の字幕 (`broadcastTlv`)。ライブで字幕が出るかを見る */
-export const TLV_CAPTION = "４Ｋの字幕";
+/** 偽の 4K の局の字幕 (`broadcastTlv`) */
+const TLV_CAPTION = "４Ｋの字幕";

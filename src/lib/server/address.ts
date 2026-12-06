@@ -69,7 +69,7 @@ function parseEntry(entry: string): (Parsed & { length: number }) | null {
   return length > width ? null : { ...base, length };
 }
 
-/** カンマ区切りの並び (`TRUSTED_NETWORKS`・`TRUSTED_PROXIES`) を項目に分ける */
+/** カンマ区切りの並び (`TRUSTED_NETWORKS`・`TRUSTED_PROXIES`・`ALLOWED_HOSTS`・`PWA_NAMES`) を項目に分ける */
 export function networks(list: string): string[] {
   return list
     .split(",")

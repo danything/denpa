@@ -46,7 +46,7 @@
  *   エージェントが読んで復号したものを書く
  * - ファイルそのものを扱う所 … 移動・削除 (`fsx.ts`・`files.ts`)、移行 (`migrate.ts`)、残量の勘定 (`fsx.fileSize`・
  *   `disk.ts`)、変わったかの見分け (大きさと更新時刻。`playback.probeTs`・`chase.finishedTsSec`・`file-memo.ts`・
- *   `serve.fileEtag`)、エンコードの進み具合 (`/proc` で ffmpeg が読んだ位置を見る。`encoder.ts` の `inputBytes`)。
+ *   `serve.fileEtag`)、エンコードの進み具合 (`/proc` で ffmpeg が読んだ位置を見る。`encoder.findInputFd`)。
  *   暗号化すると大きさが中身とずれるので、中身の位置に使っている所 (`probeTs`・`finishedTsSec` の末尾を読む位置) は
  *   暗号化するときに `recordingSize` へ寄せる予定
  */
@@ -71,7 +71,7 @@ import { type FileHandle, open } from "node:fs/promises";
 const imported = new Set<string>();
 
 /**
- * **取り込んだ TS のパスを足す。** 起動したとき (`runtime.start` が DB の `imported_ts` を全部) と、
+ * **取り込んだ TS のパスを足す。** 起動したとき (`ts-import.guardImportedOnBoot` が DB の `imported_ts` を全部) と、
  * 取り込んだとき (`ts-import.importFile`) に呼ぶ。パスは取り込んだときの `realpath`
  */
 export function guardImported(paths: Iterable<string>): void {

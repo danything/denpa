@@ -16,7 +16,7 @@ import { trustFakeAgent } from "./fake-agent-trust";
  * 番組表を取得するのは denpa 自身。取得するほうは 1 チャンネルに数分かかるので、
  * 局だけ先に取り込めることを確かめる。
  *
- * 環境変数ではなく設定そのものを書き換えている (files.test.ts と同じ理由)。
+ * 環境変数ではなく設定そのものを書き換えている (`config` は読み込んだときに 1 度だけ環境変数を読むため)。
  */
 const { config } = await import("./config");
 config.dbPath = join(mkdtempSync(join(tmpdir(), "denpa-epg-")), "denpa.db");

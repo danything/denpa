@@ -4,7 +4,7 @@ import { freshWorker } from "./fresh-worker";
 
 const PATH = "/service-worker.js";
 
-/** adapter-bun 1.0.0 の静的ファイルと同じ形 (`routes-util.js` の `file_route`) */
+/** adapter-bun 1.0 の静的ファイルと同じ形 (`routes-util.js` の `file_route`) */
 const adapterShape = () => ({
   GET: () =>
     new Response("worker", { headers: { "content-type": "text/javascript" } }),

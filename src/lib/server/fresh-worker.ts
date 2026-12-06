@@ -7,7 +7,7 @@
  * `/service-worker.js` の route だけを包む (`server.js`)。
  *
  * adapter が渡す route の形は、関数・`Response`・メソッドごとのオブジェクト (値は関数か `Response`)。
- * adapter-bun 1.0.0 の静的ファイルは `{ GET: 関数 }` だが、どの形でも `no-cache` が付くようにする。
+ * adapter-bun 1.0 の静的ファイルは `{ GET: 関数 }` だが、どの形でも `no-cache` が付くようにする。
  * ほかのファイルの route には触らない。
  */
 

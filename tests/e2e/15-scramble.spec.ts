@@ -52,7 +52,7 @@ test.describe("スクランブルされたまま録れたとき", () => {
     const programId = await reserveSoon(page, request, "BS");
     const row = `[data-testid="recording-row"][data-program-id="${programId}"]`;
 
-    // 録画自体は失敗しない。解除まで済んで視聴可能になる
+    // 録画自体は失敗しない。復号まで済んで再生できるようになる
     await waitWatchable(page, page.locator(row));
 
     // 失敗の理由は詳細にしか出ない。何も起きていないので 1 つも無いこと
