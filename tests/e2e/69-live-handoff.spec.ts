@@ -52,6 +52,37 @@ async function lower(page: Page, label: RegExp): Promise<void> {
   }).toPass({ timeout: 60_000 });
 }
 
+/** 送った選局の要求 (`tune`) を覚えておく。`retune` が段だけ替えて送り直す */
+async function recordTunes(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const scope = window as unknown as { __tunes: string[] };
+    scope.__tunes = [];
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      if (typeof data === "string" && data.includes('"type":"tune"'))
+        scope.__tunes.push(data);
+      return send.call(this, data);
+    };
+  });
+}
+
+/** 最後の選局の要求を、段 `rung` の H.264 にして送り直す (`captureSockets` と `recordTunes` のあとで開いた画面) */
+async function retune(page: Page, rung: number): Promise<void> {
+  await page.evaluate((rung) => {
+    const scope = window as unknown as {
+      __tunes: string[];
+      __sockets: WebSocket[];
+    };
+    const socket = scope.__sockets.findLast(
+      (s) => s.readyState === WebSocket.OPEN,
+    )!;
+    const last = JSON.parse(scope.__tunes.at(-1)!) as Record<string, unknown>;
+    socket.send(
+      JSON.stringify({ ...last, codec: "h264", rung, playable: ["h264"] }),
+    );
+  }, rung);
+}
+
 /** 映している `<video>` の位置 */
 const at = (page: Page): Promise<number> =>
   page
@@ -109,15 +140,26 @@ test.describe("ライブの段の入れ替え", () => {
     test.setTimeout(240_000);
     /*
      * CPU で並べられる本数を 1 本と測ったことにする。段を下げた変換は CPU に残す 2 本まで。
-     * ほかの 2 つの画面が、この画面と別の局で段を下げて (720p と、そこからさらに 540p。同じ段なら共有して数えない)、その 2 本を使う
+     * ほかの 2 つの画面が、この画面と別の局で別の段に下げて (同じ段なら共有して数えない)、その 2 本を使う。
+     * 自動で下がる段は塊を捨てた数で決まるので、2 つ目の画面は 1 つ目と違う段を選局の要求で直に指す
      */
     setParallel(`${stack.root}/denpa.db`, 1);
     const other = await page.context().newPage();
     await open(other, 1);
-    await lower(other, /自動 \(H\.264 720p\)/);
+    await lower(other, /自動 \(H\.264 \d+p\)/);
+    const height = Number(
+      /(\d+)p/.exec(
+        (await other.getByTestId("live-codec").textContent()) ?? "",
+      )?.[1],
+    );
     const third = await page.context().newPage();
+    await recordTunes(third);
     await open(third, 1);
-    await lower(third, /自動 \(H\.264 540p\)/);
+    await retune(third, height === 360 ? 2 : 3);
+    await expect(third.getByTestId("live-codec")).toContainText(
+      height === 360 ? "540p" : "360p",
+      { timeout: 30_000 },
+    );
     // この画面の裏はサーバに断られる (段が下がらない) ので、いまの接続でリクエストし直す (前のコマで覆う)
     await open(page);
     await expect(async () => {
