@@ -140,7 +140,10 @@ export const config = {
   },
 
   dbPath,
-  /** DB と並べて置くもの。局ロゴと CM 検出のために覚えたロゴ (`logos/`)、別の機械へ移すときの作業場所 (`transfer/`)、ニコニコとの連携の鍵 (`niconico.key`)、エージェントと組むための鍵と証明書 (`tls/`) */
+  /**
+   * DB と並べて置くもの。局ロゴと CM 検出のために覚えたロゴ (`logos/`)、別の機械へ移すときの作業場所 (`transfer/`)、ニコニコとの連携の鍵 (`niconico.key`)、
+   * エージェントと組むための鍵と証明書 (`tls/`)、正常に止まった印 (`clean-stop`。encode-memory.ts)、Mac をスリープから起こす予約の時刻 (`wake-at`。power.ts)
+   */
   dataDir,
   /** 元の TS の置き場。エンコード後は (元の TS を残す設定でなければ) 消える作業領域 */
   rawDir: str("RAW_DIR", join(mediaDir, "raw")),

@@ -69,6 +69,15 @@ Helm では `charts/denpa/values.yaml` のキーで渡します。チューナ�
 | `USB_BROKER`                                           | (空)                                                                                                                                                | Android のアプリから USB の機材の fd を受け取るソケットのパス。アプリが渡す。あれば sysfs を読まず、受け取った機材だけを使う ([agent.md](agent.md#android-でアプリから-usb-を受け取る))                                                                                                                                                                                                                                                              |
 | `FAKE_TUNE`                                            | (空)                                                                                                                                                | 偽の選局。適合テストだけが使う                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
+## 間隔と上限の変数を読まなくなった (前のバージョンから上げるとき)
+
+**番組表の取得や予約チェックの間隔、エンコードのジョブを取り出す回数の上限のような 15 個の変数と、エージェントの `CARD_SHARE_MAX_RTT` を読まなくなりました。**
+値は前の既定のまま、使う所の定数にしました。書いてあっても読まず、起動もやめないので、消して構いません。
+
+- denpa: `EPG_COLLECT_INTERVAL`・`EPG_CHANNEL_INTERVAL`・`EPG_CHANNEL_TIMEOUT`・`EPG_SWEEP_SETTLE`・`EPG_MIN_COVERAGE`・`EPG_CHANNEL_RETRY`・`CHANNEL_SYNC_INTERVAL`・`SERVICE_FORGET_AFTER`・
+  `RULE_RETRACT_GRACE`・`SCHEDULER_TICK`・`RECONCILE_INTERVAL`・`UPDATE_CHECK_INTERVAL`・`ENCODE_MAX_ATTEMPTS`・`HW_PROBE_TIMEOUT`・`AGENT_DOWN_GRACE`
+- エージェント: `CARD_SHARE_MAX_RTT`。鍵を配る相手との往復時間は確かめない (前も既定では確かめていなかった)
+
 ## 読めない値で起動をやめるようにした (前のバージョンから上げるとき)
 
 **数とオン/オフを書く変数は、読めない値と下限より小さい値で起動をやめます。** 前は黙って既定を使っていました。
@@ -76,7 +85,7 @@ Helm では `charts/denpa/values.yaml` のキーで渡します。チューナ�
 古い書き方を読み替える仕組みは持ちません。
 
 - オン/オフ (`DENPA_AUTOSTART`) に `yes`・`on`・`no`・`off` を書いていたら、`1`・`0` (か `true`・`false`) に直す。前は `1`・`true` のほかはどれもオフだった
-- 間隔に `0` や負の数、単位付きの値 (`5s`) を書いていたら、ミリ秒の数に直す。下限は[上の表](#環境変数)の説明の最後にある
+- 時間 (`START_MARGIN`・`OIDC_SESSION_TTL` など) に下限より小さい値 (負の数など) や単位付きの値 (`5s`) を書いていたら、ミリ秒の数に直す。下限は[上の表](#環境変数)の説明の最後にある
 - `SHUTDOWN_WAIT` は 0 以上の整数だけを読む (`1e3` や `21600000.5` は読まない)。エージェントも同じ
 - compose・chart・インストーラ・Android のアプリが渡す値はどれも読める値なので、変数を書いていなければ何もしなくてよい
 

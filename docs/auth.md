@@ -17,7 +17,7 @@ OIDC も `TRUSTED_NETWORKS` も設定していなければ、`OPEN_PATHS` のほ
 **`/api/live/socket` だけは入口の `server.js` が SvelteKit の手前で受けます。** SvelteKit の
 仕組みでは WebSocket のハンドシェイクを扱えないためで、`hooks.server.ts` に届かず、ここに書いた守り方は効きません。
 
-**ブラウザは WebSocket のハンドシェイクに `Authorization` を付けてくれない**ので、画面が先に
+**ブラウザは WebSocket のハンドシェイクに `Authorization` を付けない**ので、画面が先に
 普通の HTTP で使い捨てのチケットを取り、URL に付けて繋ぎます。チケットの発行には OIDC も
 信頼するネットワークもそのまま効きます (`src/lib/server/tickets.ts`。取り方と寿命は [stream.md](stream.md#繋ぐときの認証))。
 

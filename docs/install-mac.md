@@ -161,8 +161,8 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   usbfs を直接扱えないので、**macOS 標準の PC/SC (PCSC.framework) 越し**に扱います
   (`Pcsc.cs`)。`denpa-agent --card` はそのリーダーを並べます ([読めないとき](#カードが読めないとき))。動いている間はリーダーを
   排他で使うので、他のアプリはカードを使えません
-- **エンコードは Apple の VideoToolbox (H.264・H.265) を使えれば使い、使えなければソフトウェアで** (SVT-AV1・x264)。
-  起動時の試しのエンコードで決めます ([encode.md](encode.md#mac-でエンコードする))。AV1 はソフトウェアだけです
+- **エンコードは Apple の VideoToolbox (H.264・H.265) とソフトウェア (SVT-AV1・x264) から選びます。**
+  VideoToolbox が使えるかは起動時の試しのエンコードで確かめ ([encode.md](encode.md#mac-でエンコードする))、どれを使うかは測った結果で選びます ([encode.md](encode.md#エンコーダの選び方))。AV1 はソフトウェアだけです
 - エンコードの進み具合は、エンコードできたコマ数から出します。Linux のように ffmpeg の読み位置 (`/proc`) は読めないので、
   尺が測れなかった録画は割合が動きません (出来上がりは変わらない)
 - **Apple Silicon だけ** (配布物は `darwin-arm64` だけ)
