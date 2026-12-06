@@ -46,7 +46,7 @@
  *   エージェントが読んで復号したものを書く
  * - ファイルそのものを扱う所 … 移動・削除 (`fsx.ts`・`files.ts`)、移行 (`migrate.ts`)、残量の勘定 (`fsx.fileSize`・
  *   `disk.ts`)、変わったかの見分け (大きさと更新時刻。`playback.probeTs`・`chase.finishedTsSec`・`file-memo.ts`・
- *   `serve.fileEtag`)、エンコードの進み具合 (`/proc` で ffmpeg が読んだ位置を見る。`encoder.findInputFd`)。
+ *   `serve.fileEtag`)、エンコードの進み具合 (`/proc` で ffmpeg が読んだ位置を見る。`encoder.findInputFd`・`readInputPos`)。
  *   暗号化すると大きさが中身とずれるので、中身の位置に使っている所 (`probeTs`・`finishedTsSec` の末尾を読む位置) は
  *   暗号化するときに `recordingSize` へ寄せる予定
  */
