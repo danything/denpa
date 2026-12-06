@@ -111,7 +111,7 @@ public sealed class TunerPool(
         /// <summary>いま合わせているところ。**同じなら選局し直さない**</summary>
         public string? Channel { get; set; }
 
-        /// <summary>最後にこのデバイスから読み始めた選局。<see cref="Gate"/> の中で読み書きする</summary>
+        /// <summary>最後にこのデバイスから読み始めた選局。TS を止めたら null (<see cref="TunerPool.Pause(Held)"/>)。<see cref="Gate"/> の中で読み書きする</summary>
         public Lease? Reader { get; set; }
 
         /// <summary>閉じた。<see cref="Gate"/> の中で読み書きする (閉じたデバイスに C/N を問い合わせないように)</summary>
@@ -337,7 +337,7 @@ public sealed class TunerPool(
                 }
                 // 取り上げる相手がいれば先に片付ける。同じチューナーを 2 つの選局が使わないように。
                 // 誰に譲ったかを理由に入れる (記録から、取り上げたのが録画か番組表の取得かを追えるように。#1939)
-                Release(victim, PreemptedBy(use));
+                Release(victim, PreemptedBy(use), pause: false);
                 kicked = victim;
             }
 
@@ -382,42 +382,66 @@ public sealed class TunerPool(
                 if (Acquire(index, spec, lease) is not { } held) return sink;
                 lock (held.Gate)
                 {
-                    if (lease.Stopped) return sink;
+                    if (lease.Stopped)
+                    {
+                        // 選局する前に終えられた。譲らせた相手の TS が流れたままなら止める (ほかの選局が読み始めていれば止めない)
+                        PauseIdle(held);
+                        return sink;
+                    }
                     /*
                      * **合っていても、続いていなければ選局し直す。** DVB は合ったまま
                      * だが、asicen-userland は利用者がいなくなると TS のストリームを閉じる
                      * (受信機は取ったまま。AsicenTuner.cs)。合っている印だけ残っていて中身が無い場合を、合っているとみなさない
                      */
-                    if (held.Channel != channel || !held.Device.Tuned)
+                    try
                     {
-                        var tuning = ChannelTable.Parse(channel)
-                            ?? throw new IOException(ChannelTable.NotInTable(channel));
-                        // 受け付けない方式は渡さない (J.83B と ISDB-C を選局できない機材は、地上波の選局として扱ってしまう。ITuneDevice.Accepts)
-                        if (!held.Device.Accepts(tuning)) throw new IOException(Unaccepted(channel, tuning));
-                        // 途中で落ちたら「どこにも合っていない」。次は必ず選局し直す
+                        if (held.Channel != channel || !held.Device.Tuned)
+                        {
+                            var tuning = ChannelTable.Parse(channel)
+                                ?? throw new IOException(ChannelTable.NotInTable(channel));
+                            // 受け付けない方式は渡さない (J.83B と ISDB-C を選局できない機材は、地上波の選局として扱ってしまう。ITuneDevice.Accepts)
+                            if (!held.Device.Accepts(tuning)) throw new IOException(Unaccepted(channel, tuning));
+                            // 途中で落ちたら「どこにも合っていない」。次は必ず選局し直す
+                            held.Channel = null;
+                            lease.TuneStartMs = lease.Clock.ElapsedMilliseconds;
+                            try
+                            {
+                                held.Device.Tune(tuning);
+                            }
+                            catch (IOException) when (held.Device is It930xTuner { IsdbcLockFailures.Count: > 0 } failed)
+                            {
+                                // ISDB-C がロックしなかったときだけ、周波数ごとにロックを待った時間と復調器の状態を 1 行ずつ出す (ロックが不安定な理由を探すため。CxdIsdbcLockFailure)
+                                foreach (var failure in failed.IsdbcLockFailures) Log.Write($"[{spec.Name}] {channel}: {failure.Describe()}");
+                                throw;
+                            }
+                            held.Channel = channel;
+                            confirmed = held.Device.Confirmed;
+                            lease.TunedMs = lease.Clock.ElapsedMilliseconds;
+                            lease.LockMs = (held.Device as It930xTuner)?.LockMs ?? -1;
+                        }
+                        else
+                        {
+                            // 選局し直さずに使い回す。前の選局が読み終えたときに止めた TS を流し直す (ITuneDevice.Resume)
+                            held.Device.Resume();
+                        }
+                    }
+                    catch
+                    {
+                        /*
+                         * 選局も流し直しもできなければ、合っている印を消して次の選局では選局し直す。
+                         * 譲らせた相手の TS が流れたまま (選局に触る前に断った) なら止める
+                         */
                         held.Channel = null;
-                        lease.TuneStartMs = lease.Clock.ElapsedMilliseconds;
-                        try
-                        {
-                            held.Device.Tune(tuning);
-                        }
-                        catch (IOException) when (held.Device is It930xTuner { IsdbcLockFailures.Count: > 0 } failed)
-                        {
-                            // ISDB-C がロックしなかったときだけ、周波数ごとにロックを待った時間と復調器の状態を 1 行ずつ出す (ロックが不安定な理由を探すため。CxdIsdbcLockFailure)
-                            foreach (var failure in failed.IsdbcLockFailures) Log.Write($"[{spec.Name}] {channel}: {failure.Describe()}");
-                            throw;
-                        }
-                        held.Channel = channel;
-                        confirmed = held.Device.Confirmed;
-                        lease.TunedMs = lease.Clock.ElapsedMilliseconds;
-                        lease.LockMs = (held.Device as It930xTuner)?.LockMs ?? -1;
+                        PauseIdle(held);
+                        throw;
                     }
                     /*
                      * **選局している間に選局が終えられたら、読み出しを始めない** (取り上げられた・TS を待つ上限を過ぎた)。利用者には選局を終えた側が理由を伝えてある。
-                     * 上限を過ぎたのなら合っている印も消す。残すと、次の選局が選局し直さずに読み始める
+                     * 選局した TS も止める。上限を過ぎたのなら合っている印も消す。残すと、次の選局が選局し直さずに読み始める
                      */
                     if (lease.Stopped)
                     {
+                        PauseIdle(held);
                         if (lease.Starved) held.Channel = null;
                         return sink;
                     }
@@ -522,6 +546,8 @@ public sealed class TunerPool(
             lease.Dismiss(reason);
         }
         lease.Stop();
+        // 読み始めていれば、止まりきってから TS を止める (選局の途中なら、選局した側が止める)
+        PauseAfter(lease);
         lock (_deviceGate)
         {
             if (_held.TryGetValue(lease.Tuner, out var held)) held.Channel = null;
@@ -637,6 +663,58 @@ public sealed class TunerPool(
         }
     }
 
+    /// <summary>
+    /// **読み出しが止まりきってから、選局したまま TS を止める** (<see cref="ITuneDevice.Pause"/>。IT930x の機材は、流している受信機が無くなればブリッジの入力を閉じる)。
+    /// 選局を終えたとき、取り合いのロックの中から呼んでよい。選局を終えるのは、余韻が終わったとき、定義が変わったとき、エージェントを止めるとき、TS を待つ上限を過ぎたとき、読み出しが終わったとき。
+    /// 読み出しが止まるのを最長 2 秒待つので、別のスレッドで待つ。待つ間に次の選局がこのチューナーで読み始めていれば (<see cref="Held.Reader"/> が別の選局)、止めない。
+    /// 取り上げたときは呼ばない (取り上げた側が、同じ <see cref="Held.Gate"/> の中ですぐ選局し直す)
+    /// </summary>
+    private void PauseAfter(Lease lease)
+    {
+        Held? held;
+        lock (_deviceGate) _held.TryGetValue(lease.Tuner, out held);
+        if (held is null) return;
+        _ = Task.Run(() =>
+        {
+            lease.Await();
+            lock (held.Gate)
+            {
+                if (held.Reader == lease) Pause(held);
+            }
+        });
+    }
+
+    /// <summary>
+    /// 読んでいる選局が無ければ、選局したまま TS を止める (<see cref="Pause(Held)"/>)。<see cref="Held.Gate"/> の中で呼ぶ。
+    /// 終えられていない選局が読んでいれば何もしない
+    /// </summary>
+    private static void PauseIdle(Held held)
+    {
+        if (held.Reader is { Stopped: false }) return;
+        Pause(held);
+    }
+
+    /// <summary>選局したまま TS を止め (<see cref="ITuneDevice.Pause"/>)、読んでいる選局を消す。<see cref="Held.Gate"/> の中で呼ぶ。閉じたデバイスには何もしない</summary>
+    private static void Pause(Held held)
+    {
+        if (held.Closed) return;
+        /*
+         * 前の選局の読み出しが止まりきるのを待ってから止める (最長 2 秒。終えた選局の読み出しだけが残っている)。
+         * 待たずに消すと、デバイスを閉じる側 (Held.Close) が読み出しを待たずに閉じる
+         */
+        held.Reader?.Await();
+        try
+        {
+            held.Device.Pause();
+        }
+        catch (Exception error)
+        {
+            // 止められなくても選局を終えるのは続ける (機材の側が記録に出している)
+            Log.Write($"[{held.Name}] TS を止められませんでした ({error.Message})");
+        }
+        held.Reader = null;
+    }
+
     /// <summary>まだ自分のチューナーの選局なら外す。取り上げられたあとの古い選局なら何もしない (false)</summary>
     private bool Forget(Lease lease)
     {
@@ -655,6 +733,8 @@ public sealed class TunerPool(
             // 選局が落ちた。利用者には失敗として伝える (失敗を伝えずに終わると空ファイルになる)
             lease.Dismiss($"選局が終了しました{(lease.Error is null ? "" : $" ({lease.Error})")}");
         }
+        // 読み出しが終わった選局の TS を止める (次の選局で流し直す)
+        PauseAfter(lease);
         if (unsynced)
         {
             lock (_deviceGate)
@@ -717,14 +797,20 @@ public sealed class TunerPool(
     /// ここで待つと、取り合いのロック (<see cref="_gate"/>) を握ったまま 2 秒止まり、
     /// その間どのチューナーも開けなくなる。
     /// </para>
+    ///
+    /// <para>
+    /// 読み出しが止まりきったら、選局したまま TS を止める (<see cref="PauseAfter"/>)。取り上げるとき (<paramref name="pause"/> が false) は止めない。
+    /// 取り上げた側がすぐ選局し直す
+    /// </para>
     /// </summary>
-    private void Release(Lease lease, string? reason)
+    private void Release(Lease lease, string? reason, bool pause = true)
     {
         lease.CancelLinger();
         Forget(lease);
         lease.Dismiss(reason);
         // 読むのをやめる印だけ立てる。止まりきるのを待つのはロックの外 (上の説明)
         lease.Stop();
+        if (pause) PauseAfter(lease);
     }
 
     /// <summary>

@@ -88,7 +88,7 @@ public class It930xIsdbcTests
             await Assert.That(tuner.Tuned).IsTrue();
             await Assert.That(tuner.IsdbcLocked).IsTrue();
             await Assert.That(tuner.CableFrequency).IsEqualTo(393_000_000u);
-            // 復調の方式は ISDB-C (CXD2856 の仕様書 8.3)。ブリッジの入力は受信機を開いたときに開け、出口はロックのあとに付ける
+            // 復調の方式は ISDB-C (CXD2856 の仕様書 8.3)。出口はロックのあとに付け、そのときにブリッジの入力を開ける
             await Assert.That(bus3.Log).Contains("65 X 17=09");
             await Assert.That(usb.Log).Contains($"W {TsEnable:X4}=01");
             // 有効な TS は相対 TS 番号 2 と 3。1 本目 (0 から数える) は 3
@@ -159,10 +159,18 @@ public class It930xIsdbcTests
             await Assert.That(tuner.IsdbcLocked).IsTrue();
             await Assert.That(tuner.Tsmf!.Decision).IsEqualTo(TsmfDecision.Missing);
             await Assert.That(tuner.IsdbcFailedSignal!.Locked).IsTrue();
-            // 止めるのは出口だけで、ブリッジの入力は閉じない (閉じる書き込みは、開いたときに TS の経路を設定する 1 回だけ)
+            // 出口を外し、ほかに流している受信機が無いので入力も閉じる (開いたときに TS の経路を設定する 1 回と、止めるときの 1 回)。EP 0x84 はリセットしない
             int closes;
-            lock (usb.Log) closes = usb.Log.Count(line => line == $"W {TsEnable:X4}=00");
-            await Assert.That(closes).IsEqualTo(1);
+            string last;
+            lock (usb.Log)
+            {
+                closes = usb.Log.Count(line => line == $"W {TsEnable:X4}=00");
+                last = usb.Log.Last(It930xDeviceTests.TsRouteWrite);
+            }
+            await Assert.That(closes).IsEqualTo(2);
+            // 最後に書いたのは入力 4 を閉じる書き込みで、そのあと 0xDA1D を書いていない
+            await Assert.That(last).IsEqualTo("W DA50=00");
+            await Assert.That(tuner.Device!.Faulted).IsFalse();
 
             // ヘッダーの無い搬送波で 1 本目を指定したときも同じ失敗
             usb.TsSource = PlainCarrier();

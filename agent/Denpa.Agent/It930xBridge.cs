@@ -566,7 +566,7 @@ public sealed class It930xBridge
 
     /// <summary>
     /// 入力 0〜4 のうち使う入力 (<see cref="ConfigureTs"/> で同期バイトが 0 でないもの) を全部開ける (SDK の <c>IT930x_probe</c> の「Enable TsPort」: <c>IT9300_enableTsPort</c> を入力ごと → <c>IT9300_setIgnoreFail</c>)。
-    /// 開けるのは最初の受信機を開いたときの 1 回で、受信機ごとには開け閉めしない。SDK と IT930x の仕様書 6.4 も、受信を始める・止めるときは EP 0x84 の転送要求だけを出し入れし、入力には触らない。
+    /// 開けるのは TS を流している受信機が 0 から 1 になるときで、閉じるのは 1 から 0 になるとき (<see cref="CloseTsInputs"/>)。受信機ごとには開け閉めしない。
     /// 5 つの入力は 1 つの経路にまとまるので、ほかの入力が流している間に 1 つだけ開け閉めしない
     /// </summary>
     /// <remarks>使わない入力は閉じたままにする (IT930x の仕様書 5)</remarks>
@@ -578,6 +578,15 @@ public sealed class It930xBridge
         }
         // 誤りのあるパケットも通す (SDK も通している。TEI の付いたパケットを受信機ごとに数えるため)
         WriteRegister(TsFailIgnore, 0x1F);
+    }
+
+    /// <summary>
+    /// 入力 0〜4 を全部閉じるだけで、EP 0x84 はリセットしない (TS を流している受信機が無くなったとき。<see cref="It930xDevice.Pause"/>)。
+    /// EP 0x84 の読み出しは続けたままなので、リセットして読み出しを失敗させない。閉じる前にブリッジに入っていた TS は、そのまま EP 0x84 から読む
+    /// </summary>
+    public void CloseTsInputs()
+    {
+        for (var port = 0; port < TsInputs; port++) WriteRegister(TsEnable + (uint)port, 0);
     }
 
     /// <summary>

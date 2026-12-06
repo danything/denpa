@@ -84,6 +84,8 @@ public class TunerPoolTests
                 if (Deaf) throw new IOException(ITuneDevice.SyncFailed);
                 Tuning.Set();
                 Thread.Sleep(_tune);
+                // 選局すると流し始める (IT930x の機材は、選局で出口を付け直す)
+                _paused = false;
             }
             finally
             {
@@ -94,6 +96,35 @@ public class TunerPoolTests
         public Stream Output => _output;
 
         public bool Tuned => true;
+
+        /// <summary>止めた回数 (<see cref="ITuneDevice.Pause"/>)</summary>
+        public int Pauses;
+
+        /// <summary>流し直した回数 (<see cref="ITuneDevice.Resume"/>)</summary>
+        public int Resumes;
+
+        /// <summary>止めている間に TS を読んだ回数 (読み出しが止まりきる前に止めたか、流し直さずに読み始めた)</summary>
+        public int ReadWhilePaused;
+
+        /// <summary>流し直すと <see cref="IOException"/> を送出する</summary>
+        public volatile bool ResumeFails;
+
+        private volatile bool _paused;
+
+        public bool Paused => _paused;
+
+        public void Pause()
+        {
+            Interlocked.Increment(ref Pauses);
+            _paused = true;
+        }
+
+        public void Resume()
+        {
+            Interlocked.Increment(ref Resumes);
+            if (ResumeFails) throw new IOException("流し直せません");
+            _paused = false;
+        }
 
         public void Dispose()
         {
@@ -109,6 +140,7 @@ public class TunerPoolTests
                 owner.Enter();
                 try
                 {
+                    if (owner._paused) Interlocked.Increment(ref owner.ReadWhilePaused);
                     Thread.Sleep(read);
                     if (owner.ReadError is { } error) throw new IOException(error);
                     if (owner.Format == StreamFormat.Tlv)
@@ -904,6 +936,203 @@ public class TunerPoolTests
             await Once("T27");
             await Assert.That(a.Tunes).IsEqualTo(4);
             await Assert.That(b.Tunes).IsEqualTo(2);
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    /// <summary><paramref name="done"/> が真になるまで待つ (10 秒で諦める)。真になれば true</summary>
+    private static async Task<bool> Until(Func<bool> done, CancellationToken cancel)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!done())
+        {
+            if (DateTime.UtcNow > deadline) return false;
+            await Task.Delay(10, cancel);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// **誰も読まなくなって選局を終えたら、読み出しが止まりきってから TS を止める。** 同じチャンネルの次の選局は、選局し直さずに読み出しの前に流し直す (#3522)
+    /// </summary>
+    [Test]
+    public async Task 余韻のあとに選局を終えたら_読み出しが止まってから_TS_を止め_使い回すときは流し直す(CancellationToken cancel)
+    {
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(100));
+        try
+        {
+            var sink = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(sink, cancel);
+            var a = rig.Opened("fake:a").Single();
+            sink.Leave();
+            // 余韻 (5 秒) のあいだは止めない
+            await Task.Delay(TimeSpan.FromSeconds(1), cancel);
+            await Assert.That(a.Pauses).IsEqualTo(0);
+            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
+            await Assert.That(a.Pauses).IsEqualTo(1);
+
+            var again = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(again, cancel);
+            await Assert.That(a.Tunes).IsEqualTo(1);
+            await Assert.That(a.Resumes).IsEqualTo(1);
+            await Assert.That(a.Paused).IsFalse();
+            // 止めたのは読み出しが止まりきったあとで、止めている間に読んだことは無い
+            await Assert.That(a.ReadWhilePaused).IsEqualTo(0);
+            again.Leave();
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    /// <summary>
+    /// **余韻が終わって止めるのを待つ間に、同じチャンネルの次の選局が読み始めたら、古い選局のぶんでは止めない。**
+    /// 読み出しが止まるのを待つ間 (1 回の読み出しは 1 秒) に、次の選局が使い回して流し直す
+    /// </summary>
+    [Test]
+    public async Task 止めるのを待つ間に次の選局が使い回したら止めない(CancellationToken cancel)
+    {
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromSeconds(1));
+        try
+        {
+            var sink = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(sink, cancel);
+            var a = rig.Opened("fake:a").Single();
+            sink.Leave();
+            // 余韻が終わって選局を終えたら (チューナーの一覧から消えたら)、すぐ同じチャンネルを選局する。古い読み出しは 1 秒の読み出しの途中
+            await Assert.That(await Until(() => rig.Pool.Status()[0]!["channel"] is null, cancel)).IsTrue();
+            var again = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(again, cancel);
+            // 古い選局の読み出しが止まりきるまで待ってから確かめる
+            await Task.Delay(TimeSpan.FromSeconds(2), cancel);
+            await Assert.That(a.Tunes).IsEqualTo(1);
+            await Assert.That(a.Paused).IsFalse();
+            await Assert.That(a.ReadWhilePaused).IsEqualTo(0);
+            again.Leave();
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    /// <summary>**取り上げたときは止めない。** 取り上げた側が、同じチューナーですぐ選局し直す</summary>
+    [Test]
+    public async Task 取り上げたときは_TS_を止めない(CancellationToken cancel)
+    {
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(100));
+        try
+        {
+            var low = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(low, cancel);
+            var high = rig.Pool.Open("GR", "T28", 10, "epg T28");
+            await FirstChunk(high, cancel);
+            await Assert.That(await Drain(low, cancel)).IsEqualTo(TunerPool.PreemptedBy("epg T28"));
+            // 取り上げられた側の読み出しが止まりきるまで待ってから確かめる
+            await Task.Delay(TimeSpan.FromMilliseconds(500), cancel);
+            var a = rig.Opened("fake:a").Single();
+            await Assert.That(a.Pauses).IsEqualTo(0);
+            await Assert.That(a.Tunes).IsEqualTo(2);
+            high.Leave();
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    /// <summary>
+    /// **最初の TS を待つ上限を過ぎて選局を終えたら、TS を止める。** 読み始めたあとなら読み出しが止まりきってから、選局の途中なら選局した側が止める
+    /// </summary>
+    [Test]
+    public async Task TS_を待つ上限を過ぎて選局を終えたら_TS_を止める(CancellationToken cancel)
+    {
+        await Task.Yield();
+        // 読み始めたあと: 1 回の読み出しが上限より長い
+        var reading = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromSeconds(1), firstTs: TimeSpan.FromMilliseconds(200));
+        try
+        {
+            var sink = reading.Pool.Open("GR", "T27", 3, "epg T27");
+            await Assert.That(await Drain(sink, cancel)).Contains("TS が届きませんでした");
+            var a = reading.Opened("fake:a").Single();
+            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
+            await Assert.That(a.ReadWhilePaused).IsEqualTo(0);
+        }
+        finally
+        {
+            reading.Pool.CloseAll();
+        }
+
+        // 選局の途中: 選局が上限より長い
+        var tuning = new Rig([Spec("A", "fake:a")], TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(10), firstTs: TimeSpan.FromMilliseconds(200));
+        try
+        {
+            var sink = tuning.Pool.Open("GR", "T27", 3, "epg T27");
+            await Assert.That(await Drain(sink, cancel)).Contains("TS が届きませんでした");
+            var a = tuning.Opened("fake:a").Single();
+            // 選局が終わってから止める
+            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
+            await Task.Delay(TimeSpan.FromMilliseconds(300), cancel);
+            await Assert.That(a.Pauses).IsEqualTo(1);
+        }
+        finally
+        {
+            tuning.Pool.CloseAll();
+        }
+    }
+
+    /// <summary>**読み出しが失敗して選局が終わったら、TS を止める**</summary>
+    [Test]
+    public async Task 読み出しが失敗して選局が終わったら_TS_を止める(CancellationToken cancel)
+    {
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10));
+        try
+        {
+            var sink = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(sink, cancel);
+            var a = rig.Opened("fake:a").Single();
+            a.ReadError = "受信が切れました";
+            await Assert.That(await Drain(sink, cancel)).Contains("受信が切れました");
+            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    /// <summary>**使い回すときに流し直せなければ、選局の失敗として返し、次の選局では選局し直す**</summary>
+    [Test]
+    public async Task 流し直せなければ失敗にして_次の選局で選局し直す(CancellationToken cancel)
+    {
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10));
+        try
+        {
+            var sink = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(sink, cancel);
+            var a = rig.Opened("fake:a").Single();
+            sink.Leave();
+            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
+
+            a.ResumeFails = true;
+            var error = Assert.Throws<IOException>(() => rig.Pool.Open("GR", "T27", 3, "epg T27"));
+            await Assert.That(error.Message).IsEqualTo("A: 流し直せません");
+            a.ResumeFails = false;
+
+            var again = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(again, cancel);
+            await Assert.That(a.Tunes).IsEqualTo(2);
+            await Assert.That(a.ReadWhilePaused).IsEqualTo(0);
+            again.Leave();
         }
         finally
         {
