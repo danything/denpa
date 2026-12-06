@@ -3112,9 +3112,28 @@ export const ENCODE_MAX_ATTEMPTS = 5;
 
 /**
  * 待っているジョブが 4K の局の録画か (`planStart`)。元の TS を同期で読むので、ジョブごとに 1 回だけ読んで覚える。
- * ジョブが動き出したら外す (`pump`)
+ * ジョブが動き出したら外す。待っている間に中止・失敗・削除したジョブは、次の `pump` の先頭で外す (`forgetUhd`)
  */
 const uhdOfJob = new Map<number, boolean>();
+
+/** もう待っていないジョブを `uhdOfJob` から外す */
+function forgetUhd(): void {
+  if (uhdOfJob.size === 0) return;
+  const queued = new Set(
+    orm()
+      .select({ id: encodeJobs.id })
+      .from(encodeJobs)
+      .where(
+        and(
+          eq(encodeJobs.state, "queued"),
+          inArray(encodeJobs.id, [...uhdOfJob.keys()]),
+        ),
+      )
+      .all()
+      .map((row) => row.id),
+  );
+  for (const id of uhdOfJob.keys()) if (!queued.has(id)) uhdOfJob.delete(id);
+}
 
 /** ジョブの 1 本目のコーデック (`runJob` と同じ決め方)。どのジョブも同じ。選んでいなければ undefined */
 function leadCodec(): HwCodec | undefined {
@@ -3170,6 +3189,7 @@ function recordMemory(): number {
  * - GPU を確かめる前は決めずに取り出す (`runJob` が確かめ終わるのを待ち、デバイスの空きを待って選ぶ)
  */
 export function pump(): void {
+  forgetUhd();
   const skipped: number[] = [];
   // この回で方式を選べなかった 1080p (`false`) と 4K (`true`)。ジョブを始めても空きは増えないので、選び直さない
   const noWay = new Set<boolean>();
