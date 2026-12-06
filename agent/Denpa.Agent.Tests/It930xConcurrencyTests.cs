@@ -983,6 +983,16 @@ public partial class It930xConcurrencyTests
             // ファームウェアは動いているので、機材は使い続ける
             await Assert.That(device.Faulted).IsFalse();
             await Assert.That(tuner.Tuned).IsTrue();
+            // 途中まで閉じた入力を残さない。流し直すときは、開けたままとみなしていても全部開け直す
+            usb.Registers[It930xBridge.TsEnable] = 0;
+            int from;
+            lock (usb.Log) from = usb.Log.Count;
+            tuner.Resume();
+            await Assert.That(RouteWrites(usb, from)).IsEquivalentTo(InputsOpened, CollectionOrdering.Matching);
+            foreach (var receiver in Pe.Receivers)
+            {
+                await Assert.That(usb.Registers.GetValueOrDefault(It930xBridge.TsEnable + (uint)receiver.TsInput)).IsEqualTo((byte)1);
+            }
         }
         finally
         {

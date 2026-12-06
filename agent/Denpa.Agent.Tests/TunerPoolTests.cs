@@ -126,7 +126,6 @@ public class TunerPoolTests
             _paused = false;
         }
 
-
         public void Dispose()
         {
             if (Volatile.Read(ref _busy) > 0) Interlocked.Increment(ref ClosedWhileBusy);

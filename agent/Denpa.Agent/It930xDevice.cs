@@ -306,7 +306,7 @@ internal sealed class CxdBoard : IIt930xBoard
 /// 同じバスの受信機で 1 つのバスのロック (<c>_buses</c>) → <see cref="It930xBridge"/> のコマンドのロック。<see cref="RestartStream"/> は <c>_gate</c> を持ったままブリッジのコマンドを送り、読み出しのスレッドが止まるのを待つ (読み出しのスレッドは <c>_gate</c> を取らない) (<c>_gate</c> → ブリッジのコマンドのロック)。LNB の給電の <c>_lnbGate</c> → ブリッジのコマンドのロック。
 /// <see cref="CxdBoard.KeepMatching"/> はほかの受信機の <c>_receiverGates</c> と受信機の操作を取るが、その受信機の <see cref="It930xTuner"/> の <c>_gate</c> は取らない
 /// (選局の途中なら、受信機の操作のロックで選局が終わるのを待つ)。I2C の並びが同じバスで交わらないことは It930xConcurrencyTests.cs で確かめる。
-/// ファームウェアを確かめる <c>_firmwareGate</c> (<see cref="CheckFirmware"/>) は、受信機・バス・ブリッジのロックを持たずに取り (<see cref="It930xTuner"/> の <c>_gate</c>・<c>_openGate</c>・カードのセッションの中から)、
+/// ファームウェアを確かめる <c>_firmwareGate</c> (<see cref="CheckFirmware"/>) は、受信機・バス・ブリッジのロックと機材の <c>_gate</c> を持たずに取り (<see cref="It930xTuner"/> の <c>_gate</c>・<c>_openGate</c>・カードのセッションの中から)、
 /// 中でブリッジのコマンドのロックと <c>Holds</c> を取る。<c>Registry</c> → <c>Holds</c> の順もある
 /// </para>
 /// </summary>
@@ -1296,7 +1296,8 @@ public sealed class It930xDevice
 
     /// <summary>
     /// ブリッジの入力を開けているか。<c>_gate</c> の中で読み書きする。
-    /// 閉じられなかったときは開けたままとみなす (次に TS を流している受信機が無くなったときと、機材を閉じるときに閉じ直す)
+    /// 閉じられなかったときは開けたままとみなす (次に TS を流している受信機が無くなったときと、機材を閉じるときに閉じ直す)。
+    /// 流している受信機が 0 から 1 になるときは、開けたままとみなしていても開け直す (途中まで閉じた入力を残さない)
     /// </summary>
     private bool _inputsOpen;
 
@@ -1319,7 +1320,7 @@ public sealed class It930xDevice
         {
             if (_closed) throw new IOException($"{Label} は閉じています");
             if (_faulted) throw new IOException(ReaderFailed);
-            if (!_inputsOpen)
+            if (!_inputsOpen || _streaming.Count == 0)
             {
                 // 書き込みの途中で失敗すると、開いた入力が残ることがある。開けたものとして扱い、流している受信機が無ければ閉じ直す
                 _inputsOpen = true;
@@ -1349,7 +1350,7 @@ public sealed class It930xDevice
     /// <summary>
     /// 受信機を、TS を流している受信機から外す。1 から 0 になるときに、入力を全部閉じて (<see cref="ShutInputs"/>) 溢れを読む (<paramref name="when"/> は記録に出す操作)。閉じたら true。
     /// 閉じた機材と読み出しが失敗した機材には書かない (閉じる側と読み出しのスレッドが閉じる)。閉じられなければ、その失敗を <paramref name="failed"/> に返す
-    /// (<see cref="Fail"/> は <c>_gate</c> の外で呼ぶ。ファームウェアを確かめるロックは、ブリッジのロックを持たずに取るため)
+    /// (<see cref="Fail"/> は <c>_gate</c> の外で呼ぶ。ファームウェアを確かめるロックは、<c>_gate</c> を持たずに取るため)
     /// </summary>
     private bool Unflow(int receiver, string when, out Exception? failed)
     {
@@ -1385,7 +1386,7 @@ public sealed class It930xDevice
 
     /// <summary>
     /// 受信機の TS を、出口を付けたまま止める (<see cref="It930xTuner.Pause"/>)。TS を流している受信機が無くなったら、ブリッジの入力を閉じる。
-    /// 入力を開けたままにすると、使い終えた受信機もロックしたまま TS を出し続ける。起きている間は読み出しのスレッドが読み捨てるが、
+    /// 使い終えた受信機もロックしたまま TS を出し続けるので、入力を開けたままにすると、起きている間は読み出しのスレッドが読み捨てるが、
     /// OS のスリープの間は EP 0x84 を誰も読まず、ブリッジのバッファが溢れたと推定している (#3522。入力を閉じれば溢れないことは確かめていない)。
     /// 例外を送出しない。閉じられなければ <see cref="Fail"/> に渡す (ファームウェアが止まっていれば、次に使うときに開き直す)
     /// </summary>
@@ -2433,7 +2434,7 @@ public sealed class It930xTuner : ITuneDevice
     /// <summary>
     /// 選局したまま、この受信機の TS を止める (TunerPool が、読み出しが止まりきったあとに呼ぶ。<see cref="ITuneDevice.Pause"/>)。
     /// 出口は付けたままにするので、合っている印 (<see cref="Tuned"/>) は残り、同じチャンネルの次の選局は選局し直さずに <see cref="Resume"/> で流し直す。
-    /// 受信機はスリープにしない (選局し直しは 0.6〜0.8 秒、使い回しは 10 ms)。TS を流している受信機が無くなれば、機材がブリッジの入力を閉じる (<see cref="It930xDevice.Pause"/>)。
+    /// 受信機はスリープにしない (選局し直すと実測 0.6〜0.8 秒、使い回すと 10 ms。TunerPool.Pick)。TS を流している受信機が無くなれば、機材がブリッジの入力を閉じる (<see cref="It930xDevice.Pause"/>)。
     /// 例外を送出しない
     /// </summary>
     public void Pause()
@@ -2463,6 +2464,12 @@ public sealed class It930xTuner : ITuneDevice
                 device.Fail(error);
                 StopOutput();
                 throw;
+            }
+            catch (ObjectDisposedException error)
+            {
+                // 流し直す間に機材が閉じられた (閉じるときに出口を終わらせている)
+                StopOutput();
+                throw new IOException($"流し直す間に {device.Model.Name} ({device.Port}) が閉じられました", error);
             }
         }
     }

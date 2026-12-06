@@ -665,7 +665,7 @@ public sealed class TunerPool(
 
     /// <summary>
     /// **読み出しが止まりきってから、選局したまま TS を止める** (<see cref="ITuneDevice.Pause"/>。IT930x の機材は、流している受信機が無くなればブリッジの入力を閉じる)。
-    /// 選局を終えたとき (余韻のあと・定義が変わった・止める・TS を待つ上限を過ぎた・読み出しが終わった) に、取り合いのロックの中から呼んでよい。
+    /// 選局を終えたとき (余韻のあと・定義が変わった・エージェントを止める・TS を待つ上限を過ぎた・読み出しが終わった) に、取り合いのロックの中から呼んでよい。
     /// 読み出しが止まるのを最長 2 秒待つので、別のスレッドで待つ。待つ間に次の選局がこのチューナーで読み始めていれば (<see cref="Held.Reader"/> が別の選局)、止めない。
     /// 取り上げたときは呼ばない (取り上げた側が、同じ <see cref="Held.Gate"/> の中ですぐ選局し直す)
     /// </summary>
@@ -698,6 +698,11 @@ public sealed class TunerPool(
     private static void Pause(Held held)
     {
         if (held.Closed) return;
+        /*
+         * 前の選局の読み出しが止まりきるのを待ってから止める (最長 2 秒。終えた選局の読み出しだけが残っている)。
+         * 待たずに消すと、デバイスを閉じる側 (Held.Close) が読み出しを待たずに閉じる
+         */
+        held.Reader?.Await();
         try
         {
             held.Device.Pause();
