@@ -317,8 +317,8 @@ SignPath Foundation の[条件](https://signpath.org/terms)が、チームが保
   Mac と同じ作りで、違うのはハンドルの幅と関数の名前だけ)。ドライバは Windows 標準で足ります。
   `denpa-agent --card` がリーダーを並べ、動いている間はリーダーを独り占めします。IT930x の機材の内蔵リーダーと CECH-ZD1 J の差し込み口も
   並びます (USB のリーダーが先)
-- **エンコードは GPU (NVIDIA の NVENC・Intel の QSV・AMD の AMF) があれば使い、無ければソフトウェアで** (SVT-AV1・x264)。起動時の試しのエンコードで決める ([encode.md](encode.md#windows-でエンコードする))
-  (使える GPU は設定の「録画」の「エンコード」に出る)。GPU のエンコーダは Windows の実機では確かめていない
+- **エンコードは GPU (NVIDIA の NVENC・Intel の QSV・AMD の AMF) とソフトウェア (SVT-AV1・x264) から選ぶ。** GPU が使えるかは起動時の試しのエンコードで確かめ ([encode.md](encode.md#windows-でエンコードする))、
+  どれを使うかは測った結果で選ぶ ([encode.md](encode.md#エンコーダの選び方)。選んだものは設定の「録画」の「エンコード」に出る)。GPU のエンコーダは Windows の実機では確かめていない
 
 ## 使えないもの
 

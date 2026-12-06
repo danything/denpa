@@ -69,7 +69,7 @@ spec:
           # OIDC。中身は SopsSecret (deploy/secrets.sops.yaml) が作る Secret
           oidcSecretName: denpa-oidc
           # M2TS → AV1 は ffmpeg が処理する。録画後エンコードとその場の変換の本数は、測った値と
-          # この上限の半分から denpa が決める (docs/encode.md「同時に動かす本数」)。ソフトウェア fallback と同時実行の
+          # この上限の半分から denpa が決める (docs/encode.md「同時に動かす本数」)。ソフトウェアへの切り替えと同時に動く本数の
           # ピークを考慮し、64GB ノードで 20Gi まで許す。request は scheduler 用の余裕を確保。
           # 平常は約 100Mi (2026-11-20)。ffmpeg の実測では 7.4GB TS の処理中 RSS 1.07GB。
           resources:

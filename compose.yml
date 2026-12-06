@@ -107,7 +107,7 @@ services:
       - app-node-modules:/app/node_modules
 
 networks:
-  # genkan が作るネットワーク。ここに入ったコンテナへ、ラベルのホスト名で振り分けてくれる
+  # genkan が作るネットワーク。ここに入ったコンテナへ、ラベルのホスト名で振り分ける
   genkan:
     external: true
 

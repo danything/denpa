@@ -8,7 +8,7 @@ Mac と Windows の入れ方の中身は [install-mac.md](install-mac.md) と [i
 チューナー・カードリーダー・OS の一覧と機材ごとのページは [tuners.md](tuners.md#要るもの) に。
 
 - イメージは amd64 と arm64 を同じタグにまとめてあり、自分のアーキテクチャのものを取得します
-- **Intel・AMD の GPU**: `/dev/dri` が見えれば起動時に見つけて GPU でエンコードします。compose.prod.yml では渡す行をコメントにしてあるので、
+- **Intel・AMD の GPU**: `/dev/dri` が見えれば、起動時に見つけて VA-API でエンコードします。compose.prod.yml では渡す行をコメントにしてあるので、
   `compose.override.yml` で渡します (Helm は既定で渡す)。Intel・AMD の GPU を使えるのは amd64 だけです
   ([encode.md](encode.md#gpu-でエンコードする-va-api))
 - **NVIDIA の GPU**: ホストにドライバ (530 以降) と NVIDIA Container Toolkit を入れ、GPU を予約して渡せば、H.264・H.265 と AV1 (RTX 40 以降) を
@@ -17,6 +17,7 @@ Mac と Windows の入れ方の中身は [install-mac.md](install-mac.md) と [i
   ハードウェアでエンコードします (arm64。[encode.md](encode.md#rockchip-rk3588-でエンコードする))
 - **Raspberry Pi 4 などの SBC**: エンコーダのデバイス (`/dev/video11` など) を渡せば、V4L2 M2M で H.264 (エンコーダが持てば H.265 も) を
   ハードウェアでエンコードします。実機では確かめていません ([encode.md](encode.md#v4l2-m2m-でエンコードする))
+- 録画とライブで GPU とソフトウェアのどちらを使うかは、コーデックごとに測った結果で選びます ([encode.md](encode.md#エンコーダの選び方))
 
 ## 1 行で入れる
 
