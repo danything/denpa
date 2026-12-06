@@ -628,24 +628,35 @@ public sealed class It930xDevice
 
     /// <summary>
     /// ファームウェアが止まっていると確かめたときに呼ぶ。前に止まってから <see cref="LostReopenWindowMs"/> の間にまた止まったなら、
-    /// その間は開き直さずに断るようにする (<see cref="Acquire(string)"/>)
+    /// その間は開き直さずに断るようにする (<see cref="Acquire(string)"/>)。断るようにしたら true。
+    /// 期限を過ぎたほかのポートの項目は、ここで消す (機材を挿し直してポートの名前が変わっても残らないように)
     /// </summary>
-    private void HoldAfterLost(long now)
+    private bool HoldAfterLost(long now)
     {
         lock (Holds)
         {
-            if (LostAt.TryGetValue(Port, out var at) && now - at >= 0 && now - at < LostReopenWindowMs)
+            foreach (var (port, seen) in LostAt.ToList())
             {
-                // 次に開き直せる時刻を、次の基準にする。止まり続けても、開き直しは LostReopenWindowMs ごとに 1 回になる
-                var until = at + LostReopenWindowMs;
+                if (port != Port && now - seen >= LostReopenWindowMs) LostAt.Remove(port);
+            }
+            foreach (var (port, hold) in Holds.ToList())
+            {
+                if (port != Port && now >= hold.UntilMs) Holds.Remove(port);
+            }
+            if (LostAt.TryGetValue(Port, out var at) && now - at < LostReopenWindowMs)
+            {
+                // 次に開き直せる時刻を、次の基準にする。止まり続けても、開き直しは LostReopenWindowMs ごとに 1 回になる。
+                // 断っている間は Acquire が開かないので、at より前にまた止まることは無い。あっても at までは断る
+                var until = now < at ? at : at + LostReopenWindowMs;
                 var message = $"[{Label}] ファームウェアが {LostReopenWindowMs / 1000} 秒のうちにまた止まりました。続けて電源を入れ直さないよう、"
                     + $"あと {(until - now + 999) / 1000} 秒は開き直しません。続くときは、エージェントを再起動するか、PC の電源を入れ直してください";
                 Holds[Port] = (until, message);
                 LostAt[Port] = until;
                 Log.Fault(message);
-                return;
+                return true;
             }
             LostAt[Port] = now;
+            return false;
         }
     }
 
@@ -1529,12 +1540,12 @@ public sealed class It930xDevice
             if (_closing || Closed) return false;
             _lost = true;
             _faulted = true;
-            HoldAfterLost(_nowMs());
-            var reason = $"{Label} のファームウェアが止まっています。開き直します";
+            var next = HoldAfterLost(_nowMs()) ? "続けて止まったため、しばらく開き直しません" : "次に使うときに開き直します";
+            var reason = $"{Label} のファームウェアが止まっています。{next}";
             for (var input = 0; input < It930xBridge.TsInputs; input++) _demux.Detach(input)?.Complete(reason);
             FaultOnce("lost",
                 $"[{Label}] ファームウェアが止まっています (開いたときのバージョン {It930xBoot.Format(_firmware)}。{seen})。"
-                + $"スリープからの復帰などで機材が初期化されたとみなし、次に使うときに開き直します (きっかけ: {why})");
+                + $"スリープからの復帰などで機材が初期化されたとみなし、{next} (きっかけ: {why})");
             return true;
         }
     }
