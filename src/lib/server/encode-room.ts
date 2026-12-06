@@ -353,3 +353,25 @@ export function admitJob(o: {
     return "memory";
   return null;
 }
+
+/** 1 回の `encoder.pump` で、元の TS を読んで 4K か確かめるジョブの数の上限 (`recordsClosed`) */
+export const READ_MOST = 8;
+
+/**
+ * **この回の `encoder.pump` で、もう録画のエンコードを始められないか。** 始められなければ CM 検出のジョブだけを見る
+ * (GPU を使わないので、飛ばした録画の後ろで待たせない)。
+ *
+ * - 元の TS を読んで 4K か確かめたジョブが `READ_MOST` に達した (取り込んだ録画が何百も待っていると、ライブの間もイベントループを止めるため)
+ * - 1080p の方式を選べず、4K も選べないか 4K の局の録画が `UHD_MOST` 本動いている
+ */
+export function recordsClosed(o: {
+  reads: number;
+  /** この回で 1080p・4K の方式を選べなかったか */
+  noHd: boolean;
+  noUhd: boolean;
+  uhdRunning: number;
+}): boolean {
+  return (
+    o.reads >= READ_MOST || (o.noHd && (o.noUhd || o.uhdRunning >= UHD_MOST))
+  );
+}

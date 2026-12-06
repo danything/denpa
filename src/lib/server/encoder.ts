@@ -91,6 +91,7 @@ import {
   pickStart,
   recordBudget,
   recordCap,
+  recordsClosed,
   type Waiter,
   waitQueue,
 } from "./encode-room";
@@ -3077,10 +3078,12 @@ const importedFirstEncode = sql`(SELECT ${recordings.imported_ts} IS NOT NULL FR
 
 /**
  * 次に動かすジョブ (待っているもののうち、取り込んだ録画の最初のジョブを後ろにして id 順)。
- * `skipped` は、デバイスかメモリの空き待ちでこの回は飛ばしたジョブの録画 (同じ録画のほかのジョブも飛ばす)
+ * `skipped` は、デバイスかメモリの空き待ちでこの回は飛ばしたジョブの録画 (同じ録画のほかのジョブも飛ばす)。
+ * `cmOnly` なら CM 検出のジョブだけ (録画のエンコードをこの回は始められないとき。`pump`)
  */
 export function nextQueuedJob(
   skipped: readonly number[] = [],
+  cmOnly = false,
 ):
   | { id: number; kind: EncodeKind; attempts: number; recordingId: number }
   | undefined {
@@ -3096,6 +3099,7 @@ export function nextQueuedJob(
       and(
         eq(encodeJobs.state, "queued"),
         notInArray(encodeJobs.recording_id, [...skipped]),
+        cmOnly ? eq(encodeJobs.kind, "cm") : undefined,
       ),
     )
     .orderBy(importedFirstEncode, encodeJobs.id)
@@ -3107,10 +3111,27 @@ export function nextQueuedJob(
 export const ENCODE_MAX_ATTEMPTS = 5;
 
 /**
+ * 待っているジョブが 4K の局の録画か (`planStart`)。元の TS を同期で読むので、ジョブごとに 1 回だけ読んで覚える。
+ * ジョブが動き出したら外す (`pump`)
+ */
+const uhdOfJob = new Map<number, boolean>();
+
+/** ジョブの 1 本目のコーデック (`runJob` と同じ決め方)。どのジョブも同じ。選んでいなければ undefined */
+function leadCodec(): HwCodec | undefined {
+  return encodeOrder(settings().codecs, hwChain("hevc").length > 0)[0];
+}
+
+/**
  * ジョブの 1 本目のコーデックと、4K の局の録画か (`runJob` と同じ決め方)。決められなければ null
  * (録画・元の TS が無い、コーデックを選んでいない。`runJob` が失敗にする)
  */
-function planStart(jobId: number): { codec: HwCodec; uhd: boolean } | null {
+function planStart(
+  jobId: number,
+  codec: HwCodec | undefined,
+): { codec: HwCodec; uhd: boolean } | null {
+  if (codec === undefined) return null;
+  const known = uhdOfJob.get(jobId);
+  if (known !== undefined) return { codec, uhd: known };
   const recording = orm()
     .select(getTableColumns(recordings))
     .from(recordings)
@@ -3120,12 +3141,9 @@ function planStart(jobId: number): { codec: HwCodec; uhd: boolean } | null {
   if (recording === undefined) return null;
   const input = encodeSource(recording);
   if (input === null || !existsSync(input)) return null;
-  const codec = encodeOrder(settings().codecs, hwChain("hevc").length > 0)[0];
-  if (codec === undefined) return null;
-  return {
-    codec,
-    uhd: encodeInput(input, aribServiceId(recording.service_id)).uhd,
-  };
+  const uhd = encodeInput(input, aribServiceId(recording.service_id)).uhd;
+  uhdOfJob.set(jobId, uhd);
+  return { codec, uhd };
 }
 
 /** 録画のエンコードに使ってよいメモリ (`encode-room.recordBudget`)。その場の変換の 1 本が分からなければ、その場の変換のぶんは引かない */
@@ -3139,12 +3157,6 @@ function recordMemory(): number {
 }
 
 /**
- * **1 回の `pump` で飛ばす録画の数の上限。** 飛ばすたびに次のジョブの 1 本目を決める (DB と元の TS を同期で読む)。
- * `pump` はデバイスが空くたびに呼ばれるので、取り込んだ録画が何百も待っていると、ライブの間もイベントループを止めてしまうため
- */
-const SKIP_MOST = 8;
-
-/**
  * 枠の空きぶんだけキューを消化する。録画完了時・定期 tick・デバイスが空いたとき (`device-use.onFreed`) に呼ばれる。
  * 空きは ffmpeg の本数で数え、動き出したジョブの 2 本目以降のコーデックが枠を待っていれば新しいジョブは始めない (`encode-slots.ts`)。
  *
@@ -3153,20 +3165,31 @@ const SKIP_MOST = 8;
  *   そのジョブと同じ録画のジョブを飛ばして次のジョブを見る
  * - **メモリが足りなければ、そこで止める** (後ろのジョブも始めない。前のジョブを追い越して始めない)。動いているジョブが無ければ始める
  * - 4K の局の録画は同時に `encode-room.UHD_MOST` 本まで (飛ばして次を見る)
- * - 1 回で飛ばす録画は `SKIP_MOST` まで。方式を選べなかったコーデックは、その回は選び直さない
+ * - 元の TS を読んで 4K か確かめる (`planStart`。ジョブごとに 1 回) のは、1 回で `encode-room.READ_MOST` 本まで。方式を選べなかった 1080p・4K は、その回は選び直さない。
+ *   録画のエンコードをもう始められなければ (読んだ数が上限に達した・1080p も 4K も始められない)、CM 検出のジョブだけを見る
  * - GPU を確かめる前は決めずに取り出す (`runJob` が確かめ終わるのを待ち、デバイスの空きを待って選ぶ)
  */
 export function pump(): void {
   const skipped: number[] = [];
-  // この回で方式を選べなかったコーデックと 4K か (`codec:uhd`)。ジョブを始めるまで答えは変わらないので、選び直さない
-  const noWay = new Set<string>();
+  // この回で方式を選べなかった 1080p (`false`) と 4K (`true`)。ジョブを始めても空きは増えないので、選び直さない
+  const noWay = new Set<boolean>();
   let blocked = false;
   // ジョブを待たせたもの。上限に達していた GPU か、メモリ (`all`)。そこで測っているものを止めさせる
   const full = new Set<string>();
   let short = false;
   const probed = hwEncode().probed;
-  while (slots.free() && skipped.length < SKIP_MOST) {
-    const next = nextQueuedJob(skipped);
+  const codec = probed ? leadCodec() : undefined;
+  // 元の TS を読んで 4K か確かめた数 (`planStart`)
+  let reads = 0;
+  const cmOnly = () =>
+    recordsClosed({
+      reads,
+      noHd: noWay.has(false),
+      noUhd: noWay.has(true),
+      uhdRunning: runningUhd.size,
+    });
+  while (slots.free()) {
+    const next = nextQueuedJob(skipped, probed && cmOnly());
     if (next === undefined) break;
 
     // **試し過ぎたジョブは失敗にする。** プロセスごと落とすジョブは running→queued
@@ -3197,7 +3220,8 @@ export function pump(): void {
     let plan: { codec: HwCodec; uhd: boolean } | null = null;
     let way: HwWay | undefined;
     if (probed && next.kind !== "cm") {
-      plan = planStart(next.id);
+      if (codec !== undefined && !uhdOfJob.has(next.id)) reads++;
+      plan = planStart(next.id, codec);
       if (plan !== null) {
         const refused = admitJob({
           uhd: plan.uhd,
@@ -3217,12 +3241,11 @@ export function pump(): void {
           short = true;
           break;
         }
-        const key = `${plan.codec}:${plan.uhd}`;
-        const found = noWay.has(key)
+        const found = noWay.has(plan.uhd)
           ? null
           : pickWay(plan.codec, plan.uhd, true, null, full);
         if (found === null) {
-          noWay.add(key);
+          noWay.add(plan.uhd);
           skipped.push(next.recordingId);
           blocked = true;
           continue;
@@ -3245,6 +3268,7 @@ export function pump(): void {
     if (claimed === undefined) break;
 
     const jobId = next.id;
+    uhdOfJob.delete(jobId);
     const start: Placed | null =
       plan === null
         ? null

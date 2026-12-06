@@ -189,3 +189,37 @@ test("飛ばした録画のジョブは取り出さず、次の録画のジョ�
   expect(nextQueuedJob([1])?.id).toBe(other);
   expect(nextQueuedJob([1, 2])).toBeUndefined();
 });
+
+/*
+ * **録画のエンコードを始められない回も、CM 検出のジョブは始める** (`pump` の `cmOnly`)。
+ * CM 検出は GPU を使わないので、ライブのある GPU を避けて飛ばした録画の後ろで待たせない
+ */
+test("CM 検出のジョブだけを見るときは、飛ばしていない録画のエンコードより後ろの CM 検出のジョブを返す", () => {
+  reset();
+  orm()
+    .insert(recordings)
+    .values({
+      id: 2,
+      service_id: 1,
+      name: "CM を探し直す番組",
+      start_at: now,
+      end_at: now,
+      created_at: now,
+      updated_at: now,
+    })
+    .run();
+  const encode = seedJob(0);
+  const cm = orm()
+    .insert(encodeJobs)
+    .values({
+      recording_id: 2,
+      kind: "cm",
+      state: "queued",
+      attempts: 0,
+      created_at: now,
+    })
+    .returning({ id: encodeJobs.id })
+    .get()!.id;
+  expect(nextQueuedJob()?.id).toBe(encode);
+  expect(nextQueuedJob([], true)?.id).toBe(cm);
+});

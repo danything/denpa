@@ -5,9 +5,11 @@ import {
   CPU,
   type LimitInput,
   pickStart,
+  READ_MOST,
   recordBudget,
   recordCap,
   recordLimit,
+  recordsClosed,
   type RoomInput,
   type StartInput,
   transcodeRoom,
@@ -314,5 +316,26 @@ describe("待っているジョブを今始めてよいか", () => {
     expect(admitJob({ ...base, uhd: true, uhdRunning: UHD_MOST })).toBe("uhd");
     // 1080p の録画は 4K の本数で止めない
     expect(admitJob({ ...base, uhdRunning: UHD_MOST })).toBeNull();
+  });
+});
+
+describe("この回でもう録画のエンコードを始められないか", () => {
+  const base = { reads: 0, noHd: false, noUhd: false, uhdRunning: 0 };
+
+  test("1080p も 4K も方式を選べなければ、CM 検出のジョブだけを見る", () => {
+    expect(recordsClosed(base)).toBe(false);
+    expect(recordsClosed({ ...base, noHd: true })).toBe(false);
+    expect(recordsClosed({ ...base, noHd: true, noUhd: true })).toBe(true);
+    // 4K が UHD_MOST 本動いていれば、4K を選べるか確かめるまでもない
+    expect(recordsClosed({ ...base, noHd: true, uhdRunning: UHD_MOST })).toBe(
+      true,
+    );
+    // 4K だけ選べないなら、後ろの 1080p は始められる
+    expect(recordsClosed({ ...base, noUhd: true })).toBe(false);
+  });
+
+  test("元の TS を READ_MOST 本読んだら、この回は録画のエンコードを見ない", () => {
+    expect(recordsClosed({ ...base, reads: READ_MOST - 1 })).toBe(false);
+    expect(recordsClosed({ ...base, reads: READ_MOST })).toBe(true);
   });
 });

@@ -3674,7 +3674,8 @@ class Session {
     this.proc?.kill();
     /*
      * 段 0 の変換の数えはここで返す (ffmpeg が終わるのを待たない)。待つと、ひとりで観ている段 0 から段を下げるとき、
-     * 抜けた直後に取る枠 (`attend` の `rungPlan`) が古い変換をまだ数えていて断られる。返すのは 1 回だけ (`Held.release`)
+     * 抜けた直後に取る枠 (`attend` の `rungPlan`) が古い変換をまだ数えていて断られる。返すのは 1 回だけ (`Held.release`)。
+     * 前は段 0 の変換を枠に数えていなかったので、終わりかけの ffmpeg と次の変換が短い間重なるのは前と同じ
      */
     for (const held of this.lives) held.release();
     this.lives.clear();
