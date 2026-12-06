@@ -30,7 +30,7 @@ import { eq } from "drizzle-orm";
 
 /**
  * ほかのソフトで録った TS の取り込み (`ts-import.ts`・`ts-import-read.ts`)。偽の TS を一時フォルダに置いて、本物の取り込みを通しで回す。
- * 設定は環境変数ではなく設定そのものを書き換える (files.test.ts と同じ理由)
+ * 設定は環境変数ではなく設定そのものを書き換える (`config` は読み込んだときに 1 度だけ環境変数を読むため)
  */
 const root = realpathSync(mkdtempSync(join(tmpdir(), "denpa-ts-import-")));
 const { config } = await import("./config");

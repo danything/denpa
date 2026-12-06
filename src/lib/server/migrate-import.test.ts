@@ -35,7 +35,7 @@ import {
  * - 途中で止まっても「ファイルの無い行」を残さない。DB が途中で失敗するところは SQLite のトリガで
  *   RAISE させて作る (本物の取り込みをそのまま動かすため、試験用の差し替えの仕組みは持たない)
  *
- * 設定は環境変数ではなく設定そのものを書き換える (files.test.ts と同じ理由)。
+ * 設定は環境変数ではなく設定そのものを書き換える (`config` は読み込んだときに 1 度だけ環境変数を読むため)。
  */
 const root = mkdtempSync(join(tmpdir(), "denpa-migrate-"));
 const { config } = await import("./config");
