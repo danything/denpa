@@ -1421,10 +1421,7 @@ function transcodePlaces(
  * どこにも残りが無ければ残りで選ばない (使える最初の GPU)。選び方が替わると、同じ段のセッションを共有できなくなるため
  * (断るかは `attend` が決める)。順番 (`liveTurn`) は進めない
  */
-function roomyLiveHw(
-  codec: LiveCodec,
-  interlaced: boolean,
-): LiveHw | null {
+function roomyLiveHw(codec: LiveCodec, interlaced: boolean): LiveHw | null {
   const gpus = transcodePlaces(codec, 1, interlaced, 0).filter(
     (p) => p.hw !== null,
   );
