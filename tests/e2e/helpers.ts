@@ -38,7 +38,7 @@ export async function goto(page: Page, url: string): Promise<void> {
   /*
    * **ホームの一覧は少しずつしか描かない** (`#lib/paging.svelte`)。テストは行を
    * 番号で名指ししたり件数を数えたりするので、開いた時点で全部出させておく。
-   * 61 件目から先は、巻き取って初めて描かれる
+   * 61 件目から先は、スクロールして初めて描かれる
    */
   if (pathname === "/") {
     await revealAll(page, "timeline", "recording-more");
@@ -630,7 +630,7 @@ export async function clearRules(page: Page): Promise<void> {
  * (`<一覧>-more`。`use:sentinel`) が画面に入るたびに続きを足す。件数を数える・
  * 行を番号で名指しするテストは、その前にこれを呼ぶ (ホームは `goto` が呼ぶ)。
  *
- * **印を巻き取って見せる**のはブラウザの `scrollIntoView` で。足されたかどうかは
+ * **印までスクロールして見せる**のはブラウザの `scrollIntoView` で。足されたかどうかは
  * **行の数**で見る (印の文言で見ていた頃は、読む前に足されると比べる相手が同じになって
  * 5 秒ずつ空回りし、テストごと時間切れになった)。
  *

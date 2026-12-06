@@ -181,7 +181,7 @@ if [ "$input" = "pipe:0" ]; then
     # 実機の tvk (T15) で出た形をそのまま真似る。局が 3 つ入っている TS で
     # -probesize が足りず、-map が解決できないまま終了する。**1 バイトも出さずに
     # 終了するので、伝えないと画面は前のコマを貼ったまま 6 秒たって黒くなるだけ**。
-    # 字幕側は落とさない (映像だけが終了する場合を試したい)
+    # 字幕側は落とさない (映像の ffmpeg だけが終了する場合を試したい)
     if [ -f "${FAKE_FFMPEG_LIVE_FAIL_FILE:-/nonexistent}" ] &&
         printf '%s\n' "$@" | grep -qx -- 'libx264'; then
         echo "Failed to set value '0:p:24632:v:0' for option 'map': Invalid argument" >&2

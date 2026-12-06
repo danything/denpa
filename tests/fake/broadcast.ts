@@ -873,7 +873,7 @@ function motionColor(
  * コマは 30 枚を使い回す (1 秒で一巡りする縞)。
  *
  * **PTS は PCR より 0.4 秒先にする。** 本物の放送もそう作ってある (受信機は PTS まで
- * 待って映す。stream.md#貯まりより小さく出ることはある)
+ * 待って映す。stream.md#バッファより小さく出ることはある)
  */
 const FRAMES = Array.from({ length: 30 }, (_, n) =>
   MOTION

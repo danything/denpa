@@ -26,7 +26,7 @@ function checkDecoder(): void {
       /EMSCRIPTEN_KEEPALIVE\s[^(]*?(\w+)\s*\(/g,
     ),
   ].map((match) => match[1]!);
-  // 書き方が変わって 1 つも拾えなくなったら、見ていないのと同じ。黙って通さない
+  // 書き方が変わって 1 つも見つからなくなったら、見ていないのと同じ。黙って通さない
   if (exported.length === 0) {
     throw new Error(
       "wasm/decoder.c から書き出す関数を読めません (tests/global-setup.ts)",

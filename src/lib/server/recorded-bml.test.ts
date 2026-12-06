@@ -33,7 +33,7 @@ import { replayAt } from "#lib/ts/data-timeline.js";
 
 import type { Recording } from "../types";
 
-// DB は一時ファイルへ (番組情報を組むのに services を引く。files.test.ts と同じ手)
+// DB は一時ファイルへ (番組情報を組むのに services を引く)
 const { config } = await import("./config");
 config.dbPath = join(mkdtempSync(join(tmpdir(), "denpa-bml-db-")), "denpa.db");
 const { orm } = await import("./db");
