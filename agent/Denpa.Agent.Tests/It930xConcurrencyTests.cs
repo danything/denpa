@@ -726,6 +726,8 @@ public partial class It930xConcurrencyTests
         {
             foreach (var tuner in tuners) tuner.Tune(ChannelTable.Parse("T27")!);
             var old = port.Last;
+            int opened;
+            lock (old.Log) opened = old.Log.Count;
             old.PowerLoss();
             var errors = Together(tuners.Length, index => tuners[index].Tune(ChannelTable.Parse("T22")!));
             await Assert.That(errors.Select(error => error.ToString())).IsEmpty();
@@ -733,9 +735,9 @@ public partial class It930xConcurrencyTests
             await Assert.That(port.Opens).IsEqualTo(2);
             await Assert.That(tuners[0].Device).IsSameReferenceAs(tuners[1].Device);
             List<string> log;
-            lock (old.Log) log = [.. old.Log];
-            // 確かめた QUERYINFO は 1 回 (開いたときの 2 回のほか)
-            await Assert.That(log.Count(line => line == "QUERYINFO")).IsEqualTo(3);
+            lock (old.Log) log = [.. old.Log.Skip(opened)];
+            // ファームウェアを確かめた QUERYINFO は 1 回
+            await Assert.That(log.Count(line => line == "QUERYINFO")).IsEqualTo(1);
             await Assert.That(old.Disposed).IsTrue();
         }
         finally
@@ -764,7 +766,7 @@ public partial class It930xConcurrencyTests
             Exception? failure = null;
             var armed = 1;
             var testThread = Thread.CurrentThread;
-            // 受信機 1 がロックを待っている間に、ファームウェアが止まり、受信機 0 がそれに気付いて開き直す
+            // 受信機 1 がロックを待っている間に (テストのスレッドで最初の待ち。地上波の選局でロックを確かめる間の待ちは、バスとブリッジのロックを持たない)、ファームウェアが止まり、受信機 0 が止まっていると確かめて開き直す
             clock.OnSleep = () =>
             {
                 if (Thread.CurrentThread != testThread || Interlocked.Exchange(ref armed, 0) != 1) return;

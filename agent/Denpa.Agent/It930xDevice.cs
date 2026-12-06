@@ -304,7 +304,9 @@ internal sealed class CxdBoard : IIt930xBoard
 /// <see cref="It930xTuner"/> の <c>_gate</c> → 受信機ごとの <c>_receiverGates</c> (<see cref="Frontend"/>・<see cref="CxdBoard.KeepMatching"/>) → <see cref="Cxd2856Frontend"/> の受信機の操作 →
 /// 同じバスの受信機で 1 つのバスのロック (<c>_buses</c>) → <see cref="It930xBridge"/> のコマンドのロック。<see cref="RestartStream"/> は <c>_gate</c> を持ったままブリッジのコマンドを送り、読み出しのスレッドが止まるのを待つ (読み出しのスレッドは <c>_gate</c> を取らない) (<c>_gate</c> → ブリッジのコマンドのロック)。LNB の給電の <c>_lnbGate</c> → ブリッジのコマンドのロック。
 /// <see cref="CxdBoard.KeepMatching"/> はほかの受信機の <c>_receiverGates</c> と受信機の操作を取るが、その受信機の <see cref="It930xTuner"/> の <c>_gate</c> は取らない
-/// (選局の途中なら、受信機の操作のロックで選局が終わるのを待つ)。I2C の並びが同じバスで交わらないことは It930xConcurrencyTests.cs で確かめる
+/// (選局の途中なら、受信機の操作のロックで選局が終わるのを待つ)。I2C の並びが同じバスで交わらないことは It930xConcurrencyTests.cs で確かめる。
+/// ファームウェアを確かめる <c>_firmwareGate</c> (<see cref="CheckFirmware"/>) は、受信機・バス・ブリッジのロックを持たずに取り (<see cref="It930xTuner"/> の <c>_gate</c>・<c>_openGate</c>・カードのセッションの中から)、
+/// 中でブリッジのコマンドのロックと <c>Holds</c> を取る。<c>Registry</c> → <c>Holds</c> の順もある
 /// </para>
 /// </summary>
 public sealed class It930xDevice
@@ -604,12 +606,13 @@ public sealed class It930xDevice
 
     /// <summary>
     /// 開けなかったポートを、しばらく開き直さずに断る間 (ms)。開くたびに受信機の電源 (GPIOH7) を切って入れ直すので、
-    /// 同じ機材のほかの受信機やカードが続けて取りに来ても、短い間にオン/オフを繰り返さないため (<see cref="IdleGrace"/> の 13 回のオン/オフ)
+    /// 同じ機材のほかの受信機やカードが続けて開こうとしても、短い間にオン/オフを繰り返さないため (短い間のオン/オフで TS が止まった記録がある。<see cref="IdleGrace"/>)
     /// </summary>
     internal const int OpenFailureHoldMs = 5000;
 
     /// <summary>
-    /// ファームウェアが止まった機材を開き直す間隔の下限 (ms)。前に止まってからこの間にまた止まったら、前に止まったときからこの長さがたつまで開き直さずに断る (<see cref="HoldAfterLost"/>)。
+    /// ファームウェアが止まった機材を開き直す間隔の下限 (ms)。前に止まってからこの間にまた止まったら、前に止まったときからこの長さがたつまで開き直さずに断る。
+    /// 断ったあとは、開き直せるようになる時刻を次の基準にする (<see cref="HoldAfterLost"/>)。
     /// 開き直しのたびに電源をオン/オフするので、止まり続ける機材で繰り返さないため。長さは <see cref="IdleGrace"/> と同じにする
     /// </summary>
     internal const int LostReopenWindowMs = 30_000;
@@ -633,9 +636,12 @@ public sealed class It930xDevice
         {
             if (LostAt.TryGetValue(Port, out var at) && now - at >= 0 && now - at < LostReopenWindowMs)
             {
-                var message = $"[{Label}] 前にファームウェアが止まってから {(now - at) / 1000} 秒で、また止まりました。続けて電源を入れ直さないよう、"
-                    + $"前に止まってから {LostReopenWindowMs / 1000} 秒たつまで開き直しません。続くときは、エージェントを再起動するか、PC の電源を入れ直してください";
-                Holds[Port] = (at + LostReopenWindowMs, message);
+                // 次に開き直せる時刻を、次の基準にする。止まり続けても、開き直しは LostReopenWindowMs ごとに 1 回になる
+                var until = at + LostReopenWindowMs;
+                var message = $"[{Label}] ファームウェアが {LostReopenWindowMs / 1000} 秒のうちにまた止まりました。続けて電源を入れ直さないよう、"
+                    + $"あと {(until - now + 999) / 1000} 秒は開き直しません。続くときは、エージェントを再起動するか、PC の電源を入れ直してください";
+                Holds[Port] = (until, message);
+                LostAt[Port] = until;
                 Log.Fault(message);
                 return;
             }
@@ -1519,9 +1525,11 @@ public sealed class It930xDevice
             {
                 seen = $"QUERYINFO を送れません ({error.Message})";
             }
+            // 確かめている間に閉じられたなら、閉じたために応答が無かったこともある (USB を閉じたあとの失敗は ObjectDisposedException とは限らない)
+            if (_closing || Closed) return false;
             _lost = true;
             _faulted = true;
-            HoldAfterLost(now);
+            HoldAfterLost(_nowMs());
             var reason = $"{Label} のファームウェアが止まっています。開き直します";
             for (var input = 0; input < It930xBridge.TsInputs; input++) _demux.Detach(input)?.Complete(reason);
             FaultOnce("lost",
@@ -1852,7 +1860,7 @@ public sealed class It930xTuner : ITuneDevice
         if (!_gate.TryEnter()) return null;
         try
         {
-            if (_frontend is not { } frontend || _output is null || _device is { Closed: true }) return null;
+            if (_frontend is not { } frontend || _output is null || _device is { Closed: true } or { Lost: true }) return null;
             return frontend.Signal();
         }
         catch (IOException error)
@@ -1896,7 +1904,7 @@ public sealed class It930xTuner : ITuneDevice
         {
             try
             {
-                return _output is null || _device is { Closed: true } ? null : _frontend?.SatelliteStreams();
+                return _output is null || _device is { Closed: true } or { Lost: true } ? null : _frontend?.SatelliteStreams();
             }
             catch (IOException error)
             {
@@ -1917,7 +1925,7 @@ public sealed class It930xTuner : ITuneDevice
         {
             try
             {
-                if (_output is null || _frontend is null || _device is null or { Closed: true }) return [];
+                if (_output is null || _frontend is null || _device is null or { Closed: true } or { Lost: true }) return [];
                 var notes = _frontend.Notes();
                 // 給電しているときは、短絡の検出の入力も出す (TC90522 の仕様書 12 の 15)
                 return _device.LnbSense() is { } ok

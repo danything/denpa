@@ -11,7 +11,7 @@ namespace Denpa.Agent;
 /// <summary>IT930x のコマンドの失敗の種類 (<see cref="It930xException.Failure"/>)</summary>
 public enum It930xFailure
 {
-    /// <summary>コマンドの応答のほか (ファームウェアが起動しない・REBOOT のあとも動いているなど)</summary>
+    /// <summary>コマンドの応答以外の失敗 (ファームウェアが起動しない・REBOOT のあとも動いているなど)</summary>
     Other,
 
     /// <summary>応答が無い (時間切れ)</summary>
@@ -25,7 +25,7 @@ public enum It930xFailure
 }
 
 /// <summary>IT930x のコマンドが失敗した (時間切れ・壊れた応答・ブリッジのエラー)</summary>
-/// <param name="command">失敗したコマンドの番号。コマンドの応答のほかの失敗なら null</param>
+/// <param name="command">失敗したコマンドの番号。コマンドの応答以外で失敗したときは null</param>
 /// <param name="status">応答の状態のバイト (<see cref="It930xFailure.Status"/> のとき)</param>
 public sealed class It930xException(string message, It930xFailure failure = It930xFailure.Other, ushort? command = null, byte status = 0) : IOException(message)
 {

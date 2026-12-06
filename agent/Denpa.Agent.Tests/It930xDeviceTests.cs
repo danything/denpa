@@ -1486,11 +1486,18 @@ public class It930xDeviceTests
             await Assert.That(error.Message).Contains("応答がありません");
             await Assert.That(port.Opens).IsEqualTo(1);
             await Assert.That(streaming.Device!.Faulted).IsFalse();
-            await Assert.That(Snapshot(usb)).Contains("QUERYINFO");
-            // 流している受信機の TS は届き続ける
+            // I2C の時間切れのあとに QUERYINFO で確かめた
+            var log = Snapshot(usb);
+            await Assert.That(log.LastIndexOf("QUERYINFO")).IsGreaterThan(log.FindIndex(line => line.StartsWith("I2C", StringComparison.Ordinal)));
+            // 流している受信機の TS は届き続ける (終わっていれば 0 が返る)
             var buffer = new byte[188 * 4];
             var got = 0;
-            while (got < buffer.Length) got += streaming.Output.Read(buffer, got, buffer.Length - got);
+            while (got < buffer.Length)
+            {
+                var read = streaming.Output.Read(buffer, got, buffer.Length - got);
+                await Assert.That(read).IsGreaterThan(0);
+                got += read;
+            }
             await Assert.That(streaming.Tuned).IsTrue();
             // 次の選局は同じ機材のまま通る
             other.Tune(ChannelTable.Parse("T22")!);
@@ -1645,6 +1652,15 @@ public class It930xDeviceTests
             tuner.Tune(ChannelTable.Parse("T27")!);
             await Assert.That(tuner.Tuned).IsTrue();
             await Assert.That(port.Opens).IsEqualTo(3);
+
+            // 開き直してから 5 秒でまた止まっても、開き直すのは前に開き直してから 30 秒たってから
+            clock.Sleep(5000);
+            port.Last.PowerLoss();
+            Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T27")!));
+            await Assert.That(port.Opens).IsEqualTo(3);
+            clock.Sleep(It930xDevice.LostReopenWindowMs);
+            tuner.Tune(ChannelTable.Parse("T27")!);
+            await Assert.That(port.Opens).IsEqualTo(4);
         }
         finally
         {
