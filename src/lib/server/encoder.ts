@@ -791,32 +791,39 @@ function deviceCap(device: string, manual: boolean): number {
 
 /**
  * **録画のエンコードを始める方式を選ぶ** (`encode-room.pickStart`)。空いていなければ null。
- * `lead` はジョブの 1 本目のコーデック (`pump` が選ぶ)。2 本目からは `waitWay` が、自分より先に待っているコーデックも数えて選ぶ
+ * `lead` はジョブの 1 本目のコーデック (`pump` が選ぶ)。2 本目からは `waitWay` が、自分より先に待っているコーデックも数えて選ぶ。
+ * 選べなかったとき、`full` に上限に達していた GPU を足す (そこで測っていれば止めさせる。`encode-measure.ts`)
  */
 function pickWay(
   codec: HwCodec,
   uhd: boolean,
   lead: boolean,
   waiter: Waiter | null = null,
+  full: Set<string> | null = null,
 ): { way: HwWay | undefined } | null {
   const { steps, manual } = recordSteps(codec, uhd);
   const counts = parallelCounts();
-  if (waiter !== null)
-    waiter.devices = new Set(
-      (steps[0]?.ways ?? []).flatMap((way) =>
-        way === undefined ? [] : [way.device],
-      ),
-    );
-  return pickStart({
+  const first = (steps[0]?.ways ?? []).flatMap((way) =>
+    way === undefined ? [] : [way.device],
+  );
+  if (waiter !== null) waiter.devices = new Set(first);
+  const busy = (device: string) =>
+    recordsOn(device) + waiters.ahead(device, waiter);
+  const cap = (device: string) => deviceCap(device, manual);
+  const found = pickStart({
     steps,
     manual,
     lead,
     pressure: lead && queuePressure(),
-    busy: (device) => recordsOn(device) + waiters.ahead(device, waiter),
-    cap: (device) => deviceCap(device, manual),
+    busy,
+    cap,
     live: (device) =>
       counts?.has(device) === true && conversionsInUse(device) > 0,
   });
+  if (found === null && full !== null)
+    for (const device of first)
+      if (busy(device) >= cap(device)) full.add(device);
+  return found;
 }
 
 /** その方式で、もう 1 本始めてよいか (ソフトウェアはいつもよい。CPU の本数は `slots` が数える) */
@@ -1369,7 +1376,7 @@ async function runFfmpeg(
       if (line.startsWith("bench:")) {
         bench.push(line);
         const rss = parseMaxrss(line);
-        if (rss !== null) noteJobPeak(rss, options.uhd === true);
+        if (rss !== null) noteJobPeak(rss, options.uhd === true, true);
         continue;
       }
       tail.push(line);
@@ -3132,6 +3139,12 @@ function recordMemory(): number {
 }
 
 /**
+ * **1 回の `pump` で飛ばす録画の数の上限。** 飛ばすたびに次のジョブの 1 本目を決める (DB と元の TS を同期で読む)。
+ * `pump` はデバイスが空くたびに呼ばれるので、取り込んだ録画が何百も待っていると、ライブの間もイベントループを止めてしまうため
+ */
+const SKIP_MOST = 8;
+
+/**
  * 枠の空きぶんだけキューを消化する。録画完了時・定期 tick・デバイスが空いたとき (`device-use.onFreed`) に呼ばれる。
  * 空きは ffmpeg の本数で数え、動き出したジョブの 2 本目以降のコーデックが枠を待っていれば新しいジョブは始めない (`encode-slots.ts`)。
  *
@@ -3140,13 +3153,19 @@ function recordMemory(): number {
  *   そのジョブと同じ録画のジョブを飛ばして次のジョブを見る
  * - **メモリが足りなければ、そこで止める** (後ろのジョブも始めない。前のジョブを追い越して始めない)。動いているジョブが無ければ始める
  * - 4K の局の録画は同時に `encode-room.UHD_MOST` 本まで (飛ばして次を見る)
+ * - 1 回で飛ばす録画は `SKIP_MOST` まで。方式を選べなかったコーデックは、その回は選び直さない
  * - GPU を確かめる前は決めずに取り出す (`runJob` が確かめ終わるのを待ち、デバイスの空きを待って選ぶ)
  */
 export function pump(): void {
   const skipped: number[] = [];
+  // この回で方式を選べなかったコーデックと 4K か (`codec:uhd`)。ジョブを始めるまで答えは変わらないので、選び直さない
+  const noWay = new Set<string>();
   let blocked = false;
+  // ジョブを待たせたもの。上限に達していた GPU か、メモリ (`all`)。そこで測っているものを止めさせる
+  const full = new Set<string>();
+  let short = false;
   const probed = hwEncode().probed;
-  while (slots.free()) {
+  while (slots.free() && skipped.length < SKIP_MOST) {
     const next = nextQueuedJob(skipped);
     if (next === undefined) break;
 
@@ -3195,10 +3214,15 @@ export function pump(): void {
         }
         if (refused === "memory") {
           blocked = true;
+          short = true;
           break;
         }
-        const found = pickWay(plan.codec, plan.uhd, true);
+        const key = `${plan.codec}:${plan.uhd}`;
+        const found = noWay.has(key)
+          ? null
+          : pickWay(plan.codec, plan.uhd, true, null, full);
         if (found === null) {
+          noWay.add(key);
           skipped.push(next.recordingId);
           blocked = true;
           continue;
@@ -3263,8 +3287,8 @@ export function pump(): void {
         sendMeasureSignal("encode-end");
       });
   }
-  // 始められるジョブを空き待ちで飛ばした。空いている前提でエンコーダを測っていれば止める (`encode-measure.ts`)
-  if (blocked) sendMeasureSignal("encode-blocked");
+  // 始められるジョブを空き待ちで飛ばした。空いている前提で測っているものと、待たせたデバイスで測っているものを止める (`encode-measure.ts`)
+  if (blocked) sendMeasureSignal("encode-blocked", short ? "all" : full);
 }
 // デバイスが空いたら (録画のエンコード・ライブ・その場の変換・測る ffmpeg が終わった)、飛ばしたジョブを始められるか見直す
 onFreed(() => pump());

@@ -42,7 +42,10 @@ test("印が無くても、戻したジョブが無ければ落ちたと数え�
 
 test("4K の局の録画は、4K のジョブの値を覚えるまで 1080p の 4 倍で見積もる", () => {
   expect(jobsKnown()).toBe(false);
+  // 動いている間の値 (VmHWM) は見積もりに使うが、終わったジョブの値が来るまで「確かめた」としない
   noteJobPeak(1000, false);
+  expect(jobsKnown()).toBe(false);
+  noteJobPeak(1000, false, true);
   expect(jobsKnown()).toBe(true);
   expect(recordEstimate(false)).toBe(1000);
   expect(recordEstimate(true)).toBe(1000 * UHD_FACTOR);

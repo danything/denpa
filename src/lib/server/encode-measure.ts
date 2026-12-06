@@ -72,6 +72,7 @@ import {
   rigKey,
 } from "./measure-read";
 import {
+  type BlockedOn,
   type MeasureSignal,
   onMeasureSignal,
   setMeasureYield,
@@ -859,16 +860,23 @@ function kick(): void {
 }
 
 /** ほかの処理の合図。測っていれば止めるかを見る。測っていなければ、終わった合図で測るものを探す */
-function onSignal(signal: MeasureSignal): void {
+function onSignal(signal: MeasureSignal, blocked?: BlockedOn): void {
   // 変換が終わってから空ける時間 (`measure-read.CONVERSION_QUIET`) がたったら、もう一度見る。測っている最中でも置く
   if (signal === "conversion-end")
     setTimeout(kick, CONVERSION_QUIET + 1_000).unref();
   if (current !== null) {
     /*
      * 始められる録画のエンコードのジョブを、デバイスかメモリの空き待ちで飛ばした (`encoder.pump`)。空いている前提で測っているものは
-     * 止めて捨てる。GPU に何本も開いたまま、録画のエンコードとライブが待たないため
+     * 止めて捨てる。GPU に何本も開いたまま、録画のエンコードとライブが待たないため。
+     * 新しいエンコーダを測っているもの (`one`) も、ジョブを待たせたデバイス (メモリの空き待ちならどこでも) で測っていれば止める。
+     * 測ることでジョブを待たせないため
      */
-    if (signal === "encode-blocked" && current.kind === "idle")
+    if (
+      signal === "encode-blocked" &&
+      (current.kind === "idle" ||
+        blocked === "all" ||
+        (current.device !== null && blocked?.has(current.device) === true))
+    )
       current.controller.abort();
     watchCurrent();
     return;

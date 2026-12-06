@@ -88,16 +88,25 @@ mock.module("./hwenc", () => ({
   hwEncode: () => ({ probed: true, devices: [GPU], message: "" }),
 }));
 
-/** その場で変換する本数の枠。どの場所も合わせて 1 本だけ (数えるのは本物の `device-use.ts`) */
+/**
+ * その場で変換する本数の枠。どの場所も合わせて 1 本だけ (数えるのは本物の `device-use.ts`)。
+ * 並べられる本数を測ったあとと同じく、段 0 のライブの変換も同じ枠に数える
+ */
 const { transcodesInUse, usesNow } = await import("./device-use");
+/** 並べられる本数を測ったか (`transcode.perDevice`)。測ったあとは、段 0 のライブから抜けると枠が空く */
+let measured = false;
 const actualTranscode = await import("./transcode");
 mock.module("./transcode", () => ({
   ...actualTranscode,
+  perDevice: () => measured,
   transcodeRoom: (
     _place: string,
     _codec: string,
     except: readonly Held[] = [],
-  ) => 1 - usesNow(except).filter((u) => u.use === "transcode").length,
+  ) =>
+    1 -
+    usesNow(except).filter((u) => u.use === "transcode" || u.use === "live")
+      .length,
 }));
 
 const { now, orm } = await import("./db");
@@ -201,5 +210,36 @@ describe("段を下げる枠が空かないとき", () => {
 
     a.connection.finish();
     b.connection.finish();
+  });
+
+  test("ひとりで観ている段 0 から段を下げるときは、段 0 の変換を返してから枠を取る", async () => {
+    measured = true;
+    const a = viewer();
+    const tunesBefore = tunes;
+    a.connection.onmessage?.({
+      ...tune(0),
+      codec: "h264",
+      playable: ["h264"],
+    });
+    // 段 0 の変換を数えるまで待つ (ffmpeg を起こしたとき)
+    await until(() => usesNow().some((u) => u.use === "live"));
+    expect(tunes).toBe(tunesBefore + 1);
+
+    // 段 1 へ。抜けた段 0 の変換を数えたままだと枠が 0 になり、断られる
+    const before = a.notices.length;
+    a.connection.onmessage?.({
+      ...tune(1),
+      codec: "h264",
+      playable: ["h264"],
+    });
+    const answers = a.notices.slice(before);
+    expect(answers[0]).toMatchObject({ type: "tuned", rung: 1 });
+    expect(answers).not.toContainEqual(
+      expect.objectContaining({ type: "notice" }),
+    );
+    expect(transcodesInUse()).toBe(1);
+    expect(usesNow().filter((u) => u.use === "live")).toEqual([]);
+
+    a.connection.finish();
   });
 });

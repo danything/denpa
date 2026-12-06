@@ -19,7 +19,15 @@ export type MeasureSignal =
   | "conversion-end"
   | "material";
 
-const listeners = new Set<(signal: MeasureSignal) => void>();
+/**
+ * `encode-blocked` に添える、ジョブを待たせたデバイス。`all` はメモリの空き待ち (どこで測っていても待たせる)。
+ * 無ければ、空いている前提で測っているものだけを止める
+ */
+export type BlockedOn = ReadonlySet<string> | "all";
+
+const listeners = new Set<
+  (signal: MeasureSignal, blocked?: BlockedOn) => void
+>();
 /** 最後の変換が終わった時刻 (`performance.now()`)。まだ無ければ -Infinity */
 let lastConversionEnd = -Infinity;
 /** 測っている ffmpeg のうち、変換に譲るものが終わるのを待つ関数 (`encode-measure.ts` が置く) */
@@ -27,7 +35,7 @@ let yielded: () => Promise<void> = () => Promise.resolve();
 
 /** 合図を受ける。返す関数で受けるのをやめる */
 export function onMeasureSignal(
-  listener: (signal: MeasureSignal) => void,
+  listener: (signal: MeasureSignal, blocked?: BlockedOn) => void,
 ): () => void {
   listeners.add(listener);
   return () => {
@@ -36,10 +44,13 @@ export function onMeasureSignal(
 }
 
 /** 合図を送る。受け手の例外は送り手に返さない (ライブやエンコードを止めない) */
-export function sendMeasureSignal(signal: MeasureSignal): void {
+export function sendMeasureSignal(
+  signal: MeasureSignal,
+  blocked?: BlockedOn,
+): void {
   for (const listener of listeners) {
     try {
-      listener(signal);
+      listener(signal, blocked);
     } catch (error) {
       console.warn(`[measure] 合図を受けられませんでした: ${error}`);
     }

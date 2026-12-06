@@ -27,6 +27,8 @@ export const UHD_FACTOR = 4;
 /** 実際の録画のエンコードで見たメモリのピーク (バイト)。1080p と 4K の局で分ける */
 let hdPeak = 0;
 let uhdPeak = 0;
+/** 終わったジョブの値を 1 つでも覚えたか */
+let known = false;
 /** 前の起動で落ちたときの上限 (落ちた本数 − 1)。実際のジョブが終わって値を覚え直したら外す */
 let crashCap: number | null = null;
 /** 測っている ffmpeg の見積もり (バイト)。測っていなければ 0 */
@@ -34,16 +36,20 @@ let measuring = 0;
 /** 動いている録画のエンコードの ffmpeg のピークの和を返す関数 (`encoder.ts` が置く) */
 let runningRecord: () => number = () => 0;
 
-/** 実際のジョブのピークを覚える (動いている間の VmHWM と、終わったときの `-benchmark`) */
-export function noteJobPeak(rss: number, uhd: boolean): void {
+/**
+ * 実際のジョブのピークを覚える (動いている間の VmHWM と、終わったときの `-benchmark`)。`done` は終わったときの値。
+ * 動いている間の値は始めたばかりだとピークに届いていないので、それだけでは「確かめた」としない (`jobsKnown`)
+ */
+export function noteJobPeak(rss: number, uhd: boolean, done = false): void {
   if (!(rss > 0)) return;
+  if (done) known = true;
   if (uhd) uhdPeak = Math.max(uhdPeak, rss);
   else hdPeak = Math.max(hdPeak, rss);
 }
 
-/** 実際のジョブの値を 1 つでも覚えているか */
+/** 終わった実際のジョブの値を 1 つでも覚えているか */
 export function jobsKnown(): boolean {
-  return hdPeak > 0 || uhdPeak > 0;
+  return known;
 }
 
 /** 実際のジョブ (1080p) のピーク。無ければ 0 */

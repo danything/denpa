@@ -3672,6 +3672,12 @@ class Session {
     this.noteWatching();
     this.aborter.abort();
     this.proc?.kill();
+    /*
+     * 段 0 の変換の数えはここで返す (ffmpeg が終わるのを待たない)。待つと、ひとりで観ている段 0 から段を下げるとき、
+     * 抜けた直後に取る枠 (`attend` の `rungPlan`) が古い変換をまだ数えていて断られる。返すのは 1 回だけ (`Held.release`)
+     */
+    for (const held of this.lives) held.release();
+    this.lives.clear();
     this.data?.close();
     // 脇から字幕かデータ放送だけ受け取っている人は、映像が終わったことを知らないので伝えて閉じさせる
     for (const viewer of this.viewers)

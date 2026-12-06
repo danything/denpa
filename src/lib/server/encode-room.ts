@@ -173,7 +173,7 @@ export interface LimitInput {
   budget: number;
   /** 録画のエンコード 1 本の maxrss の見積もり (バイト)。分からなければ null */
   rss: number | null;
-  /** 実際のジョブの maxrss を 1 つでも覚えているか */
+  /** 終わった実際のジョブの maxrss を 1 つでも覚えているか (`encode-memory.jobsKnown`) */
   jobsKnown: boolean;
   /** 前の起動で落ちたときの上限 (落ちた本数 − 1)。無ければ null */
   crashCap: number | null;
