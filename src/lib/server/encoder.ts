@@ -3184,8 +3184,8 @@ function recordMemory(): number {
  *   そのジョブと同じ録画のジョブを飛ばして次のジョブを見る
  * - **メモリが足りなければ、そこで止める** (後ろのジョブも始めない。前のジョブを追い越して始めない)。動いているジョブが無ければ始める
  * - 4K の局の録画は同時に `encode-room.UHD_MOST` 本まで (飛ばして次を見る)
- * - 元の TS を読んで 4K か確かめる (`planStart`。ジョブごとに 1 回) のは、1 回で `encode-room.READ_MOST` 本まで。方式を選べなかった 1080p・4K は、その回は選び直さない。
- *   録画のエンコードをもう始められなければ (読んだ数が上限に達した・1080p も 4K も始められない)、CM 検出のジョブだけを見る
+ * - 元の TS を読んで 4K か確かめる (`planStart`) のはジョブごとに 1 回。方式を選べなかった 1080p・4K は、その回は選び直さない。
+ *   飛ばした録画が `encode-room.SKIP_MOST` に達したか、1080p も 4K も始められなければ、CM 検出のジョブだけを見る
  * - GPU を確かめる前は決めずに取り出す (`runJob` が確かめ終わるのを待ち、デバイスの空きを待って選ぶ)
  */
 export function pump(): void {
@@ -3199,11 +3199,9 @@ export function pump(): void {
   let short = false;
   const probed = hwEncode().probed;
   const codec = probed ? leadCodec() : undefined;
-  // 元の TS を読んで 4K か確かめた数 (`planStart`)
-  let reads = 0;
   const cmOnly = () =>
     recordsClosed({
-      reads,
+      skipped: skipped.length,
       noHd: noWay.has(false),
       noUhd: noWay.has(true),
       uhdRunning: runningUhd.size,
@@ -3240,7 +3238,6 @@ export function pump(): void {
     let plan: { codec: HwCodec; uhd: boolean } | null = null;
     let way: HwWay | undefined;
     if (probed && next.kind !== "cm") {
-      if (codec !== undefined && !uhdOfJob.has(next.id)) reads++;
       plan = planStart(next.id, codec);
       if (plan !== null) {
         const refused = admitJob({

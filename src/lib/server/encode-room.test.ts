@@ -5,12 +5,12 @@ import {
   CPU,
   type LimitInput,
   pickStart,
-  READ_MOST,
   recordBudget,
   recordCap,
   recordLimit,
   recordsClosed,
   type RoomInput,
+  SKIP_MOST,
   type StartInput,
   transcodeRoom,
   transcodeTotal,
@@ -320,7 +320,7 @@ describe("待っているジョブを今始めてよいか", () => {
 });
 
 describe("この回でもう録画のエンコードを始められないか", () => {
-  const base = { reads: 0, noHd: false, noUhd: false, uhdRunning: 0 };
+  const base = { skipped: 0, noHd: false, noUhd: false, uhdRunning: 0 };
 
   test("1080p も 4K も方式を選べなければ、CM 検出のジョブだけを見る", () => {
     expect(recordsClosed(base)).toBe(false);
@@ -334,8 +334,12 @@ describe("この回でもう録画のエンコードを始められないか", (
     expect(recordsClosed({ ...base, noUhd: true })).toBe(false);
   });
 
-  test("元の TS を READ_MOST 本読んだら、この回は録画のエンコードを見ない", () => {
-    expect(recordsClosed({ ...base, reads: READ_MOST - 1 })).toBe(false);
-    expect(recordsClosed({ ...base, reads: READ_MOST })).toBe(true);
+  test("飛ばした録画が SKIP_MOST に達したら、この回は録画のエンコードを見ない", () => {
+    expect(recordsClosed({ ...base, skipped: SKIP_MOST - 1 })).toBe(false);
+    expect(recordsClosed({ ...base, skipped: SKIP_MOST })).toBe(true);
+    // 1080p を選べず 4K はまだ選べるときも、飛ばした 1080p の録画で止まる (待ち行列を全部たどらない)
+    expect(recordsClosed({ ...base, noHd: true, skipped: SKIP_MOST })).toBe(
+      true,
+    );
   });
 });
