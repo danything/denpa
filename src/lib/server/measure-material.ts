@@ -18,7 +18,7 @@ import { run } from "./stream";
 /** 素材を切り出す位置 (録画の先頭からの秒)。docs/encode.md の手で測ったときと同じ */
 export const MEASURE_POINTS = [300, 600] as const;
 /** 素材 1 つの長さ (秒) */
-export const MEASURE_SECONDS = 60;
+const MEASURE_SECONDS = 60;
 /** これより短い録画からは切り出さない (後ろの素材が録画に収まる長さ。11 分) */
 export const MEASURE_SHORTEST = 660;
 /** 切り出し 1 つに待つ上限 (ms)。`-c copy` で 60 秒ぶん写すだけなので、ディスクが遅くても足りる */

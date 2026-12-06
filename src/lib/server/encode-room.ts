@@ -20,7 +20,7 @@ export const HEADROOM = 0.8;
  * 測ったあとも、録画の CPU の本数とその場の変換の CPU の枠の下限に使う。2 本を同時に動かしたときの合計の速さは測らないので、今より減らす根拠が無い
  */
 export const ENCODE_DEFAULT = 2;
-export const TRANSCODE_DEFAULT = { cpu: 2, gpu: 4 } as const;
+const TRANSCODE_DEFAULT = { cpu: 2, gpu: 4 } as const;
 
 /** CPU の場所の名前 (表 `encode_measurements` の `encoder` と同じ)。GPU はデバイスの path */
 export const CPU = HW_SOFTWARE;
@@ -65,7 +65,7 @@ export interface RoomInput {
 }
 
 /** 変換のうち、CPU の AV1 (svt-av1) に許す本数。x264 より重く nice も付かないので、今の既定の本数まで */
-export const CPU_AV1_MOST = TRANSCODE_DEFAULT.cpu;
+const CPU_AV1_MOST = TRANSCODE_DEFAULT.cpu;
 
 const isConversion = (u: Usage) => u.use === "live" || u.use === "transcode";
 

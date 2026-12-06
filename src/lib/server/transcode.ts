@@ -79,7 +79,7 @@ function gpuShares(): Map<string, number> {
 }
 
 /** その場の変換の残りを出す材料 (`encode-room.transcodeRoom`)。`except` は数えないもの (抜けたときの残り) */
-export function roomInput(except: readonly Held[] = []): RoomInput {
+function roomInput(except: readonly Held[] = []): RoomInput {
   const parallel = parallelCounts();
   return {
     parallel,

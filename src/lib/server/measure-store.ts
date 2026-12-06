@@ -20,7 +20,7 @@ export type MeasureRow = typeof encodeMeasurements.$inferSelect;
  * **終わったジョブの値を混ぜる重み。** 新しい 1 本を 2 割 (設計で決めた初期値)。熱で遅くなる機械や、ほかのソフトと CPU を取り合う機械では
  * 短い測定より実際のジョブの値のほうが正しいので、測った値を少しずつ寄せる
  */
-export const JOB_WEIGHT = 0.2;
+const JOB_WEIGHT = 0.2;
 
 /** いまの機材の組み合わせ。GPU を確かめ終わるまでは null */
 let rig: string | null = null;
