@@ -5,18 +5,39 @@ body:
   - type: markdown
     attributes:
       value: |
-        denpa は、誰もが設定を意識せずに使える形を目指しています。困っている場面を具体的に書いてもらえれば、設定を足さずに解決する形を一緒に探します。
+        denpa は、誰もが設定を意識せずに使える形を目指しています。案より先に、課題を整理して書いてください。困っている場面と、そこで何が足りないかが分かれば、設定を足さずに解決する形を一緒に探します。
         画質や動作を細かく変える設定・設定ファイルを足す案は、そのままの形では入れません ([貢献の手引き](https://github.com/danything/denpa/blob/main/.github/CONTRIBUTING.md#設定を増やさない))。
+  - type: textarea
+    id: situation
+    attributes:
+      label: どんな場面か
+      description: いつ・どこで・何を使って、何をしようとしているか。端末・回線・場所・チューナーなど、分かるものを書いてください
+      placeholder: 外出先のホテルの Wi-Fi (下り 0.5 Mbit/s ほど) で、スマホのブラウザからライブを観ている
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
-      label: 困りごと・したいこと
-      description: 実装方法より先に、どんな場面で何に困っているかを具体的に (端末・回線・場所など)。そのほうが良いやり方を一緒に探せます
-      placeholder: 〜のとき〜できなくて困る / 〜できるようにしたい
+      label: 何に困っているか
+      description: その場面で、いまの denpa だと何が起きて、なぜ困るのか。画面に出た文や数字があれば添えてください
+      placeholder: 数分おきに止まり、そのたびに数秒観られない
     validations:
       required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: どうなればよいか
+      description: 実現の方法ではなく、結果で書いてください (「〜できる」「〜しなくて済む」)
+      placeholder: 止まらずに観続けられる。画質は下がってもよい
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 今どうしているか (あれば)
+      description: 代わりにしていることや、試したこと
   - type: textarea
     id: idea
     attributes:
       label: 案 (あれば)
-      description: こう動いたら嬉しい、他のソフトではこうなっている、など
+      description: 実現のしかたの案や、ほかのソフトでの例
