@@ -125,15 +125,38 @@ describe("retimeAction", () => {
     ).toMatchObject({ kind: "extend" });
   });
 
-  test("p/f の「次」に録る番組が未定の時刻で載っていれば、番組表が後ろへ動いていても何もしない", () => {
+  test("p/f の「次」に録る番組が未定の時刻で載っていれば移さず、止める時刻が近づいたら番組表の終わりまで延ばす", () => {
+    const later = NOW + 60 * MINUTE;
     const input = {
       ...base,
       followingUndecided: true,
-      scheduled: timed(NOW + 60 * MINUTE),
+      scheduled: timed(later),
     };
     expect(retimeAction(input)).toBeNull();
-    // 止める時刻が近づいても延ばさない (番組表の時刻のまま録る)
-    expect(retimeAction({ ...input, now: UNTIL - 1 })).toBeNull();
+    expect(
+      retimeAction({ ...input, now: UNTIL - SETTLE_BEFORE - 1 }),
+    ).toBeNull();
+    expect(retimeAction({ ...input, now: UNTIL - SETTLE_BEFORE })).toEqual({
+      kind: "extend",
+      startAt: later,
+      endAt: later + 30 * MINUTE,
+    });
+    // 番組表の終わりが止める時刻より前なら延ばさない
+    expect(
+      retimeAction({
+        ...input,
+        scheduled: timed(NOW, 30 * MINUTE),
+        now: UNTIL - SETTLE_BEFORE,
+      }),
+    ).toBeNull();
+    // 番組表が無ければ何もしない
+    expect(
+      retimeAction({
+        ...input,
+        scheduled: undefined,
+        now: UNTIL - SETTLE_BEFORE,
+      }),
+    ).toBeNull();
   });
 });
 

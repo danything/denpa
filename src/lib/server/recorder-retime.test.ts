@@ -413,6 +413,13 @@ describe("録画中に放送時刻が後ろへ動いたとき", () => {
     setProgram(start + 2 * HOUR, start + 2 * HOUR + 30 * MINUTE);
     settle();
     expect(reservationOf(held.id).start_at).toBe(start + 2 * HOUR);
+    /*
+     * 元の枠がまだ終わっていなければ、古い番組表でも元の時刻へ戻る (data.md「残っている穴」)。録り始めたあとは
+     * 一度移した予約なので終わりだけ延ばし、番組は元の時刻から始まる長い 1 本に入る (「一度移した予約は…」の試験)
+     */
+    setProgram(start, start + 30 * MINUTE);
+    settle();
+    expect(reservationOf(held.id).start_at).toBe(start);
   });
 
   test("時間帯を絞ったルールの予約は、移した先が時間帯の外でも当て直しで引っ込めない", async () => {
@@ -637,6 +644,23 @@ describe("録画中に放送時刻が後ろへ動いたとき", () => {
     await until(() => recordingOf(rec.id)!.end_at === start + HOUR + 5_000);
     expect(reservationOf(held.id).start_at).toBe(start);
     expect(reservationOf(held.id).started_at).not.toBeNull();
+    await stop(rec.id);
+  });
+
+  test("p/f の「次」の時刻が未定なら移さず、止める時刻が近づいたら番組表の終わりまで延ばす", async () => {
+    const held = reservation({ duration: 5_000 });
+    broadcast = {
+      present: sports(),
+      following: target(0, 5_000),
+      scheduled: target(HOUR, 5_000),
+      undecided: true,
+    };
+    const rec = await startRecording(held);
+    await until(() => recordingOf(rec.id)!.end_at === start + HOUR + 5_000);
+    const after = reservationOf(held.id);
+    expect(after.start_at).toBe(start);
+    expect(after.started_at).not.toBeNull();
+    expect(after.retimed_at).toBeNull();
     await stop(rec.id);
   });
 

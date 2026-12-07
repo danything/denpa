@@ -452,16 +452,16 @@ async function moveReservation(
   announced: boolean,
 ): Promise<boolean> {
   const at = now();
-  /*
-   * 番組表の行は、予約を移せなくても新しい時刻にする。p/f と番組表がそろって言っている放送の時刻で、
-   * 録画の行 (ここまで録ったもの) の時刻とは別のもの
-   */
   const row = recordingById(recording.id) ?? recording;
   /*
    * 予約の書き換えと録画の行の削除は 1 つのトランザクションで行う。途中で落ちても、録画の行が無いのに予約が
    * 録り始めたままのもの (もう録り始めない) や、予約を移したのに録画中の行が残るものを作らない。ファイルは書き終えてから消す
    */
   const moved = orm().transaction((tx) => {
+    /*
+     * 番組表の行は、予約を移せなくても新しい時刻にする。p/f と番組表がそろって言っている放送の時刻で、
+     * 録画の行 (ここまで録ったもの) の時刻とは別のもの
+     */
     if (recording.program_id !== null) {
       tx.update(programs)
         .set({ start_at: to.startAt, end_at: to.endAt, updated_at: at })

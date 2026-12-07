@@ -58,7 +58,8 @@ export type RetimeAction =
  * - 判定するのは、その局の p/f の「いま」を受け取っていて、それが録る番組と別の番組のときだけ。p/f を流さない局と、
  *   録る番組を「いま」で一度でも見たもの (始まったもの。延長は `extendIfLonger` が追う) は判定しない
  * - 新しい時刻は p/f の「次」、無ければ番組表から取る。p/f のほうが放送に近い (`PresentFollowing` の説明)
- * - p/f の「次」に録る番組が開始か尺の未定で載っていれば判定しない (延長が続く中継の後ろ)。番組表の時刻だけでは動かさない
+ * - p/f の「次」に録る番組が開始か尺の未定で載っていれば (延長が続く中継の後ろ)、番組表の時刻だけでは移さない。
+ *   止める時刻の `SETTLE_BEFORE` 前を過ぎて、番組表の終わりが止める時刻より後なら、そこまで延ばす
  * - 新しい開始が録画を止める時刻 (`until`) より前なら何もしない。止める前に「いま」に来て、延長の追従が効く
  * - 移すのは、番組表の時刻が新しい時刻と一致し、新しい開始までに `RETIME_LEAD` の余裕があり、その予約をまだ移していないときだけ。
  *   番組表が食い違う・まだ届いていないときは、止める時刻の `SETTLE_BEFORE` 前まで番組表が追いつくのを待つ
@@ -82,7 +83,25 @@ export function retimeAction(input: {
   now: number;
   startMargin: number;
 }): RetimeAction {
-  if (input.onAir || !input.otherOnAir || input.followingUndecided) return null;
+  if (input.onAir || !input.otherOnAir) return null;
+  if (input.followingUndecided) {
+    /*
+     * 移さない。止める時刻の `SETTLE_BEFORE` 前を過ぎたら、番組表の終わりが止める時刻より後のときだけ延ばす
+     * (延ばすのは何も消さない。始まれば `extendIfLonger` が追う)
+     */
+    const scheduled = input.scheduled;
+    if (
+      scheduled === undefined ||
+      input.now < input.until - SETTLE_BEFORE ||
+      scheduled.startAt + scheduled.duration <= input.until
+    )
+      return null;
+    return {
+      kind: "extend",
+      startAt: scheduled.startAt,
+      endAt: scheduled.startAt + scheduled.duration,
+    };
+  }
   const seen = input.following ?? input.scheduled;
   if (seen === undefined || seen.startAt < input.until) return null;
   const startAt = seen.startAt;
