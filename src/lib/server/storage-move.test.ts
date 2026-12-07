@@ -596,3 +596,180 @@ describe("権限", () => {
     }
   });
 });
+
+describe("周を止める", () => {
+  test("無いほかの理由で読めなければ (ENOTDIR など)、元から消えたと読まずに止める", async () => {
+    chosen();
+    put(current, "sub/a.mkv", "aaa");
+    // 新しい保存先の sub がファイルなので、sub/a.mkv を読むと ENOTDIR
+    mkdirSync(next);
+    put(next, "sub", "file");
+    await startAndSettle(next);
+    expect(currentFile()?.move?.state).toBe("stopped");
+    expect(currentFile()?.move?.reason).toContain("を読めません");
+  });
+
+  test("空きが「ディスク残量わずか」のしきい値を下回るなら止める", async () => {
+    chosen();
+    put(current, "a.mkv", "aaa");
+    const threshold = config.diskLowThreshold;
+    config.diskLowThreshold = Number.MAX_SAFE_INTEGER;
+    try {
+      await startAndSettle(next);
+    } finally {
+      config.diskLowThreshold = threshold;
+    }
+    expect(currentFile()?.move?.reason).toContain("空きが足りません");
+    expect(existsSync(join(next, "a.mkv"))).toBe(false);
+  });
+
+  test("追いつく周の途中で中断したら、切り替えずに選ぶ前へ戻す", async () => {
+    chosen();
+    for (let i = 0; i < 20; i++) put(current, `${i}.mkv`, "x".repeat(4096));
+    await startAndSettle(next);
+    for (let i = 0; i < 20; i++) put(current, `${i}.mkv`, "y".repeat(8192));
+    unblock();
+    move.resetForTest();
+    const tick = move.moveTick();
+    const cancel = move.cancelMove();
+    await tick;
+    expect(await cancel).toBeNull();
+    await move.settled();
+    expect(restarts).toBe(0);
+    expect(currentFile()?.move).toBeUndefined();
+    expect(currentFile()?.path).toBe(current);
+    expect(currentFile()?.cleanup).toBeUndefined();
+  });
+
+  test("2 回続けて送られても、動いている移動を上書きしない", async () => {
+    chosen();
+    put(current, "a.mkv", "aaa");
+    await startAndSettle(next);
+    expect(move.startMove(okMove(join(root, `other${n}`)))).not.toBeNull();
+    expect(currentFile()?.move?.to).toBe(next);
+  });
+});
+
+describe("前のものを消す (重なり)", () => {
+  test("前の保存先が今の保存先と重なれば、何も消さずに cleanup と一覧を捨てる", () => {
+    writeFileSync(join(current, markerName(OLD)), "");
+    put(current, "a.mkv", "aaa");
+    saveFile({
+      path: current,
+      id: OLD,
+      cleanup: { from: current, fromId: null, stage: "delete" },
+    });
+    load("win32");
+    const at = statSync(join(current, "a.mkv"));
+    writeFileSync(
+      move.listFile(),
+      `${JSON.stringify({ rel: "a.mkv", size: at.size, mtime: at.mtimeMs })}\n`,
+    );
+    expect(move.cleanupPass()).toBe(true);
+    expect(existsSync(join(current, "a.mkv"))).toBe(true);
+    expect(currentFile()?.cleanup).toBeUndefined();
+    expect(existsSync(move.listFile())).toBe(false);
+  });
+});
+
+describe("起動の最初", () => {
+  test("move も cleanup も無いのに一覧が残っていれば、目印ファイルを確かめてから書きかけを消し、一覧を消す", async () => {
+    chosen();
+    put(current, `a.mkv${PARTIAL}`, "a");
+    writeFileSync(move.listFile(), `${JSON.stringify({ rel: "a.mkv" })}\n`);
+    expect(await move.bootStorage()).toBe(true);
+    expect(existsSync(join(current, `a.mkv${PARTIAL}`))).toBe(false);
+    expect(existsSync(move.listFile())).toBe(false);
+  });
+
+  test("目印ファイルが無ければ何も消さずに一覧だけを捨てる", async () => {
+    saveFile({ path: current, id: OLD });
+    load("win32");
+    put(current, `a.mkv${PARTIAL}`, "a");
+    writeFileSync(move.listFile(), `${JSON.stringify({ rel: "a.mkv" })}\n`);
+    expect(await move.bootStorage()).toBe(true);
+    expect(existsSync(join(current, `a.mkv${PARTIAL}`))).toBe(true);
+    expect(existsSync(move.listFile())).toBe(false);
+  });
+});
+
+describe("移さずに切り替える (止まった移動の先を選ぶ)", () => {
+  test("library.json を書いたあと、一覧の書きかけと move.id の目印ファイルを消し、一覧を消す。写したファイルは残る", async () => {
+    const MOVING = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    unblock();
+    mkdirSync(next);
+    writeFileSync(join(next, markerName(MOVING)), "");
+    put(next, "a.mkv", "aaa");
+    put(next, `b.mkv${PARTIAL}`, "b");
+    saveFile({
+      path: current,
+      id: OLD,
+      move: { to: next, id: MOVING, state: "stopped", reason: "x" },
+    });
+    load("win32");
+    writeFileSync(
+      move.listFile(),
+      `${JSON.stringify({ rel: "a.mkv" })}\n${JSON.stringify({ rel: "b.mkv" })}\n`,
+    );
+    config.defaultEncodedDir = next;
+    await move.confirmPending(
+      {
+        ...okMove(next),
+        kind: "detach",
+        needsConfirm: true,
+      },
+      { kind: "default" },
+    );
+    expect(restarts).toBe(1);
+    const file = currentFile()!;
+    expect(file.path).toBe(next);
+    expect(file.move).toBeUndefined();
+    expect(existsSync(join(next, markerName(MOVING)))).toBe(false);
+    expect(existsSync(join(next, `b.mkv${PARTIAL}`))).toBe(false);
+    expect(existsSync(join(next, "a.mkv"))).toBe(true);
+    expect(existsSync(move.listFile())).toBe(false);
+  });
+});
+
+describe("保存先に置くのを待つ (エンコードしない録画)", () => {
+  test("繋がらなければ元の TS を RAW_DIR に残して待ち、繋がったら placePending が置く", async () => {
+    const { placePending, placeRecorded } = await import("./recorder");
+    saveFile({ path: current, id: OLD });
+    load("win32");
+    // 4K の局の録画 (`.mmts`) にして、中身を読まずに映像ありとみなし、サムネイルも作らせない
+    const ts = put(config.rawDir, `place${n}.mmts`, "tlv");
+    row(50 + n, { ts_path: ts, place_pending: true, series: "番組" });
+    expect(await placeRecorded(50 + n)).toBe(false);
+    let got = orm().select().from(recordings).get()!;
+    expect(got.place_pending).toBe(true);
+    expect(got.library_path).toBeNull();
+    expect(existsSync(ts)).toBe(true);
+    writeFileSync(join(current, markerName(OLD)), "");
+    expect(await placePending()).toBe(1);
+    got = orm().select().from(recordings).get()!;
+    expect(got.place_pending).toBe(false);
+    expect(got.ts_path).toBeNull();
+    expect(got.library_path?.startsWith(current)).toBe(true);
+    expect(existsSync(got.library_path!)).toBe(true);
+    expect(existsSync(ts)).toBe(false);
+  });
+});
+
+describe("切り抜き", () => {
+  test("保存先に繋がらない間は、撮るのも重ね直すのも 503 で断る", async () => {
+    const { ClipError, saveClip, setClipLayers } = await import("./clips");
+    saveFile({ path: current, id: OLD });
+    load("win32");
+    const take = saveClip({} as never, {} as never, "");
+    await expect(take).rejects.toBeInstanceOf(ClipError);
+    await take.catch((thrown: { status: number; message: string }) => {
+      expect(thrown.status).toBe(503);
+      expect(thrown.message).toContain("切り抜きを撮れません");
+    });
+    const relayer = setClipLayers(1, {});
+    await relayer.catch((thrown: { status: number; message: string }) => {
+      expect(thrown.status).toBe(503);
+      expect(thrown.message).toContain("切り抜きを重ね直せません");
+    });
+  });
+});

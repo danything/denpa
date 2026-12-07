@@ -196,7 +196,7 @@ export function switchingResponse(pathname: string): Response | null {
 /**
  * **保存先に繋がっているか。** `library.json` があるときは、保存先 (`config.encodedDir`) に自分の目印ファイルがあるかで決める。
  * 開けないときも、別のディスクが同じ場所に付いていて目印ファイルが無いときも偽。移さずに切り替えたあと、行を書き換え終えるまで
- * (`detach` がある間) と、起動の最初の最後の 1 周の間 (`isSwitching`) も偽を返す。
+ * (`detach` がある間) と、起動してすぐの最後の 1 周の間 (`isSwitching`) も偽を返す。
  *
  * `library.json` が無い (選んだことが無い) denpa は真を返し、今までどおりに動く。保存先が開けるかは、使う側が今までどおり見る
  */

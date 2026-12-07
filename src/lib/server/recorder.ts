@@ -1137,6 +1137,30 @@ export async function placeRecorded(recordingId: number): Promise<boolean> {
       return false;
     }
     /*
+     * 保存先に置いた時点で「視聴可能」になる。**置いている間に消された録画には書かない** (`deleted_at`)。書くと、消した行に
+     * 保存先のパスが入り、どの片付けも消さないファイルが残る。そのときは置いたファイルを消す
+     */
+    const placed = orm()
+      .update(recordings)
+      .set({
+        library_path: dest,
+        ts_path: null,
+        place_pending: false,
+        updated_at: now(),
+      })
+      .where(
+        and(eq(recordings.id, recording.id), isNull(recordings.deleted_at)),
+      )
+      .returning({ id: recordings.id })
+      .get();
+    if (placed === undefined) {
+      removeIfExists(dest);
+      console.log(
+        `[recorder] 置いている間に録画 ${recording.id} が消されたため、置いたファイルを消しました`,
+      );
+      return false;
+    }
+    /*
      * 4K の局の録画 (TLV) は ffmpeg が読めないので、サムネイルを作らない (エンコードすれば、詰め替えた MP4 から作る。`encoder.ts`)。
      * TS で送る 4K の局の録画は、縮めて SDR に直して取る (`encoder.encodeInput` の `uhd`)。映像の無い録画には作るものが無い
      */
@@ -1161,17 +1185,6 @@ export async function placeRecorded(recordingId: number): Promise<boolean> {
         undefined,
         kind.uhd,
       );
-    // 保存先に置いた時点で「視聴可能」になる
-    orm()
-      .update(recordings)
-      .set({
-        library_path: dest,
-        ts_path: null,
-        place_pending: false,
-        updated_at: now(),
-      })
-      .where(eq(recordings.id, recording.id))
-      .run();
     emit("recordings");
     return true;
   } finally {

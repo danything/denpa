@@ -1670,6 +1670,25 @@ function fail(
 }
 
 /**
+ * ジョブの途中で失敗したときに呼ぶ (`runJob`・`runCmJob`・`detectCm`)。**保存先に繋がらなければ失敗にしない。**
+ * 作業ファイルを片付けてから (`cleanup`) `StorageUnreachable` を投げ、`pump` がジョブを待ち行列に戻す (`requeueForStorage`)。
+ * 保存先が外れて読めない・書けないことで落ちたジョブを、繋がったあとにやり直せるようにするため
+ */
+function failOrRequeue(
+  jobId: number,
+  recording: Recording,
+  reason: string,
+  what = "エンコード",
+  cleanup?: () => void,
+): void {
+  if (!reachable()) {
+    cleanup?.();
+    throw new StorageUnreachable();
+  }
+  fail(jobId, recording, reason, what);
+}
+
+/**
  * 中止で終わったときの後始末。
  *
  * 出来かけの作業ファイルだけ捨てて、元の録画には触らない。
@@ -1781,7 +1800,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   }
   const input = encodeSource(recording);
   if (input === null) {
-    fail(jobId, recording, "元の TS がありません");
+    failOrRequeue(jobId, recording, "元の TS がありません");
     return;
   }
   /*
@@ -1789,12 +1808,12 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * 始めても ffmpeg が読めずに落ちるだけ。前のエンコード済みは、どこで落ちても残る (下の置き換え)
    */
   if (!existsSync(input)) {
-    fail(jobId, recording, "元の TS が見つかりません");
+    failOrRequeue(jobId, recording, "元の TS が見つかりません");
     return;
   }
   // 映像の無い録画 (ラジオ・データ放送の局) はエンコードしない。元の TS のまま観る画面で再生する (`recorder.finish`)
   if (!recordedMedia(input, aribServiceId(recording.service_id)).video) {
-    fail(jobId, recording, NO_VIDEO);
+    failOrRequeue(jobId, recording, NO_VIDEO);
     return;
   }
 
@@ -1824,7 +1843,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    */
   const chosen = settings().codecs;
   if (chosen.length === 0) {
-    fail(jobId, recording, NO_CODEC);
+    failOrRequeue(jobId, recording, NO_CODEC);
     return;
   }
   const hevcReady = hwChain("hevc").length > 0;
@@ -1835,7 +1854,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   }
   const codecs = encodeOrder(chosen, hevcReady);
   if (codecs.length === 0) {
-    fail(
+    failOrRequeue(
       jobId,
       recording,
       "H.265 をエンコードできる GPU がありません (H.265 はソフトウェアではエンコードしません)",
@@ -1870,7 +1889,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     const remuxed = await remuxForEncode(input, recording, signal);
     if (remuxed === null) return finishCanceled(jobId, null);
     if (!remuxed.ok) {
-      fail(jobId, recording, remuxed.reason);
+      failOrRequeue(jobId, recording, remuxed.reason);
       return;
     }
     decoded = remuxed.path;
@@ -1901,7 +1920,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       // 有料の番組が、カードは読めているのに掛かったまま。その局は次の回から録らない (`contracts.noteStillScrambled`)
       if (result.stillScrambled === true && paidRecording(recording))
         noteStillScrambled(recording.service_id, result.cardId ?? null);
-      fail(
+      failOrRequeue(
         jobId,
         recording,
         `スクランブルを復号できませんでした: ${result.error}`,
@@ -2578,7 +2597,11 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   // 前のもの (`previous`) には触らずに終える
   if (made.length === 0) {
     cleanup();
-    fail(jobId, recording, failureText() ?? "エンコードできませんでした");
+    failOrRequeue(
+      jobId,
+      recording,
+      failureText() ?? "エンコードできませんでした",
+    );
     return;
   }
 
@@ -2624,7 +2647,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   const failure = failureText();
   if (placed.length === 0) {
     removeIfExists(decoded);
-    fail(jobId, recording, failure ?? "エンコードできませんでした");
+    failOrRequeue(jobId, recording, failure ?? "エンコードできませんでした");
     return;
   }
 
@@ -2859,7 +2882,7 @@ async function runCmJob(jobId: number): Promise<void> {
     return;
   }
   if (recording.cm_kept !== null) {
-    fail(jobId, recording, CM_CUT_ALREADY, what);
+    failOrRequeue(jobId, recording, CM_CUT_ALREADY, what);
     return;
   }
   // 掛かったままの元の TS は復号しない (エンコードするジョブの仕事)。エンコードしたものがあればそちらを読む
@@ -2872,7 +2895,7 @@ async function runCmJob(jobId: number): Promise<void> {
     files.length === 0 &&
     !recordedMedia(raw, aribServiceId(recording.service_id)).video
   ) {
-    fail(jobId, recording, NO_VIDEO_CM, what);
+    failOrRequeue(jobId, recording, NO_VIDEO_CM, what);
     return;
   }
   /*
@@ -2887,7 +2910,7 @@ async function runCmJob(jobId: number): Promise<void> {
     const remuxed = await remuxForEncode(raw, recording, signal);
     if (remuxed === null) return finishCanceled(jobId, null);
     if (!remuxed.ok) {
-      fail(jobId, recording, remuxed.reason, what);
+      failOrRequeue(jobId, recording, remuxed.reason, what);
       return;
     }
     scratch = remuxed.path;
@@ -2914,7 +2937,12 @@ async function detectCm(
   const what = "CM 検出";
   const input = ts ?? files[0];
   if (input === undefined) {
-    fail(jobId, recording, "CM 検出に使えるファイルがありません", what);
+    failOrRequeue(
+      jobId,
+      recording,
+      "CM 検出に使えるファイルがありません",
+      what,
+    );
     return;
   }
   emit("recordings");
@@ -2943,7 +2971,7 @@ async function detectCm(
       probeVideo(files[0]),
     ]);
     if (whole.duration - skip - made.duration > CUT_SHORTER) {
-      fail(jobId, recording, CM_CUT_ALREADY, what);
+      failOrRequeue(jobId, recording, CM_CUT_ALREADY, what);
       return;
     }
   }
@@ -2988,7 +3016,7 @@ async function detectCm(
       });
       if (canceled.has(jobId)) return finishCanceled(jobId, null);
       if (found.code !== 0) {
-        fail(
+        failOrRequeue(
           jobId,
           recording,
           `読み込みに失敗しました (code ${found.code}): ${found.stderr}`,
@@ -3006,7 +3034,7 @@ async function detectCm(
     }
   } catch (error) {
     if (canceled.has(jobId)) return finishCanceled(jobId, null);
-    fail(jobId, recording, String(error), what);
+    failOrRequeue(jobId, recording, String(error), what);
     return;
   }
   setStep(jobId, `CM ${detection.cm.length} 箇所 (${detection.note})`);
@@ -3036,7 +3064,7 @@ async function detectCm(
       }
       if (code !== 0 || !existsSync(output)) {
         discard();
-        fail(
+        failOrRequeue(
           jobId,
           recording,
           `チャプターを書き直せませんでした (code ${code})`,

@@ -26,7 +26,7 @@ export class Stopped extends Error {
 export interface CopyOptions {
   /** 合わせる更新時刻 (ms)。無ければ元の更新時刻 */
   mtimeMs?: number;
-  /** 立てると、次の読み書きの前で `Stopped` を投げる */
+  /** 立てると、次の読み書きの前で例外 `Stopped` にする */
   abort?: { stopped: boolean };
   /** 書いたバイト数を受ける (進み具合) */
   onBytes?: (bytes: number) => void;

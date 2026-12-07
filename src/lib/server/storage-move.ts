@@ -2,6 +2,7 @@ import {
   appendFileSync,
   type Dirent,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -22,7 +23,7 @@ import { config } from "./config";
 import { now, orm } from "./db";
 import { emit } from "./events";
 import { retireMissing } from "./files";
-import type { LibraryFile, LibraryMove } from "./library-file";
+import type { LibraryCleanup, LibraryFile, LibraryMove } from "./library-file";
 import { status as migrateStatus } from "./migrate";
 import { activeRecordingIds } from "./recorder";
 import { captionIndex, encodeJobs, recordings, reservations } from "./schema";
@@ -31,6 +32,7 @@ import {
   chosenLibrary,
   currentFile,
   hasMarker,
+  isSwitching,
   MARKER_PREFIX,
   markerIds,
   markerName,
@@ -44,6 +46,7 @@ import {
   checkTarget,
   cleanupMessage,
   junk,
+  MOVE_MESSAGE,
   overlaps,
   samePath,
   type StorageCheck,
@@ -56,7 +59,7 @@ import { running as importRunning } from "./ts-import";
 import { openConnections } from "./ws";
 
 /**
- * 保存先を移す (設定の「録画」の「保存先」の「変更」)。
+ * 保存先を移す (設定の「録画」にある「保存先」の「変更」)。
  *
  * 1. コピー: 今の保存先のファイルを 1 つずつ新しい保存先へ非同期でコピーする (`storage-copy.copyFile`)
  * 2. 追いつく: 初めの 1 周を終えたら、5 分ごとにもう 1 周たどって、新しいもの・変わったもの・元から消えたものを合わせる
@@ -88,6 +91,16 @@ interface ListEntry {
   firstDone?: boolean;
 }
 
+/**
+ * 一覧を引くときの鍵。Windows と Mac のファイルシステムは大文字と小文字を区別しないことが多いので、そろえて引く。
+ * 名前の大文字と小文字だけを変えたファイルを、別のファイルとして写して元のほうを「元から消えた」と読まないため
+ */
+function listKey(rel: string): string {
+  return process.platform === "win32" || process.platform === "darwin"
+    ? rel.toLowerCase()
+    : rel;
+}
+
 export function listFile(): string {
   return join(dirname(config.dbPath), "library-move.jsonl");
 }
@@ -115,8 +128,8 @@ export function readList(): {
       continue;
     }
     if (entry.firstDone === true) firstDone = true;
-    else if (entry.gone === true) entries.delete(entry.rel);
-    else entries.set(entry.rel, entry);
+    else if (entry.gone === true) entries.delete(listKey(entry.rel));
+    else entries.set(listKey(entry.rel), entry);
   }
   return { entries, firstDone };
 }
@@ -164,14 +177,43 @@ export function collect(root: string, under = ""): string[] {
     );
   }
   for (const entry of list) {
-    if (entry.isSymbolicLink()) continue;
     const rel = under === "" ? entry.name : `${under}/${entry.name}`;
-    if (entry.isDirectory()) {
+    const type = kindOf(entry, join(root, rel));
+    if (type === "directory") {
       if (rel === "clips/.work") continue;
       out.push(...collect(root, rel));
-    } else if (entry.isFile() && !skipped(rel)) out.push(rel);
+    } else if (type === "file" && !skipped(rel)) out.push(rel);
   }
   return out;
+}
+
+/**
+ * フォルダの中の 1 つの種類。リンクは `link` (たどらない)。ファイルシステムが種類を返さないとき (NAS など) は lstat で見る。
+ * lstat で読めなければ周を止める (`Unreadable`)
+ */
+function kindOf(
+  entry: Dirent,
+  path: string,
+): "file" | "directory" | "link" | "other" {
+  if (entry.isSymbolicLink()) return "link";
+  if (entry.isDirectory()) return "directory";
+  if (entry.isFile()) return "file";
+  if (
+    entry.isBlockDevice() ||
+    entry.isCharacterDevice() ||
+    entry.isFIFO() ||
+    entry.isSocket()
+  )
+    return "other";
+  let stats: Stats;
+  try {
+    stats = lstatSync(path);
+  } catch (thrown) {
+    throw new Unreadable(`${path} を読めません (${(thrown as Error).message})`);
+  }
+  if (stats.isSymbolicLink()) return "link";
+  if (stats.isDirectory()) return "directory";
+  return stats.isFile() ? "file" : "other";
 }
 
 /** `dir` の下の書きかけ (`.denpa-move`)。読めないフォルダは飛ばす */
@@ -228,6 +270,19 @@ function statOrNull(path: string): Stats | null {
   }
 }
 
+/**
+ * 周の中で読む。無ければ null。**無いほかの理由 (権限・使用中・読み取りの失敗) で読めなければ周を止める** (`MoveStop`)。
+ * 読めなかったファイルを「元から消えた」と読んで、新しい保存先から消さないため
+ */
+function statInPass(path: string): Stats | null {
+  try {
+    return statSync(path);
+  } catch (thrown) {
+    if ((thrown as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw new MoveStop(`${path} を読めません (${(thrown as Error).message})`);
+  }
+}
+
 // ---- 進み具合 ----
 
 /** 進み具合 (画面に出す)。今の周で見るファイルの合計と、済んだぶん */
@@ -235,11 +290,11 @@ export const progress = { done: 0, total: 0 };
 
 /** 中断・移さずに切り替えるときに立てる */
 const abort = { stopped: false };
-/** 動いている周 */
-let running: Promise<void> | null = null;
+/** 動いている周。最後まで終えたら true */
+let running: Promise<boolean> | null = null;
 /** 最後に周を終えた時刻 */
 let lastPass = 0;
-/** 切り替えのために再起動を頼んだ */
+/** 切り替えのために再起動をリクエストした */
 let restarting = false;
 
 /** 追いつく周の間隔 (ms)。切り替えを何日も待つ間、ディスクを回し続けないため */
@@ -251,8 +306,9 @@ class MoveStop extends Error {}
 export const FROM_UNREACHABLE = "いまの保存先に繋がりません";
 export const TO_UNREACHABLE = "新しい保存先に繋がりません";
 export const PREVIOUS_UNREACHABLE = "前の保存先に繋がりません";
-const FAT32_MESSAGE =
-  "FAT32 のディスクには 4 GB を超える録画を置けないため、移せません。exFAT か NTFS でフォーマットしてから選んでください";
+/** FAT32 で 4 GB を超えるファイルを書けなかった (EFBIG)。確かめるときの文言 (`storage-check.checkPath`) とそろえる */
+const fat32Message = () =>
+  `FAT32 のディスクには 4 GB を超える録画を置けないため、使えません。${process.platform === "darwin" ? "exFAT か APFS" : "exFAT か NTFS"} でフォーマットしてから選んでください`;
 
 /** 2 つの場所が同じボリュームか (`st_dev`)。読めなければ違うとみなす */
 function sameVolume(a: string, b: string): boolean {
@@ -261,6 +317,29 @@ function sameVolume(a: string, b: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** 再起動して切り替えている途中の断り */
+export const RESTARTING_MESSAGE =
+  "保存先を切り替えるため再起動しています。しばらく待ってから開き直してください";
+
+/**
+ * 保存先のフォルダを作ってよいか。作ってよいのは最後の 1 段だけで、親 (ボリューム・Android のアプリだけの置き場・UNC の共有の下) が
+ * 無ければ作らない。Mac では `/Volumes/<名前>` の `st_dev` が `/Volumes` と違うこと (外れている HDD の名前で起動ディスクに残った
+ * 普通のフォルダでないこと) も見る。作れなければ理由
+ */
+export function missingParent(
+  to: string,
+  platform: string = process.platform,
+): string | null {
+  const parent = dirname(to);
+  if (!existsSync(parent)) return `${parent} がありません`;
+  if (platform === "darwin" && to.startsWith("/Volumes/")) {
+    const volume = join("/Volumes", to.split("/")[2] ?? "");
+    if (sameVolume(volume, "/Volumes"))
+      return `${volume} にディスクが付いていません`;
+  }
+  return null;
 }
 
 interface Pass {
@@ -301,7 +380,7 @@ async function syncPass(pass: Pass): Promise<void> {
   const { entries } = readList();
   const stats = new Map<string, Stats>();
   for (const rel of rels) {
-    const found = statOrNull(join(pass.from, rel));
+    const found = statInPass(join(pass.from, rel));
     if (found !== null) stats.set(rel, found);
   }
   progress.total = [...stats.values()].reduce((sum, s) => sum + s.size, 0);
@@ -313,9 +392,9 @@ async function syncPass(pass: Pass): Promise<void> {
 
   for (const [rel, source] of stats) {
     if (abort.stopped) throw new Stopped();
-    const entry = entries.get(rel);
+    const entry = entries.get(listKey(rel));
     const target = join(pass.to, rel);
-    const there = statOrNull(target);
+    const there = statInPass(target);
     if (
       entry !== undefined &&
       entry.size === source.size &&
@@ -372,7 +451,7 @@ async function syncPass(pass: Pass): Promise<void> {
         stats.delete(rel);
         continue;
       }
-      if (code === "EFBIG") throw new MoveStop(FAT32_MESSAGE);
+      if (code === "EFBIG") throw new MoveStop(fat32Message());
       if (code === "ENOSPC") throw new MoveStop("空きが足りません");
       throw new MoveStop(
         `${rel} をコピーできません (${(thrown as Error).message})`,
@@ -380,8 +459,9 @@ async function syncPass(pass: Pass): Promise<void> {
     }
   }
 
+  const seen = new Set([...stats.keys()].map(listKey));
   const gone = [...readList().entries.values()].filter(
-    (entry) => !stats.has(entry.rel),
+    (entry) => !seen.has(listKey(entry.rel)),
   );
   if (gone.length === 0) return;
   checkFrom();
@@ -433,24 +513,35 @@ function stopMove(reason: string): void {
   emit("storage");
 }
 
-/** 1 周を始める (もう動いていれば、その周を返す) */
-function startPass(): Promise<void> {
+/**
+ * 1 周を始める (もう動いていれば、その周を返す)。周を最後まで終えたら true。
+ * 止めた・中断した・始めなかった (最後の 1 周の間・片付けの途中・移していない) ときは false
+ */
+function startPass(): Promise<boolean> {
   if (running !== null) return running;
+  const file = currentFile();
+  const move = file?.move;
+  if (
+    isSwitching() ||
+    file?.cleanup !== undefined ||
+    move === undefined ||
+    move.state !== "copying"
+  )
+    return Promise.resolve(false);
   const task = (async () => {
-    const move = currentFile()?.move;
-    if (move === undefined || move.state !== "copying") return;
-    abort.stopped = false;
     try {
       await syncPass(movePass(move));
       if (!readList().firstDone) appendList({ rel: "", firstDone: true });
       lastPass = Date.now();
+      return !abort.stopped;
     } catch (thrown) {
-      if (thrown instanceof Stopped) return;
+      if (thrown instanceof Stopped) return false;
       stopMove(
         thrown instanceof MoveStop
           ? thrown.message
           : `移せませんでした (${(thrown as Error).message})`,
       );
+      return false;
     }
   })().finally(() => {
     running = null;
@@ -506,10 +597,11 @@ export function waitingFor(at: number = Date.now()): string | null {
     .map((row) => row.start_at)
     .filter((start) => start > at)
     .sort((a, b) => a - b)[0];
-  return `${labels.join("と")}が終わるのを待っています。${upcoming === undefined ? "" : `${clock(upcoming)} からの録画のあとに切り替えます`}`.replace(
-    /。$/,
-    "",
-  );
+  const after =
+    upcoming === undefined
+      ? ""
+      : `${clock(upcoming)} からの録画のあとに切り替えます。`;
+  return `${labels.join("と")}が終わるのを待っています。${after}`;
 }
 
 /**
@@ -522,9 +614,17 @@ async function maybeSwitch(): Promise<void> {
   const move = file?.move;
   if (move === undefined || move.state !== "copying" || file?.cleanup) return;
   if (!readList().firstDone || waitingFor() !== null) return;
-  await startPass();
+  const done = await startPass();
+  // 周を最後まで終えていて、その間に中断・移さずに切り替える・ほかの切り替えが入っていないときだけ書く
+  if (!done || abort.stopped || restarting || pending !== null) return;
   const after = currentFile();
-  if (after?.move?.state !== "copying" || waitingFor() !== null) return;
+  if (
+    after?.move?.state !== "copying" ||
+    after.move.id !== move.id ||
+    after.cleanup !== undefined ||
+    waitingFor() !== null
+  )
+    return;
   const library = chosenLibrary();
   saveFile({
     path: move.to,
@@ -548,16 +648,15 @@ async function maybeSwitch(): Promise<void> {
 /** 移し始める (`storageMove` で `kind` が `move`)。止めた理由があれば返す */
 export function startMove(check: StorageCheck): string | null {
   if (check.kind !== "move") return "移せません";
+  // 2 回続けて送られたときに、動いている移動の記録を上書きしない
+  const before = currentFile();
+  if (pending !== null) return pendingMessage(pending.to);
+  if (before?.cleanup !== undefined) return cleanupMessage(before.cleanup.from);
+  if (before?.move !== undefined) return MOVE_MESSAGE;
+  if (restarting) return RESTARTING_MESSAGE;
   const to = check.to;
-  const parent = dirname(to);
-  // 作ってよいのは最後の 1 段だけ。親 (ボリューム・UNC の共有の下) が無ければ作らない
-  if (!existsSync(parent)) return `${parent} がありません`;
-  if (process.platform === "darwin" && to.startsWith("/Volumes/")) {
-    // 起動ディスクに残った普通のフォルダ (外れている HDD の名前) でないこと
-    const volume = join("/Volumes", to.split("/")[2] ?? "");
-    if (sameVolume(volume, "/Volumes"))
-      return `${volume} にディスクが付いていません`;
-  }
+  const missing = missingParent(to);
+  if (missing !== null) return missing;
   const id = newId();
   const file = currentFile() ?? {};
   // 先に library.json へ書き、そのあとで目印ファイルを書く。目印ファイルだけが記録されずに残らないため
@@ -590,6 +689,7 @@ function retryRefusal(): string | null {
   const file = currentFile();
   if (file?.cleanup !== undefined) return cleanupMessage(file.cleanup.from);
   if (file?.move === undefined) return NO_MOVE;
+  if (restarting) return RESTARTING_MESSAGE;
   return null;
 }
 
@@ -620,10 +720,15 @@ function clearPartials(move: LibraryMove): void {
 export async function cancelMove(): Promise<string | null> {
   const refused = retryRefusal();
   if (refused !== null) return refused;
+  // 消し始める前に止まった印を書く。周の終わりの切り替え (`maybeSwitch`) が、ここから先で library.json を書かないため
+  updateMove({ state: "stopped", reason: "中断しています" });
   abort.stopped = true;
   await running;
   abort.stopped = false;
+  // 待っている間に切り替えが入っていれば、消さずに断る
   const file = currentFile();
+  if (restarting) return RESTARTING_MESSAGE;
+  if (file?.cleanup !== undefined) return cleanupMessage(file.cleanup.from);
   const move = file?.move;
   if (file === null || move === undefined) return NO_MOVE;
   if (hasMarker(move.to, move.id)) {
@@ -725,22 +830,30 @@ async function tryPending(): Promise<void> {
   const library = chosenLibrary();
   const to = wait.to;
   let wrote: string | null = null;
+  /** `library.json` を書けたあとの片付け (detach で、止まっていた移動の先を選んだとき) */
+  let tidy: (() => void) | null = null;
   try {
     if (wait.kind === "detach") {
       // 前の保存先が戻ってきても、その中のファイルを消さないため、移動と片付けは同じ書き込みで消す
       const move = file.move;
       const id = newId();
-      if (!existsSync(to)) mkdirSync(to);
+      if (!existsSync(to)) {
+        const missing = missingParent(to);
+        if (missing !== null) throw new Error(missing);
+        mkdirSync(to);
+      }
       writeMarker(to, id);
       wrote = join(to, markerName(id));
       saveFile({ path: to, id, detach: config.encodedDir });
       wrote = null;
-      if (move !== undefined && samePath(to, move.to)) {
-        for (const entry of readList().entries.keys())
-          rmSync(`${join(move.to, entry)}${PARTIAL}`, { force: true });
-        rmSync(join(move.to, markerName(move.id)), { force: true });
-      }
-      removeList();
+      tidy = () => {
+        if (move !== undefined && samePath(to, move.to)) {
+          for (const { rel: entry } of readList().entries.values())
+            rmSync(`${join(move.to, entry)}${PARTIAL}`, { force: true });
+          rmSync(join(move.to, markerName(move.id)), { force: true });
+        }
+        removeList();
+      };
     } else {
       if (library === null) throw new Error("保存先を選んでいません");
       if (!hasMarker(to, library.id)) {
@@ -762,6 +875,14 @@ async function tryPending(): Promise<void> {
     notice = `${to} に切り替えられませんでした (${(thrown as Error).message})`;
     emit("storage");
     return;
+  }
+  // library.json は書けたので、片付けに失敗しても記録に残して必ず再起動する (残った一覧は次の起動の最初に片付ける。`bootStorage`)
+  try {
+    tidy?.();
+  } catch (thrown) {
+    console.warn(
+      `[storage] 止まっていた移動の書きかけを片付けられませんでした: ${thrown}`,
+    );
   }
   console.log(
     `[storage] ${wait.kind === "detach" ? "移さずに" : "選び直した"} ${to} へ切り替えます。再起動します`,
@@ -1094,6 +1215,26 @@ export async function finalPass(): Promise<boolean> {
   console.log(
     `[storage] 前の保存先 (${cleanup.from}) と突き合わせ直しています`,
   );
+  // 思わぬ例外 (library.json を書けないなど) でも、503 を返したまま残らないように再起動する
+  try {
+    return await confirmOrRevert(file, library.id, cleanup);
+  } catch (thrown) {
+    console.error(
+      `[storage] 保存先の切り替えの途中で失敗しました。再起動します: ${thrown}`,
+    );
+    restarting = true;
+    restart();
+    return false;
+  }
+}
+
+/** `finalPass` の中身。突き合わせ直して確定するか、前の保存先に戻して再起動する */
+async function confirmOrRevert(
+  file: LibraryFile,
+  libraryId: string,
+  cleanup: LibraryCleanup,
+): Promise<boolean> {
+  const library = { id: libraryId };
   try {
     await syncPass({
       from: cleanup.from,
@@ -1155,7 +1296,7 @@ export async function bootStorage(): Promise<boolean> {
     existsSync(listFile())
   ) {
     if (library !== null && hasMarker(config.encodedDir, library.id))
-      for (const rel of readList().entries.keys())
+      for (const { rel } of readList().entries.values())
         rmSync(`${join(config.encodedDir, rel)}${PARTIAL}`, { force: true });
     removeList();
   }
@@ -1178,6 +1319,8 @@ export async function moveTick(): Promise<void> {
     await tryPending();
     return;
   }
+  // 最後の 1 周の間と片付けの途中は、移す周を回さない
+  if (isSwitching() || currentFile()?.cleanup !== undefined) return;
   const move = currentFile()?.move;
   if (move?.state !== "copying" || running !== null) return;
   if (!readList().firstDone || Date.now() - lastPass >= CATCH_UP_EVERY)
@@ -1296,8 +1439,8 @@ export function resetForTest(): void {
 }
 
 /** テストから、今の周が終わるのを待つ */
-export function settled(): Promise<void> {
-  return running ?? Promise.resolve();
+export async function settled(): Promise<void> {
+  await running;
 }
 
 /** 再起動の仕方。別の機械へ移す取り込みと同じ止め方 (`transfer.restartSoon`)。テストは置き換える */

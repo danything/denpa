@@ -41,7 +41,7 @@ export async function handle({ event, resolve }) {
   const { pathname, search } = event.url;
 
   /*
-   * **保存先を切り替えている間 (起動の最初の最後の 1 周) は、ページと `/api/*` に 503 を返す** (`storage-move.finalPass`)。
+   * **保存先を切り替えている間 (起動してすぐの最後の 1 周) は、ページと `/api/*` に 503 を返す** (`storage-move.finalPass`)。
    * 静的ファイル (`/_app/`) と `/api/health` (通知領域のアプリ・Android の通知・インストーラの起動待ちが呼ぶ) は返す。
    * ライブのチケット (`/api/live/ticket`) もここで断るので、ライブは始まらない
    */
