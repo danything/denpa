@@ -933,6 +933,10 @@
             -->
             <StageTail
               prefix="watch"
+              dataSaver={{
+                on: player.dataSaver,
+                toggle: player.toggleDataSaver,
+              }}
               {volume}
               fold={[
                 muteRow(SOUND_OFF, player.muted, player.toggleMute),

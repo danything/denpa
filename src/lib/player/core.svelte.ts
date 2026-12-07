@@ -38,6 +38,12 @@ import {
   tunedCloses,
   wantsData,
 } from "#lib/components/player/data-receive.js";
+import {
+  capStep,
+  DATA_SAVER_KEY,
+  saverTop,
+  storedDataSaver,
+} from "#lib/components/player/data-saver.js";
 import { eachFrame } from "#lib/components/player/frames.js";
 import { inPictureInPicture } from "#lib/components/player/pip.svelte.js";
 import {
@@ -48,6 +54,7 @@ import {
 } from "#lib/components/player/unslip.js";
 import { writeCookie } from "#lib/cookie.js";
 import { broadcastHevcPlayable, browserHevcProbe } from "#lib/hevc-4k.js";
+import { read, write } from "#lib/keep.js";
 import {
   holdsDown,
   LagMeter,
@@ -327,6 +334,12 @@ export function playbackCore(options: PlaybackCoreOptions) {
    * 覚えていたエンコードするものがメニューに並んでいなければ、自動として扱う (`inUse`。値は書き換えない)
    */
   let choice = $state<LiveChoice>(options.choice ?? "auto");
+  /**
+   * データセーバー (`components/player/data-saver.ts`)。オンの間は「自動」として扱い (`inUse`)、段 3 より上げない (`askedNow`)。
+   * **組むときに読む。** 開いた直後の選局 (`routes/live` の `onMount`) が `$effect` より先に走るので、`$effect` で読むと最初の指示に間に合わない。
+   * サーバで組むときは読めずにオフ (`keep.read`) で、画面で組み直すときに読む
+   */
+  let dataSaver = $state(storedDataSaver(read(DATA_SAVER_KEY)));
   /** AV1 を受け取れなかった (`start`)。**この画面を開いている間は**自動で AV1 を選ばない。選び直せば試し直す */
   let av1GaveUp = false;
   /**
@@ -913,7 +926,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
      * 互換モードで H.264 を描けない (打ち切って MPEG-2 に移った・VideoDecoder が H.264 を持たない)。段を下げた先は、
      * GPU でエンコードできるものが無ければソフトウェアの H.264 になる (`server/live.ts` の `rungCodec`) ので描けない
      */
-    if (compat && !playable().includes("h264")) return;
+    if (!canStep()) return;
     /*
      * 放送に対する遅れ (`LagMeter`)。追っかけは録画を実時間より速く読むので測らない。端を測れない刻みも渡す
      * (刻みの間で、メインスレッドが塞がっていたかを見るため)
@@ -939,6 +952,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
       // canvas に描く経路は自分で変換した映像へ戻る (`raw/budget.ts`)。`<video>` だけ渡す
       behind: !canvas && decodeLag.behind(now),
       codec,
+      // データセーバーの上限 (`adapt.ts` の「上限」)
+      ...saverTop(capped()),
     });
     // canvas の詰まりには終わりの合図が無い。1 回の刻みで数える
     if (canvas) stuck = false;
@@ -1941,6 +1956,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
       return;
     const before: LiveFormat = rawChosen && raw ? "raw" : codec;
     choice = next;
+    // データセーバーは「自動」の上限。手で選んだらオフにする (`toggleDataSaver`)
+    if (next !== "auto" && dataSaver) keepDataSaver(false);
     warning.clear();
     standing = null;
     compatGaveUp = false;
@@ -1952,23 +1969,82 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (next !== "auto") asked = 0;
     if (element === null) return;
     if (tuned !== null) remember(tuned, choice);
+    reselect(before);
+  }
+
+  /**
+   * **選び直したあと、リクエストし直すか決める** (`setChoice`・`toggleDataSaver`)。決まる形式と段が今と同じならリクエストし直さない。
+   * `before` は選び直す前の形式。リクエストし直したら true
+   */
+  function reselect(before: LiveFormat): boolean {
     // MPEG-2 をデコードできるかをまだ確かめていなければ、決まる形式が分からない。リクエストし直して確かめる
     const unknown = rawProblem === undefined && needsRawCheck();
+    const want = askedNow();
     // 段を下げて流しているなら、形式はサーバが選んでいる。自動のままなら変わらない
     const same =
-      served === 0 && asked === 0
+      served === 0 && want === 0
         ? decideFormat() === before
-        : next === "auto" && asked === served;
+        : inUse() === "auto" && want === served;
     if (!unknown && same && state !== "error") {
       // リクエストし直さなくても、選んだものを使えない理由は出す (MPEG-2 をデコードできない端末で MPEG-2 を選んだ。`pickFormat`)
-      if (served === 0 && asked === 0) pickFormat();
-      return;
+      if (served === 0 && want === 0) pickFormat();
+      return false;
     }
     requestAgain();
+    return true;
+  }
+
+  /** データセーバーを切り替えて、端末に覚える (`data-saver.ts`) */
+  function keepDataSaver(on: boolean): void {
+    dataSaver = on;
+    write(DATA_SAVER_KEY, on ? "1" : "0");
+  }
+
+  /**
+   * **データセーバーを切り替える** (⚙ の「データセーバー」)。切り替えると「自動」として扱うか (`inUse`) と段の上限
+   * (`askedNow`) が変わるので、選び直しと同じく決め直す (`reselect`)。断り書きは出さない (人が選んだことで、コーデックの行の値で分かる)。
+   * 回線で段を替える `act` は使わない (断り書きを出し、`lastDown` を残して切れたときに元の段へ戻す)。
+   * オフにしたら開いたときと同じく段 0 から (足りなければ今の決め方で下げる)。音声だけのまま「自動」なら、戻すのは今の決め方に任せる
+   */
+  function toggleDataSaver(): void {
+    const before: LiveFormat = rawChosen && raw ? "raw" : codec;
+    keepDataSaver(!dataSaver);
+    if (element === null) return;
+    if (staging !== null) dropSpare();
+    upAsk = null;
+    standing = null;
+    lastDown = null;
+    const from = served;
+    const up = !dataSaver && inUse() === "auto" && asked !== "audio";
+    if (!dataSaver && (inUse() !== "auto" || asked !== "audio")) asked = 0;
+    // 上げた段がいつまでも映り始めなければ戻す (`adapt` の `PROBE_START`)。回線で上げたときと同じ
+    if (reselect(before) && up && from !== 0) upAsk = { from, at: Date.now() };
+  }
+
+  /** データセーバーがオンで、段を動かせる (`canStep`) か。オンでも動かせない端末では上限を掛けない */
+  function capped(): boolean {
+    return dataSaver && canStep();
+  }
+
+  /** リクエストする段。データセーバーの上限を掛ける (`capStep`)。`asked` は回線で決めた段のまま持つ */
+  function askedNow(): Step {
+    return capStep(asked, capped());
+  }
+
+  /**
+   * 段を動かせるか (段を下げた変換を受け取れるか)。受け取れるコーデックが無い (MSE の無い端末・互換モードを打ち切った)、
+   * 互換モードで H.264 を描けない、ときは動かせない。段を下げた先は、GPU でエンコードできるものが無ければ
+   * ソフトウェアの H.264 になる (`server/live.ts` の `rungCodec`)
+   */
+  function canStep(): boolean {
+    const list = playable();
+    return list.length > 0 && !(compat && !list.includes("h264"));
   }
 
   /** 選んでいるものから決まる形式が、MPEG-2 になりうるか (デコードできるかを確かめる必要があるか)。4K の局の放送のままは HEVC */
   function needsRawCheck(): boolean {
+    // データセーバーで段を下げるなら、MPEG-2 では流さない
+    if (capped()) return false;
     return (
       broadcastKind() === "mpeg2" &&
       (inUse() === "raw" || (inUse() === "auto" && options.indoor === true))
@@ -2042,6 +2118,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
 
   /** いま使う選択。覚えていたエンコードするものは、メニューに並んでいるもの (`menuCodec`) と同じときだけ (`keptChoice`) */
   function inUse(): LiveChoice {
+    // データセーバーは「自動」の上限。覚えている選択は書き換えない
+    if (dataSaver) return "auto";
     return keptChoice(choice, menuCodec());
   }
 
@@ -2058,7 +2136,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
   function decideFormat(): LiveFormat | null {
     const kind = broadcastKind();
     const can = {
-      rawOk: kind === "mpeg2" && rawProblem === null && !rawGaveUp,
+      // データセーバーで段を下げるなら、放送のままの MPEG-2 では流さない (段を下げるのは変換だけ)
+      rawOk: kind === "mpeg2" && rawProblem === null && !rawGaveUp && !capped(),
       av1: compat
         ? !compatGaveUp && compatSupport?.av1 === true
         : !av1GaveUp && mseCan("av1"),
@@ -2086,7 +2165,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     const kind = broadcastKind();
     // MPEG-2 を選んでいてもデコードできない端末では、選択を自動に戻して覚え直す (開くたびに断り書きが出る)
     if (
-      choice === "raw" &&
+      inUse() === "raw" &&
       kind === "mpeg2" &&
       typeof rawProblem === "string"
     ) {
@@ -2323,8 +2402,9 @@ export function playbackCore(options: PlaybackCoreOptions) {
   function wantedCommand(): Command | null {
     if (chase !== null) {
       // 追っかけには音声だけが無い (ライブで音声だけにしていたまま録画に譲ったとき)。段 3 にする
+      const want = askedNow();
       const lowered = rungFields(
-        asked === "audio" ? LOWEST_RUNG : asked,
+        want === "audio" ? LOWEST_RUNG : want,
         playable(),
       );
       return {
@@ -2349,7 +2429,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
         raw: wantsRaw(),
         ...(tuner === null ? {} : { tuner }),
         // 段を下げるなら段と再生できるコーデック (コーデックはサーバが選ぶ)。放送のままは外す
-        ...stepFields(asked, playable()),
+        ...stepFields(askedNow(), playable()),
       };
     }
     return null;
@@ -2911,7 +2991,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
     }
     const step = servedStep(notice);
     // 追っかけで音声だけを選んでいたときは、実際には段 3 をリクエストしている (`wantedCommand`)
-    const requested = chase !== null && asked === "audio" ? LOWEST_RUNG : asked;
+    const want = askedNow();
+    const requested = chase !== null && want === "audio" ? LOWEST_RUNG : want;
     // 映像の無い局の音声だけは、混んでいて下げられなかったのではない
     if (!videoless && stepOrder(step) < stepOrder(requested)) {
       // サーバが混んでいて下げられなかった (理由は続く `notice`)。段の切り替えとして数えられないので、20 秒は同じ段を返させない
@@ -3282,7 +3363,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
       hidden ||
       inPictureInPicture() ||
       // 段 0 が MPEG-2 なら canvas に描く。裏の `<video>` では用意できない
-      (asked === 0 && wantsRaw())
+      (askedNow() === 0 && wantsRaw())
     ) {
       return false;
     }
@@ -3352,7 +3433,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
          * canvas に描く形 (MPEG-2)・映像の無い局の答えも、裏の `<video>` では用意できない
          */
         if (
-          stepOrder(step) < stepOrder(asked) ||
+          stepOrder(step) < stepOrder(askedNow()) ||
           notice.raw ||
           notice.video === false
         ) {
@@ -3866,6 +3947,11 @@ export function playbackCore(options: PlaybackCoreOptions) {
     },
     toggleReceiveData,
     listenData,
+    /** データセーバーがオンか (端末ごと。`data-saver.ts`) */
+    get dataSaver() {
+      return dataSaver;
+    },
+    toggleDataSaver,
     /** 字幕を出しているか */
     get captions() {
       return captions.on;

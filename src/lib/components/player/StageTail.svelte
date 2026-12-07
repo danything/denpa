@@ -12,6 +12,7 @@
   import type { Ambient } from "./ambient.svelte.js";
   import type { Background } from "./background.svelte.js";
   import ControlButton from "./ControlButton.svelte";
+  import { DATA_SAVER_NOTE } from "./data-saver";
   import Extras from "./Extras.svelte";
   import type { StageFullscreen } from "./fullscreen.svelte.js";
   import {
@@ -23,6 +24,7 @@
     EXPAND,
     JIKKYO,
     PIP,
+    SAVER,
     SHRINK,
   } from "./icons";
   import type { Pip } from "./pip.svelte.js";
@@ -40,6 +42,11 @@
     /** testid の接頭辞 (`watch` / `chase` / `live`) */
     prefix: string;
     background: Background;
+    /**
+     * データセーバー (3 画面で同じ 1 つ。端末ごと。`data-saver.ts`)。持つのはプレイヤーの核 (`player/core.svelte.ts`・`core-recording.svelte.ts`)。
+     * オンの間は行に「(360p まで)」と添える
+     */
+    dataSaver: { on: boolean; toggle: () => void };
     /** 音量 (`volume.svelte.ts`)。音のボタンがつまみを出せないときだけ、⚙ の上の並びにつまみを置く */
     volume: Volume;
     ambient: Ambient;
@@ -87,6 +94,7 @@
   let {
     prefix,
     background,
+    dataSaver,
     volume,
     ambient,
     pip,
@@ -214,6 +222,14 @@
       icon: BACKGROUND,
       on: background.on,
       toggle: () => background.toggle(),
+    },
+    {
+      id: "data-saver",
+      label: "データセーバー",
+      icon: SAVER,
+      on: dataSaver.on,
+      toggle: dataSaver.toggle,
+      note: dataSaver.on ? DATA_SAVER_NOTE : undefined,
     },
     {
       id: "compat",

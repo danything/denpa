@@ -45,6 +45,12 @@ import {
  * 上げた段が `PROBE_START` たっても映り始めなければ、同じく戻す (`abandon`)。
  * どの切り替えのあとも 20 秒は動かさない (上げてみて足りなかったときだけは、すぐ戻す)。上限は段 0。
  *
+ * ## 上限 (`top`)
+ *
+ * データセーバー (`components/player/data-saver.ts`) がオンの間、画面は `top` に段 3 を渡す。`top` より重い段へは上げず、
+ * 上げる前に回線も測らない (`wantProbe` は null のまま)。下げ先 (`slow`・`decode`) も `top` より重くしない
+ * (枠が埋まって段 0 で開いたときに、段 1・2 へ下げない)。音声だけと段 3 の行き来は今までどおり
+ *
  * ## 段 0 がファイルの直再生・MPEG-2 のとき
  *
  * 段 0 から下げるのは「変換に移る」こと。観る画面で段 0 へ上げ直すのは、速さが段 0 のビットレート (`baseKbps`) の
@@ -160,6 +166,8 @@ export interface AdaptSample {
   behind?: boolean;
   /** 受け取っているコーデック (`h264`・`mpeg2` など)。再生の記録 (`playback-log.ts`) にだけ使う。省略は分からない */
   codec?: string | null;
+  /** いちばん重い段 (冒頭の「上限」。データセーバーの段 3)。省略は 0 (上限なし) */
+  top?: Rung;
 }
 
 /**
@@ -318,6 +326,11 @@ function stepBps(step: Step, baseKbps: number | null): number {
   return (RUNG_SPECS[step].videoKbps + RUNG_AUDIO_KBPS) * 1000;
 }
 
+/** 上限 (`AdaptSample.top`) より重い段は上限にする。音声だけはそのまま */
+function atMost(step: Step, top: Rung | undefined): Step {
+  return top !== undefined && stepOrder(step) < stepOrder(top) ? top : step;
+}
+
 /** 1 段重い段。段 0 は null */
 function upper(step: Step): Step | null {
   if (step === "audio") return LOWEST_RUNG;
@@ -460,7 +473,10 @@ export class RungAdapter {
       if (s.current !== LOWEST_RUNG) {
         this.ceiling = s.current;
         if (now >= this.holdUntil)
-          return { step: (s.current + 1) as Rung, reason: "decode" };
+          return {
+            step: atMost((s.current + 1) as Rung, s.top),
+            reason: "decode",
+          };
       }
     }
 
@@ -473,12 +489,12 @@ export class RungAdapter {
         this.fails++;
         const from = this.probe.from;
         this.probe = null;
-        return { step: from, reason: "slow" };
+        return { step: atMost(from, s.top), reason: "slow" };
       }
       if (now < this.holdUntil || s.current === "audio") return null;
       if (s.current === LOWEST_RUNG)
         return this.lowShare(now) ? { step: "audio", reason: "slow" } : null;
-      return { step: this.lower(s), reason: "slow" };
+      return { step: atMost(this.lower(s), s.top), reason: "slow" };
     }
     if (s.route === "live" && s.throughput !== null && s.current === 0)
       this.baseRate = s.throughput;
@@ -487,6 +503,8 @@ export class RungAdapter {
     if (up === null) return null;
     if (this.ceiling !== null && stepOrder(up) <= stepOrder(this.ceiling))
       return null;
+    // 上限より重い段へは上げない。ここで返すので、上げる前に回線も測らない (`liveUp` の `wanted` は null のまま)
+    if (stepOrder(up) < stepOrder(s.top ?? 0)) return null;
     const ok =
       s.route === "watch" && s.throughput !== null
         ? s.throughput >= UP_MARGIN * stepBps(up, s.baseKbps)

@@ -1257,3 +1257,71 @@ describe("チューナーの途切れ", () => {
     );
   });
 });
+
+describe("上限 (`top`。データセーバー)", () => {
+  test("観る画面は、回線が十分でも上限より重い段へ上げない", () => {
+    const a = new RungAdapter();
+    expect(
+      first(a, 0, 120_000, { current: 3, throughput: 1e9, top: 3 }),
+    ).toBeNull();
+  });
+
+  test("ライブは上限で止め、上げる前に回線も測らない", () => {
+    const a = new RungAdapter();
+    const clear = paces(() => ({ backlog: 0, dropped: 0, speed: null }));
+    expect(
+      first(a, 0, 120_000, (now) => ({
+        route: "live",
+        current: 3,
+        ahead: 1,
+        pace: clear(now),
+        capacity: ROOMY,
+        top: 3,
+      })),
+    ).toBeNull();
+    expect(a.wantProbe()).toBeNull();
+  });
+
+  test("段 0 で詰まっても、下げ先は上限より重くしない (速さを測れなければ段 1 だったところを段 3)", () => {
+    const a = new RungAdapter();
+    expect(
+      first(a, 0, 10_000, {
+        route: "live",
+        current: 0,
+        waiting: true,
+        top: 3,
+      })?.decision,
+    ).toEqual({ step: 3, reason: "slow" });
+  });
+
+  test("端末のデコードが追いつかないときも、上限より重い段にしない", () => {
+    const a = new RungAdapter();
+    expect(
+      first(a, 0, 2 * GRACE, {
+        route: "live",
+        current: 0,
+        behind: true,
+        top: 3,
+      })?.decision,
+    ).toEqual({ step: 3, reason: "decode" });
+  });
+
+  test("段 3 で足りなければ、これまでどおり音声だけにする", () => {
+    const a = new RungAdapter();
+    const decision = first(a, 0, AUDIO_AFTER + AUDIO_WINDOW + 60_000, {
+      current: 3,
+      ...STUCK,
+      throughput: 50_000,
+      top: 3,
+    })?.decision;
+    expect(decision?.step).toBe("audio");
+  });
+
+  test("音声だけからは、上限の段まで戻す", () => {
+    const a = new RungAdapter();
+    expect(
+      first(a, 0, 300_000, { current: "audio", throughput: 1e9, top: 3 })
+        ?.decision,
+    ).toEqual({ step: 3, reason: "restored" });
+  });
+});
