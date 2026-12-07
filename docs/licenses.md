@@ -216,7 +216,7 @@ ASICEN 系の機材の子プロセス (`asicen\denpa-asicen.exe`。GPL-2.0-only 
 | libvpl (DLL)・nv-codec-headers・AMF のヘッダ (MSYS2 のパッケージ。あとの 2 つは組むときのヘッダだけ)  | GPU でエンコードする (Intel の QSV・NVIDIA の NVENC・AMD の AMF)。ドライバのライブラリは GPU のドライバが入れる | <https://packages.msys2.org>     | MIT。`ffmpeg/licenses/` に文書                                                      |
 | MinGW-w64 のランタイム (winpthreads・GCC の C++ の標準ライブラリなど。ffmpeg と zimg が読む DLL だけ) | スレッド・C++ の標準ライブラリなど                                                                              | <https://packages.msys2.org>     | パッケージのライセンスのとおり (MIT 系。GCC のものは GCC Runtime Library Exception) |
 
-ffprobe.exe は ffmpeg.exe と同じソースから、読む部品 (デコーダ・デマクサ・パーサ・bsf) と dav1d・zlib だけで別に組みます。SVT-AV1・Opus・x264 と GPU のエンコーダは ffmpeg.exe にだけ入ります。
+ffprobe.exe は ffmpeg.exe と同じソースから、読む部品 (デコーダ・デマクサ・パーサ・bsf) と dav1d・zlib だけで別に組みます。SVT-AV1・Opus・x264・x265 と GPU のエンコーダは ffmpeg.exe にだけ入ります。
 zip に入れる DLL は、組むときに ffmpeg.exe・ffprobe.exe の取り込み表から辿って決めます (.github/ffmpeg-windows.sh)。
 CI は zip を作る前に、DLL が上の表のもの (x264・x265・dav1d・zimg・zlib・libvpl・MinGW-w64 のランタイム) だけかを確かめます
 (.github/workflows/windows-server.yml)。SVT-AV1 と Opus の DLL が入っていれば止まります。MSYS2 から写した DLL は、

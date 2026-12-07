@@ -308,6 +308,7 @@ export PATH="/c/Windows/System32:/c/Windows"
   exit 1
 }
 ./ffmpeg.exe -hide_banner -loglevel error -f lavfi -i testsrc2=s=320x240:r=30:d=1 -c:v libx264 -f null -
+# lookahead-slices=0 はライブの引数 (live.ts) と同じ。320x240 のように 720p より低いと、x265 がこれを切って警告を出すため、先に切る
 ./ffmpeg.exe -hide_banner -loglevel error -f lavfi -i testsrc2=s=320x240:r=30:d=1 -c:v libx265 -x265-params lookahead-slices=0 -f null -
 ./ffmpeg.exe -hide_banner -loglevel error -c:v libdav1d -i "$work/av1.mkv" -f null -
 /usr/bin/ls -la "$out"
