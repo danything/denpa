@@ -442,6 +442,8 @@ export interface VolumeView {
   /** 選ぶときに送り返す値。最初の場所は `default` */
   volume: string;
   label: string;
+  /** 保存先にしたときの場所 (ボリュームの直下の `denpa`。最初の場所は `ENCODED_DIR` の最初の値) */
+  root: string;
   fs: string;
   free: number;
   total: number;
@@ -478,6 +480,7 @@ export async function volumeViews(
     return {
       volume,
       label,
+      root,
       fs,
       ...space,
       library,

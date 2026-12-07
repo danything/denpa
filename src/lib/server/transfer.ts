@@ -3,9 +3,7 @@ import {
   appendFileSync,
   closeSync,
   copyFileSync,
-  type Dirent,
   existsSync,
-  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -100,7 +98,7 @@ interface Manifest {
   exportedAt: number;
   counts: Counts;
   /**
-   * 書き出した denpa の保存先の目印ファイルの `id` (`library.json`)。保存先を選んでいなければ null。
+   * 書き出した denpa が保存先に置いた目印ファイルの `id` (`library.json`)。保存先を選んでいなければ null。
    * 取り込みで HDD を保存先に選んだとき、HDD から消す目印ファイルはこの `id` のものだけにする。
    * この欄の無い古い書き出しなら、ほかの目印ファイルを消さない
    */
@@ -207,7 +205,7 @@ interface ReadyStorage {
    * 起動の最初に目印ファイルを書く前に、同じディスクかを見るのに使う (`placeMarker`)
    */
   found?: number;
-  /** そのとき見つかった録画のうち 1 本の、選んだ場所からの相対パス (`FileCheck.probe`)。`placeMarker` で同じディスクかを見る */
+  /** そのとき見つかった録画 1 本について、選んだ場所からの相対パス (`FileCheck.probe`)。`placeMarker` で同じディスクかを見る */
   probe?: string | null;
   /** `probe` の大きさ (バイト)。`placeMarker` は、ある上に大きさも同じときだけ同じディスクとみなす */
   probeSize?: number | null;
@@ -1104,10 +1102,23 @@ export function apply(force: boolean): CheckResult {
   return result;
 }
 
-/** 取消。送ったもの・開いたもの・選んだ保存先・入れ替えを待っているものを消す */
+/**
+ * 取消。送ったもの・開いたもの・選んだ保存先・入れ替えを待っているものを消す。
+ * 起動の最初に選んだ場所へ書いた目印ファイルがあれば、その `id` のものだけを消す (ほかの目印ファイルには触らない)
+ */
 export function cancel(): void {
   if (working) throw new TransferError(409, "確かめている最中です");
   swapBlocked = null;
+  for (const file of [readyStorage(), readyCommit()]) {
+    let target: ReadyStorage | null;
+    try {
+      target = readReadyStorage(file);
+    } catch {
+      continue;
+    }
+    if (target !== null && hasMarker(target.path, target.id))
+      removeOrWarn(join(target.path, markerName(target.id)));
+  }
   clearImport();
 }
 
@@ -1262,12 +1273,22 @@ export function swapAtBoot(): "none" | "swapped" | "storage" {
   const at = readFileSync(join(dir, "stamp"), "utf8").trim() || "unknown";
   if (
     existsSync(config.dbPath) &&
-    !existsSync(`${config.dbPath}.before-import-${at}`) &&
-    !emptyAtBoot(config.dbPath)
+    !existsSync(`${config.dbPath}.before-import-${at}`)
   ) {
-    swapBlocked = NOT_EMPTY_SWAP;
-    console.error(`[transfer] ${NOT_EMPTY_SWAP}`);
-    return "none";
+    // 読めなければ、入れ替えずに理由と「取消」を出して起動を続ける (例外で止めると、画面から取消もできなくなる)
+    let empty: boolean;
+    try {
+      empty = emptyAtBoot(config.dbPath);
+    } catch (thrown) {
+      swapBlocked = `今の DB (${config.dbPath}) を読めないため、取り込んだ DB に入れ替えませんでした (${(thrown as Error).message})。「取消」を押してください`;
+      console.error(`[transfer] ${swapBlocked}`);
+      return "none";
+    }
+    if (!empty) {
+      swapBlocked = NOT_EMPTY_SWAP;
+      console.error(`[transfer] ${NOT_EMPTY_SWAP}`);
+      return "none";
+    }
   }
   const target = committed ?? readReadyStorage(readyStorage());
   // 改名済み (`committed`) なら目印ファイルは書けたと確かめてあるので、繋がらなくても止めずに続きをする
@@ -1363,7 +1384,8 @@ function probePath(
  * 空のディスクを保存先にしてしまうため。同じディスクとみなすのは次のどれか。
  * - 書き出した denpa の目印ファイル (`previous`) がある
  * - 確かめたときに見つかった録画の 1 本 (`probe`) が、同じ大きさ (`probeSize`) である。選んだ場所の外を指すものは使わない
- * - 確かめたときに録画が 1 本も見つからなかった (`found` が 0)。このときだけフォルダを作る
+ * - 書き出した denpa が保存先を選んでいなかった (`previous` が文字列でない) うえで、確かめたときに録画が 1 本も見つからなかった
+ *   (`found` が 0)。このときだけフォルダを作る
  *
  * 書かなければ、画面に出す文と、ログに出す理由
  */
@@ -1385,7 +1407,8 @@ function placeMarker(
     const same =
       (typeof previous === "string" && hasMarker(target.path, previous)) ||
       (probe !== null && fileSize(probe) === target.probeSize);
-    if (!same && target.found !== 0)
+    // 古い機械が保存先を選んでいた (`previous` がある) なら、録画が 0 本でもその目印ファイルを手がかりにする
+    if (!same && (typeof previous === "string" || target.found !== 0))
       return {
         message: `選んだ保存先 (${target.path}) に、確かめたときのディスクが付いていません。そのディスクを繋いでから ${machineName()} を再起動するか、「取消」を押してください`,
         reason:
@@ -1466,29 +1489,42 @@ function finishStorage(target: ReadyStorage): void {
   );
 }
 
-/** リンクかジャンクションか。読めなければリンクとみなして、たどらない */
-function linked(path: string): boolean {
-  try {
-    return lstatSync(path).isSymbolicLink();
-  } catch {
-    return true;
-  }
-}
-
-/** 古い機械で止まった移動の残り (`<名前>.denpa-move`) を消す。リンクはたどらず、読めないフォルダは飛ばす */
+/**
+ * 古い機械で止まった移動の残り (`<名前>.denpa-move`) を消す。選んだフォルダの下をたどらず、取り込んだ DB の録画の場所
+ * (`library_path`・`hevc_path`・`alt_path`) に `.denpa-move` を付けたもののうち、選んだ場所の中にあるものだけを消す。
+ * DB は置き終えたもの (`config.dbPath`) を読み取り専用で開く。読めなければ何も消さない
+ */
 function removePartials(dir: string): void {
-  let list: Dirent[];
+  let rows: {
+    library_path: string | null;
+    hevc_path: string | null;
+    alt_path: string | null;
+  }[];
   try {
-    list = readdirSync(dir, { withFileTypes: true });
-  } catch {
+    const db = new Database(config.dbPath, { readonly: true });
+    try {
+      rows = db
+        .query(
+          "SELECT library_path, hevc_path, alt_path FROM recordings WHERE library_path IS NOT NULL OR hevc_path IS NOT NULL OR alt_path IS NOT NULL",
+        )
+        .all() as typeof rows;
+    } finally {
+      db.close();
+    }
+  } catch (thrown) {
+    console.warn(
+      `[transfer] 取り込んだ DB を読めないため、止まった移動の残りを残しました: ${(thrown as Error).message}`,
+    );
     return;
   }
-  for (const entry of list) {
-    const path = join(dir, entry.name);
-    // Windows のジャンクションは isSymbolicLink に出ないことがあるので lstat でも見る
-    if (entry.isDirectory() && !linked(path)) removePartials(path);
-    else if (entry.isFile() && entry.name.endsWith(PARTIAL)) removeOrWarn(path);
-  }
+  const base = resolve(dir);
+  for (const row of rows)
+    for (const raw of [row.library_path, row.hevc_path, row.alt_path]) {
+      if (raw === null) continue;
+      const path = resolve(base, `${raw}${PARTIAL}`);
+      if (insideRelative(relative(base, path)) && existsSync(path))
+        removeOrWarn(path);
+    }
 }
 
 /** 送りかけのまま 1 日たったものと、止まって残った書き出しの写しを消す (`runtime.ts` の片付けの周期) */

@@ -219,13 +219,11 @@
   /**
    * **録画をコピーせずに使う保存先** (古い機械から挿し替えた HDD。Windows は NAS の共有も)。選んだ場所は
    * 取り込むまで `transfer/storage.json` にだけ持ち、サーバが確かめ直した結果 (`CheckResult`) が返る。
-   * 一覧は設定の「録画」の「保存先」と同じもの (`GET /settings/recording/storage/volumes`)
+   * 一覧は設定の「録画」にある「保存先」と同じもの (`GET /settings/recording/storage/volumes`)
    */
   let volumes = $state<VolumeView[] | null>(null);
   let storageBusy = $state<"list" | "choose" | null>(null);
   let storageError = $state<string | null>(null);
-  /** 選んだボリューム (`aria-pressed`)。開き直したあとと、共有を選んだあとは null */
-  let picked = $state<string | null>(null);
   let unc = $state("");
 
   async function loadVolumes(): Promise<void> {
@@ -265,7 +263,6 @@
         headers: { "content-type": "application/json" },
         body: JSON.stringify(target),
       });
-      picked = "volume" in target ? target.volume : null;
     } catch (failure) {
       storageError = (failure as Error).message;
     } finally {
@@ -273,11 +270,14 @@
     }
   }
 
-  /** 選んでいるボリューム。保存先を選んでいなければ「最初の場所」 */
-  const pressed = (volume: string) =>
-    picked === null
-      ? volume === "default" && result?.storage === null
-      : picked === volume;
+  /**
+   * 選んでいるボリューム (`aria-pressed`)。サーバが返した選んだ場所 (`result.storage`) と行の場所で決めるので、
+   * 開き直しても同じ行が押された見た目になる。保存先を選んでいなければ「最初の場所」、共有を選んだらどの行でもない
+   */
+  const pressed = (volume: VolumeView) =>
+    result?.storage == null
+      ? volume.volume === "default"
+      : volume.root === result.storage;
 
   /**
    * 取消は戻せない (送ったもの・確かめたもの・取り込む用意を捨てる) ので 2 回押させる (`arming`。削除と同じ)。
@@ -555,7 +555,7 @@
                     data-testid="transfer-storage-open"
                   >
                     {storageBusy === "list"
-                      ? "ボリュームを読んでいます…"
+                      ? "読み込んでいます…"
                       : "保存先を選ぶ"}
                   </button>
                 </div>
@@ -570,7 +570,7 @@
                     <button
                       type="button"
                       class="side-item volume"
-                      aria-pressed={pressed(volume.volume)}
+                      aria-pressed={pressed(volume)}
                       disabled={!volume.usable || busy || storageBusy !== null}
                       onclick={() =>
                         void chooseStorage({ volume: volume.volume })}
@@ -724,7 +724,7 @@
   .storage p {
     overflow-wrap: anywhere;
   }
-  /* ボリュームは 1 行 1 件。設定の「録画」の「保存先」(Storage.svelte) と同じ形 */
+  /* ボリュームは 1 行 1 件。設定の「録画」にある「保存先」(Storage.svelte) と同じ形 */
   .volumes {
     margin-top: var(--dp-space-2);
   }

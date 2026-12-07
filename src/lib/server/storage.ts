@@ -302,7 +302,7 @@ function runningAsSystem(): boolean {
 }
 
 /**
- * 保存先に書き込めなかったときの理由 (`storage-check.writeRefusal` と、取り込みの起動の最初の `transfer.placeMarker`)。
+ * 保存先に書き込めなかったときの理由 (`storage-check.writeRefusal` と、取り込んだあとの起動で最初に呼ぶ `transfer.placeMarker`)。
  * SYSTEM で動いていてネットワークの共有に書けないときと、Mac のプライバシー保護で書けないときは、直し方を返す
  */
 export function writeFailure(
