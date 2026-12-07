@@ -195,9 +195,7 @@ ENV CURL="curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-time
 # libc6-dev が連れてくる linux-libc-dev) だけで、ライブラリは足さない。configure は自分で見つけるが、
 # 見つからないまま組み上がらないよう `--enable-v4l2-m2m` で求め、組んだあとにエンコーダがあるかも見る。
 # /dev/video* が無ければ試さないだけ
-#
-# libnuma-dev は libx265 のため。`--pkg-config-flags="--static"` で組むので、x265.pc の Libs.private にある `-lnuma` も繋ぐ
-ENV DEV="curl ca-certificates build-essential cmake pkg-config nasm patch zlib1g-dev libx264-dev libx265-dev libnuma-dev libdav1d-dev libva-dev libzimg-dev"
+ENV DEV="curl ca-certificates build-essential cmake pkg-config nasm patch zlib1g-dev libx264-dev libdav1d-dev libva-dev libzimg-dev"
 
 # renovate: datasource=github-tags depName=FFmpeg/FFmpeg extractVersion=^n(?<version>.*)$
 ENV FFMPEG_VERSION=9.1
@@ -212,6 +210,12 @@ ARG SVT_AV1_VERSION=v4.3.0
 # 配布物は xiph のもの (GitHub の tar には組むときに生成するファイルが無い)
 # renovate: datasource=github-tags depName=xiph/opus extractVersion=^v(?<version>.*)$
 ARG OPUS_VERSION=1.6.1
+# x265 も**ソースから組んで libavcodec に静的に繋ぐ**。ライブと追っかけ再生で、AV1 を再生できない端末に送る H.265 に使う
+# (録画には使わない)。Debian の libx265 は libnuma を繋いで組まれていて、コンテナの中では NUMA のノードにスレッドを
+# 割り当てられず、スレッドの束を作らずに 1 本で動く (`No thread pool allocated, --wpp disabled`。trixie のコンテナで確かめた)。
+# libnuma を外して組むと、使えるコアの数だけスレッドを作る。ライブは 8 ビットで出すので、8 ビットだけを組む
+# renovate: datasource=bitbucket-tags depName=multicoreware/x265_git
+ARG X265_VERSION=4.1
 # Rockchip MPP (arm64 だけ。上の説明)。FFmpeg の configure が求めるのは pkg-config で `rockchip_mpp >= 1.3.8`
 # renovate: datasource=github-tags depName=rockchip-linux/mpp
 ARG MPP_VERSION=1.1.0
@@ -284,6 +288,12 @@ RUN case "${TARGETARCH}" in \
       -DCMAKE_POSITION_INDEPENDENT_CODE=ON && \
     cmake --build build -j$(nproc) && cmake --install build && \
     mkdir -p /out/doc/svt-av1 && cp LICENSE.md PATENTS.md /out/doc/svt-av1/ && \
+    mkdir /tmp/x265 && cd /tmp/x265 && \
+    $CURL https://bitbucket.org/multicoreware/x265_git/downloads/x265_${X265_VERSION}.tar.gz | tar -xz --strip-components=1 && \
+    cmake -S source -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_LIBNUMA=OFF \
+      -DENABLE_HDR10_PLUS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON && \
+    cmake --build build -j$(nproc) && cmake --install build && \
+    mkdir -p /out/doc/x265 && cp COPYING /out/doc/x265/ && \
     mkdir /tmp/ffmpeg_sources && cd /tmp/ffmpeg_sources && \
     $CURL https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.bz2 | tar -xj --strip-components=1 && \
     for p in /patches/ffmpeg-*.patch; do [ -e "$p" ] || continue; patch -p1 --fuzz=0 < "$p"; done && \
@@ -461,7 +471,7 @@ RUN case "${TARGETARCH}" in \
     sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources && \
     apt-get update && \
     apt-get -y --no-install-recommends install \
-      libx264-164 libx265-215 libdav1d7 libzimg2 \
+      libx264-164 libdav1d7 libzimg2 \
       libva2 libva-drm2 $gpu && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
@@ -470,7 +480,7 @@ COPY --from=ffmpeg /out/bin/ /usr/local/bin/
 COPY --from=ffmpeg /out/lib/ /usr/local/lib/
 # AMD の VA-API ドライバ (`mesa` 段。arm64 では空)。Debian のパッケージのものではないので、下で別に扱う
 COPY --from=mesa /out/dri/ /usr/local/lib/dri/
-# 自前で組んだもののうち、Debian のパッケージの copyright に載らないもののライセンス (Opus・SVT-AV1・arm64 の Rockchip MPP・amd64 の Mesa)
+# 自前で組んだもののうち、Debian のパッケージの copyright に載らないもののライセンス (Opus・SVT-AV1・x265・arm64 の Rockchip MPP・amd64 の Mesa)
 COPY --from=ffmpeg /out/doc/ /rootfs/usr/share/doc/
 COPY --from=mesa /out/doc/ /rootfs/usr/share/doc/
 
