@@ -345,7 +345,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    */
   function canStep(): boolean {
     if (info?.video === false) return false;
-    return compat ? canvasPlayable().includes("h264") : playable().length > 0;
+    if (compat) return canvasPlayable().includes("h264");
+    // MPEG-2 を描いているなら、下げた先は `<video>` の H.264 (`canvasSample` と同じ)
+    return canvasCodec !== null
+      ? playable().includes("h264")
+      : playable().length > 0;
   }
 
   /** データセーバーがオンで、段を動かせるか。オンでも動かせない端末では上限を掛けない */
@@ -493,6 +497,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
           if (state !== "failed") return;
           // 読めない中身・繋ぎ直しを使い切った。理由を出して止まる (`<video>` には戻らない)
           stopCanvas();
+          saverPending = false;
           canvasProblem = "録画を読み込めませんでした";
         },
         gaveUp: canvasFallBack,
@@ -1485,7 +1490,12 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       chooseCanvas(next);
       return;
     }
-    const start = startPlan(pickOffer(info, ability(), next, options.indoor()));
+    const fresh = pickOffer(info, ability(), next, options.indoor());
+    // 端末のコピーで観ているファイルのままなら、通信しないので下げない (開いたときと同じ)
+    const start =
+      localSrc !== null && fresh?.way === "file" && next === "auto"
+        ? { picked: fresh, step: 0 as Step, zero: null }
+        : startPlan(fresh);
     if (
       JSON.stringify(start.picked) === JSON.stringify(picked) &&
       !busy &&

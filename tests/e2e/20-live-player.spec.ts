@@ -422,13 +422,13 @@ test.describe("ライブ視聴", () => {
   });
 
   /*
-   * **バックグラウンド再生は既定で切。** 裏に回すと止め、戻ると再開する。OS が勝手に小窓に
+   * **バックグラウンド再生は既定でオフ。** 裏に回すと止め、戻ると再開する。OS が勝手に小窓に
    * しないよう `disablePictureInPicture` も立てておく (全画面からホームへ戻っただけで小窓が
-   * 出て鳴り続けていた)。入れれば裏でも止めず、端末ごとに覚える (`background.svelte.ts`)。
+   * 出て鳴り続けていた)。オンにすれば裏でも止めず、端末ごとに覚える (`background.svelte.ts`)。
    *
    * 裏に回るのはページの外の出来事なので、`visibilityState` を差し替えて通知だけ送る
    */
-  test("バックグラウンド再生は既定で切。裏に回すと止まり、入れると止まらない", async ({
+  test("バックグラウンド再生は既定でオフ。裏に回すと止まり、オンにすると止まらない", async ({
     page,
   }) => {
     await goto(page, "/live");
@@ -468,7 +468,7 @@ test.describe("ライブ視聴", () => {
     await expect(play).toHaveAttribute("aria-label", "一時停止");
     await turn("visible");
 
-    // 端末ごとに覚える。開き直しても入のまま
+    // 端末ごとに覚える。開き直してもオンのまま
     await goto(page, "/live");
     await page.getByTestId("live-channel").first().click();
     await expect(page.getByTestId("live-title")).toBeVisible();
@@ -480,10 +480,10 @@ test.describe("ライブ視聴", () => {
   });
 
   /*
-   * **データセーバー** (`components/player/data-saver.ts`)。⚙ のバックグラウンド再生の次に並び、入れると段 3 (360p) で
-   * リクエストし直し、開き直しても段 3 から始める。「自動」以外のコーデックを選ぶと切れる
+   * **データセーバー** (`components/player/data-saver.ts`)。⚙ のバックグラウンド再生の次に並び、オンにすると段 3 (360p) で
+   * リクエストし直し、開き直しても段 3 から始める。「自動」以外のコーデックを選ぶとオフになる
    */
-  test("データセーバーを入れると段 3 で流し、手でコーデックを選ぶと切れる", async ({
+  test("データセーバーをオンにすると段 3 で流し、手でコーデックを選ぶとオフになる", async ({
     page,
   }) => {
     await page.addInitScript(() => {
@@ -510,6 +510,7 @@ test.describe("ライブ視聴", () => {
       await wakeControls(page, "live-frame");
     };
     await open();
+    await expect.poll(async () => (await rungs()).length).toBeGreaterThan(0);
     expect((await rungs())[0]).toBeNull();
 
     await openSettings(page, "live");
@@ -537,7 +538,7 @@ test.describe("ライブ視聴", () => {
     await open();
     await expect.poll(async () => (await rungs())[0]).toBe(3);
 
-    // 手でコーデックを選ぶと切れて、元の画質でリクエストし直す
+    // 手でコーデックを選ぶとオフになり、元の画質でリクエストし直す
     await pickCodec(page, "live", "h264");
     await expect.poll(async () => (await rungs()).at(-1)).toBeNull();
     await openSettings(page, "live");
