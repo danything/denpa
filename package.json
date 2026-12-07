@@ -15,7 +15,7 @@
     "@types/bun": "^1.4.5",
     "drizzle-kit": "0.31.11",
     "drizzle-orm": "^0.45.4",
-    "oxlint": "^1.96.0",
+    "oxlint": "^1.97.0",
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.9",
     "typescript": "^6.0.3",
