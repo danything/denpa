@@ -636,8 +636,16 @@ export const reservations = sqliteTable(
     state: text("state", { enum: RESERVATION_STATES })
       .notNull()
       .default("scheduled"),
-    /** 録り始めた時刻。NULL なら**まだ始めていない**。二重に録り始めないための鍵でもある (scheduler.tick) */
+    /**
+     * 録り始めた時刻。NULL なら**まだ始めていない**。二重に録り始めないための鍵でもある (scheduler.tick)。
+     * 録っている間に放送時刻が後ろへ動き、録画をやめて予約を移したときも NULL に戻す (`recorder.moveReservation`)
+     */
     started_at: integer("started_at"),
+    /**
+     * **録っている間に放送時刻が後ろへ動き、録画をやめて予約を移した時刻** (`recorder.moveReservation`)。
+     * 移すのは 1 予約に 1 回だけで、入っていれば次は終わりだけ延ばす (`retime.retimeAction`)
+     */
+    retimed_at: integer("retimed_at"),
     /**
      * **誰が取り消したか。** 人が押した取り消し (`user`) は、それより前に保存した
      * ルールがその放送に予約を立てない印になる (`rules.ts` の `canceledBroadcasts`。後勝ち)。局が選局
