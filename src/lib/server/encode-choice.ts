@@ -52,9 +52,9 @@ import {
   memoryHalf,
   transcodeRss,
 } from "./encode-memory";
-import { CPU, type Limit, type LiveLoad, recordBudget } from "./encode-room";
+import { CPU, type Limit, recordBudget } from "./encode-room";
 import { hwChain, type HwDevice, hwEncode, type HwWay } from "./hwenc";
-import { isLadderCodec, liveLoads } from "./live-load";
+import { isLadderCodec, softwareRungs } from "./live-load";
 import { MEASURE_POINTS } from "./measure-material";
 import {
   deviceModel,
@@ -577,39 +577,29 @@ export function choiceView(
   const liveDetail: ChoiceView["liveDetail"] = [];
   const liveRows = measuredRows("live");
   let slow = false;
-  /*
-   * ソフトウェアの AV1・H.265 を使える段 (`live.softwareFits` と同じ決め方)。H.265 は同じ段で AV1 を GPU かソフトウェアで出せるときだけで、
-   * GPU があってライブの H.265 で「使わない」を選んでいれば使わない
-   */
-  const loads = (codec: "av1" | "hevc"): Map<number, LiveLoad> =>
-    hasEncoder(LADDER_ENCODERS[codec]) === false ? new Map() : liveLoads(codec);
-  const av1Gpu =
+  // AV1 を GPU で出せるか (ライブの列と同じく、手で選んだものも見る)
+  const av1Gpu = () =>
     chooseLive({
       codec: "av1",
       ...liveInput("av1", devices, liveRows),
       manual: manualChoice(values.liveHwChoice, devices, "av1", true),
     }).devices.length > 0;
-  const av1Loads = loads("av1");
-  const hevcOff =
-    hwUsable(devices, "hevc").length > 0 &&
-    values.liveHwChoice.hevc === HW_SOFTWARE;
+  /** ソフトウェアの AV1・H.265 を使える段と理由 (`live-load.softwareRungs`。ライブの `live.softwareFits` と同じ決まり) */
   const ladder = (
     codec: HwCodec,
   ): { usable: Set<Rung>; why: string | null } | null => {
     // ffmpeg にそのエンコーダがあると分かっているときだけ行を出す (まだ読んでいなければ出さない)
     if (!isLadderCodec(codec) || hasEncoder(LADDER_ENCODERS[codec]) !== true)
       return null;
-    const fits = [...loads(codec).keys()] as Rung[];
-    if (codec === "av1") return { usable: new Set(fits), why: null };
-    if (hevcOff)
-      return {
-        usable: new Set(),
-        why: "「使わない」を選んでいるため使いません",
-      };
-    const usable = fits.filter((rung) => av1Gpu || av1Loads.has(rung));
+    const { usable, why } = softwareRungs(codec, devices, av1Gpu);
     return {
-      usable: new Set(usable),
-      why: fits.length > 0 ? "AV1 を出せないため使いません" : null,
+      usable: usable as Set<Rung>,
+      why:
+        why === "off"
+          ? "「使わない」を選んでいるため使いません"
+          : why === "no-av1"
+            ? "AV1 を出せないため使いません"
+            : null,
     };
   };
   for (const codec of HW_CODECS) {

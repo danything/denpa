@@ -46,7 +46,7 @@ import {
   parseAudios,
   pickTrack,
 } from "#lib/arib.js";
-import { CODEC_LABEL, HW_SOFTWARE, hwUsable } from "#lib/hw.js";
+import { CODEC_LABEL } from "#lib/hw.js";
 import { LIGHT_NOTE } from "#lib/live-adapt.js";
 import {
   autoOrder,
@@ -141,7 +141,7 @@ import {
   liveHwArgs,
   nvencBusy,
 } from "./hwenc";
-import { liveLoads, type UseForm } from "./live-load";
+import { softwareRungs, type UseForm } from "./live-load";
 import { MmtLive, type MmtOut } from "./live-mmt";
 import { tunerOf, yieldedTo } from "./live-yield";
 import { measureYield } from "./measure-signals";
@@ -1066,10 +1066,8 @@ export function rungPlan(o: {
  * - H.264 はいつも真
  * - AV1・H.265 は、1080i の MPEG-2 を変換するとき (`interlaced`) だけ。4K の局とエンコード済みの録画は偽 (測ったのは 1080i の MPEG-2 で、
  *   HEVC・AV1 をデコードする重さは入っていない)
- * - 測った結果で、その段とそれより軽い段の全部が間に合い、起動時に読んだ ffmpeg にエンコーダがある (`live-load.liveLoads`)
- * - H.265 は、ライブの H.265 の欄で「使わない」を選んでいない (欄が出ている、H.265 をエンコードできる GPU があるときだけ見る)。
- *   そのうえで、同じ段で AV1 を GPU かソフトウェアで出せるときだけ。x265 は AV1 を再生できない端末のためのもので、
- *   並びは AV1 → H.265 → H.264 なので、ソフトウェアの H.265 は AV1 を再生できない端末にだけ届く
+ * - 測った結果で使える段 (`live-load.softwareRungs`。設定の「詳しく」と同じ決まり)。H.265 は「使わない」を選んでおらず、
+ *   同じ段で AV1 を GPU かソフトウェアで出せる段だけ
  *
  * `devices` はテストで差し替えるときだけ渡す
  */
@@ -1080,17 +1078,12 @@ export function softwareFits(
   devices: HwDevice[] = hwEncode().devices,
 ): boolean {
   if (codec === "h264") return true;
-  if (!interlaced || !liveLoads(codec).has(rung)) return false;
-  if (codec === "av1") return true;
-  if (
-    hwUsable(devices, "hevc").length > 0 &&
-    settings().liveHwChoice.hevc === HW_SOFTWARE
-  )
-    return false;
-  return (
-    liveHwAvailable("av1", true, devices) !== null ||
-    softwareFits("av1", rung, true, devices)
-  );
+  if (!interlaced) return false;
+  return softwareRungs(
+    codec,
+    devices,
+    () => liveHwAvailable("av1", true, devices) !== null,
+  ).usable.has(rung);
 }
 
 /**

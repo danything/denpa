@@ -50,8 +50,9 @@ export const CODEC_LABEL: Record<HwCodec, string> = {
 };
 
 /**
- * 録画をソフトウェア (CPU) でもエンコードできるコーデック。H.265 は入らない (ライブはソフトウェアの x265 も使う。`server/live.ts` の `softwareFits`)。録画のエンコードで GPU がどれも失敗しても、
- * ソフトウェアに切り替えず、設定のエンコーダにも「ソフトウェア」を出さない (docs/encode.md「録画の H.265 は GPU でだけエンコードする」)
+ * 録画をソフトウェア (CPU) でもエンコードできるコーデック。H.265 は入らない (ライブはソフトウェアの x265 も使う。
+ * `server/live.ts` の `softwareFits`)。録画のエンコードで GPU がどれも失敗しても、ソフトウェアに切り替えず、
+ * 設定のエンコーダにも「ソフトウェア」を出さない (docs/encode.md「録画の H.265 は GPU でだけエンコードする」)
  */
 export const SOFTWARE_CODECS: readonly HwCodec[] = ["av1", "h264"];
 

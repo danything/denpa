@@ -4,9 +4,11 @@
  * `device-use.holdUse`。決め方は `encode-choose.ladderLoads`
  */
 
+import { HW_SOFTWARE, hwUsable } from "../hw";
 import { ladderLoads, x264Unit } from "./encode-choose";
 import { memoryHalf } from "./encode-memory";
 import { CPU, type LiveLoad } from "./encode-room";
+import type { HwDevice } from "./hwenc";
 import { MEASURE_POINTS } from "./measure-material";
 import {
   LADDER_ENCODERS,
@@ -14,6 +16,7 @@ import {
   type LadderCodec,
 } from "./measure-read";
 import { hasEncoder, measuredRows } from "./measure-store";
+import { settings } from "./settings";
 
 /**
  * **並べられる本数** (場所ごと。失敗していない行のうち小さいもの)。CPU の値が無ければ null (まだ測っていない)。
@@ -69,4 +72,37 @@ export function usageLoad(place: string, form: UseForm): LiveLoad | null {
   if (place !== CPU || form.interlaced !== true || form.codec === null)
     return null;
   return liveLoads(form.codec).get(form.rung ?? 0) ?? null;
+}
+
+/**
+ * **ソフトウェアの AV1・H.265 を使える段と、使わない理由** (測った結果で決まり、CPU とメモリの残りは見ない)。
+ * ライブで流してよいか (`live.softwareFits`) と、設定の「詳しく」の行 (`encode-choice.choiceView`) が同じ決まりを使う。
+ *
+ * - 測った結果で、その段とそれより軽い段の全部が間に合い、起動時に読んだ ffmpeg にエンコーダがある段 (`liveLoads`)
+ * - H.265 は、ライブの H.265 の欄で「使わない」を選んでいない (欄が出ている、H.265 をエンコードできる GPU があるときだけ見る)。
+ *   そのうえで、同じ段で AV1 を GPU かソフトウェアで出せる段だけ。x265 は AV1 を再生できない端末のためのもので、
+ *   並びは AV1 → H.265 → H.264 なので、ソフトウェアの H.265 は AV1 を再生できない端末にだけ届く
+ *
+ * `why` は使わない段があるときの理由。`off` は「使わない」を選んでいる、`no-av1` は AV1 を出せない段がある。
+ * `av1Gpu` は AV1 を GPU で出せるか (H.265 のときだけ呼ぶ)。1080i の MPEG-2 を変換するかは呼ぶ側が見る
+ */
+export function softwareRungs(
+  codec: LadderCodec,
+  devices: readonly HwDevice[],
+  av1Gpu: () => boolean,
+): { usable: Set<number>; why: "off" | "no-av1" | null } {
+  const fits = [...liveLoads(codec).keys()];
+  if (codec === "av1") return { usable: new Set(fits), why: null };
+  if (
+    hwUsable(devices, "hevc").length > 0 &&
+    settings().liveHwChoice.hevc === HW_SOFTWARE
+  )
+    return { usable: new Set(), why: "off" };
+  const gpu = fits.length > 0 && av1Gpu();
+  const av1 = gpu ? null : liveLoads("av1");
+  const usable = fits.filter((rung) => av1 === null || av1.has(rung));
+  return {
+    usable: new Set(usable),
+    why: usable.length < fits.length ? "no-av1" : null,
+  };
 }
