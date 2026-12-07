@@ -462,7 +462,9 @@
             </span>
           {/if}
           {#if status.upload !== null || result !== null || phase === "sending"}
-            {@render cancelButton(phase === "applying" || storageBusy !== null)}
+            {@render cancelButton(
+              phase === "applying" || storageBusy === "choose",
+            )}
           {/if}
         </div>
         {#if resumable && status.prepared}

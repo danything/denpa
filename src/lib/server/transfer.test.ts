@@ -725,7 +725,7 @@ describe("コピーせずに使う保存先", () => {
     expect(chosen.blocked).toBe(false);
     expect(chosen.files.present).toBe(1);
     expect(existsSync(libraryJson(where))).toBe(false);
-    // 選んだ場所は確かめ直しても使う
+    // 選んだ場所は再確認しても使う
     expect((await transfer.check()).storage).toBe(root);
 
     const back = await chooseTransferStorage(
@@ -883,7 +883,7 @@ describe("コピーせずに使う保存先", () => {
     transfer.cancel();
   });
 
-  test("選んだ場所を見ている間は、取消・取り込み・確かめ直し・ほかの選び直しを断る", async () => {
+  test("選んだ場所を見ている間は、取消・取り込み・再確認・ほかの保存先の選択を断る", async () => {
     const where = await prepared();
     const { root } = hdd(`hdd-looking-${counter}`);
     const pending = transfer.chooseStorage(root, "win32");

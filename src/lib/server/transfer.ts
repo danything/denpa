@@ -1060,7 +1060,7 @@ async function inspectAsync(storage: string): Promise<CheckResult> {
   });
   const seen = new Map<string, Seen>();
   const queue = [...paths];
-  // NAS に一度に投げすぎないよう、LOOK_PARALLEL 本ずつ見る
+  // NAS へ同時に出すリクエストを LOOK_PARALLEL 個までにする
   await Promise.all(
     Array.from({ length: LOOK_PARALLEL }, async () => {
       for (let path = queue.pop(); path !== undefined; path = queue.pop())
@@ -1115,8 +1115,7 @@ export async function check(): Promise<CheckResult> {
  * 置き場に無い録画があれば、`force` が無い限り断る (無い行は起動直後の照合が削除済みにする)。
  * 呼んだ側がプロセスを終える (`restartSoon`)。
  *
- * 置き場は同期で見る (`inspect`)。NAS の共有でも同期のままにするのは、ここで待つと間に取消や選び直しが入り、
- * 確かめた中身と `ready/` に置くものがずれるため。取り込みは 1 回だけで、このあとすぐ再起動する
+ * 置き場は同期で見る (`inspect`)。NAS の共有でも同期のままにするのは、取り込みは 1 回だけで、このあとすぐ再起動するため
  */
 export function apply(force: boolean): CheckResult {
   if (working) throw new TransferError(409, "確かめている最中です");
@@ -1268,7 +1267,7 @@ export async function chooseStorage(
     rmSync(storageChoice(), { force: true });
     return inspect();
   }
-  // 見ている間は、取り込み・取消・確かめ直し・ほかの選び直しを「確かめている最中です」で断る (staging の DB を消されないように)
+  // 見ている間は、取り込み・取消・再確認・ほかの保存先の選択を「確かめている最中です」で断る (staging の DB を消されないように)
   working = true;
   try {
     const result = await inspectAsync(path);
