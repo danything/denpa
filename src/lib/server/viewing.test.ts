@@ -165,7 +165,7 @@ describe("開いたときに先回りする形式と局", () => {
   test("自動なら家の中は MPEG-2、外は AV1。選んだものは場所によらずそれ", () => {
     expect(warmFormat("auto", true)).toBe("raw");
     expect(warmFormat("auto", false, "mpeg2", gpu3)).toBe("av1");
-    // GPU で AV1 をエンコードできなければ、外の先回りも H.265 か H.264
+    // AV1 をその場でエンコードできなければ、外の先回りも H.265 か H.264
     expect(warmFormat("auto", false, "mpeg2", ["hevc", "h264"])).toBe("hevc");
     expect(warmFormat("auto", false, "mpeg2", ["h264"])).toBe("h264");
     expect(warmFormat("av1", true)).toBe("av1");
@@ -269,7 +269,7 @@ describe("形式をサーバに選ばせる (codec=auto)", () => {
     expect(autoFormat({ ...base, formats: ["raw"], indoor: false })).toBeNull();
   });
 
-  test("H.265 はライブで GPU のときだけ。追っかけでは出さない", () => {
+  test("H.265 はライブでその場でエンコードできるとき (`live` にあるとき) だけ。追っかけでは出さない", () => {
     const formats = ["hevc", "h264"] as const;
     expect(
       autoFormat({

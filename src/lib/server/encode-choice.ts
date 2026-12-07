@@ -28,6 +28,7 @@ import {
   manualChoice,
   SOFTWARE_CODECS,
 } from "../hw";
+import { type Rung, rungLabel } from "../rungs";
 import { config } from "./config";
 import { now, orm } from "./db";
 import { liveRssInUse } from "./device-use";
@@ -51,11 +52,18 @@ import {
   memoryHalf,
   transcodeRss,
 } from "./encode-memory";
-import { type Limit, recordBudget } from "./encode-room";
+import { CPU, type Limit, recordBudget } from "./encode-room";
 import { hwChain, type HwDevice, hwEncode, type HwWay } from "./hwenc";
+import { isLadderCodec, softwareRungs } from "./live-load";
 import { MEASURE_POINTS } from "./measure-material";
-import { deviceModel } from "./measure-read";
 import {
+  deviceModel,
+  LADDER_ENCODERS,
+  LADDER_RUNGS,
+  SOFTWARE_LIVE_SPEED,
+} from "./measure-read";
+import {
+  hasEncoder,
   measuredRows,
   type MeasureRow,
   readLink,
@@ -427,7 +435,11 @@ function encoderLabel(
   devices: readonly HwDevice[],
 ): string {
   if (encoder === HW_SOFTWARE)
-    return codec === "av1" ? "ソフトウェア (SVT-AV1)" : "ソフトウェア (x264)";
+    return codec === "av1"
+      ? "ソフトウェア (SVT-AV1)"
+      : codec === "hevc"
+        ? "ソフトウェア (x265)"
+        : "ソフトウェア (x264)";
   return devices.find((d) => d.path === encoder)?.label ?? encoder;
 }
 
@@ -458,6 +470,69 @@ interface ChoiceView {
   liveDetail: { codec: HwCodec; rows: ChoiceDetailRow[] }[];
 }
 
+/** 段の名前 (「720p」)。段 0 は「1080p」 */
+function rungName(rung: Rung): string {
+  return rungLabel(rung) ?? "1080p";
+}
+
+/**
+ * **ライブのソフトウェアの AV1・H.265 の行** (設定の画面の「詳しく」)。速さは軽い段から並べ、間に合わない段で止める
+ * (「360p 2.8 倍速・540p 1.9 倍速・720p 間に合わない」)。使える段 (`usable`) は `live.softwareFits` と同じ決め方で、呼ぶ側が渡す
+ */
+function ladderRow(
+  codec: "av1" | "hevc",
+  rows: readonly MeasureRow[],
+  usable: ReadonlySet<Rung>,
+  devices: readonly HwDevice[],
+  why: string | null,
+): ChoiceDetailRow {
+  const speeds: string[] = [];
+  /** 間に合うか間に合わないかが分かった段があるか */
+  let measured = false;
+  /** 速さが 1.25 倍に届いた段があるか (CPU かメモリが足りずに使わないときの理由に使う) */
+  let fast = false;
+  /** 止めた段で、失敗したか測っている途中か (いちばん軽い段で止めたときは理由の欄にも同じ文を出す) */
+  let stopped: string | null = null;
+  for (const rung of [...LADDER_RUNGS].sort((a, b) => b - a)) {
+    const own = rowsFor(rows, CPU, codec, rung);
+    const speed = liveSpeed(own, MEASURE_POINTS);
+    // 間に合わないのは、`unfit` の行か、測り終えて 1.25 倍に届かない段だけ
+    if (
+      own.some((r) => r.unfit) ||
+      (speed !== null && speed < SOFTWARE_LIVE_SPEED)
+    ) {
+      measured = true;
+      speeds.push(`${rungName(rung)} 間に合わない`);
+      break;
+    }
+    if (speed === null) {
+      // 失敗した行は 1 日あけて、ほかと並んで測った行と位置の欠けた行は次に測る。行が無ければ何も書かずに止める
+      if (own.some((r) => r.error !== null)) stopped = "測るのに失敗しました";
+      else if (own.length > 0) stopped = "測っています";
+      if (stopped !== null) speeds.push(`${rungName(rung)} ${stopped}`);
+      break;
+    }
+    measured = true;
+    fast = true;
+    speeds.push(`${rungName(rung)} ${speed.toFixed(1)} 倍速`);
+  }
+  const best = Math.min(...usable) as Rung;
+  return {
+    label: encoderLabel(HW_SOFTWARE, codec, devices),
+    size: "",
+    quality: "",
+    speed: speeds.join("・"),
+    note: !measured
+      ? (stopped ?? "まだ測っていません")
+      : usable.size > 0
+        ? `${rungName(best)} まで間に合います`
+        : (why ??
+          (fast
+            ? "CPU かメモリが足りないため使いません"
+            : "360p でも間に合いません")),
+  };
+}
+
 /** 速さを「1 時間の録画に 9 分」の形にする */
 function perHour(speed: number | null): string {
   if (speed === null) return "";
@@ -469,11 +544,13 @@ function perHour(speed: number | null): string {
 
 /**
  * **設定の画面に出す、自動で選んだものと注意。** `waiting` は測るのを待っている理由、`software` は待っているのが
- * ライブのソフトウェアの AV1・H.265 か (`encode-measure.measureStatus`)
+ * ライブのソフトウェアの AV1・H.265 か、`gpu` は GPU のエンコーダか (`encode-measure.measureStatus`)
  */
 export function choiceView(
   waiting: "conversion" | "encode" | "memory" | "material" | null,
   software = false,
+  /** 待っているのが GPU のエンコーダか (`encode-measure.measureStatus`) */
+  gpu = false,
 ): ChoiceView {
   const devices = hwEncode().devices;
   const values = settings();
@@ -500,16 +577,53 @@ export function choiceView(
   const liveDetail: ChoiceView["liveDetail"] = [];
   const liveRows = measuredRows("live");
   let slow = false;
+  // AV1 を GPU で出せるか (ライブの列と同じく、手で選んだものも見る)
+  const av1Gpu = () =>
+    chooseLive({
+      codec: "av1",
+      ...liveInput("av1", devices, liveRows),
+      manual: manualChoice(values.liveHwChoice, devices, "av1", true),
+    }).devices.length > 0;
+  /** ソフトウェアの AV1・H.265 を使える段と理由 (`live-load.softwareRungs`。ライブの `live.softwareFits` と同じ決まり) */
+  const ladder = (
+    codec: HwCodec,
+  ): { usable: Set<Rung>; why: string | null } | null => {
+    // ffmpeg にそのエンコーダがあると分かっているときだけ行を出す (まだ読んでいなければ出さない)
+    if (!isLadderCodec(codec) || hasEncoder(LADDER_ENCODERS[codec]) !== true)
+      return null;
+    const { usable, why } = softwareRungs(codec, devices, av1Gpu);
+    return {
+      usable: usable as Set<Rung>,
+      why:
+        why === "off"
+          ? "「使わない」を選んでいるため使いません"
+          : why === "no-av1"
+            ? "AV1 を出せないため使いません"
+            : null,
+    };
+  };
   for (const codec of HW_CODECS) {
-    if (hwUsable(devices, codec).length === 0 && codec !== "h264") continue;
+    const soft = ladder(codec);
+    if (
+      hwUsable(devices, codec).length === 0 &&
+      codec !== "h264" &&
+      soft === null
+    )
+      continue;
     const input = liveInput(codec, devices, liveRows);
     const picked = chooseLive({ codec, ...input, manual: null });
+    const best =
+      soft === null || soft.usable.size === 0
+        ? null
+        : (Math.min(...soft.usable) as Rung);
     live[codec] =
       picked.devices.length > 0
         ? picked.devices.map((d) => encoderLabel(d, codec, devices)).join("・")
-        : codec === "h264"
+        : codec === "h264" || best === 0
           ? "ソフトウェア"
-          : "使わない";
+          : best !== null
+            ? `ソフトウェア (${rungName(best)} まで)`
+            : "使わない";
     const manual = manualChoice(values.liveHwChoice, devices, codec, true);
     if (codec === "h264" && manual === null && picked.slow) slow = true;
     const encoders = [
@@ -518,28 +632,41 @@ export function choiceView(
     ];
     liveDetail.push({
       codec,
-      rows: encoders.map((encoder) => {
-        const own = rowsFor(liveRows, encoder, codec);
-        const speed = liveSpeed(own, MEASURE_POINTS);
-        const latency = own
-          .filter((r) => r.error === null && r.latency_ms !== null)
-          .map((r) => r.latency_ms as number);
-        return {
-          label: encoderLabel(encoder, codec, devices),
-          size: "",
-          quality:
-            latency.length === 0
-              ? ""
-              : `遅れ ${(Math.max(...latency) / 1000).toFixed(1)} 秒`,
-          speed: speed === null ? "" : `${speed.toFixed(1)} 倍速`,
-          note:
-            speed === null
-              ? "まだ測っていません"
-              : speed >= 1
-                ? "実時間に間に合います"
-                : "実時間に間に合いません",
-        };
-      }),
+      rows: [
+        ...encoders.map((encoder) => {
+          const own = rowsFor(liveRows, encoder, codec);
+          const speed = liveSpeed(own, MEASURE_POINTS);
+          const latency = own
+            .filter((r) => r.error === null && r.latency_ms !== null)
+            .map((r) => r.latency_ms as number);
+          return {
+            label: encoderLabel(encoder, codec, devices),
+            size: "",
+            quality:
+              latency.length === 0
+                ? ""
+                : `遅れ ${(Math.max(...latency) / 1000).toFixed(1)} 秒`,
+            speed: speed === null ? "" : `${speed.toFixed(1)} 倍速`,
+            note:
+              speed === null
+                ? "まだ測っていません"
+                : speed >= 1
+                  ? "実時間に間に合います"
+                  : "実時間に間に合いません",
+          };
+        }),
+        ...(soft === null || codec === "h264"
+          ? []
+          : [
+              ladderRow(
+                codec as "av1" | "hevc",
+                liveRows,
+                soft.usable,
+                devices,
+                soft.why,
+              ),
+            ]),
+      ],
     });
   }
 
@@ -560,7 +687,11 @@ export function choiceView(
     notes.push("エンコーダを測るため、次の録画を待っています");
   // ソフトウェアの AV1・H.265 を待っているときは、画面の「再測定」の横の文 (`+page.svelte`) だけにする
   if (waiting === "conversion" && !software)
-    notes.push("ライブの変換が続いているため、GPU はまだ測っていません");
+    notes.push(
+      gpu
+        ? "ライブの変換が続いているため、GPU はまだ測っていません"
+        : "ライブの変換が続いているため、ソフトウェアのエンコーダはまだ測っていません",
+    );
 
   const detail = auto.codecs.map((plan) => {
     // 手で選んだコーデックは、手で選んだもの (`actual` の先頭) に印を付ける。「GPU を順番に使う」は GPU の全部

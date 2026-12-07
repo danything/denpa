@@ -523,7 +523,7 @@ export async function playbackPlan(
   }
   /*
    * H.265 は詰め替えだけ (エンコード済みの H.265 があるときだけ)。その場の変換では H.265 を作らない。
-   * ブラウザの H.265 は端末しだいで、AV1 か H.264 に変換すれば足りる (docs/encode.md「H.265 は GPU でだけ」)
+   * ブラウザの H.265 は端末しだいで、AV1 か H.264 に変換すれば足りる (docs/encode.md「録画の H.265 は GPU でだけエンコードする」)
    */
   const hevc = known.find((file) => file.codec === "hevc");
   if (hevc !== undefined) {
@@ -1293,7 +1293,7 @@ function viewerOf(asked: string | null): string | null {
  * `audio` は `playback` の `audios` の `id`。出せない形式は 404、枠が埋まっていれば 503。
  *
  * - `rung` (1〜3) は回線に合わせて下げた段 (`#lib/rungs.ts`)。エンコード済みと同じコーデックでも写さずに変換し、
- *   コーデックはサーバが `playable` から選ぶ (`live.rungCodec`)。H.265 のエンコード済みでも、GPU があれば H.265 のまま下げられる。
+ *   コーデックはサーバが `playable` から選ぶ (`live.rungCodec`)。H.265 のエンコード済みでも、GPU で出せれば H.265 のまま下げられる (エンコード済みはプログレッシブなので、ソフトウェアの x265 は使わない)。
  *   `mpeg2` では効かない (放送のまま流す)
  * - `codec=audio` は音声だけ (AAC 96k の fMP4。`audioOnlyArgs`)。段 3 でも足りないときの最後の手で、枠は使わない
  * - `offset` は `mpeg2` だけ。秒で探さずにそのバイト位置から流す (`rawResponse`)
@@ -1441,7 +1441,7 @@ export async function streamResponse(
   if (codec === "hevc" && rung === 0) error(404, "再生できない形式です");
 
   /*
-   * 段を下げるならコーデックはサーバが選ぶ。H.265・AV1 は GPU があるときだけ選ばれる (`live.rungCodec`)。
+   * 段を下げるならコーデックはサーバが選ぶ。H.265・AV1 は、GPU があるか、その段をソフトウェアで間に合うと測ったとき (元が 1080i の TS のときだけ) に選ばれる (`live.rungCodec`)。
    * 4K の局 (元の録画か、HLG のエンコード済み) は H.265 にエンコードしない (`live.liveRungCodec`。ライブと同じ)。
    * 元の録画が TS で送る 4K の局のもの (`broadcast` が `hevc`) も同じ
    */
@@ -1681,7 +1681,7 @@ export function withFallback(
  *
  * - `owner` (録画と観る画面。`?viewer=`) が同じ前の変換は、先に止めて枠を譲らせる (`transcode.yieldTranscodes`)。
  *   観る画面は飛ぶたびにリクエストし直すので、前の変換は要らない。止めないと、シークを続けて押したぶん枠が埋まる
- * - 変換できない (H.265 をエンコードできる GPU が無い) なら `"encoder"`、変換の枠が埋まっていれば `"busy"`。
+ * - 変換できない (H.265 をエンコードできる GPU が無い。エンコード済みの録画はプログレッシブなので、ソフトウェアの x265 は使わない) なら `"encoder"`、変換の枠が埋まっていれば `"busy"`。
  *   呼ぶ側は詰め替える (`?clean=1` なら `FAR` 秒手前までの始めてよいキーフレームから)。
  *   Chrome・Edge は印の付いた P のコマからでも始められ、断ると (503) そちらも観られなくなるため
  */

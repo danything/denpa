@@ -245,7 +245,7 @@ COPY patches/ /patches/
 #   pcm_s16le のデコーダは lavfi の音 (sine) を受ける。データ放送だけの局のライブの無音 (live.ts の SILENCE) と、イメージの確かめで使う
 # - エンコーダ: wrapped_avframe と pcm_s16le は `-f null` の既定。mpeg2video は GPU の試しの素材、mjpeg はサムネイル、
 #   rawvideo は CM 検出のロゴのコマ。libx265 はライブと追っかけ再生で、AV1 を再生できない端末に送る H.265 にだけ使う。
-#   録画は H.265 を GPU でだけエンコードする (docs/encode.md「H.265 は GPU でだけ」)。組んだあとに libx265 があるかも見る。
+#   録画は H.265 を GPU でだけエンコードする (docs/encode.md「録画の H.265 は GPU でだけエンコードする」)。組んだあとに libx265 があるかも見る。
 #   nvenc は amd64、rkmpp は arm64 だけで、相手の arch では configure が黙って外す
 # - パーサ: demuxer が頼るのに configure が自分で足さないもの。画像の *_pipe は区切りをパーサに任せる
 # - bsf: extract_extradata は libavformat が入力を調べるときに使う (無いと `-ss` で途中から読んだ MPEG-2 が次のシーケンスヘッダまで
