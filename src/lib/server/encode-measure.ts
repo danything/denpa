@@ -185,6 +185,8 @@ let current: Current | null = null;
 let waiting: GateWait | "material" | null = null;
 /** 待っているのが段ごとに測るソフトウェアの AV1・H.265 か (`measureStatus`。画面の文を分ける) */
 let waitingSoftware = false;
+/** 待っているのが GPU のエンコーダか (`measureStatus`。ほかはソフトウェアの x264・SVT-AV1 と、並べられる本数) */
+let waitingGpu = false;
 /** 古い組み合わせの行を消したか (組み合わせが変わるたびに 1 回) */
 let pruned: string | null = null;
 /** 読んだ素材と、そのときの更新時刻。素材を切り出し直したら読み直す */
@@ -862,6 +864,7 @@ async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
       if (!existsSync(materialPath(task.point))) {
         waiting = "material";
         waitingSoftware = false;
+        waitingGpu = false;
         return false;
       }
       const material = await loadMaterial(task.point, own.controller.signal);
@@ -939,6 +942,7 @@ async function step(): Promise<void> {
   if (!hasMaterial()) {
     waiting = "material";
     waitingSoftware = false;
+    waitingGpu = false;
     return;
   }
   const tasks = dueTasks({
@@ -965,6 +969,7 @@ async function step(): Promise<void> {
   }
   let reason: GateWait | null = null;
   let reasonSoftware = false;
+  let reasonGpu = false;
   for (const task of tasks) {
     if (task.mode === "unfit") continue;
     const { candidate } = task;
@@ -994,16 +999,19 @@ async function step(): Promise<void> {
       if (reason === null) {
         reason = wait;
         reasonSoftware = candidate.ladder;
+        reasonGpu = task.candidate.encoder !== "software";
       }
       continue;
     }
     waiting = null;
     waitingSoftware = false;
+    waitingGpu = false;
     if (!(await runTask(task, kind))) setTimeout(kick, 0);
     return;
   }
   waiting = reason;
   waitingSoftware = reasonSoftware;
+  waitingGpu = reasonGpu;
 }
 
 /** 測るものがあれば測り始める。測っている間は何もしない */
@@ -1093,10 +1101,13 @@ export function measureStatus(): {
   waiting: GateWait | "material" | null;
   /** 待っているのが段ごとに測るソフトウェアの AV1・H.265 か */
   software: boolean;
+  /** 待っているのが GPU のエンコーダか */
+  gpu: boolean;
 } {
   return {
     measuring: current !== null,
     waiting,
     software: waiting !== null && waitingSoftware,
+    gpu: waiting !== null && waitingGpu,
   };
 }

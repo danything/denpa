@@ -1778,7 +1778,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   emit("recordings");
 
   /*
-   * **エンコードするコーデックを先に決める。** H.265 は GPU でだけエンコードする (`SOFTWARE_CODECS`) ので、
+   * **エンコードするコーデックを先に決める。** 録画の H.265 は GPU でだけエンコードする (`SOFTWARE_CODECS`) ので、
    * いま H.265 をエンコードできる GPU が無ければ (抜いた・設定で外した) H.265 は飛ばし、
    * H.265 しか選んでいなければここで失敗にする。復号より前に決めるのは、作れないと分かっている
    * 再エンコードで復号に時間を掛けないため (元の TS は残るので、GPU を戻せば作り直せる)。

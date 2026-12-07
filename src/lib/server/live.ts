@@ -575,7 +575,7 @@ function broadcastFilters(smooth: boolean): string[] {
  *
  * ## H.265
  *
- * GPU があれば GPU で、無ければソフトウェアの x265 でエンコードする (`softwareArgs`)。ソフトウェアで流してよいかは選ぶ所
+ * GPU があれば GPU で、無ければソフトウェアの x265 でエンコードする (`softwareArgs`。AV1 を再生できない端末にだけ)。ソフトウェアで流してよいかは選ぶ所
  * (`softwareEncodes`) が決め、引数を組む所は決めない。測る側が、測る前に全部の候補の引数を組むため (`encode-measure.ts`)。
  * コンテナ内のタグは、ffmpeg には `hev1` で書かせ、サーバが `hvc1` にして配る (`HEV1`)。
  * 音声は H.264 と同じ AAC (`audioArgs`)
