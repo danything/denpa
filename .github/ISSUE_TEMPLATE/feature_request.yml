@@ -2,11 +2,16 @@ name: 機能要望
 description: こういうことがしたい
 labels: [enhancement]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        denpa は、誰もが設定を意識せずに使える形を目指しています。困っている場面を具体的に書いてもらえれば、設定を足さずに解決する形を一緒に探します。
+        画質や動作を細かく変える設定・設定ファイルを足す案は、そのままの形では入れません ([貢献の手引き](https://github.com/danything/denpa/blob/main/.github/CONTRIBUTING.md#設定を増やさない))。
   - type: textarea
     id: problem
     attributes:
       label: 困りごと・したいこと
-      description: 実装方法より先に「何がしたいか」を。そのほうが良いやり方を一緒に探せます
+      description: 実装方法より先に、どんな場面で何に困っているかを具体的に (端末・回線・場所など)。そのほうが良いやり方を一緒に探せます
       placeholder: 〜のとき〜できなくて困る / 〜できるようにしたい
     validations:
       required: true
