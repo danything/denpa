@@ -1042,6 +1042,12 @@ function inspect(
   }
 }
 
+/** `inspectAsync` が同時に見るファイルの数 */
+const LOOK_PARALLEL = 8;
+
+/** NAS の共有 (`\\host\share`) か */
+const isUnc = (path: string) => path.startsWith("\\\\");
+
 /**
  * `inspect` と同じものを、ファイルを非同期に見て返す。選んだ場所が NAS の共有 (UNC) だと 1 つずつ同期で見ると
  * その間サーバが止まるため。1 回目に見るファイルを集め、まとめて見てから、2 回目に結果を引いて数える
@@ -1053,9 +1059,12 @@ async function inspectAsync(storage: string): Promise<CheckResult> {
     return MISSING;
   });
   const seen = new Map<string, Seen>();
+  const queue = [...paths];
+  // NAS に一度に投げすぎないよう、LOOK_PARALLEL 本ずつ見る
   await Promise.all(
-    [...paths].map(async (path) => {
-      seen.set(path, await lookAsync(path));
+    Array.from({ length: LOOK_PARALLEL }, async () => {
+      for (let path = queue.pop(); path !== undefined; path = queue.pop())
+        seen.set(path, await lookAsync(path));
     }),
   );
   return inspect(storage, (path) => seen.get(path) ?? lookSync(path));
@@ -1091,7 +1100,11 @@ export async function check(): Promise<CheckResult> {
         throw error;
       }
     }
-    return inspect();
+    // NAS の共有を選んでいれば、ファイルを非同期に見る (1 つずつ同期で見ると、その間サーバが止まる)
+    const storage = chosenStorage();
+    return storage !== null && isUnc(storage)
+      ? await inspectAsync(storage)
+      : inspect();
   } finally {
     working = false;
   }
@@ -1100,7 +1113,10 @@ export async function check(): Promise<CheckResult> {
 /**
  * 取り込む。写しとロゴを `ready/` に移し、次の起動の最初で入れ替える (`swapAtBoot`)。
  * 置き場に無い録画があれば、`force` が無い限り断る (無い行は起動直後の照合が削除済みにする)。
- * 呼んだ側がプロセスを終える (`restartSoon`)
+ * 呼んだ側がプロセスを終える (`restartSoon`)。
+ *
+ * 置き場は同期で見る (`inspect`)。NAS の共有でも同期のままにするのは、ここで待つと間に取消や選び直しが入り、
+ * 確かめた中身と `ready/` に置くものがずれるため。取り込みは 1 回だけで、このあとすぐ再起動する
  */
 export function apply(force: boolean): CheckResult {
   if (working) throw new TransferError(409, "確かめている最中です");
@@ -1213,6 +1229,14 @@ export function storageRefusal(
   if (!storageSelectable(platform))
     return new TransferError(404, "この denpa では保存先を選べません");
   if (working) return new TransferError(409, "確かめている最中です");
+  return stateRefusal(platform);
+}
+
+/**
+ * `storageRefusal` のうち、確かめている最中か (`working`) のほかを見る。
+ * `chooseStorage` が選んだ場所を見終えたあとに見直すのに使う (そのときは自分が `working` を立てている)
+ */
+function stateRefusal(platform: string): TransferError | null {
   if (existsSync(join(ready(), DB_ENTRY)))
     return new TransferError(
       409,
@@ -1244,14 +1268,20 @@ export async function chooseStorage(
     rmSync(storageChoice(), { force: true });
     return inspect();
   }
-  const result = await inspectAsync(path);
-  // 見ている間に取り込みや取消が進んでいれば、書かずに断る
-  const again = storageRefusal(platform);
-  if (again !== null) throw again;
-  const inUse = inUseRefusal(path, result);
-  if (inUse !== null) throw new TransferError(409, inUse);
-  writeFileSync(storageChoice(), JSON.stringify({ path }));
-  return result;
+  // 見ている間は、取り込み・取消・確かめ直し・ほかの選び直しを「確かめている最中です」で断る (staging の DB を消されないように)
+  working = true;
+  try {
+    const result = await inspectAsync(path);
+    // 見ている間に変わりうるもの (録画やルールができた・設定の「録画」で保存先を選んだ) を見直す
+    const again = stateRefusal(platform);
+    if (again !== null) throw again;
+    const inUse = inUseRefusal(path, result);
+    if (inUse !== null) throw new TransferError(409, inUse);
+    writeFileSync(storageChoice(), JSON.stringify({ path }));
+    return result;
+  } finally {
+    working = false;
+  }
 }
 
 /**
@@ -1332,9 +1362,10 @@ export function swapAtBoot(): "none" | "swapped" | "storage" {
     !existsSync(`${config.dbPath}.before-import-${at}`)
   ) {
     /*
-     * 読めなければ (壊れている・ロックされている)、ログに出して入れ替えを進める。取り込みを押せたのは今の DB が空だったときだけで、
+     * 読めなければ (壊れている)、ログに出して入れ替えを進める。取り込みを押せたのは今の DB が空だったときだけで、
      * 今の DB は `*.before-import-<時刻>` に退けるだけで消さないので、あとから戻せる。
-     * 入れ替えずに止めると、読めない DB のまま起動することになる
+     * 入れ替えずに止めると、読めない DB のまま起動することになる。
+     * Windows では、ほかのソフトが DB を開いたままだと退ける rename が失敗し、閉じるまで起動が止まる
      */
     let empty = true;
     try {
@@ -1504,7 +1535,7 @@ function placeMarker(
     // 繋がっていても書けない (権限・Mac のプライバシー保護・SYSTEM で動いている) ときは、選ぶときと同じ直し方を出す
     if (code === "EPERM" || code === "EACCES")
       return {
-        message: `${writeFailure(target.path, target.path.startsWith("\\\\"), thrown)}。直してから ${machineName()} を再起動するか、「取消」を押してください`,
+        message: `${writeFailure(target.path, isUnc(target.path), thrown)}。直してから ${machineName()} を再起動するか、「取消」を押してください`,
         reason: (thrown as Error).message,
       };
     return unreachable((thrown as Error).message);

@@ -883,6 +883,30 @@ describe("コピーせずに使う保存先", () => {
     transfer.cancel();
   });
 
+  test("選んだ場所を見ている間は、取消・取り込み・確かめ直し・ほかの選び直しを断る", async () => {
+    const where = await prepared();
+    const { root } = hdd(`hdd-looking-${counter}`);
+    const pending = transfer.chooseStorage(root, "win32");
+    const busy = { status: 409, message: "確かめている最中です" };
+    const thrown = (run: () => unknown) => {
+      try {
+        run();
+      } catch (error) {
+        return error;
+      }
+      return null;
+    };
+    expect(thrown(() => transfer.cancel())).toMatchObject(busy);
+    expect(thrown(() => transfer.apply(false))).toMatchObject(busy);
+    await expect(transfer.check()).rejects.toMatchObject(busy);
+    await expect(transfer.chooseStorage(root, "win32")).rejects.toMatchObject(
+      busy,
+    );
+    expect((await pending).storage).toBe(root);
+    expect(existsSync(join(where.data, "transfer", "storage.json"))).toBe(true);
+    transfer.cancel();
+  });
+
   test("設定の「録画」で保存先を選んであれば、ここでは選べない", async () => {
     const where = await prepared();
     const { volume } = hdd(`hdd-chosen-${counter}`);

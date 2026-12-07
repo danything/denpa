@@ -462,7 +462,7 @@
             </span>
           {/if}
           {#if status.upload !== null || result !== null || phase === "sending"}
-            {@render cancelButton(phase === "applying")}
+            {@render cancelButton(phase === "applying" || storageBusy !== null)}
           {/if}
         </div>
         {#if resumable && status.prepared}
@@ -666,7 +666,7 @@
               <button
                 type="button"
                 class="small"
-                disabled={busy}
+                disabled={busy || storageBusy !== null}
                 onclick={recheck}
                 data-testid="transfer-recheck">再確認</button
               >
@@ -674,7 +674,7 @@
                 <button
                   type="button"
                   class="small danger"
-                  disabled={busy}
+                  disabled={busy || storageBusy !== null}
                   onclick={() => {
                     forcing.fire();
                     void apply(true);
@@ -685,7 +685,7 @@
                 <button
                   type="button"
                   class="small outline danger"
-                  disabled={busy}
+                  disabled={busy || storageBusy !== null}
                   onclick={() => forcing.arm(0)}
                   data-testid="transfer-force">このまま取り込む</button
                 >
@@ -696,7 +696,7 @@
               <button
                 type="button"
                 class="small"
-                disabled={busy}
+                disabled={busy || storageBusy !== null}
                 onclick={() => apply(false)}
                 data-testid="transfer-apply"
               >
