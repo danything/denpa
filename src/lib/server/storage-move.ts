@@ -55,7 +55,7 @@ import {
 } from "./storage-check";
 import { copyFile, PARTIAL, Stopped } from "./storage-copy";
 import { freeAndTotal } from "./storage-volumes";
-import { storageState } from "./storage-watch";
+import { probe, storageState } from "./storage-watch";
 import { busy as transferBusy, restartSoon } from "./transfer";
 import { running as importRunning } from "./ts-import";
 import { openConnections } from "./ws";
@@ -393,6 +393,10 @@ interface Pass {
   id: string;
   /** 元に繋がっているか。繋がらなければ理由 */
   fromCheck: () => string | null;
+  /** 元の目印ファイルの `id`。目印ファイルが無ければ null (開けるかだけを見る) */
+  fromId: string | null;
+  /** UNC の元を、消えたと決める直前に確かめて読めなかったときに投げるもの */
+  fromLost: () => Error;
   /** 新しい保存先に繋がらないときの理由 */
   toReason: string;
   /** 移す先に前からあるファイルと比べるときに、更新時刻の違いを 2 秒まで同じとみなす (最初の場所へ戻すとき。FAT の刻み) */
@@ -402,7 +406,8 @@ interface Pass {
 /**
  * 1 周たどって、元と新しい保存先を合わせる (初めの 1 周・追いつく周・最後の 1 周)。
  * 一覧と比べて、新しいものと大きさか更新時刻が変わったものをコピーし、元から消えたものを新しい保存先と一覧から消す。
- * **周の初めと、元から消えたと決める前に、両方に繋がっているかを確かめる。** 新しい保存先はフォルダを作る前にも確かめる
+ * **周の初めと、元から消えたと決める前に、両方に繋がっているかを確かめる。** 新しい保存先はフォルダを作る前にも確かめる。
+ * UNC の元は、消えたと決める直前にその場で目印ファイルを確かめ (`storage-watch.probe`)、読めなければ `fromLost` を投げる
  */
 async function syncPass(pass: Pass): Promise<void> {
   const checkFrom = () => {
@@ -411,6 +416,12 @@ async function syncPass(pass: Pass): Promise<void> {
   };
   const checkTo = () => {
     if (!hasMarker(pass.to, pass.id)) throw new MoveStop(pass.toReason);
+  };
+  // Windows は届かない UNC を ENOENT に読み替え、`fromCheck` は UNC では 5 分ごとの確認の結果を返す。
+  // そのため UNC の元は、消えたと決める直前にその場で目印ファイルを確かめ、読めなければ何も消さない
+  const confirmFrom = async () => {
+    if (isUnc(pass.from) && (await probe(pass.from, pass.fromId)) !== "ok")
+      throw pass.fromLost();
   };
   checkFrom();
   checkTo();
@@ -491,6 +502,7 @@ async function syncPass(pass: Pass): Promise<void> {
       const code = (thrown as NodeJS.ErrnoException).code;
       // コピーの途中で元が消えた (照合や削除が消した)。止めずに、元から消えたものとして扱う
       if (code === "ENOENT" && !existsSync(join(pass.from, rel))) {
+        await confirmFrom();
         stats.delete(rel);
         continue;
       }
@@ -509,6 +521,7 @@ async function syncPass(pass: Pass): Promise<void> {
   if (gone.length === 0) return;
   checkFrom();
   checkTo();
+  await confirmFrom();
   for (const entry of gone) {
     // 前からあったものは、移す先のファイルとして残す
     if (entry.pre !== true) {
@@ -546,6 +559,8 @@ function movePass(move: LibraryMove): Pass {
     to: move.to,
     id: move.id,
     fromCheck: currentCheck,
+    fromId: chosenLibrary()?.id ?? null,
+    fromLost: () => new PassSkipped(),
     toReason: TO_UNREACHABLE,
     loose: toFirst(move.to),
   };
@@ -1449,6 +1464,8 @@ async function confirmOrRevert(
         previousReachable(cleanup.from, cleanup.fromId)
           ? null
           : PREVIOUS_UNREACHABLE,
+      fromId: cleanup.fromId,
+      fromLost: () => new MoveStop(PREVIOUS_UNREACHABLE),
       toReason: TO_UNREACHABLE,
       loose: toFirst(config.encodedDir),
     });
@@ -1535,11 +1552,11 @@ export function storageTick(): void {
 /** 設定の「録画」の「保存先」に出すもの (`load` の `storage`) */
 export interface StorageView {
   path: string;
-  /** 今の保存先の空き。繋がらない間は 0 */
-  free: number;
+  /** 今の保存先の空き。繋がらない間は null */
+  free: number | null;
   choosable: boolean;
   /** Windows か (ネットワークの共有を入れる欄を出す) */
-  unc: boolean;
+  windows: boolean;
   /** 2 回続けて読めなかったら `missing`・`foreign` (`storage-watch.storageState`) */
   state: StorageState;
   rawKept: boolean;
@@ -1576,11 +1593,14 @@ export function storageView(choosable: boolean): StorageView {
   const wait = move !== undefined || pending !== null ? waitingFor() : null;
   return {
     path: config.encodedDir,
-    // UNC の保存先は、5 分ごとの確認で読めた間だけ測る (`storage.reachable` は確認の結果だけを返す)
+    // UNC の保存先は、5 分ごとの確認で読めた間だけ測る (`storage.reachable` は確認の結果だけを返す)。
+    // 読めた間は同期で測るので、確認のあとに NAS が落ちると、この 1 回は SMB の応答を待つ
     free:
-      state === "ok" && reachable() ? freeAndTotal(config.encodedDir).free : 0,
+      state === "ok" && reachable()
+        ? freeAndTotal(config.encodedDir).free
+        : null,
     choosable,
-    unc: process.platform === "win32",
+    windows: process.platform === "win32",
     state,
     rawKept: settings().keepOriginal,
     rawDir: config.rawDir,

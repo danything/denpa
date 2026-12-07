@@ -35,6 +35,7 @@ const storage = await import("./storage");
 const { libraryFile, load, markerName, saveFile, currentFile, reachable } =
   storage;
 const move = await import("./storage-move");
+const watch = await import("./storage-watch");
 const { copyFile, placeFile, PARTIAL, Stopped } =
   await import("./storage-copy");
 
@@ -1180,10 +1181,48 @@ describe("進み具合", () => {
 });
 
 describe("保存先の表示", () => {
-  test("今の保存先に繋がらない間は、空きを 0 にする", () => {
+  test("今の保存先に繋がらない間は、空きを出さない (null)", () => {
     chosen();
     expect(move.storageView(true).free).toBeGreaterThan(0);
     rmSync(join(current, markerName(OLD)));
-    expect(move.storageView(true).free).toBe(0);
+    expect(move.storageView(true).free).toBeNull();
+  });
+});
+
+describe("UNC の保存先から移す", () => {
+  test("確認で覚えた結果が読めたままでも、その場で目印ファイルを読めなければ、新しい保存先のファイルを消さず、一覧で消えたことにもしない", async () => {
+    // Linux では `\\nas\denpa` は今のフォルダの中の 1 つの名前になる。一時フォルダの中に作る
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      current = `\\\\nas${n}\\denpa`;
+      config.encodedDir = current;
+      mkdirSync(current);
+      chosen();
+      storage.rememberProbe(true);
+      put(current, "a.mkv", "aaa");
+      await startAndSettle(next);
+      expect(readFileSync(join(next, "a.mkv"), "utf8")).toBe("aaa");
+      // NAS が落ちた。Windows は届かない UNC を ENOENT に読み替えるので、元のファイルが消えたように見える
+      rmSync(join(current, "a.mkv"));
+      watch.probeForTest({ look: async () => "missing", timeout: 1000 });
+      move.resetForTest();
+      await move.moveTick();
+      await move.settled();
+      expect(storage.reachable()).toBe(true);
+      expect(readFileSync(join(next, "a.mkv"), "utf8")).toBe("aaa");
+      expect([...move.readList().entries.keys()]).toEqual(["a.mkv"]);
+      expect(currentFile()?.move?.state).toBe("copying");
+      // その場で読めれば、消えたものとして消す
+      watch.probeForTest({ look: async () => "ok", timeout: 1000 });
+      move.resetForTest();
+      await move.moveTick();
+      await move.settled();
+      expect(existsSync(join(next, "a.mkv"))).toBe(false);
+      expect(move.readList().entries.size).toBe(0);
+    } finally {
+      watch.probeForTest(null);
+      process.chdir(cwd);
+    }
   });
 });

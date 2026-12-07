@@ -88,9 +88,12 @@ export async function look(
 
 /**
  * 打ち切り付きで 1 回確かめる。前の stat が終わっていなければ出さずに読めなかったことにする
- * (`INFLIGHT_LIMIT` を過ぎていれば捨てて出し直す)
+ * (`INFLIGHT_LIMIT` を過ぎていれば捨てて出し直す)。保存先を移す周も、UNC の元から消えたと決める直前にこれで確かめる (`storage-move.syncPass`)
  */
-async function probe(dir: string, id: string | null): Promise<StorageState> {
+export async function probe(
+  dir: string,
+  id: string | null,
+): Promise<StorageState> {
   if (inflight !== null && Date.now() - inflight.at < INFLIGHT_LIMIT)
     return "missing";
   const run = seam.look(dir, id).finally(() => {

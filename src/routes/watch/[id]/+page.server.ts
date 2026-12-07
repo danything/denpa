@@ -105,9 +105,17 @@ export async function load({ params, url }) {
     indoor: viewing.indoor,
     /**
      * 保存先に繋がっているか (`storage.reachable`) と、その場所。繋がらない間は、再生できなかったときの理由を
-     * 「保存先 (<場所>) に繋がりません」にする (`player/core-recording.svelte.ts`)
+     * 「保存先 (<場所>) に繋がりません」にする (`player/core-recording.svelte.ts`)。
+     * 保存先にファイルの無い録画 (元の TS の置き場にだけある録画) は、繋がっているとして渡す
      */
-    storage: { reachable: reachable(), path: config.encodedDir },
+    storage: {
+      reachable:
+        (recording.library_path === null &&
+          recording.hevc_path === null &&
+          recording.alt_path === null) ||
+        reachable(),
+      path: config.encodedDir,
+    },
   };
 }
 

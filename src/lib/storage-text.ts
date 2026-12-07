@@ -3,6 +3,8 @@
  * 画面からも読める所に置く ([docs/library.md](../../docs/library.md#保存先が外れたとき))
  */
 
+import { size } from "./format";
+
 /** 今の保存先の状態。`missing` は開けない、`foreign` は開けるが自分の目印ファイルが無い (別のディスクが同じ場所に付いている) */
 export type StorageState = "ok" | "missing" | "foreign";
 
@@ -20,13 +22,9 @@ export function storageBackText(path: string): string {
   return `保存先 (${path}) に繋がりました。待っていたエンコードを始めます`;
 }
 
-/** 移す量の大きさ。1 TB からは小数 1 桁の TB、1 GB からは GB、それより小さければ MB */
+/** 空きと移す量の大きさ (`format.size`)。空きが無いときと移し始めは「-」ではなく「0 MB」 */
 export function storageBytes(bytes: number): string {
-  const tb = bytes / 1024 ** 4;
-  if (tb >= 1) return `${tb.toFixed(1)} TB`;
-  const gb = bytes / 1024 ** 3;
-  if (gb >= 1) return `${Math.floor(gb)} GB`;
-  return `${Math.floor(bytes / 1024 ** 2)} MB`;
+  return bytes <= 0 ? "0 MB" : size(bytes);
 }
 
 /** 残りの見込み (「残り約 2 時間」)。見積もれなければ空 */
@@ -38,7 +36,7 @@ export function storageEta(ms: number | null): string {
   return `残り約 ${Math.round(minutes / 60)} 時間`;
 }
 
-/** 移している途中の進み具合 (「1.2 TB 中 300 GB (24%)・残り約 2 時間」) */
+/** 移している途中の進み具合 (「1.2 TB 中 300.0 GB (24%)・残り約 2 時間」) */
 export function storageProgress(
   done: number,
   total: number,

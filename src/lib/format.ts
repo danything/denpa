@@ -205,8 +205,11 @@ export function recordedDuration(recording: {
     : duration(recording.start_at, recording.end_at);
 }
 
+/** 大きさ。1 TB からは TB、1 GB からは GB (どちらも小数 1 桁)、それより小さければ MB。0 以下は「-」 */
 export function size(bytes: number): string {
   if (bytes <= 0) return "-";
+  const tb = bytes / 1024 ** 4;
+  if (tb >= 1) return `${tb.toFixed(1)} TB`;
   const gb = bytes / 1024 ** 3;
   return gb >= 1
     ? `${gb.toFixed(1)} GB`

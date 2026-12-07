@@ -213,7 +213,9 @@ export function reachable(): boolean {
  * 5 分ごとの確認 (`storage-watch.watchStorage`) で、自分の目印ファイルを読めたか。まだ確かめていなければ null。
  * **UNC (NAS) の保存先は、`reachable()` がファイルシステムに触らず、この値だけを返す** (null と偽は繋がらない)。NAS が落ちていると
  * SMB の応答を数十秒待ち、その間 bun のイベントループが止まるため。起動したときは、エンコードなどを始める前に 1 回確かめる (`runtime.ts`)。
- * ローカルのボリュームは、その場で目印ファイルを確かめる
+ * ローカルのボリュームは、その場で目印ファイルを確かめる。
+ * 確認で読めた間は、残量の定期チェック (`disk.checkDisk`・`disk.measure`) と設定の「保存先」の空き (`storage-move.storageView` の
+ * `freeAndTotal`) が UNC を同期で読む。確認のあとに NAS が落ちると、その 1 回は SMB の応答を待つ
  */
 let probed: boolean | null = null;
 

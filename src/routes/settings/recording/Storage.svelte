@@ -18,7 +18,7 @@
    * **録画の保存先** (`ENCODED_DIR`。docs/library.md の「置き場を別のディスクに移す」)。1 行目に今の保存先のパスと空き、見出しの右に「変更」。
    *
    * - 「変更」で開くダイアログに、サーバが並べたボリュームを 1 行 1 件で出す (`GET /settings/recording/storage/volumes`)。
-   *   フォルダはたどらない。Windows だけ、一覧の下にネットワークの共有 (`\\nas\share\denpa`) を入れる欄を置く
+   *   フォルダはたどらない。一覧の下の「再読み込み」で取得し直す。Windows だけ、一覧の下にネットワークの共有 (`\\nas\share\denpa`) を入れる欄を置く
    * - 選ぶと確かめた結果を出し (`storageCheck`)、「開始」で移し始める (`storageMove`)。移さずに切り替える・選び直すときは
    *   「切り替え」→「切り替えを確定」の 2 回押し (`confirm`)
    * - 移している途中の進み具合・待っているもの・「再試行」「中断」、前の保存先の「片付けを中断」、切り替えを待つ間の「取消」は節の中に出す
@@ -58,6 +58,20 @@
     unc = "";
     confirming.fire();
     dialog?.showModal();
+    await loadVolumes();
+  }
+
+  /**
+   * ボリュームの一覧を取得する (開いたときと「再読み込み」)。読み直したら、選んでいたボリュームと確かめた結果を捨てる
+   * (選んだボリュームが見つからないと断られたときに押す)
+   */
+  async function loadVolumes(): Promise<void> {
+    if (chosen !== null && "volume" in chosen) {
+      chosen = null;
+      check = null;
+    }
+    message = null;
+    confirming.fire();
     busy = "list";
     try {
       const res = await fetch(resolve("settings/recording/storage/volumes"));
@@ -196,7 +210,7 @@
 
     <p class="storage-now" data-testid="storage-now">
       <span class="mono" data-testid="storage-path">{storage.path}</span>
-      {#if storage.state === "ok"}<span class="muted num"
+      {#if storage.free !== null}<span class="muted num"
           >・空き {storageBytes(storage.free)}</span
         >{/if}
     </p>
@@ -346,7 +360,17 @@
           {/each}
         </div>
       {/if}
-      {#if storage.unc}
+      {#if volumes !== null || busy !== "list"}
+        <button
+          type="button"
+          class="small secondary outline reload"
+          disabled={busy !== null}
+          onclick={() => void loadVolumes()}
+          data-testid="storage-volumes-reload"
+          >{busy === "list" ? "読み込んでいます…" : "再読み込み"}</button
+        >
+      {/if}
+      {#if storage.windows}
         <form
           class="unc"
           onsubmit={(event) => {
@@ -457,6 +481,9 @@
   }
   .volume-label {
     font-size: var(--dp-text-base);
+  }
+  .reload {
+    margin-top: var(--dp-space-2);
   }
   .unc {
     display: flex;

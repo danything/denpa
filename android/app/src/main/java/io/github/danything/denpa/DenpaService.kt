@@ -203,6 +203,9 @@ class DenpaService : Service() {
         override fun onReceive(context: Context, intent: Intent) = prepareVolumes()
     }
 
+    /** [mounted] を登録できたか。onCreate が途中で例外を出したあとの onDestroy で、登録していないものを外さない */
+    private var mountedRegistered = false
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -229,6 +232,7 @@ class DenpaService : Service() {
             worker,
             Context.RECEIVER_NOT_EXPORTED,
         )
+        mountedRegistered = true
         agent = Slot("エージェント", AGENT_TAG, agentFile) { Launch(emptyList(), agentEnvironment()) }
         server = serverSlot()
         slots = listOfNotNull(agent, server)
@@ -273,7 +277,10 @@ class DenpaService : Service() {
 
     override fun onDestroy() {
         instance = null
-        unregisterReceiver(mounted)
+        if (mountedRegistered) {
+            unregisterReceiver(mounted)
+            mountedRegistered = false
+        }
         broker?.stop()
         broker = null
         advertiser.stop()
