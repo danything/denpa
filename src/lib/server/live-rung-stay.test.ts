@@ -282,8 +282,11 @@ describe("先回りしただけのセッション (`warm`)", () => {
     await until(() => usesNow().some((u) => u.use === "live"));
     // b が先回りしたものと同じ段 0 の H.264 で観る (同じセッションに入る)
     const b = viewer();
+    const tunesBefore = tunes;
     b.connection.onmessage?.(h264(0));
     expect(b.notices[0]).toMatchObject({ type: "tuned", rung: 0 });
+    // 新しく選局していない (先回りしたセッションに入った)
+    expect(tunes).toBe(tunesBefore);
 
     const a = viewer();
     a.connection.onmessage?.(h264(3));

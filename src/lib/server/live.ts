@@ -2483,7 +2483,7 @@ class Session {
              * 端末が再生できる形式を送っていなければ (画面の WebSocket・`?playable=` の無い HTTP)、どの端末でも再生できる H.264
              */
             const was = this.codec;
-            // 先回りしただけのセッションが残っていれば、GPU の残りに数えない (`idleWarmUses`)
+            // 先回りしただけのセッションが残っていれば、GPU の残りに数えない (`idleWarmUses`)。HTTP のライブも通るが、先回りしたものは `WARM_WAIT` (8 秒) で終わるので、ずれるのはその間だけ
             this.codec = hevcTsCodec(
               this.codec,
               this.rung,
@@ -4697,7 +4697,7 @@ function idleWarm(serviceId: number): Session[] {
  * **先回りしただけのセッションが数えている変換** (`Session.counted`)。段を下げた変換の枠を数えるときに除く (`attend`・
  * `Session.runEncode`)。先回りしたものは画面へ送っておらず、画面のリクエストがチューナーを使えた時点で終える (`dropWarm`) ので、
  * 枠を使っているものとして数えると、変換の枠が小さい機械では開いた直後に段を下げられず、GPU も埋まって見えて
- * ソフトウェアの H.264 を選ぶ。終えるまでの短い間は ffmpeg が重なる (`Session.stop` の重なりと同じ)
+ * ソフトウェアの H.264 を選ぶ。終えるまで、長くても誰も来ないときに終える `WARM_WAIT` (8 秒) までは ffmpeg が重なる
  */
 function idleWarmUses(serviceId: number, besides?: Session): Held[] {
   return idleWarm(serviceId)
@@ -5119,7 +5119,7 @@ export function attend(connection: Connection): void {
     let rung: Rung = raw || !video ? 0 : asked.rung;
     /*
      * 先回りしただけのセッションが数えている変換は、段を下げた変換の枠に数えない (`idleWarmUses`)。開いた直後に段を下げても
-     * 断られず、GPU も埋まって見えない。いま観ているセッションが先回りしたものなら、それは誰かが観ているので含まれない
+     * 断られず、GPU も埋まって見えない。いま観ているセッションが先回りしたものなら、観ている人がいるので含めない
      */
     const idle = rung === 0 ? [] : idleWarmUses(serviceId);
     let codec: StreamCodec =
