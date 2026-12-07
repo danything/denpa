@@ -13,5 +13,5 @@ export async function GET({ locals }) {
   const refused = tokenRefusal(locals);
   if (refused !== null) error(403, refused);
   if (!choosable()) error(404, "この denpa では保存先を選べません");
-  return json(volumeViews(await listVolumes()));
+  return json(await volumeViews(await listVolumes()));
 }

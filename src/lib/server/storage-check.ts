@@ -1,13 +1,13 @@
 import {
   type Dirent,
   existsSync,
-  lstatSync,
   readdirSync,
   realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
+import { access, lstat, readdir, stat } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
@@ -134,13 +134,21 @@ export function expectedFiles(): string[] {
     );
 }
 
-/** `dir` に、保存先にあるはずの録画が何本あるか */
-export function countFound(dir: string): { found: number; total: number } {
+/** `dir` に、保存先にあるはずの録画が何本あるか。NAS で待たされてもイベントループを止めないよう、非同期で見る */
+export async function countFound(
+  dir: string,
+): Promise<{ found: number; total: number }> {
   const expected = expectedFiles();
-  return {
-    found: expected.filter((rel) => existsSync(join(dir, rel))).length,
-    total: expected.length,
-  };
+  let found = 0;
+  for (const rel of expected) {
+    try {
+      await access(join(dir, rel));
+      found++;
+    } catch {
+      // 無いものは数えない
+    }
+  }
+  return { found, total: expected.length };
 }
 
 /** `dir` の中身 (OS が作るファイルを除く)。無ければ null、読めなければ例外 */
@@ -168,54 +176,47 @@ export function marked(dir: string): Marked {
   return names !== null && names.length > 0 ? "unmarked" : null;
 }
 
-/** フォルダの中のファイルの大きさの合計 (リンクはたどらない)。読めないフォルダは数えない */
-export function sizeOf(dir: string): number {
-  let total = 0;
+/**
+ * 保存先の下を 1 回たどり、ファイルの大きさの合計と、シンボリックリンク・ジャンクションの数を出す。
+ * リンクはたどらない (リンクの先の録画は移せない)。読めないフォルダは数えない。非同期でたどる
+ */
+export async function survey(
+  dir: string,
+): Promise<{ bytes: number; links: number }> {
+  let bytes = 0;
+  let links = 0;
   let list: Dirent[];
   try {
-    list = readdirSync(dir, { withFileTypes: true });
+    list = await readdir(dir, { withFileTypes: true });
   } catch {
-    return 0;
+    return { bytes, links };
   }
   for (const entry of list) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) total += sizeOf(path);
-    else if (entry.isFile()) {
+    if (entry.isSymbolicLink()) links++;
+    else if (entry.isDirectory()) {
+      // Windows のジャンクションは isSymbolicLink に出ないことがあるので lstat でも見る
+      let link = false;
       try {
-        total += statSync(path).size;
+        link = (await lstat(path)).isSymbolicLink();
+      } catch {
+        // 読めないものは数えない
+      }
+      if (link) links++;
+      else {
+        const below = await survey(path);
+        bytes += below.bytes;
+        links += below.links;
+      }
+    } else if (entry.isFile()) {
+      try {
+        bytes += (await stat(path)).size;
       } catch {
         // 消えたものは数えない
       }
     }
   }
-  return total;
-}
-
-/** 保存先の下にあるシンボリックリンクとジャンクションの数。リンクの先の録画は移せない */
-export function countLinks(dir: string): number {
-  let count = 0;
-  let list: Dirent[];
-  try {
-    list = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return 0;
-  }
-  for (const entry of list) {
-    const path = join(dir, entry.name);
-    if (entry.isSymbolicLink()) count++;
-    else if (entry.isDirectory()) {
-      // Windows のジャンクションは isSymbolicLink に出ないことがあるので lstat でも見る
-      let link = false;
-      try {
-        link = lstatSync(path).isSymbolicLink();
-      } catch {
-        // 読めないものは数えない
-      }
-      if (link) count++;
-      else count += countLinks(path);
-    }
-  }
-  return count;
+  return { bytes, links };
 }
 
 /** 本体が Windows の SYSTEM で動いているか (SYSTEM のユーザー名は `SYSTEM`、環境によって `<PC の名前>$`) */
@@ -297,10 +298,10 @@ export async function checkTarget(target: Target): Promise<StorageCheck> {
 }
 
 /** 組み立てた保存先のパスを確かめる (`checkTarget` の後半。テストから直に呼ぶ) */
-export function checkPath(
+export async function checkPath(
   to: string,
   { fs, unc, first }: { fs: string; unc: boolean; first: boolean },
-): StorageCheck {
+): Promise<StorageCheck> {
   const file = currentFile();
   const library = chosenLibrary();
   // 繋がっているかは目印ファイルで見る。`detach` が残っていて `reachable()` が偽の間も、ディスクを挿し直せば繋がったと読む
@@ -331,7 +332,7 @@ export function checkPath(
   // 目印ファイルが消えた保存先: 空でなく、目印ファイルが無く、今の保存先に繋がらず、録画の半分以上が見つかる
   const lostCount =
     !empty && ids.length === 0 && library !== null && !connected
-      ? countFound(to)
+      ? await countFound(to)
       : null;
   const markerLost =
     lostCount !== null &&
@@ -375,7 +376,7 @@ export function checkPath(
         `いまの保存先に繋がっているため、${to} には切り替えられません`,
       );
     if (file?.move !== undefined) return refuse(to, MOVE_MESSAGE);
-    const { found, total } = lostCount ?? countFound(to);
+    const { found, total } = lostCount ?? (await countFound(to));
     if (total > 0 && found * 2 < total)
       return refuse(
         to,
@@ -402,7 +403,7 @@ export function checkPath(
 
   // 今の保存先に繋がらなければ、移さずに切り替える
   if (library !== null && !connected) {
-    const { found, total } = countFound(to);
+    const { found, total } = await countFound(to);
     const missing = total - found;
     return {
       ok: true,
@@ -410,7 +411,7 @@ export function checkPath(
       to,
       bytes: 0,
       free,
-      message: `いまの保存先 (${current}) に繋がらないため、録画を移さずに切り替えます。${missing} 本は削除済みになります。元の TS を残していた録画は、元の TS で観られるまま残ります。2 週間以内に、前の保存先にある録画を新しい保存先へ写せば、denpa が録った録画は戻ります`,
+      message: `いまの保存先 (${current}) に繋がらないため、録画を移さずに切り替えます。${missing} 本は削除済みになります。元の TS を残していた録画は、元の TS で観られるまま残ります。2 週間以内に、前の保存先にある録画を新しい保存先へコピーすれば、denpa が録った録画は戻ります`,
       needsConfirm: true,
       marker: moving ? "moving" : null,
     };
@@ -420,13 +421,12 @@ export function checkPath(
   if (file?.cleanup !== undefined)
     return refuse(to, cleanupMessage(file.cleanup.from));
 
-  const links = countLinks(current);
+  const { bytes, links } = await survey(current);
   if (links > 0)
     return refuse(
       to,
       `${current} の下にリンクが ${links} 個あります。リンクの先の録画は移せないため、先に実体に置き換えてください`,
     );
-  const bytes = sizeOf(current);
   const sameAsRaw = sameVolume(
     existsSync(to) ? to : dirname(to),
     config.rawDir,
@@ -483,18 +483,18 @@ export function defaultLabel(platform: string = process.platform): string {
 }
 
 /** 並べたボリュームに、この denpa にとって何かを足す。先頭は最初の場所 */
-export function volumeViews(
+export async function volumeViews(
   volumes: Volume[],
   platform: string = process.platform,
-): VolumeView[] {
-  const view = (
+): Promise<VolumeView[]> {
+  const view = async (
     volume: string,
     label: string,
     root: string,
     fs: string,
     space: { free: number; total: number },
     reason: string | null,
-  ): VolumeView => {
+  ): Promise<VolumeView> => {
     const library = reason === null ? marked(root) : null;
     return {
       volume,
@@ -503,13 +503,15 @@ export function volumeViews(
       ...space,
       library,
       count:
-        library === "ours" || library === "unmarked" ? countFound(root) : null,
+        library === "ours" || library === "unmarked"
+          ? await countFound(root)
+          : null,
       usable: reason === null,
       reason,
     };
   };
   const first = config.defaultEncodedDir;
-  return [
+  return Promise.all([
     view(
       "default",
       defaultLabel(platform),
@@ -528,5 +530,5 @@ export function volumeViews(
         volume.reason,
       ),
     ),
-  ];
+  ]);
 }

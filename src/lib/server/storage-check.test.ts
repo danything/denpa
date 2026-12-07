@@ -31,7 +31,7 @@ const MOVE = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const options = { fs: "", unc: false, first: false };
 
 let n = 0;
-beforeEach(() => {
+beforeEach(async () => {
   n++;
   config.encodedDir = join(root, `current${n}`);
   config.defaultEncodedDir = join(root, `first${n}`);
@@ -39,7 +39,7 @@ beforeEach(() => {
   mkdirSync(config.rawDir, { recursive: true });
   orm().delete(recordings).run();
 });
-afterEach(() => {
+afterEach(async () => {
   rmSync(libraryFile(), { force: true });
   load("win32");
 });
@@ -74,63 +74,66 @@ function chosen(connected: boolean, extra = {}): void {
 
 const target = (name: string) => join(root, `${name}${n}`);
 
-describe("選んだ場所を確かめる", () => {
-  test("空の場所へは移せる。移す量と空きを出す", () => {
+describe("選んだ場所を確かめる", async () => {
+  test("空の場所へは移せる。移す量と空きを出す", async () => {
     recording(1, "番組/1.mkv");
-    const result = checkPath(target("new"), options);
+    const result = await checkPath(target("new"), options);
     expect(result).toMatchObject({ ok: true, kind: "move", bytes: 1 });
     expect(result.message).toContain("に移します");
   });
 
-  test("今の保存先と同じ場所・重なる場所・RAW_DIR と DB の置き場と重なる場所を断る", () => {
-    expect(checkPath(config.encodedDir, options).message).toBe(
+  test("今の保存先と同じ場所・重なる場所・RAW_DIR と DB の置き場と重なる場所を断る", async () => {
+    expect((await checkPath(config.encodedDir, options)).message).toBe(
       "いまの保存先です",
     );
-    expect(checkPath(join(config.encodedDir, "下"), options).message).toBe(
-      "いまの保存先と重なる場所には移せません",
-    );
-    expect(checkPath(join(config.rawDir, "下"), options).message).toContain(
-      "と重なる場所には置けません",
-    );
-    expect(checkPath(join(root, "data"), options).ok).toBe(false);
+    expect(
+      (await checkPath(join(config.encodedDir, "下"), options)).message,
+    ).toBe("いまの保存先と重なる場所には移せません");
+    expect(
+      (await checkPath(join(config.rawDir, "下"), options)).message,
+    ).toContain("と重なる場所には置けません");
+    expect((await checkPath(join(root, "data"), options)).ok).toBe(false);
   });
 
-  test("FAT32 を断る", () => {
+  test("FAT32 を断る", async () => {
     expect(
-      checkPath(target("fat"), { ...options, fs: "FAT32" }).message,
+      (await checkPath(target("fat"), { ...options, fs: "FAT32" })).message,
     ).toContain("FAT32 のディスクには 4 GB を超える録画を置けないため");
   });
 
-  test("空でない場所と、別の denpa の保存先 (中身が目印ファイルだけでも) を断る", () => {
+  test("空でない場所と、別の denpa の保存先 (中身が目印ファイルだけでも) を断る", async () => {
     const full = target("full");
     mkdirSync(full);
     writeFileSync(join(full, "何か.mkv"), "x");
     writeFileSync(join(full, ".DS_Store"), "");
-    expect(checkPath(full, options).message).toContain("は空ではありません");
+    expect((await checkPath(full, options)).message).toContain(
+      "は空ではありません",
+    );
     const other = target("other");
     mkdirSync(other);
     writeFileSync(join(other, markerName(OTHER)), "");
-    expect(checkPath(other, options).message).toContain(
+    expect((await checkPath(other, options)).message).toContain(
       "は別の denpa の保存先です",
     );
   });
 
-  test("OS が作るファイルだけなら空とみなす。最初の場所は空でなくても戻せる", () => {
+  test("OS が作るファイルだけなら空とみなす。最初の場所は空でなくても戻せる", async () => {
     const junk = target("junk");
     mkdirSync(junk);
     writeFileSync(join(junk, "Thumbs.db"), "");
-    expect(checkPath(junk, options).ok).toBe(true);
+    expect((await checkPath(junk, options)).ok).toBe(true);
     mkdirSync(config.defaultEncodedDir);
     writeFileSync(join(config.defaultEncodedDir, "残り.jpg"), "");
     expect(
-      checkPath(config.defaultEncodedDir, { ...options, first: true }).kind,
+      (await checkPath(config.defaultEncodedDir, { ...options, first: true }))
+        .kind,
     ).toBe("move");
   });
 
-  test("今の保存先に繋がらなければ、移さずに切り替える (2 回押させる)", () => {
+  test("今の保存先に繋がらなければ、移さずに切り替える (2 回押させる)", async () => {
     recording(1, "番組/1.mkv");
     chosen(false);
-    const result = checkPath(target("new"), options);
+    const result = await checkPath(target("new"), options);
     expect(result).toMatchObject({
       ok: true,
       kind: "detach",
@@ -139,62 +142,65 @@ describe("選んだ場所を確かめる", () => {
     expect(result.message).toContain("1 本は削除済みになります");
   });
 
-  test("今の保存先に繋がらず、最初の場所に残りのファイルがあっても、移さずに切り替えられる", () => {
+  test("今の保存先に繋がらず、最初の場所に残りのファイルがあっても、移さずに切り替えられる", async () => {
     recording(1, "番組/1.mkv");
     chosen(false);
     mkdirSync(config.defaultEncodedDir);
     writeFileSync(join(config.defaultEncodedDir, "残り.jpg"), "");
     expect(
-      checkPath(config.defaultEncodedDir, { ...options, first: true }).kind,
+      (await checkPath(config.defaultEncodedDir, { ...options, first: true }))
+        .kind,
     ).toBe("detach");
   });
 
-  test("リンクをたどった先や、目印ファイルのあるフォルダの下が今の保存先の中なら断る", () => {
+  test("リンクをたどった先や、目印ファイルのあるフォルダの下が今の保存先の中なら断る", async () => {
     chosen(true);
     const link = target("link");
     symlinkSync(config.encodedDir, link, "dir");
-    expect(checkPath(join(link, "下"), options).message).toBe(
+    expect((await checkPath(join(link, "下"), options)).message).toBe(
       "いまの保存先と重なる場所には移せません",
     );
     // 別の名前で見える今の保存先 (UNC の名前とアドレスの違いなど) は、目印ファイルで見分ける
     const alias = target("alias");
     mkdirSync(alias);
     writeFileSync(join(alias, markerName(ID)), "");
-    expect(checkPath(join(alias, "下"), options).message).toBe(
+    expect((await checkPath(join(alias, "下"), options)).message).toBe(
       "いまの保存先と重なる場所には移せません",
     );
   });
 
-  test("目印ファイルが消えた別の場所は、録画の半分以上があるときだけ選び直せる", () => {
+  test("目印ファイルが消えた別の場所は、録画の半分以上があるときだけ選び直せる", async () => {
     recording(1, "番組/1.mkv");
     recording(2, "番組/2.mkv");
     const lost = target("lost");
     mkdirSync(join(lost, "番組"), { recursive: true });
     writeFileSync(join(lost, "番組", "1.mkv"), "x");
     chosen(false);
-    expect(checkPath(lost, options)).toMatchObject({
+    expect(await checkPath(lost, options)).toMatchObject({
       kind: "relink",
       marker: null,
     });
     rmSync(join(lost, "番組", "1.mkv"));
     writeFileSync(join(lost, "番組", "ほか.mkv"), "x");
-    expect(checkPath(lost, options).message).toContain("は空ではありません");
+    expect((await checkPath(lost, options)).message).toContain(
+      "は空ではありません",
+    );
   });
 
-  test("片付けを終えていない前の保存先は、繋がらないときも選ばせない。移さずに切り替えることは通す", () => {
+  test("片付けを終えていない前の保存先は、繋がらないときも選ばせない。移さずに切り替えることは通す", async () => {
     recording(1, "番組/1.mkv");
     const before = config.defaultEncodedDir;
     mkdirSync(join(before, "番組"), { recursive: true });
     writeFileSync(join(before, "番組", "1.mkv"), "x");
     chosen(false, { cleanup: { from: before, fromId: null, stage: "delete" } });
-    expect(checkPath(before, { ...options, first: true }).message).toContain(
-      "の片付けが終わっていません",
-    );
-    expect(checkPath(target("new"), options).kind).toBe("detach");
+    expect(
+      (await checkPath(before, { ...options, first: true })).message,
+    ).toContain("の片付けが終わっていません");
+    expect((await checkPath(target("new"), options)).kind).toBe("detach");
     // 前の保存先に目印ファイルがあっても、「別の denpa」より先に片付けの文言を出す
     writeFileSync(join(before, markerName(OTHER)), "");
     chosen(false, { cleanup: { from: before, fromId: OTHER, stage: "sync" } });
-    expect(checkPath(before, options).message).toContain(
+    expect((await checkPath(before, options)).message).toContain(
       "の片付けが終わっていません",
     );
     // 付き直した保存先は、片付けの途中でも選び直せる
@@ -202,10 +208,10 @@ describe("選んだ場所を確かめる", () => {
     mkdirSync(join(moved, "番組"), { recursive: true });
     writeFileSync(join(moved, markerName(ID)), "");
     writeFileSync(join(moved, "番組", "1.mkv"), "x");
-    expect(checkPath(moved, options).kind).toBe("relink");
+    expect((await checkPath(moved, options)).kind).toBe("relink");
   });
 
-  test("今の保存先に繋がらず移動が止まっていれば、移す先とほかの空の場所へは移さずに切り替える", () => {
+  test("今の保存先に繋がらず移動が止まっていれば、移す先とほかの空の場所へは移さずに切り替える", async () => {
     recording(1, "番組/1.mkv");
     const to = target("to");
     mkdirSync(to);
@@ -213,14 +219,14 @@ describe("選んだ場所を確かめる", () => {
     chosen(false, {
       move: { to, id: MOVE, state: "stopped", reason: null },
     });
-    expect(checkPath(to, options)).toMatchObject({
+    expect(await checkPath(to, options)).toMatchObject({
       kind: "detach",
       marker: "moving",
     });
-    expect(checkPath(target("new"), options).kind).toBe("detach");
+    expect((await checkPath(target("new"), options)).kind).toBe("detach");
   });
 
-  test("付き直した保存先は、今の保存先が繋がらず、録画の半分以上があるときだけ選び直せる", () => {
+  test("付き直した保存先は、今の保存先が繋がらず、録画の半分以上があるときだけ選び直せる", async () => {
     recording(1, "番組/1.mkv");
     recording(2, "番組/2.mkv");
     const moved = target("moved");
@@ -228,52 +234,52 @@ describe("選んだ場所を確かめる", () => {
     writeFileSync(join(moved, markerName(ID)), "");
     writeFileSync(join(moved, "番組", "1.mkv"), "x");
     chosen(true);
-    expect(checkPath(moved, options).message).toContain(
+    expect((await checkPath(moved, options)).message).toContain(
       "いまの保存先に繋がっているため",
     );
     rmSync(join(config.encodedDir, markerName(ID)));
-    expect(checkPath(moved, options)).toMatchObject({
+    expect(await checkPath(moved, options)).toMatchObject({
       ok: true,
       kind: "relink",
       marker: "ours",
     });
     rmSync(join(moved, "番組", "1.mkv"));
-    expect(checkPath(moved, options).message).toBe(
+    expect((await checkPath(moved, options)).message).toBe(
       `${moved} には、この denpa の録画が 2 本中 0 本しかありません`,
     );
   });
 
-  test("目印ファイルが消えた今の保存先も、同じ場所で選び直せる", () => {
+  test("目印ファイルが消えた今の保存先も、同じ場所で選び直せる", async () => {
     recording(1, "番組/1.mkv");
     chosen(false);
-    expect(checkPath(config.encodedDir, options)).toMatchObject({
+    expect(await checkPath(config.encodedDir, options)).toMatchObject({
       ok: true,
       kind: "relink",
       marker: null,
     });
   });
 
-  test("移動の途中と片付けの途中は断る", () => {
+  test("移動の途中と片付けの途中は断る", async () => {
     chosen(true, {
       move: { to: target("x"), id: MOVE, state: "stopped", reason: null },
     });
-    expect(checkPath(target("new"), options).message).toContain(
+    expect((await checkPath(target("new"), options)).message).toContain(
       "保存先を移している途中です",
     );
     chosen(true, {
       cleanup: { from: "D:\\denpa", fromId: null, stage: "delete" },
     });
-    expect(checkPath(target("new"), options).message).toContain(
+    expect((await checkPath(target("new"), options)).message).toContain(
       "前の保存先 (D:\\denpa) の片付けが終わっていません",
     );
   });
 
-  test("空きが足りなければ断る", () => {
+  test("空きが足りなければ断る", async () => {
     recording(1, "番組/1.mkv");
     config.diskLowThreshold = Number.MAX_SAFE_INTEGER / 2;
     try {
       // 同じボリュームなので「ディスク残量わずか」のしきい値も足す
-      expect(checkPath(target("new"), options).message).toContain(
+      expect((await checkPath(target("new"), options)).message).toContain(
         "空きが足りません",
       );
     } finally {
@@ -282,8 +288,8 @@ describe("選んだ場所を確かめる", () => {
   });
 });
 
-describe("一覧の印", () => {
-  test("自分・止まった移動の先・別の denpa・目印ファイルの無い空でないフォルダ・空", () => {
+describe("一覧の印", async () => {
+  test("自分・止まった移動の先・別の denpa・目印ファイルの無い空でないフォルダ・空", async () => {
     recording(1, "番組/1.mkv");
     chosen(true, {
       move: { to: target("x"), id: MOVE, state: "stopped", reason: null },
@@ -300,6 +306,6 @@ describe("一覧の印", () => {
     expect(marked(dir("d", "x.mkv"))).toBe("unmarked");
     expect(marked(dir("e"))).toBeNull();
     expect(marked(target("none"))).toBeNull();
-    expect(countFound(config.encodedDir)).toEqual({ found: 1, total: 1 });
+    expect(await countFound(config.encodedDir)).toEqual({ found: 1, total: 1 });
   });
 });
