@@ -44,6 +44,7 @@ import { prune as pruneSessions } from "./session";
 import { beginDraining } from "./shutdown";
 import { load as loadLibrary } from "./storage";
 import { bootStorage, moveTick, storageTick } from "./storage-move";
+import { watchStorage } from "./storage-watch";
 import { testTiming } from "./test-timing";
 import { redeem } from "./tickets";
 import { pruneTransfer, swapAtBoot } from "./transfer";
@@ -198,10 +199,14 @@ export function start(): void {
    * **保存先を移す処理の続き** (`storage-move.ts`)。最後の 1 周 (`finalPass`) の間は `reachable()` が偽になり、ページと `/api/*` に 503 を返す。
    * そのため照合・エンコード・置く処理・切り抜きは、この周を終えるまで何もしない (録画は `RAW_DIR` に書くので止めない)。
    * 移さずに切り替えたあとの行の書き換え (`rewriteDetached`) もここで照合より先にする。
-   * 確定できなければ前の保存先に戻して再起動するので、そのあとは何もしない
+   * 確定できなければ前の保存先に戻して再起動するので、そのあとは何もしない。
+   * 確定したら、置く処理より先に保存先を 1 回確かめる (`storage-watch.watchStorage`)。UNC の保存先は確かめるまで
+   * `reachable()` が偽なので、エンコードも置く処理もそれまで始めない
    */
   void guard("storage", async () => {
-    if (await bootStorage()) await placePending();
+    if (!(await bootStorage())) return;
+    await watchStorage();
+    await placePending();
   });
   // 移している途中の追いつく周 (5 分ごと) と、待っているものが無くなったときの切り替え
   every(MOVE_CHECK, "storage-move", moveTick);
@@ -275,10 +280,13 @@ export function start(): void {
    */
   nowAndEvery(RECONCILE_INTERVAL, "reconcile", async () => {
     /*
+     * まず保存先に繋がっているかを確かめ、2 回続けて読めなければ通知する (`storage-watch.watchStorage`)。UNC の保存先は、
+     * この回の照合と置く処理もこの結果を使う (`storage.reachable`)。
      * 照合より先に、移さずに切り替えたあとの行の書き換え (繋がった回) と前の保存先の片付けをする (`storage-move.storageTick`)。
      * 照合のあとで、保存先に置くのを待っている録画を置き直す (`recorder.placePending`)
      */
-    storageTick();
+    await watchStorage();
+    await storageTick();
     reconcile();
     await placePending();
   });

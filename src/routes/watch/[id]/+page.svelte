@@ -114,6 +114,7 @@
     scene: data.scene,
     ready: () => ready,
     indoor: () => data.indoor,
+    storage: () => data.storage,
     hasData: () => data.hasData,
     autoStart: () => data.autoStart,
     stir: () => controls.stir(),

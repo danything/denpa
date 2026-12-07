@@ -16,8 +16,14 @@
     hwUsable,
     manualChoice,
   } from "#lib/hw.js";
+  import { liveUpdates } from "#lib/live-updates.svelte.js";
+
+  import Storage from "./Storage.svelte";
 
   let { data, form } = $props();
+
+  /** 保存先を移す処理が進んだ・止まった・繋がらなくなったら読み直す (`server/storage-move.ts`・`server/storage-watch.ts`) */
+  liveUpdates(["storage"]);
 
   /**
    * 押した結果。**その場で保存した結果はここに出さない**。変えた欄の近く (節の見出しの横。`SaveNote`) に出す
@@ -428,6 +434,9 @@
     </section>
   </div>
 </div>
+
+<!-- 保存先 (録画を置く場所)。選び方・移し方・外れたときは Storage.svelte -->
+<div id="storage" data-part><Storage storage={data.storage} /></div>
 
 <!--
   視聴 (世帯の設定)。ライブの「自動」が家の中とみる名前 (`#lib/host.ts` の `indoorHost`)。

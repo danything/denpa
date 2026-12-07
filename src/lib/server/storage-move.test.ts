@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -35,6 +36,7 @@ const storage = await import("./storage");
 const { libraryFile, load, markerName, saveFile, currentFile, reachable } =
   storage;
 const move = await import("./storage-move");
+const watch = await import("./storage-watch");
 const { copyFile, placeFile, PARTIAL, Stopped } =
   await import("./storage-copy");
 
@@ -87,6 +89,7 @@ afterEach(async () => {
   await move.settled();
   move.resetForTest();
   storage.setSwitching(false);
+  storage.rememberProbe(null);
   rmSync(libraryFile(), { force: true });
   rmSync(move.listFile(), { force: true });
   rmSync(move.switchFailedFile(), { force: true });
@@ -422,9 +425,9 @@ describe("前のものを消す", () => {
   test("片付けを中断: 両方に繋がっていれば断り、外れていれば cleanup と一覧を捨ててファイルを残す", async () => {
     await switched();
     await move.finalPass();
-    expect(move.cancelCleanup()).not.toBeNull();
+    expect(await move.cancelCleanup()).not.toBeNull();
     rmSync(join(current, markerName(OLD)));
-    expect(move.cancelCleanup()).toBeNull();
+    expect(await move.cancelCleanup()).toBeNull();
     expect(currentFile()?.cleanup).toBeUndefined();
     expect(existsSync(move.listFile())).toBe(false);
     expect(existsSync(join(current, "番組/a.mkv"))).toBe(true);
@@ -1125,5 +1128,182 @@ describe("元の TS も保存先のものも無い録画", () => {
     const got = orm().select().from(recordings).get()!;
     expect(got.place_pending).toBe(true);
     expect(got.deleted_at).toBeNull();
+  });
+});
+
+describe("UNC の今の保存先", () => {
+  test("5 分ごとの確認で読めなかった間は、移すのを止めずにその周を見送る", async () => {
+    // 無い NAS の名前。`reachable()` は確認の結果だけを返し、ここを読みに行かない
+    const unc = "\\\\denpa-no-such-nas\\share\\denpa";
+    config.encodedDir = unc;
+    mkdirSync(next);
+    writeFileSync(join(next, markerName(ID)), "");
+    saveFile({
+      path: unc,
+      id: OLD,
+      move: { to: next, id: ID, state: "copying", reason: null },
+    });
+    load("win32");
+    storage.rememberProbe(false);
+    await move.moveTick();
+    await move.settled();
+    expect(currentFile()?.move).toEqual({
+      to: next,
+      id: ID,
+      state: "copying",
+      reason: null,
+    });
+    expect(move.readList().firstDone).toBe(false);
+  });
+});
+
+describe("進み具合", () => {
+  test("直近の速さで残りを見込む。しばらくコピーしていなければ出さない", () => {
+    move.progress.total = 10_000;
+    const at = 1_000_000;
+    move.noteCopied(1000, at);
+    expect(move.etaMs(at)).toBeNull();
+    move.noteCopied(1000, at + 2000);
+    expect(move.progress.done).toBe(2000);
+    // 2 秒で 1000 バイト。残り 8000 バイトは 16 秒
+    expect(move.etaMs(at + 2000)).toBe(16_000);
+    expect(move.etaMs(at + 2000 + 60_001)).toBeNull();
+  });
+
+  test("1 分より前のコピーは速さに数えない", () => {
+    move.progress.total = 100_000;
+    const at = 1_000_000;
+    move.noteCopied(10_000, at);
+    move.noteCopied(1000, at + 60_000);
+    move.noteCopied(1000, at + 61_000);
+    // 最初の 1 つは捨て、60 秒から 61 秒の 1000 バイトで見込む。残り 88000 バイトは 88 秒
+    expect(move.etaMs(at + 61_000)).toBe(88_000);
+  });
+});
+
+describe("保存先の表示", () => {
+  test("今の保存先に繋がらない間は、空きを出さない (null)", () => {
+    chosen();
+    expect(move.storageView(true).free).toBeGreaterThan(0);
+    rmSync(join(current, markerName(OLD)));
+    expect(move.storageView(true).free).toBeNull();
+  });
+});
+
+describe("UNC の保存先から移す", () => {
+  test("確認で覚えた結果が読めたままでも、その場で目印ファイルを読めなければ、新しい保存先のファイルを消さず、一覧で消えたことにもしない", async () => {
+    // Linux では `\\nas\denpa` は今のフォルダの中の 1 つの名前になる。一時フォルダの中に作る
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      current = `\\\\nas${n}\\denpa`;
+      config.encodedDir = current;
+      mkdirSync(current);
+      chosen();
+      storage.rememberProbe(true);
+      put(current, "a.mkv", "aaa");
+      await startAndSettle(next);
+      expect(readFileSync(join(next, "a.mkv"), "utf8")).toBe("aaa");
+      // NAS が落ちた。Windows は届かない UNC を ENOENT に読み替えるので、元のファイルが消えたように見える
+      rmSync(join(current, "a.mkv"));
+      watch.probeForTest({ look: async () => "missing", timeout: 1000 });
+      move.resetForTest();
+      await move.moveTick();
+      await move.settled();
+      expect(storage.reachable()).toBe(true);
+      expect(readFileSync(join(next, "a.mkv"), "utf8")).toBe("aaa");
+      expect([...move.readList().entries.keys()]).toEqual(["a.mkv"]);
+      expect(currentFile()?.move?.state).toBe("copying");
+      // その場で読めれば、消えたものとして消す
+      watch.probeForTest({ look: async () => "ok", timeout: 1000 });
+      move.resetForTest();
+      await move.moveTick();
+      await move.settled();
+      expect(existsSync(join(next, "a.mkv"))).toBe(false);
+      expect(move.readList().entries.size).toBe(0);
+    } finally {
+      watch.probeForTest(null);
+      process.chdir(cwd);
+    }
+  });
+
+  test("元のフォルダを読めなくなっても、その場で目印ファイルを読めなければ止めずに周を見送る", async () => {
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      current = `\\\\nas${n}\\denpa`;
+      config.encodedDir = current;
+      mkdirSync(current);
+      chosen();
+      storage.rememberProbe(true);
+      put(current, "a.mkv", "aaa");
+      await startAndSettle(next);
+      // NAS が落ちた。一覧を読む readdir が失敗する (`collect` の `Unreadable`)
+      renameSync(current, `${current}.down`);
+      watch.probeForTest({ look: async () => "missing", timeout: 1000 });
+      move.resetForTest();
+      await move.moveTick();
+      await move.settled();
+      expect(currentFile()?.move?.state).toBe("copying");
+      expect(readFileSync(join(next, "a.mkv"), "utf8")).toBe("aaa");
+      // その場で読めるのに一覧を読めなければ、理由を出して止める
+      watch.probeForTest({ look: async () => "ok", timeout: 1000 });
+      move.resetForTest();
+      await move.moveTick();
+      await move.settled();
+      expect(currentFile()?.move?.state).toBe("stopped");
+      expect(existsSync(join(next, "a.mkv"))).toBe(true);
+    } finally {
+      watch.probeForTest(null);
+      process.chdir(cwd);
+    }
+  });
+});
+
+describe("UNC の前の保存先", () => {
+  /** 前の保存先を UNC にして切り替え、最後の 1 周を終えた状態にする。`fn` のあとで今のフォルダと確かめる関数を戻す */
+  async function uncSwitched(fn: () => Promise<void>): Promise<void> {
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      current = `\\\\nas${n}\\denpa`;
+      config.encodedDir = current;
+      mkdirSync(current);
+      storage.rememberProbe(true);
+      watch.probeForTest({ look: async () => "ok", timeout: 1000 });
+      await switched();
+      expect(await move.finalPass()).toBe(true);
+      expect(currentFile()?.cleanup?.stage).toBe("delete");
+      await fn();
+    } finally {
+      watch.probeForTest(null);
+      process.chdir(cwd);
+    }
+  }
+
+  test("片付けは、その場で確かめた結果だけで動く・止まる", async () => {
+    await uncSwitched(async () => {
+      // ファイルは読めるが、確かめた結果が missing なら消さない
+      watch.probeForTest({ look: async () => "missing", timeout: 1000 });
+      await move.storageTick();
+      expect(existsSync(join(current, "番組/a.mkv"))).toBe(true);
+      expect(currentFile()?.cleanup).toBeDefined();
+      expect(move.cleanupPass()).toBe(false);
+      watch.probeForTest({ look: async () => "ok", timeout: 1000 });
+      await move.storageTick();
+      expect(existsSync(join(current, "番組/a.mkv"))).toBe(false);
+      expect(currentFile()?.cleanup).toBeUndefined();
+    });
+  });
+
+  test("片付けを中断は、その場で確かめて読めなければ外れているとみなす", async () => {
+    await uncSwitched(async () => {
+      expect(await move.cancelCleanup()).not.toBeNull();
+      watch.probeForTest({ look: async () => "missing", timeout: 1000 });
+      expect(await move.cancelCleanup()).toBeNull();
+      expect(currentFile()?.cleanup).toBeUndefined();
+      expect(existsSync(join(current, "番組/a.mkv"))).toBe(true);
+      expect(existsSync(join(current, markerName(OLD)))).toBe(true);
+    });
   });
 });

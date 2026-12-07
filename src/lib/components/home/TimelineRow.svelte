@@ -39,6 +39,7 @@
   } from "#lib/format.js";
   import { deleteWithLocal, offline } from "#lib/offline.svelte.js";
   import { type RowStatus, statusLines, toneOf } from "#lib/row-status.js";
+  import { STORAGE_WAIT } from "#lib/storage-text.js";
 
   import { home, type Item, type Rec, type Res } from "./context";
   import Poster from "./Poster.svelte";
@@ -155,7 +156,13 @@
         tone: queued ? "wait" : "busy",
         running: !queued,
         label: shown.label,
-        detail: encoding ? encodeLine(rec) : queued ? null : rec.job_log,
+        detail: encoding
+          ? encodeLine(rec)
+          : queued
+            ? ctx.storageDown
+              ? STORAGE_WAIT
+              : null
+            : rec.job_log,
         testid: "recording-state",
         detailTestid: encoding ? "encode-progress" : undefined,
       });

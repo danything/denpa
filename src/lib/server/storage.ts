@@ -205,7 +205,33 @@ export function reachable(): boolean {
   const library = chosenLibrary();
   if (library === null) return true;
   if (library.detach !== undefined) return false;
+  if (isUnc(config.encodedDir)) return probed === true;
   return hasMarker(config.encodedDir, library.id);
+}
+
+/**
+ * 5 分ごとの確認 (`storage-watch.watchStorage`) で、自分の目印ファイルを読めたか。まだ確かめていなければ null。
+ * **UNC (NAS) の保存先は、`reachable()` がファイルシステムに触らず、この値だけを返す** (null と偽は繋がらない)。NAS が落ちていると
+ * SMB の応答を数十秒待ち、その間 bun のイベントループが止まるため。起動したときは、エンコードなどを始める前に 1 回確かめる (`runtime.ts`)。
+ * ローカルのボリュームは、その場で目印ファイルを確かめる。
+ * 確認で読めた間は、次の所が UNC を同期で読む。確認のあとに NAS が落ちると、その 1 回は SMB の応答を待つ。
+ * - 残量の定期チェック (`disk.checkDisk`・`disk.measure`) と、設定の「保存先」の空き (`storage-move.storageView` の `freeAndTotal`)
+ * - 保存先を移す周 (`storage-move.syncPass`)。元の一覧と stat (`collect`・`statInPass`)、移す先の目印ファイルと空き
+ *   (`checkTo` の `hasMarker`・`freeAndTotal(pass.to)`)。消えたと決める前と、元を読めずに止める前は、非同期で確かめ直す (`storage-watch.probe`)
+ * - 移す処理の目印ファイル (`clearPartials`・`cancelMove`・`bootStorage`・`rewriteDetached` の `hasMarker`) と、
+ *   選んだ場所を確かめる処理 (`storage-check.checkTarget` の目印ファイルと空き)
+ * - 前の保存先の片付け (`storage-move.cleanupPass`) の stat と削除。前の保存先が UNC なら、非同期で確かめて読めた回だけ (`probePrevious`)
+ */
+let probed: boolean | null = null;
+
+/** 5 分ごとの確認の結果を覚える (`storage-watch.ts` とテストだけが呼ぶ) */
+export function rememberProbe(ok: boolean | null): void {
+  probed = ok;
+}
+
+/** Windows のネットワークの共有のパス (`\\nas\share\…`) か */
+export function isUnc(path: string): boolean {
+  return path.startsWith("\\\\");
 }
 
 /** 断るときの文。「保存先 (<場所>) に繋がらないため、」に続けて、できないことを書く */

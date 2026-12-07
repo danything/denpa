@@ -32,16 +32,16 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 - genkan (`http://denpa.localhost`) には繋ぎません。この Mac からは <http://localhost:3000>、LAN のほかの機器からは `http://<Mac の名前>.local:3000` で開きます
 - 本体とエージェントの tar.gz は、出所の証明でも確かめられます ([配布物を確かめる](install.md#配布物を確かめる))
 
-| 置き場                                     | 中身                                                                                                                                    |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `/Library/Application Support/denpa/`      | エージェントとメニューバーのアプリ (`bin/`)・本体 (`server/`)                                                                           |
-| `/Library/Application Support/denpa/data/` | DB (`denpa.db`) と、その隣の局ロゴ・鍵・本体の環境変数 `denpa.env`・本体を起こす `denpa.sh` (エージェントと組む合言葉が入る)。root だけ |
-| `/Library/LaunchDaemons/`                  | `io.github.danything.denpa.plist`・`io.github.danything.denpa-agent.plist`                                                              |
-| `/Library/LaunchAgents/`                   | `io.github.danything.denpa-tray.plist` (メニューバーのアプリをログインしたら起こす)                                                     |
-| `/Library/Logs/denpa/`                     | ログ (`denpa.log` は本体、`denpa-agent.log` はエージェント。回さずに足していく)                                                         |
-| `~/denpa/config/` (`DENPA_HOME`)           | エージェントの `tuners.json` / `channels.json`・`tls/` (`tls/pair-token` は組むときの合言葉)                                            |
-| `~/Movies/denpa/recorded`                  | 元の TS (`RAW_DIR`。エージェントと本体の両方が使う)                                                                                     |
-| `~/Movies/denpa/library`                   | 出来上がった録画 (`ENCODED_DIR`。Finder から見える)                                                                                     |
+| 置き場                                     | 中身                                                                                                                                                                          |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/Library/Application Support/denpa/`      | エージェントとメニューバーのアプリ (`bin/`)・本体 (`server/`)                                                                                                                 |
+| `/Library/Application Support/denpa/data/` | DB (`denpa.db`) と、その隣の局ロゴ・鍵・本体の環境変数 `denpa.env`・本体を起こす `denpa.sh` (エージェントと組む合言葉が入る)。root だけ                                       |
+| `/Library/LaunchDaemons/`                  | `io.github.danything.denpa.plist`・`io.github.danything.denpa-agent.plist`                                                                                                    |
+| `/Library/LaunchAgents/`                   | `io.github.danything.denpa-tray.plist` (メニューバーのアプリをログインしたら起こす)                                                                                           |
+| `/Library/Logs/denpa/`                     | ログ (`denpa.log` は本体、`denpa-agent.log` はエージェント。回さずに足していく)                                                                                               |
+| `~/denpa/config/` (`DENPA_HOME`)           | エージェントの `tuners.json` / `channels.json`・`tls/` (`tls/pair-token` は組むときの合言葉)                                                                                  |
+| `~/Movies/denpa/recorded`                  | 元の TS (`RAW_DIR`。エージェントと本体の両方が使う)                                                                                                                           |
+| `~/Movies/denpa/library`                   | 出来上がった録画 (`ENCODED_DIR`。Finder から見える)。設定の「録画」の「保存先」で外付けのディスクに変えられる ([録画を外付けのディスクに置く](#録画を外付けのディスクに置く)) |
 
 `~` は sudo を流した人のホームです。`data/` を root だけのものにしてあるのは、root で動くものの環境変数と合言葉を、ほかの人やほかのプログラムに
 読ませたり書き換えさせたりしないためです (`/Library/LaunchDaemons` の plist はだれでも読めるので、合言葉は書かない)。
@@ -100,6 +100,32 @@ root でないと書けないので、`sudo nano "/Library/Application Support/d
 - `TRUSTED_NETWORKS` の雛形は `127.0.0.0/8,::1/128,192.168.0.0/16,10.0.0.0/8` です。`127.0.0.0/8` と `::1/128` はこの Mac のブラウザです。
   この Mac で cloudflared のような前段を動かすときは、前段越しの人もループバックから来たように見えるので、ループバックを外して OIDC を使います
   ([auth.md](auth.md#前段の後ろに置くとき-trusted_proxies))
+
+## 録画を外付けのディスクに置く
+
+**録画の保存先は、設定の「録画」の「保存先」で選びます** ([library.md](library.md#置き場を別のディスクに移す))。
+「変更」を押すと `/Volumes/` の下の外付けのディスクが並びます。選んだディスクの直下の `denpa` フォルダが保存先になり、今の保存先の録画は denpa が移します。
+元の TS (`~/Movies/denpa/recorded`) はこの Mac に置いたままです。
+
+- 並ぶのはこの Mac に付いたディスクだけです。ネットワークのボリューム (SMB・NFS・AFP)・Time Machine のディスクは並べません。
+  Finder で繋いだ共有はそのユーザーのもので、ログアウトで外れ、root で動く本体から読めないことがあるためです (推定)
+- 読み取り専用のディスク (NTFS を含む) と FAT32 のディスクは選べません。exFAT か APFS でフォーマットしてから選びます。
+  exFAT は使えますが、書いている途中で抜くと壊れやすいので、取り外すときは Finder の「取り出す」を使います
+- **外付けのディスクの録画は、この Mac のほかのユーザーから読めることが多く、書き換えられることもあります。**
+  外付けのボリュームは所有者を無視してマウントされることが多く、本体は root で動くためです ([auth.md](auth.md#残る危険))
+- 保存先のディスクを抜いている間も録画は続きます。外れている間の動きは [library.md](library.md#保存先が外れたとき)
+
+**macOS のプライバシー保護で、外付けのディスクに書き込めないことがあります** (推定)。LaunchDaemon には許可を聞く画面が出ないので、
+確かめた結果に「macOS のプライバシー保護のため、このディスクに書き込めません」と出たら、システム設定の「プライバシーとセキュリティ」の
+「フルディスクアクセス」に `/Library/Application Support/denpa/server/bun` を足してから選び直します。
+上げ直して bun が入れ替わったあとも許可が残るかは、まだ確かめていません。
+
+**誰もログインしていない Mac は、外付けのディスクをマウントしないことがあります** (推定)。停電のあとに誰もログインしなければ、
+保存先は「繋がりません」のままで、録画は元の TS のまま残ってエンコードを待ちます。ログインしなくてもマウントさせるには、次を流してから再起動します。
+
+```sh
+sudo defaults write /Library/Preferences/SystemConfiguration/autodiskmount AutomountDisksWithoutUserLogin -bool true
+```
 
 ## スリープ
 

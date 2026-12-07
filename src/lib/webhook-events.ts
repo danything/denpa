@@ -9,6 +9,9 @@ export const EVENTS = [
   "disk.low",
   "agent.down",
   "agent.up",
+  // 選んだ保存先に 2 回続けて繋がらなかった・繋がり直した (storage-watch.ts)
+  "storage.down",
+  "storage.up",
   // 放送の一覧が変わり、受信できるチャンネルを書き換えた (BS・CS の再編。lineup-follow.ts)
   "channels.changed",
 ] as const;
@@ -25,6 +28,8 @@ export const EVENT_LABEL: Record<string, string> = {
   "disk.low": "ディスク残量わずか",
   "agent.down": "チューナーエージェント切断",
   "agent.up": "チューナーエージェント復帰",
+  "storage.down": "保存先切断",
+  "storage.up": "保存先復帰",
   "channels.changed": "チャンネルの変更",
 } satisfies Record<WebhookEvent, string>;
 

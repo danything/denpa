@@ -17,6 +17,7 @@ import { basename, dirname, join, posix, win32 } from "node:path";
 import { and, eq, gt, isNull, lte, sql } from "drizzle-orm";
 
 import { size } from "../format";
+import type { StorageState } from "../storage-text";
 import type { Recording } from "../types";
 import { clipsBusy } from "./clips";
 import { config } from "./config";
@@ -33,8 +34,8 @@ import {
   currentFile,
   hasMarker,
   isSwitching,
+  isUnc,
   MARKER_PREFIX,
-  markerIds,
   markerName,
   newId,
   reachable,
@@ -54,6 +55,7 @@ import {
 } from "./storage-check";
 import { copyFile, PARTIAL, Stopped } from "./storage-copy";
 import { freeAndTotal } from "./storage-volumes";
+import { probe, storageState } from "./storage-watch";
 import { busy as transferBusy, restartSoon } from "./transfer";
 import { running as importRunning } from "./ts-import";
 import { openConnections } from "./ws";
@@ -294,6 +296,40 @@ function statInPass(path: string): Stats | null {
 /** 進み具合 (画面に出す)。今の周で見るファイルの合計と、済んだぶん */
 export const progress = { done: 0, total: 0 };
 
+/** 速さを見る長さ (ms)。残りの見込みは直近のこの間にコピーした量から出す */
+const SPEED_WINDOW = 60_000;
+/** 進み具合を画面に知らせる間隔 (ms)。知らせるたびに画面が読み直すので、細かくしない */
+const PROGRESS_EVERY = 5_000;
+/** コピーした量の記録 (時刻とその時点までの合計)。古いものから捨てる */
+let copied: { at: number; bytes: number }[] = [];
+let copiedTotal = 0;
+let lastProgress = 0;
+
+/** コピーした量を足し、間隔を空けて画面に知らせる */
+export function noteCopied(bytes: number, at: number = Date.now()): void {
+  progress.done += bytes;
+  copiedTotal += bytes;
+  copied.push({ at, bytes: copiedTotal });
+  while (copied.length > 2 && at - copied[0]!.at > SPEED_WINDOW) copied.shift();
+  if (at - lastProgress >= PROGRESS_EVERY) {
+    lastProgress = at;
+    emit("storage");
+  }
+}
+
+/** 残りの見込み (ms)。直近の速さで残りを割る。測れていないか、しばらくコピーしていなければ null */
+export function etaMs(at: number = Date.now()): number | null {
+  const first = copied[0];
+  const last = copied.at(-1);
+  if (first === undefined || last === undefined || at - last.at > SPEED_WINDOW)
+    return null;
+  const span = last.at - first.at;
+  const bytes = last.bytes - first.bytes;
+  if (span < 1000 || bytes <= 0) return null;
+  const left = progress.total - progress.done;
+  return left <= 0 ? null : (left / bytes) * span;
+}
+
 /** 中断・移さずに切り替えるときに立てる */
 const abort = { stopped: false };
 /** 動いている周。最後まで終えたら true */
@@ -311,7 +347,7 @@ const FRESH_PASS = 30_000;
 /** 周を止める理由 (画面に出す) */
 class MoveStop extends Error {}
 
-export const FROM_UNREACHABLE = "いまの保存先に繋がりません";
+export const FROM_UNREACHABLE = "今の保存先に繋がりません";
 export const TO_UNREACHABLE = "新しい保存先に繋がりません";
 export const PREVIOUS_UNREACHABLE = "前の保存先に繋がりません";
 /** FAT32 で 4 GB を超えるファイルを書けなかった (EFBIG)。確かめるときの文言 (`storage-check.checkPath`) とそろえる */
@@ -357,6 +393,10 @@ interface Pass {
   id: string;
   /** 元に繋がっているか。繋がらなければ理由 */
   fromCheck: () => string | null;
+  /** 元の目印ファイルの `id`。目印ファイルが無ければ null (開けるかだけを見る) */
+  fromId: string | null;
+  /** UNC の元を、消えたと決める直前か、元を読めずに止める直前に確かめて、読めなかったときに投げるもの */
+  fromLost: () => Error;
   /** 新しい保存先に繋がらないときの理由 */
   toReason: string;
   /** 移す先に前からあるファイルと比べるときに、更新時刻の違いを 2 秒まで同じとみなす (最初の場所へ戻すとき。FAT の刻み) */
@@ -366,7 +406,9 @@ interface Pass {
 /**
  * 1 周たどって、元と新しい保存先を合わせる (初めの 1 周・追いつく周・最後の 1 周)。
  * 一覧と比べて、新しいものと大きさか更新時刻が変わったものをコピーし、元から消えたものを新しい保存先と一覧から消す。
- * **周の初めと、元から消えたと決める前に、両方に繋がっているかを確かめる。** 新しい保存先はフォルダを作る前にも確かめる
+ * **周の初めと、元から消えたと決める前に、両方に繋がっているかを確かめる。** 新しい保存先はフォルダを作る前にも確かめる。
+ * UNC の元は、消えたと決める直前と、元の一覧・stat・コピーで読めずに止める直前に、その場で目印ファイルを確かめ
+ * (`storage-watch.probe`)、読めなければ `fromLost` を投げる
  */
 async function syncPass(pass: Pass): Promise<void> {
   const checkFrom = () => {
@@ -376,23 +418,38 @@ async function syncPass(pass: Pass): Promise<void> {
   const checkTo = () => {
     if (!hasMarker(pass.to, pass.id)) throw new MoveStop(pass.toReason);
   };
+  // Windows は届かない UNC を ENOENT に読み替え、`fromCheck` は UNC では 5 分ごとの確認の結果を返す。
+  // そのため UNC の元は、消えたと決める直前と、元を読めずに止める直前に、その場で目印ファイルを確かめる。
+  // 読めなければ何も消さず、止めもせずに `fromLost` を投げる (移す周は見送る)
+  const confirmFrom = async () => {
+    if (isUnc(pass.from) && (await probe(pass.from, pass.fromId)) !== "ok")
+      throw pass.fromLost();
+  };
   checkFrom();
   checkTo();
   let rels: string[];
   try {
     rels = collect(pass.from);
   } catch (thrown) {
-    if (thrown instanceof Unreadable) throw new MoveStop(thrown.message);
-    throw thrown;
+    if (!(thrown instanceof Unreadable)) throw thrown;
+    await confirmFrom();
+    throw new MoveStop(thrown.message);
   }
   const { entries } = readList();
   const stats = new Map<string, Stats>();
   for (const rel of rels) {
-    const found = statInPass(join(pass.from, rel));
+    let found: Stats | null;
+    try {
+      found = statInPass(join(pass.from, rel));
+    } catch (thrown) {
+      await confirmFrom();
+      throw thrown;
+    }
     if (found !== null) stats.set(rel, found);
   }
   progress.total = [...stats.values()].reduce((sum, s) => sum + s.size, 0);
   progress.done = 0;
+  copied = [];
   const reserve = sameVolume(pass.to, config.rawDir)
     ? config.diskLowThreshold
     : 0;
@@ -446,9 +503,7 @@ async function syncPass(pass: Pass): Promise<void> {
       await copyFile(join(pass.from, rel), target, {
         mtimeMs: source.mtimeMs,
         abort,
-        onBytes: (bytes) => {
-          progress.done += bytes;
-        },
+        onBytes: (bytes) => noteCopied(bytes),
         beforeMkdir: checkTo,
       });
     } catch (thrown) {
@@ -456,11 +511,13 @@ async function syncPass(pass: Pass): Promise<void> {
       const code = (thrown as NodeJS.ErrnoException).code;
       // コピーの途中で元が消えた (照合や削除が消した)。止めずに、元から消えたものとして扱う
       if (code === "ENOENT" && !existsSync(join(pass.from, rel))) {
+        await confirmFrom();
         stats.delete(rel);
         continue;
       }
       if (code === "EFBIG") throw new MoveStop(fat32Message());
       if (code === "ENOSPC") throw new MoveStop("空きが足りません");
+      await confirmFrom();
       throw new MoveStop(
         `${rel} をコピーできません (${(thrown as Error).message})`,
       );
@@ -474,6 +531,7 @@ async function syncPass(pass: Pass): Promise<void> {
   if (gone.length === 0) return;
   checkFrom();
   checkTo();
+  await confirmFrom();
   for (const entry of gone) {
     // 前からあったものは、移す先のファイルとして残す
     if (entry.pre !== true) {
@@ -484,10 +542,19 @@ async function syncPass(pass: Pass): Promise<void> {
   }
 }
 
-/** 今の保存先に繋がっているか (移している間)。`path` のある `library.json` があれば目印ファイル、無ければ開けるか */
+/** 周を見送る (止めずに、次の確認で読めれば続ける) */
+class PassSkipped extends Error {}
+
+/**
+ * 今の保存先に繋がっているか (移している間)。`path` のある `library.json` があれば目印ファイル、無ければ開けるか。
+ * **UNC (NAS) の保存先は、5 分ごとの確認で読めなかった間、止めずにその周を見送る** (`PassSkipped`)。`reachable()` はその確認の結果だけを
+ * 返すので、NAS が 1 回答えなかっただけで移すのを止めないため。外れたことは保存先の確認が知らせる (`storage-watch.ts`)
+ */
 function currentCheck(): string | null {
-  const ok =
-    chosenLibrary() !== null ? reachable() : existsSync(config.encodedDir);
+  const chosen = chosenLibrary() !== null;
+  if (chosen && isUnc(config.encodedDir) && !reachable())
+    throw new PassSkipped();
+  const ok = chosen ? reachable() : existsSync(config.encodedDir);
   return ok ? null : FROM_UNREACHABLE;
 }
 
@@ -502,6 +569,8 @@ function movePass(move: LibraryMove): Pass {
     to: move.to,
     id: move.id,
     fromCheck: currentCheck,
+    fromId: chosenLibrary()?.id ?? null,
+    fromLost: () => new PassSkipped(),
     toReason: TO_UNREACHABLE,
     loose: toFirst(move.to),
   };
@@ -543,7 +612,8 @@ function startPass(): Promise<boolean> {
       lastPass = Date.now();
       return !abort.stopped;
     } catch (thrown) {
-      if (thrown instanceof Stopped) return false;
+      if (thrown instanceof Stopped || thrown instanceof PassSkipped)
+        return false;
       stopMove(
         thrown instanceof MoveStop
           ? thrown.message
@@ -925,9 +995,34 @@ async function tryPending(): Promise<void> {
 
 // ---- 片付け ----
 
-/** 前の保存先に繋がっているか。`fromId` が null (最初の場所) なら開けるか */
+/**
+ * 前の保存先に繋がっているか。`fromId` が null (最初の場所) なら開けるか。
+ * **UNC (NAS) の前の保存先は、ファイルシステムに触らず、最後に確かめた結果 (`probePrevious`) だけを返す** (`storage.reachable` と同じ理由)
+ */
 function previousReachable(from: string, fromId: string | null): boolean {
+  if (isUnc(from)) return previousProbed?.dir === from && previousProbed.ok;
   return fromId === null ? existsSync(from) : hasMarker(from, fromId);
+}
+
+/** UNC の前の保存先を最後に確かめた結果。まだ確かめていなければ null (繋がらない) */
+let previousProbed: { dir: string; ok: boolean } | null = null;
+
+/** 前の保存先をその場で確かめ直す。UNC は打ち切り付きで非同期に確かめて覚え (`storage-watch.probe`)、ほかは `previousReachable` と同じ */
+async function probePrevious(
+  from: string,
+  fromId: string | null,
+): Promise<boolean> {
+  if (!isUnc(from)) return previousReachable(from, fromId);
+  const ok = (await probe(from, fromId)) === "ok";
+  previousProbed = { dir: from, ok };
+  return ok;
+}
+
+/** 前のものを消す段 (`stage` が `delete`) なら、前の保存先を確かめ直す (`cleanupPass` の前) */
+async function probeCleanup(): Promise<void> {
+  const cleanup = currentFile()?.cleanup;
+  if (cleanup?.stage === "delete")
+    await probePrevious(cleanup.from, cleanup.fromId);
 }
 
 /** `library.json` から `cleanup` を消す。最初の場所に戻したなら `library.json` を消し、そのあとで最初の場所の目印ファイルを消す */
@@ -1025,16 +1120,19 @@ function workFiles(root: string, under = ""): string[] {
 }
 
 /** 前の保存先と今の保存先のどちらかが外れたままのときの「片付けを中断」。`cleanup` と一覧を捨てる。前の保存先のファイルは残す */
-export function cancelCleanup(): string | null {
+export async function cancelCleanup(): Promise<string | null> {
   const file = currentFile();
   const cleanup = file?.cleanup;
   if (file === null || cleanup === undefined || cleanup.stage !== "delete")
     return "片付けの途中ではありません";
-  const fromOk = previousReachable(cleanup.from, cleanup.fromId);
+  const fromOk = await probePrevious(cleanup.from, cleanup.fromId);
+  // 確かめている間に別の処理が片付けを終えていれば、何もしない。続いていれば、読み直した library.json から cleanup を消す
+  const now = currentFile();
+  if (now?.cleanup === undefined) return null;
   if (reachable() && fromOk)
     return "両方の保存先に繋がっているため、片付けを続けます";
   removeList();
-  dropCleanup(file);
+  dropCleanup(now);
   if (fromOk && cleanup.fromId !== null)
     rmSync(join(cleanup.from, markerName(cleanup.fromId)), { force: true });
   console.log(`[storage] 前の保存先 (${cleanup.from}) の片付けを中断しました`);
@@ -1396,6 +1494,8 @@ async function confirmOrRevert(
 ): Promise<boolean> {
   const library = { id: libraryId };
   try {
+    // UNC の前の保存先は、ここで確かめた結果を周の初めの確認 (`fromCheck`) に使う
+    await probePrevious(cleanup.from, cleanup.fromId);
     await syncPass({
       from: cleanup.from,
       to: config.encodedDir,
@@ -1404,6 +1504,8 @@ async function confirmOrRevert(
         previousReachable(cleanup.from, cleanup.fromId)
           ? null
           : PREVIOUS_UNREACHABLE,
+      fromId: cleanup.fromId,
+      fromLost: () => new MoveStop(PREVIOUS_UNREACHABLE),
       toReason: TO_UNREACHABLE,
       loose: toFirst(config.encodedDir),
     });
@@ -1455,6 +1557,7 @@ export async function bootStorage(): Promise<boolean> {
     clearPartials(move);
     if (move.state === "copying") void startPass().then(maybeSwitch);
   }
+  // UNC の前の保存先は確かめるまで繋がらないとみなすので、ここでは何もしない。照合の回 (`storageTick`。起動の直後と 5 分ごと) が確かめて消す
   cleanupPass();
   return true;
 }
@@ -1480,8 +1583,9 @@ export async function moveTick(): Promise<void> {
 /**
  * 5 分ごとの確認。移さずに切り替えたあとの行の書き換え (照合より先) と、前のものを消す処理
  */
-export function storageTick(): void {
+export async function storageTick(): Promise<void> {
   if (currentFile()?.detach !== undefined) rewriteDetached();
+  await probeCleanup();
   cleanupPass();
 }
 
@@ -1490,14 +1594,22 @@ export function storageTick(): void {
 /** 設定の「録画」の「保存先」に出すもの (`load` の `storage`) */
 export interface StorageView {
   path: string;
-  free: number;
+  /** 今の保存先の空き。繋がらない間は null */
+  free: number | null;
   choosable: boolean;
-  state: "ok" | "missing" | "foreign";
+  /** Windows か (ネットワークの共有を入れる欄を出す) */
+  windows: boolean;
+  /** 2 回続けて読めなかったら `missing`・`foreign` (`storage-watch.storageState`) */
+  state: StorageState;
   rawKept: boolean;
+  /** 元の TS の置き場 (「元の TS も残す」がオンのときに出す) */
+  rawDir: string;
   move: {
     to: string;
     done: number;
     total: number;
+    /** 残りの見込み (ms)。直近の速さから出す。測れていなければ null */
+    etaMs: number | null;
     state: "copying" | "stopped";
     reason: string | null;
     waitingFor: string | null;
@@ -1515,34 +1627,25 @@ export interface StorageView {
   notice: string | null;
 }
 
-/** 今の保存先の状態。選んでいれば目印ファイルを直に見る (`detach` がある間も) */
-function storageState(): StorageView["state"] {
-  const library = chosenLibrary();
-  if (!existsSync(config.encodedDir)) return "missing";
-  if (library === null || hasMarker(config.encodedDir, library.id)) return "ok";
-  return markerIds(config.encodedDir).length > 0 ||
-    readdirSync(config.encodedDir).some((name) => !junk(name))
-    ? "foreign"
-    : "missing";
-}
-
 export function storageView(choosable: boolean): StorageView {
   const file = currentFile();
   const move = file?.move;
   const cleanup = file?.cleanup;
-  let state: StorageView["state"];
-  try {
-    state = storageState();
-  } catch {
-    state = "missing";
-  }
+  const state = storageState();
   const wait = move !== undefined || pending !== null ? waitingFor() : null;
   return {
     path: config.encodedDir,
-    free: freeAndTotal(config.encodedDir).free,
+    // UNC の保存先は、5 分ごとの確認で読めた間だけ測る (`storage.reachable` は確認の結果だけを返す)。
+    // 読めた間は同期で測るので、確認のあとに NAS が落ちると、この 1 回は SMB の応答を待つ
+    free:
+      state === "ok" && reachable()
+        ? freeAndTotal(config.encodedDir).free
+        : null,
     choosable,
+    windows: process.platform === "win32",
     state,
     rawKept: settings().keepOriginal,
+    rawDir: config.rawDir,
     move:
       move === undefined
         ? null
@@ -1550,6 +1653,7 @@ export function storageView(choosable: boolean): StorageView {
             to: move.to,
             done: progress.done,
             total: progress.total,
+            etaMs: move.state === "copying" ? etaMs() : null,
             state: move.state,
             reason: move.reason,
             waitingFor:
@@ -1579,12 +1683,16 @@ export function pendingRefusal(): string | null {
 /** テストから状態を戻す */
 export function resetForTest(): void {
   pending = null;
+  previousProbed = null;
   notice = null;
   restarting = false;
   lastPass = 0;
   abort.stopped = false;
   progress.done = 0;
   progress.total = 0;
+  copied = [];
+  copiedTotal = 0;
+  lastProgress = 0;
 }
 
 /** テストから、今の周が終わるのを待つ */

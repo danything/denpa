@@ -1,5 +1,5 @@
 import { describe, expect, mock, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,9 +9,9 @@ import { join } from "node:path";
  * webhook は差し替える (本物は DB とネットワークを触る)。閾値を実際の空きより
  * 上下させて「下回る/戻る」を作り、鳴った回数を数える
  */
-const posted: { event: string }[] = [];
+const posted: { event: string; text?: string }[] = [];
 mock.module("./webhook", () => ({
-  notify: (payload: { event: string }) => posted.push(payload),
+  notify: (payload: { event: string; text?: string }) => posted.push(payload),
 }));
 
 const { config } = await import("./config");
@@ -24,6 +24,7 @@ config.dbPath = join(dir, "denpa.db");
 const { measure: capacity, checkDisk } = await import("./disk");
 const { orm } = await import("./db");
 const { recordings } = await import("./schema");
+const storage = await import("./storage");
 
 /** その時点の空きより大きい閾値 = 必ず「残りわずか」になる */
 const HUGE = Number.MAX_SAFE_INTEGER;
@@ -52,6 +53,31 @@ test("下回ったら鳴らし、戻るまで鳴らし直さない", () => {
   expect(posted.filter((p) => p.event === "disk.low")).toHaveLength(2);
 });
 
+test("選んだ保存先に繋がらない間は、元の TS の置き場だけを見る", () => {
+  const encoded = join(dir, "library");
+  mkdirSync(encoded, { recursive: true });
+  config.encodedDir = encoded;
+  // 前のテストで覚えた「残りわずか」を戻す
+  config.diskLowThreshold = 1;
+  checkDisk();
+  // 目印ファイルを置かずに選ぶ = 繋がらない
+  storage.saveFile({ path: encoded, id: "0123456789abcdef0123456789abcdef" });
+  storage.load("win32");
+  try {
+    posted.length = 0;
+    config.diskLowThreshold = HUGE;
+    checkDisk();
+    const low = posted.filter((p) => p.event === "disk.low");
+    expect(low).toHaveLength(1);
+    expect(low[0]!.text).toContain(`${dir} (`);
+  } finally {
+    rmSync(storage.libraryFile(), { force: true });
+    storage.load("win32");
+    config.encodedDir = dir;
+    config.diskLowThreshold = 1;
+    checkDisk();
+  }
+});
 test("0 のときは確かめない", () => {
   posted.length = 0;
   config.diskLowThreshold = 0;

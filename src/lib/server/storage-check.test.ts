@@ -84,11 +84,11 @@ describe("選んだ場所を確かめる", async () => {
 
   test("今の保存先と同じ場所・重なる場所・RAW_DIR と DB の置き場と重なる場所を断る", async () => {
     expect((await checkPath(config.encodedDir, options)).message).toBe(
-      "いまの保存先です",
+      "今の保存先です",
     );
     expect(
       (await checkPath(join(config.encodedDir, "下"), options)).message,
-    ).toBe("いまの保存先と重なる場所には移せません");
+    ).toBe("今の保存先と重なる場所には移せません");
     expect(
       (await checkPath(join(config.rawDir, "下"), options)).message,
     ).toContain("と重なる場所には置けません");
@@ -158,14 +158,14 @@ describe("選んだ場所を確かめる", async () => {
     const link = target("link");
     symlinkSync(config.encodedDir, link, "dir");
     expect((await checkPath(join(link, "下"), options)).message).toBe(
-      "いまの保存先と重なる場所には移せません",
+      "今の保存先と重なる場所には移せません",
     );
     // 別の名前で見える今の保存先 (UNC の名前とアドレスの違いなど) は、目印ファイルで見分ける
     const alias = target("alias");
     mkdirSync(alias);
     writeFileSync(join(alias, markerName(ID)), "");
     expect((await checkPath(join(alias, "下"), options)).message).toBe(
-      "いまの保存先と重なる場所には移せません",
+      "今の保存先と重なる場所には移せません",
     );
   });
 
@@ -235,7 +235,7 @@ describe("選んだ場所を確かめる", async () => {
     writeFileSync(join(moved, "番組", "1.mkv"), "x");
     chosen(true);
     expect((await checkPath(moved, options)).message).toContain(
-      "いまの保存先に繋がっているため",
+      "今の保存先に繋がっているため",
     );
     rmSync(join(config.encodedDir, markerName(ID)));
     expect(await checkPath(moved, options)).toMatchObject({

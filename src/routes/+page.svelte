@@ -798,6 +798,7 @@
     showFinished: data.showFinished,
     showDeleted: data.showDeleted,
     capacity: data.capacity,
+    storage: data.storage,
     encoding,
   });
 
@@ -818,6 +819,9 @@
           (item) => item.kind === "res" && item.res.end_at > item.res.start_at,
         )?.key ?? null
       );
+    },
+    get storageDown() {
+      return data.storage !== null;
     },
     deleting,
     cancelable,

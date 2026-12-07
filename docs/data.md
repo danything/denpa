@@ -40,7 +40,9 @@ denpa は写さない。聞けなければ、その部分だけ出さない。
 
 ## denpa が持つもの
 
-`DENPA_DB` の SQLite。DB に入れないものだけファイルにする。`DENPA_DB` の隣に置くのは、局ロゴ・CM 検出用に覚えたロゴ・衛星の中継の控え (`logos/`)、ニコニコとの連携のトークンを開く鍵 (`niconico.key`)、エージェントと組む denpa の鍵と証明書 (`tls/`)、正常に止まった印 (`clean-stop`。止まるときに書き、起動したときに読んで消す。無ければ落ちたものとして録画のエンコードの本数を減らす。[encode.md](encode.md#録画のエンコード))、別の機械へ移すときの作業場所 (`transfer/`)、Mac をスリープから起こす予約の時刻 (`wake-at`)。どれも `DENPA_DB` の場所で決まる ([config.md](config.md))。録画の隣に置くのはポスターとデータ放送 (4K の局の録画は字幕も) で、保存先に入る。切り抜きは `ENCODED_DIR/clips/` の AVIF。
+`DENPA_DB` の SQLite。DB に入れないものだけファイルにする。`DENPA_DB` の隣に置くのは、局ロゴ・CM 検出用に覚えたロゴ・衛星の中継の控え (`logos/`)、ニコニコとの連携のトークンを開く鍵 (`niconico.key`)、エージェントと組む denpa の鍵と証明書 (`tls/`)、正常に止まった印 (`clean-stop`。止まるときに書き、起動したときに読んで消す。無ければ落ちたものとして録画のエンコードの本数を減らす。[encode.md](encode.md#録画のエンコード))、別の機械へ移すときの作業場所 (`transfer/`)、Mac をスリープから起こす予約の時刻 (`wake-at`)、Windows・Mac・Android で設定から選んだ録画の保存先 (`library.json`) と保存先を移している間の記録 (`library-move.jsonl`)。どれも `DENPA_DB` の場所で決まる ([config.md](config.md))。録画の隣に置くのはポスターとデータ放送 (4K の局の録画は字幕も) で、保存先に入る。切り抜きは `ENCODED_DIR/clips/` の AVIF。保存先を選んだときは、保存先に目印ファイル (`.denpa-library-<id>`。`id` は `library.json` と同じ乱数) も置き、繋がっているかをこれで決める。
+
+**選んだ保存先は DB に持たない。** 別の機械へ移す取り込みは DB を丸ごと入れ替える (`transfer.swapAtBoot`) ので、古い機械のディスクの場所が新しい機械に入らないように、DB の隣のファイルにする。DB を開く前の `config.ts` からも読める ([library.md](library.md#置き場を別のディスクに移す))。
 
 録画そのものは、元の録画が `RAW_DIR` (TS の局は 1 局に絞った TS の `.m2ts`、4K の局は 1 局に絞った TLV の `.mmts`)、エンコードしたものが `ENCODED_DIR` にある。
 **元の録画の形式は列に持たず、拡張子で分かる** (`#lib/source.ts` の `recordedTransport`)。置き方は [library.md](library.md#4k-の局の録画)。
