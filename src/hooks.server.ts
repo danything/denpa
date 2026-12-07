@@ -24,6 +24,7 @@ import { enabled as oidcEnabled } from "#lib/server/oidc.js";
 import { relative } from "#lib/server/paths.js";
 import { start } from "#lib/server/runtime.js";
 import { COOKIE, find } from "#lib/server/session.js";
+import { switchingResponse } from "#lib/server/storage.js";
 
 // SvelteKit のサーバ起動時に一度だけ走る。番組表の取得・スケジューラ・エンコーダなどを立ち上げる
 start();
@@ -38,6 +39,14 @@ const PAGE = {
 
 export async function handle({ event, resolve }) {
   const { pathname, search } = event.url;
+
+  /*
+   * **保存先を切り替えている間 (起動してすぐの最後の 1 周) は、ページと `/api/*` に 503 を返す** (`storage-move.finalPass`)。
+   * 静的ファイル (`/_app/`) と `/api/health` (通知領域のアプリ・Android の通知・インストーラの起動待ちが呼ぶ) は返す。
+   * ライブのチケット (`/api/live/ticket`) もここで断るので、ライブは始まらない
+   */
+  const switching = switchingResponse(pathname);
+  if (switching !== null) return switching;
 
   /*
    * **アクセストークン** (`Authorization: Bearer denpa_…`、device-auth.ts)。ペアリングで渡したもの。

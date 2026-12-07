@@ -108,7 +108,13 @@ import {
   UNMEASURED,
   windowLabel,
 } from "./fps";
-import { fileSize, pruneEmptyDirs, removeIfExists, scratchBase } from "./fsx";
+import {
+  fileSize,
+  pruneEmptyDirs,
+  removeIfExists,
+  scratchBase,
+  within,
+} from "./fsx";
 import {
   hwArgs,
   hwChain,
@@ -148,6 +154,7 @@ import { recordingInput, verifyRecording } from "./recording-io";
 import { encodeJobs, programs, recordings, services } from "./schema";
 import { descramble, isDecoded, isScrambled, scrambledBody } from "./scramble";
 import { settings } from "./settings";
+import { ensureDir, reachable, StorageUnreachable } from "./storage";
 import { chunks, lines, lowerPriority, run, sideOutput } from "./stream";
 import { displayTitle } from "./title";
 import { parallelCounts } from "./transcode";
@@ -1492,8 +1499,32 @@ function clearScratch(input: string): void {
  */
 function scratchPath(input: string, suffix: string): string {
   const path = `${scratchBase(input)}${suffix}`;
-  mkdirSync(dirname(path), { recursive: true });
+  // 保存先の中なら `storage.ensureDir` を通す (繋がらなければ作らない)。元の TS の置き場の側は今までどおり作る
+  if (within(config.encodedDir, dirname(path))) ensureDir(dirname(path));
+  else mkdirSync(dirname(path), { recursive: true });
   return path;
+}
+
+/**
+ * **保存先に繋がらないので、ジョブを失敗にせず待ち行列に戻す** (`storage.StorageUnreachable`)。取り出した回数 (`attempts`) も戻す。
+ * 待ち行列のジョブは、繋がるまで `pump` が始めない
+ */
+function requeueForStorage(jobId: number): void {
+  orm()
+    .update(encodeJobs)
+    .set({
+      state: "queued",
+      phase: "encode",
+      percent: 0,
+      eta_ms: null,
+      started_at: null,
+      attempts: sql`MAX(${encodeJobs.attempts} - 1, 0)`,
+    })
+    .where(eq(encodeJobs.id, jobId))
+    .run();
+  console.warn(
+    `[encode] 保存先 (${config.encodedDir}) に繋がらないため、ジョブ ${jobId} を待ち行列に戻しました`,
+  );
 }
 
 /** スクランブルを復号した作業ファイル (`descramble`) */
@@ -1639,6 +1670,25 @@ function fail(
 }
 
 /**
+ * ジョブの途中で失敗したときに呼ぶ (`runJob`・`runCmJob`・`detectCm`)。**保存先に繋がらなければ失敗にしない。**
+ * 作業ファイルを片付けてから (`cleanup`) `StorageUnreachable` を投げ、`pump` がジョブを待ち行列に戻す (`requeueForStorage`)。
+ * 保存先が外れて読めない・書けないことで落ちたジョブを、繋がったあとにやり直せるようにするため
+ */
+function failOrRequeue(
+  jobId: number,
+  recording: Recording,
+  reason: string,
+  what = "エンコード",
+  cleanup?: () => void,
+): void {
+  if (!reachable()) {
+    cleanup?.();
+    throw new StorageUnreachable();
+  }
+  fail(jobId, recording, reason, what);
+}
+
+/**
  * 中止で終わったときの後始末。
  *
  * 出来かけの作業ファイルだけ捨てて、元の録画には触らない。
@@ -1750,7 +1800,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   }
   const input = encodeSource(recording);
   if (input === null) {
-    fail(jobId, recording, "元の TS がありません");
+    failOrRequeue(jobId, recording, "元の TS がありません");
     return;
   }
   /*
@@ -1758,12 +1808,12 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * 始めても ffmpeg が読めずに落ちるだけ。前のエンコード済みは、どこで落ちても残る (下の置き換え)
    */
   if (!existsSync(input)) {
-    fail(jobId, recording, "元の TS が見つかりません");
+    failOrRequeue(jobId, recording, "元の TS が見つかりません");
     return;
   }
   // 映像の無い録画 (ラジオ・データ放送の局) はエンコードしない。元の TS のまま観る画面で再生する (`recorder.finish`)
   if (!recordedMedia(input, aribServiceId(recording.service_id)).video) {
-    fail(jobId, recording, NO_VIDEO);
+    failOrRequeue(jobId, recording, NO_VIDEO);
     return;
   }
 
@@ -1793,7 +1843,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    */
   const chosen = settings().codecs;
   if (chosen.length === 0) {
-    fail(jobId, recording, NO_CODEC);
+    failOrRequeue(jobId, recording, NO_CODEC);
     return;
   }
   const hevcReady = hwChain("hevc").length > 0;
@@ -1804,7 +1854,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   }
   const codecs = encodeOrder(chosen, hevcReady);
   if (codecs.length === 0) {
-    fail(
+    failOrRequeue(
       jobId,
       recording,
       "H.265 をエンコードできる GPU がありません (H.265 はソフトウェアではエンコードしません)",
@@ -1822,7 +1872,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * `libraryPath` の「空いているか」がどちらにも空いて見える。
    * いま要るのは置き場所ではなく**フォルダ**だけ
    */
-  mkdirSync(dirname(libraryPath(recording, ".mkv")), { recursive: true });
+  ensureDir(dirname(libraryPath(recording, ".mkv")));
 
   // スクランブルが掛かったまま録れていたら、ここで復号する (scramble.ts)
   /** 後始末で消す作業ファイル。元の TS を置き換えたときは残す側になるので null のまま */
@@ -1839,7 +1889,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     const remuxed = await remuxForEncode(input, recording, signal);
     if (remuxed === null) return finishCanceled(jobId, null);
     if (!remuxed.ok) {
-      fail(jobId, recording, remuxed.reason);
+      failOrRequeue(jobId, recording, remuxed.reason);
       return;
     }
     decoded = remuxed.path;
@@ -1870,7 +1920,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       // 有料の番組が、カードは読めているのに掛かったまま。その局は次の回から録らない (`contracts.noteStillScrambled`)
       if (result.stillScrambled === true && paidRecording(recording))
         noteStillScrambled(recording.service_id, result.cardId ?? null);
-      fail(
+      failOrRequeue(
         jobId,
         recording,
         `スクランブルを復号できませんでした: ${result.error}`,
@@ -2547,7 +2597,11 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   // 前のもの (`previous`) には触らずに終える
   if (made.length === 0) {
     cleanup();
-    fail(jobId, recording, failureText() ?? "エンコードできませんでした");
+    failOrRequeue(
+      jobId,
+      recording,
+      failureText() ?? "エンコードできませんでした",
+    );
     return;
   }
 
@@ -2564,6 +2618,14 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * データ放送の変化ログだけは、新しいものに無ければ書かない (`saveRecordedBml`) ので、前のものを消しておく
    * (先頭を捨てた長さが変わると位置がずれる)。置けなければ (Windows で前のものを開いているなど) そのコーデックは落ちたものと同じに扱う。1 本も置けなければ前のものを全部残す
    */
+  /*
+   * **置き換える直前 (前のものを消す前) に、保存先に繋がっているかを確かめ直す。** エンコードしている間に外れていたら、
+   * 作りかけを捨ててジョブを待ち行列に戻す (`requeueForStorage`)。前のものには触らない
+   */
+  if (!reachable()) {
+    cleanup();
+    throw new StorageUnreachable();
+  }
   const placed: (Made & { path: string })[] = [];
   for (const m of made) {
     const path = encodedPath(recording, m.codec);
@@ -2585,7 +2647,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   const failure = failureText();
   if (placed.length === 0) {
     removeIfExists(decoded);
-    fail(jobId, recording, failure ?? "エンコードできませんでした");
+    failOrRequeue(jobId, recording, failure ?? "エンコードできませんでした");
     return;
   }
 
@@ -2820,7 +2882,7 @@ async function runCmJob(jobId: number): Promise<void> {
     return;
   }
   if (recording.cm_kept !== null) {
-    fail(jobId, recording, CM_CUT_ALREADY, what);
+    failOrRequeue(jobId, recording, CM_CUT_ALREADY, what);
     return;
   }
   // 掛かったままの元の TS は復号しない (エンコードするジョブの仕事)。エンコードしたものがあればそちらを読む
@@ -2833,7 +2895,7 @@ async function runCmJob(jobId: number): Promise<void> {
     files.length === 0 &&
     !recordedMedia(raw, aribServiceId(recording.service_id)).video
   ) {
-    fail(jobId, recording, NO_VIDEO_CM, what);
+    failOrRequeue(jobId, recording, NO_VIDEO_CM, what);
     return;
   }
   /*
@@ -2848,7 +2910,7 @@ async function runCmJob(jobId: number): Promise<void> {
     const remuxed = await remuxForEncode(raw, recording, signal);
     if (remuxed === null) return finishCanceled(jobId, null);
     if (!remuxed.ok) {
-      fail(jobId, recording, remuxed.reason, what);
+      failOrRequeue(jobId, recording, remuxed.reason, what);
       return;
     }
     scratch = remuxed.path;
@@ -2875,7 +2937,12 @@ async function detectCm(
   const what = "CM 検出";
   const input = ts ?? files[0];
   if (input === undefined) {
-    fail(jobId, recording, "CM 検出に使えるファイルがありません", what);
+    failOrRequeue(
+      jobId,
+      recording,
+      "CM 検出に使えるファイルがありません",
+      what,
+    );
     return;
   }
   emit("recordings");
@@ -2904,7 +2971,7 @@ async function detectCm(
       probeVideo(files[0]),
     ]);
     if (whole.duration - skip - made.duration > CUT_SHORTER) {
-      fail(jobId, recording, CM_CUT_ALREADY, what);
+      failOrRequeue(jobId, recording, CM_CUT_ALREADY, what);
       return;
     }
   }
@@ -2949,7 +3016,7 @@ async function detectCm(
       });
       if (canceled.has(jobId)) return finishCanceled(jobId, null);
       if (found.code !== 0) {
-        fail(
+        failOrRequeue(
           jobId,
           recording,
           `読み込みに失敗しました (code ${found.code}): ${found.stderr}`,
@@ -2967,7 +3034,7 @@ async function detectCm(
     }
   } catch (error) {
     if (canceled.has(jobId)) return finishCanceled(jobId, null);
-    fail(jobId, recording, String(error), what);
+    failOrRequeue(jobId, recording, String(error), what);
     return;
   }
   setStep(jobId, `CM ${detection.cm.length} 箇所 (${detection.note})`);
@@ -2997,7 +3064,7 @@ async function detectCm(
       }
       if (code !== 0 || !existsSync(output)) {
         discard();
-        fail(
+        failOrRequeue(
           jobId,
           recording,
           `チャプターを書き直せませんでした (code ${code})`,
@@ -3006,6 +3073,8 @@ async function detectCm(
         return;
       }
     }
+    // 置き換える直前に保存先を確かめ直す。外れていれば書いたもの (`.post`) を捨てて待ち行列に戻す (`requeueForStorage`)
+    if (!reachable()) throw new StorageUnreachable();
     for (const [i, file] of files.entries()) renameSync(outputs[i]!, file);
   } finally {
     // 例外のときも書きかけ (`.post`) を残さない。片付け (`files.orphan`) も消すが、消すのは書いてから 1 時間経ったあと (`files.SETTLE`)
@@ -3189,6 +3258,11 @@ function recordMemory(): number {
  * - GPU を確かめる前は決めずに取り出す (`runJob` が確かめ終わるのを待ち、デバイスの空きを待って選ぶ)
  */
 export function pump(): void {
+  /*
+   * **保存先に繋がらない間は、どのジョブも始めない** (`storage.reachable`)。待ち行列で待たせ、繋がったら次の周期で始める。
+   * 置く先が無いままエンコードしても置けず、最後の 1 周 (`storage-move.finalPass`) の間に始めると前の保存先に書くため
+   */
+  if (!reachable()) return;
   forgetUhd();
   const skipped: number[] = [];
   // この回で方式を選べなかった 1080p (`false`) と 4K (`true`)。ジョブを始めても空きは増えないので、選び直さない
@@ -3305,11 +3379,13 @@ export function pump(): void {
     // 待機中が動き出したことも伝える。押した直後に何も変わらないと止まって見える
     emit("recordings");
     void (next.kind === "cm" ? runCmJob(jobId) : runJob(jobId, start))
-      // 中止したあとの例外は失敗にしない (中止として終える)
+      // 中止したあとの例外は失敗にしない (中止として終える)。保存先に繋がらなかったものは待ち行列に戻す
       .catch((error) =>
         canceled.has(jobId)
           ? finishCanceled(jobId, null)
-          : markFailed(jobId, String(error)),
+          : error instanceof StorageUnreachable
+            ? requeueForStorage(jobId)
+            : markFailed(jobId, String(error)),
       )
       .finally(() => {
         start?.held.release();

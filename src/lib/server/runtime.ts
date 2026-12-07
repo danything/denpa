@@ -30,7 +30,11 @@ import {
   sendIfDue as sendRanking,
 } from "./ranking";
 import { flushLive } from "./ranking-watch";
-import { activeRecordingIds, recoverOrphanedRecordings } from "./recorder";
+import {
+  activeRecordingIds,
+  placePending,
+  recoverOrphanedRecordings,
+} from "./recorder";
 import { restoreWidths } from "./restore-width";
 import { fillSatellites } from "./satellite-lineup";
 import { recheckContracts, tick } from "./scheduler";
@@ -39,6 +43,7 @@ import { enableRelearn, reloadHeads } from "./series-heads";
 import { prune as pruneSessions } from "./session";
 import { beginDraining } from "./shutdown";
 import { load as loadLibrary } from "./storage";
+import { bootStorage, moveTick, storageTick } from "./storage-move";
 import { testTiming } from "./test-timing";
 import { redeem } from "./tickets";
 import { pruneTransfer, swapAtBoot } from "./transfer";
@@ -60,6 +65,8 @@ const EPG_COLLECT_INTERVAL = testTiming("EPG_COLLECT_INTERVAL", 30 * 60_000);
 const SCHEDULER_TICK = testTiming("SCHEDULER_TICK", 5_000);
 /** 保存先の実体と DB を突き合わせる間隔 (ms)。ディスク残量の確認と、古い履歴・ログインの控え・ペアリングコードなどの片付けも同じ周期 */
 const RECONCILE_INTERVAL = testTiming("RECONCILE_INTERVAL", 5 * 60_000);
+/** 保存先を移している間に、追いつく周と切り替えられるかを見る間隔 (ms)。追いつく周そのものは 5 分ごと (`storage-move.CATCH_UP_EVERY`) */
+const MOVE_CHECK = 60_000;
 const timers: ReturnType<typeof setInterval>[] = [];
 /** エージェントごとの通知の購読を止めるもの (`agents.id` →) */
 const unlisten = new Map<number, () => void>();
@@ -188,6 +195,18 @@ export function start(): void {
   installShutdownHooks();
 
   /*
+   * **保存先を移す処理の続き** (`storage-move.ts`)。最後の 1 周 (`finalPass`) の間は `reachable()` が偽になり、ページと `/api/*` に 503 を返す。
+   * そのため照合・エンコード・置く処理・切り抜きは、この周を終えるまで何もしない (録画は `RAW_DIR` に書くので止めない)。
+   * 移さずに切り替えたあとの行の書き換え (`rewriteDetached`) もここで照合より先にする。
+   * 確定できなければ前の保存先に戻して再起動するので、そのあとは何もしない
+   */
+  void guard("storage", async () => {
+    if (await bootStorage()) await placePending();
+  });
+  // 移している途中の追いつく周 (5 分ごと) と、待っているものが無くなったときの切り替え
+  every(MOVE_CHECK, "storage-move", moveTick);
+
+  /*
    * **新しいバージョンが出ていないか、GitHub に問い合わせる** (update.ts)。起動時に 1 回と
    * `UPDATE_CHECK_INTERVAL` (1 時間) おき。チューナーには行かないので `DENPA_AUTOSTART=0` でも回す
    */
@@ -254,7 +273,15 @@ export function start(): void {
    * 最初の 1 件しかイベントが来ず当てにできなかったので定期実行にしてある。
    * すぐ反映したいときは画面の「ファイルと照合」を押す。
    */
-  nowAndEvery(RECONCILE_INTERVAL, "reconcile", reconcile);
+  nowAndEvery(RECONCILE_INTERVAL, "reconcile", async () => {
+    /*
+     * 照合より先に、移さずに切り替えたあとの行の書き換え (繋がった回) と前の保存先の片付けをする (`storage-move.storageTick`)。
+     * 照合のあとで、保存先に置くのを待っている録画を置き直す (`recorder.placePending`)
+     */
+    storageTick();
+    reconcile();
+    await placePending();
+  });
 
   /*
    * ディスク残量を定期的に確かめる。埋まると始まる録画が片っ端から失敗するので、

@@ -1,6 +1,5 @@
 import {
   existsSync,
-  mkdirSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -49,7 +48,12 @@ import { rulerOf } from "./playback";
 import { tsHeadOf } from "./recording";
 import { clips, programs, recordings, services } from "./schema";
 import { searchQuery, searchWords } from "./search";
-import { reachable, unreachableReason } from "./storage";
+import {
+  ensureDir,
+  reachable,
+  StorageUnreachable,
+  unreachableReason,
+} from "./storage";
 import { run } from "./stream";
 import { searchable } from "./title";
 
@@ -658,7 +662,7 @@ async function buildImages(id: number): Promise<void> {
   const full = `${stem}.avif`;
   const small = `${stem}-small.avif`;
   try {
-    mkdirSync(work, { recursive: true });
+    ensureDir(work);
     const encoded = await encode(join(dir, frame), layers, full, small);
     // 作っている間に消された。ここからは await を挟まないので、もう消されない
     if (clipById(id) === undefined) return;
@@ -697,6 +701,54 @@ export function clipReady(clip: { id: number; file: string }): Promise<void> {
   return Promise.resolve();
 }
 
+/** 撮っている途中と重ね直している途中の数 (保存先を切り替えるのを待たせる。`storage-move.waitingFor`) */
+let working = 0;
+
+/** 切り抜きを撮っている・重ね直している・AVIF を作っている途中か */
+export function clipsBusy(): boolean {
+  return working > 0 || building.size > 0;
+}
+
+/**
+ * 保存先に書く処理を、繋がっている間だけ通す。**繋がらなければ 503 で断る** (`storage.reachable`)。
+ * 途中で外れてフォルダを作れなかったとき (`storage.ensureDir`) も同じ答えにする
+ */
+async function whileReachable<T>(
+  what: string,
+  task: () => Promise<T>,
+): Promise<T> {
+  if (!reachable()) throw new ClipError(503, unreachableReason(what));
+  working++;
+  try {
+    return await task();
+  } catch (thrown) {
+    if (thrown instanceof StorageUnreachable)
+      throw new ClipError(503, unreachableReason(what));
+    throw thrown;
+  } finally {
+    working--;
+  }
+}
+
+/** 1 枚を受けて置く (`takeClip`)。保存先に繋がらない間は 503 で断る */
+export function saveClip(
+  parts: ClipParts,
+  scene: Scene,
+  captions: string,
+): Promise<Clip> {
+  return whileReachable("切り抜きを撮れません", () =>
+    takeClip(parts, scene, captions),
+  );
+}
+
+/** 字幕・コメントを出し入れする (`relayer`)。保存先に繋がらない間は 503 で断る */
+export function setClipLayers(
+  id: number,
+  patch: ClipLayers,
+): Promise<Clip & { file: string }> {
+  return whileReachable("切り抜きを重ね直せません", () => relayer(id, patch));
+}
+
 /**
  * 1 枚を受けて置く。画像を確かめ、元の画像を置き場へ移して行を足し、**AVIF は後から作る** (`build`)。
  * 押してから返すまでに AVIF (1080 で 1 秒ほど) を待たせないため。AVIF ができるまで、画像を返す側は `clipReady` で待つ。
@@ -705,7 +757,7 @@ export function clipReady(clip: { id: number; file: string }): Promise<void> {
  * 読めない画像は 415。ffmpeg でデコードできるかだけを先に確かめる (`readable`)。確かめるのは変換の列に並ばないので、
  * 前の 1 枚の AVIF を作っている間に押されても待たせない
  */
-export async function saveClip(
+async function takeClip(
   parts: ClipParts,
   scene: Scene,
   captions: string,
@@ -718,7 +770,7 @@ export async function saveClip(
   const layerPaths = layered.map((layer) => join(src, srcName(layer)));
   try {
     sweepWork(work);
-    mkdirSync(src, { recursive: true });
+    ensureDir(src);
     writeFileSync(input, parts.frame);
     layered.forEach((layer, i) => writeFileSync(layerPaths[i]!, parts[layer]!));
     if (!(await readable([input, ...layerPaths])))
@@ -753,7 +805,7 @@ export async function saveClip(
         .returning()
         .get();
       const file = clipFile(added.id, takenAt);
-      mkdirSync(dirname(clipPath(file)), { recursive: true });
+      ensureDir(dirname(clipPath(file)));
       renameSync(src, clipSrcDir(file));
       try {
         tx.update(clips).set({ file }).where(eq(clips.id, added.id)).run();
@@ -777,7 +829,7 @@ export async function saveClip(
  * 持っていない重ねを変えようとしたら 400 (字幕を重ねて 1 枚にした古い切り抜きなど)、元の画像が無ければ 404。
  * 何も変わらなければ作り直さない。**変換と同じ列に並べる。** 続けて押されても、行と画像が食い違わない
  */
-export async function setClipLayers(
+async function relayer(
   id: number,
   patch: ClipLayers,
 ): Promise<Clip & { file: string }> {
@@ -809,7 +861,7 @@ export async function setClipLayers(
         (layer) => join(dir, srcName(layer)),
       );
       sweepWork(work);
-      mkdirSync(work, { recursive: true });
+      ensureDir(work);
       const encoded = await encode(join(dir, frame), layers, full, small);
       // 作っている間に消された (消すのは列に並ばない。元の画像も消えるので encode も失敗する)。
       // ここからは await を挟まないので、もう消されない

@@ -12,6 +12,7 @@ import { LIVE_CODECS } from "#lib/live.js";
 import { tokenRefusal } from "#lib/server/auth.js";
 import { choiceView } from "#lib/server/encode-choice.js";
 import { measureStatus, requestMeasure } from "#lib/server/encode-measure.js";
+import { emit } from "#lib/server/events.js";
 import {
   describeDevice,
   type HwEncode,
@@ -20,6 +21,17 @@ import {
 } from "#lib/server/hwenc.js";
 import { saveSettings, settings } from "#lib/server/settings.js";
 import { checkTarget, type Target } from "#lib/server/storage-check.js";
+import {
+  cancelCleanup,
+  cancelMove,
+  cancelPending,
+  clearNotice,
+  confirmPending,
+  pendingRefusal,
+  retryMove,
+  startMove,
+  storageView,
+} from "#lib/server/storage-move.js";
 import { listVolumes } from "#lib/server/storage-volumes.js";
 import { choosable } from "#lib/server/storage.js";
 import { concurrencyView } from "#lib/server/transcode.js";
@@ -64,10 +76,30 @@ async function storageTarget(form: FormData): Promise<Target | string> {
     : { kind: "volume", volume: found };
 }
 
+/**
+ * 「保存先」のボタン 1 つぶんの action。アクセストークンでは 403 (`tokenRefusal`)。`run` が理由を返したら 409 で断り、
+ * 済んだら開いている画面に読み直させる (`emit("storage")`)
+ */
+async function storageAction(
+  locals: App.Locals,
+  run: () => string | null | Promise<string | null>,
+) {
+  const refused = tokenRefusal(locals);
+  if (refused !== null) return fail(403, { message: refused });
+  if (!choosable())
+    return fail(404, { message: "この denpa では保存先を選べません" });
+  const reason = await run();
+  if (reason !== null) return fail(409, { message: reason });
+  emit("storage");
+  return { success: true };
+}
+
 export function load() {
   const hw = hwEncode();
   return {
     recording: settings(),
+    /** 「保存先」の節 (`storage-move.storageView`)。最後の 1 周の間は `hooks.server.ts` が 503 を返すので、ここまで届かない */
+    storage: storageView(choosable()),
     /**
      * GPU でエンコードできるか (server/hwenc.ts)。起動直後の確認が終わっていなければ
      * promise のまま渡す。画面は「GPU を確かめています…」を出して待つ
@@ -88,8 +120,54 @@ export const actions = {
       return fail(404, { message: "この denpa では保存先を選べません" });
     const target = await storageTarget(await request.formData());
     if (typeof target === "string") return fail(400, { message: target });
+    // 切り替えを待つ間に確かめ直して通らなかった理由 (`notice`) は、次に確かめたところで消す
+    clearNotice();
     return { storage: await checkTarget(target) };
   },
+
+  /**
+   * 「保存先」で選んだ場所に決める。確かめ直してから、移し始める (`kind` が `move`) か、移さずに切り替える (`detach`)・選び直す
+   * (`relink`) と確定して切り替えを待つ (`pending`)。あとの 2 つは「切り替えを確定」の 2 回押し (`confirm`) が要る。
+   * `pending` があれば、ほかの理由より先にその文言で断る
+   */
+  storageMove: async ({ request, locals }) => {
+    const refused = tokenRefusal(locals);
+    if (refused !== null) return fail(403, { message: refused });
+    if (!choosable())
+      return fail(404, { message: "この denpa では保存先を選べません" });
+    const waiting = pendingRefusal();
+    if (waiting !== null) return fail(409, { message: waiting });
+    const form = await request.formData();
+    const target = await storageTarget(form);
+    if (typeof target === "string") return fail(400, { message: target });
+    const check = await checkTarget(target);
+    if (!check.ok) return fail(409, { message: check.message, storage: check });
+    if (check.needsConfirm && form.get("confirm") !== "1")
+      return fail(409, {
+        message: "「切り替えを確定」を押してください",
+        storage: check,
+      });
+    if (check.kind === "move") {
+      const stopped = startMove(check);
+      if (stopped !== null) return fail(409, { message: stopped });
+    } else await confirmPending(check, target);
+    emit("storage");
+    return { success: true, storage: check };
+  },
+
+  /** 止まった移動の「再試行」。続きから進める */
+  storageRetry: ({ locals }) => storageAction(locals, () => retryMove()),
+
+  /** 移している途中か止まった移動の「中断」。コピーしたものを消して、選ぶ前に戻す */
+  storageCancel: ({ locals }) => storageAction(locals, () => cancelMove()),
+
+  /** どちらかの保存先が外れたままのときの「片付けを中断」。前の保存先のファイルは残す */
+  storageCleanupCancel: ({ locals }) =>
+    storageAction(locals, () => cancelCleanup()),
+
+  /** 切り替えを待っている間の「取消」 */
+  storagePendingCancel: ({ locals }) =>
+    storageAction(locals, () => cancelPending()),
 
   /**
    * エンコード。番組ごとに変えたくなることが実際にはほとんど無いので全体で 1 つ。

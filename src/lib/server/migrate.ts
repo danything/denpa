@@ -62,7 +62,7 @@ import {
   services,
 } from "./schema";
 import { seriesParts } from "./series-heads";
-import { reachable } from "./storage";
+import { ensureDir, reachable } from "./storage";
 import { parseTitle } from "./title";
 import { busy as transferBusy, BUSY_MESSAGE } from "./transfer";
 
@@ -396,7 +396,9 @@ async function importOne(
     file,
     existing,
   );
-  mkdirSync(dir, { recursive: true });
+  // 保存先の側は storage.ensureDir を通す (繋がらなければ作らずに例外にする)。元の TS の置き場は今までどおり作る
+  if (file.raw) mkdirSync(dir, { recursive: true });
+  else ensureDir(dir);
   const result = await downloadVideo(
     context.client,
     file.id,
@@ -1051,7 +1053,7 @@ async function importRecordings(
 
   if (options.apply) {
     mkdirSync(config.rawDir, { recursive: true });
-    mkdirSync(config.encodedDir, { recursive: true });
+    ensureDir(config.encodedDir);
   }
   checkSpace(pending, options);
 

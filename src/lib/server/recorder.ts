@@ -1,11 +1,11 @@
 import { once } from "node:events";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, type Stats, statSync } from "node:fs";
 import { dirname, extname } from "node:path";
 
 import type { EitEvent } from "@danything/arib/eit";
 import { MmtServiceFilter } from "@danything/arib/mmt-service-filter";
 import { ServiceFilter } from "@danything/arib/service-filter";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import { RECORDED_EXT } from "#lib/source.js";
 import { TsHead } from "#lib/ts/ts-head.js";
@@ -24,8 +24,9 @@ import { now, orm } from "./db";
 import { aribServiceId, encodeInput, enqueue } from "./encoder";
 import { savePrograms } from "./epg";
 import { emit } from "./events";
-import { fileSize, moveFile, removeIfExists } from "./fsx";
-import { libraryPath, recordedPath } from "./library";
+import { retireMissing } from "./files";
+import { fileSize, removeIfExists } from "./fsx";
+import { libraryCandidates, libraryPath, recordedPath } from "./library";
 import { refreshLineup } from "./lineup-follow";
 import { sidecarPaths, writeThumbnail } from "./metadata";
 import { PfEvent } from "./pf-event";
@@ -43,6 +44,8 @@ import { duplicateAtStart } from "./rules";
 import { programs, recordings, reservations, rules, services } from "./schema";
 import { seriesParts } from "./series-heads";
 import { settings } from "./settings";
+import { reachable, StorageUnreachable } from "./storage";
+import { placeFile } from "./storage-copy";
 import { chunks } from "./stream";
 import { parseTitle } from "./title";
 import {
@@ -1075,13 +1078,194 @@ function finish(recordingId: number, size: number): void {
     return;
   }
 
-  // エンコードしないなら元の TS をそのまま保存先へ移す。拡張子 (伝送の形式) はそのまま (`.m2ts`・`.mmts`)
-  const dest = libraryPath(recording, extname(recording.ts_path!));
-  moveFile(recording.ts_path!, dest);
+  /*
+   * エンコードしないなら元の TS をそのまま保存先へ移す。**移す前に「置くのを待っている」印を立てる** (`place_pending`)。
+   * 保存先に繋がらない間は元の TS を `RAW_DIR` に残して待ち、繋がったら 5 分ごとの確認 (`placePending`) が置く。
+   * コピーの途中で落ちても、同じ確認が置き直す。待っている間も元の TS で観られる
+   */
+  orm()
+    .update(recordings)
+    .set({ place_pending: true, updated_at: now() })
+    .where(eq(recordings.id, recording.id))
+    .run();
+  placeRecorded(recording.id).catch((error: unknown) =>
+    console.warn(
+      `[recorder] 録画 ${recording.id} を保存先に置けませんでした: ${String(error)}`,
+    ),
+  );
+}
+
+/** 置いている途中と、置くのを待っている録画。5 分ごとの確認が同じ録画を 2 回置かないため */
+const placing = new Set<number>();
+/**
+ * 置く処理を 1 本ずつ順に流すための Promise (最後に足した処理が終わると解決する)。名前を決めてから行を書くまでの間に、
+ * 同じ名前の別の録画が同じ保存先のパス (と書きかけの `.denpa-move`) に書かないため。
+ * 1 本が止まると、あとの録画も置けなくなる。止まったままにならないよう、コピーの 1 回の読み書きは
+ * `storage-copy.STALL_MS` で打ち切る
+ */
+let placeQueue: Promise<unknown> = Promise.resolve();
+
+/** 置いている途中か、置くのを待っている録画があるか (保存先の切り替えを待たせる。`storage-move.waitingFor`) */
+export function placingRecordings(): boolean {
+  return placing.size > 0;
+}
+
+/**
+ * **エンコードしない録画と映像の無い録画を保存先に置く** (`place_pending` が立っているもの)。
+ * フォルダは `storage.ensureDir` で作り、ボリュームが違えば非同期でコピーする (`storage-copy.placeFile`)。
+ * 保存先に繋がらなければ置かずに待つ (印は立てたまま)。置く処理は 1 本ずつ順に流す (`placeQueue`)
+ *
+ * @returns 置けたら true
+ */
+export function placeRecorded(recordingId: number): Promise<boolean> {
+  if (placing.has(recordingId)) return Promise.resolve(false);
+  placing.add(recordingId);
+  const run = placeQueue
+    .then(() => placeOne(recordingId))
+    .finally(() => placing.delete(recordingId));
+  placeQueue = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * 保存先にもう置いてあるものを探す。落ちる前に途中まで置いていた録画で、2 本目を作らないため。
+ * 名前の候補 (`libraryCandidates`) にあり、大きさが元の TS と同じで、どの行も指していないものを返す。
+ * 元の TS があるときは、更新時刻も 2 秒の違いまで同じかを見る (コピーは更新時刻を元に合わせるため。2 秒は FAT の刻み)。
+ * 同じボリュームで rename したあと行を書く前に落ちると元の TS が無いので、そのときは録ったときに測った大きさ (`ts_size`) と比べる
+ */
+function placedBefore(recording: Recording, ts: string): string | null {
+  const source = statOrNull(ts);
+  const size =
+    source?.size ?? (recording.ts_size > 0 ? recording.ts_size : null);
+  if (size === null) return null;
+  for (const candidate of libraryCandidates(recording, extname(ts))) {
+    const placed = statOrNull(candidate);
+    if (placed === null || placed.size !== size) continue;
+    if (source !== null && Math.abs(placed.mtimeMs - source.mtimeMs) > 2000)
+      continue;
+    const owner = orm()
+      .select({ id: recordings.id })
+      .from(recordings)
+      .where(
+        or(
+          eq(recordings.library_path, candidate),
+          eq(recordings.ts_path, candidate),
+          eq(recordings.hevc_path, candidate),
+          eq(recordings.alt_path, candidate),
+        ),
+      )
+      .get();
+    if (owner === undefined) return candidate;
+  }
+  return null;
+}
+
+function statOrNull(path: string): Stats | null {
+  try {
+    return statSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** 元の TS が無いか。RAW_DIR があって、TS だけが無い (ENOENT) ときだけ true。ほかの理由で読めなければ待つ */
+function tsMissing(ts: string): boolean {
+  try {
+    statSync(ts);
+    return false;
+  } catch (error) {
+    return (
+      (error as NodeJS.ErrnoException).code === "ENOENT" &&
+      existsSync(dirname(ts))
+    );
+  }
+}
+
+async function placeOne(recordingId: number): Promise<boolean> {
+  const recording = recordingById(recordingId);
+  if (
+    recording === undefined ||
+    !recording.place_pending ||
+    recording.deleted_at !== null ||
+    recording.ts_path === null
+  )
+    return false;
+  if (!reachable()) {
+    console.log(
+      `[recorder] 保存先に繋がらないため、録画 ${recording.id} を置くのを待ちます (元の TS は ${recording.ts_path} に残します)`,
+    );
+    return false;
+  }
+  const ts = recording.ts_path;
+  const program = aribServiceId(recording.service_id);
+  const before = placedBefore(recording, ts);
+  // 拡張子 (伝送の形式) はそのまま (`.m2ts`・`.mmts`)
+  const dest = before ?? libraryPath(recording, extname(ts));
+  /*
+   * 元の TS も保存先のものも無ければ、置き直しても同じなので待つのをやめる。照合で見つからない録画と同じく削除済みにする
+   * (`files.retireMissing`。理由は MISSING で、ファイルが戻れば `restoreFound` が戻す)。
+   * RAW_DIR が見えないとき (ENOENT 以外で読めない) は待つ
+   */
+  if (before === null && tsMissing(ts)) {
+    orm()
+      .update(recordings)
+      .set({ place_pending: false, updated_at: now() })
+      .where(eq(recordings.id, recording.id))
+      .run();
+    retireMissing({ ...recording, place_pending: false });
+    emit("recordings");
+    console.warn(
+      `[recorder] 録画 ${recording.id} の元の TS (${ts}) が見つからないため、保存先に置くのをやめて削除済みにしました`,
+    );
+    return false;
+  }
+  try {
+    if (before === null) await placeFile(ts, dest);
+    else {
+      console.log(
+        `[recorder] 録画 ${recording.id} は ${dest} に置いてあったので、それを使います`,
+      );
+      if (existsSync(ts)) removeIfExists(ts);
+    }
+  } catch (error) {
+    if (error instanceof StorageUnreachable) {
+      console.log(
+        `[recorder] 保存先に繋がらないため、録画 ${recording.id} を置くのを待ちます`,
+      );
+      return false;
+    }
+    console.warn(
+      `[recorder] 録画 ${recording.id} を保存先に置けませんでした。5 分後にもう一度置きます: ${String(error)}`,
+    );
+    return false;
+  }
+  /*
+   * 保存先に置いた時点で「視聴可能」になる。**置いている間に消された録画には書かない** (`deleted_at`)。書くと、消した行に
+   * 保存先のパスが入り、どの片付けも消さないファイルが残る。そのときは置いたファイルを消す
+   */
+  const placed = orm()
+    .update(recordings)
+    .set({
+      library_path: dest,
+      ts_path: null,
+      place_pending: false,
+      updated_at: now(),
+    })
+    .where(and(eq(recordings.id, recording.id), isNull(recordings.deleted_at)))
+    .returning({ id: recordings.id })
+    .get();
+  if (placed === undefined) {
+    removeIfExists(dest);
+    console.log(
+      `[recorder] 置いている間に録画 ${recording.id} が消されたため、置いたファイルを消しました`,
+    );
+    return false;
+  }
   /*
    * 4K の局の録画 (TLV) は ffmpeg が読めないので、サムネイルを作らない (エンコードすれば、詰め替えた MP4 から作る。`encoder.ts`)。
    * TS で送る 4K の局の録画は、縮めて SDR に直して取る (`encoder.encodeInput` の `uhd`)。映像の無い録画には作るものが無い
    */
+  const { video } = recordedMedia(dest, program);
   const kind = encodeInput(dest, program);
   if (!video) {
     /*
@@ -1103,12 +1287,36 @@ function finish(recordingId: number, size: number): void {
       undefined,
       kind.uhd,
     );
-  // 保存先に置いた時点で「視聴可能」になる
-  orm()
-    .update(recordings)
-    .set({ library_path: dest, ts_path: null, updated_at: now() })
-    .where(eq(recordings.id, recording.id))
-    .run();
+  emit("recordings");
+  return true;
+}
+
+/** 置くのを待っている録画を置き直す (5 分ごと。`runtime.ts`)。保存先に繋がらなければ何もしない */
+export async function placePending(): Promise<number> {
+  if (!reachable()) return 0;
+  const waiting = orm()
+    .select({ id: recordings.id })
+    .from(recordings)
+    .where(
+      and(
+        eq(recordings.place_pending, true),
+        isNull(recordings.deleted_at),
+        isNotNull(recordings.finished_at),
+      ),
+    )
+    .all();
+  let placed = 0;
+  // 1 本が例外で落ちても、残りは置く
+  for (const { id } of waiting) {
+    try {
+      if (await placeRecorded(id)) placed++;
+    } catch (error) {
+      console.warn(
+        `[recorder] 録画 ${id} を保存先に置けませんでした: ${String(error)}`,
+      );
+    }
+  }
+  return placed;
 }
 
 /**
