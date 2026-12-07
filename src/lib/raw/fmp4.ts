@@ -250,6 +250,8 @@ export class Fmp4Video {
   private ceiling: number | null = null;
   /** 最後の刻みの時計 (µs)。`held` が使う */
   private clockAt: number | null = null;
+  /** 最後の刻みの時計 (90 kHz)。映像のトラックが無くても刻む (`audioOverflow`) */
+  private heardAt: number | null = null;
   private lastPts: number | null = null;
   /** もう届かない (`finish`)。デコーダに渡す前のチャンクをすべて渡したら、デコーダに残ったフレームを出させる */
   private ending = false;
@@ -322,10 +324,27 @@ export class Fmp4Video {
           data: sample.data,
         });
       } else {
+        if (this.audioOverflow(pts)) return;
         const frame = audioFrame(track, sample.data);
         if (frame !== null) this.host.audio.push(frame, pts);
       }
     }
+  }
+
+  /**
+   * **音声だけの追っかけで、鳴らしている位置より `FOLLOW_AHEAD_MOST` 先の音が届いたか。** 届いたら受け取るのをやめて `full` を返す。
+   * 音はデコードして鳴らす側 (`playout.ts`) へすぐ渡り、追っかけでは捨てないので、映像の圧縮のキュー (`pending`) が無いと
+   * 倍速で読む録画のぶんだけ溜まり続ける。**鳴らし始める前は見ない。** 観る画面は始めに先をまとめて読む (`canvas-player.ts` の `EARLY_BYTES`。
+   * 96k の音声だけなら 11 分ほど) ので、届いたものどうしで比べると、遅い端末では鳴らす前に読み直しになる。
+   * 鳴らす前に受け取る量は、観る画面は `EARLY_BYTES`、追っかけは worker の `FOLLOW_BYTES_MOST` が抑える
+   */
+  private audioOverflow(pts: number): boolean {
+    if (!this.follow || this.video !== null || this.heardAt === null)
+      return false;
+    if (pts - this.heardAt <= FOLLOW_AHEAD_MOST) return false;
+    this.overflowed = true;
+    this.host.full();
+    return true;
   }
 
   /** 映像・音声の形式を受け取って開き直す (fMP4 の init。Matroska は Tracks から組む) */
@@ -463,6 +482,7 @@ export class Fmp4Video {
 
   /** 刻むたびに呼ぶ。番の近いものを渡し、番が来たコマを描く。`at` は時計 (90 kHz。止まっていれば null) */
   tick(at: number | null): void {
+    if (at !== null) this.heardAt = at;
     const decoder = this.decoder;
     if (decoder === null || decoder.state !== "configured") return;
 
@@ -606,6 +626,7 @@ export class Fmp4Video {
     this.floor = from === null ? null : micros(from);
     this.ceiling = null;
     this.clockAt = null;
+    this.heardAt = null;
     this.pending.clear();
     this.overflowed = false;
     this.ending = false;

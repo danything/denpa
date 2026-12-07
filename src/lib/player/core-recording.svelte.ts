@@ -1229,11 +1229,6 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       return;
     }
     if (decision.step === from) return;
-    /*
-     * 互換モードは音声だけにせず、段 3 のまま流す (追っかけと同じ)。映像の無い fMP4 を canvas のプレイヤーで
-     * 鳴らす経路を確かめていない
-     */
-    if (decision.step === "audio" && compat) return;
     void moveStep(decision.step).then((moved) => {
       if (moved) noteAdapt(adaptNote(decision, from));
     });

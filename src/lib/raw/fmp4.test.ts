@@ -8,6 +8,7 @@ import {
   readInit,
 } from "#lib/ts/fmp4.js";
 
+import { audioOnly, clipFrom, readClip } from "../../../tests/fake/fmp4-clip";
 import {
   audioCodec,
   audioFrame,
@@ -122,6 +123,37 @@ describe("Fmp4Video (追っかけで抱えきれないとき)", () => {
     feedRounds(video, 1);
     expect(seen.sounds).toBeGreaterThan(sounds);
     expect(seen.full).toBe(1);
+  });
+
+  test("音声だけでも、鳴らしている位置より 120 秒先の音が届いたら full を返す。鳴らす前と追っかけでないときは返さない", () => {
+    // 音声だけ (回線に合わせて下げる最後の手) の作り置き。300 秒ぶんを時刻を進めて並べる
+    const clip = readClip(
+      audioOnly(
+        new Uint8Array(
+          readFileSync(
+            new URL("../../../tests/fake/live-h264.mp4", import.meta.url),
+          ),
+        ),
+      ),
+    );
+    const parts = new Fmp4Splitter().feed(clipFrom(clip, 0, 300));
+    const play = (follow: boolean, clock: number | null) => {
+      const { video, seen } = watcher(follow);
+      video.tick(clock);
+      for (const part of parts) video.feed(part.data);
+      return seen;
+    };
+    // 鳴らしている位置 (0 秒) から 120 秒を超えたところで 1 回だけ。そこから先は受け取らない
+    const playing = play(true, 0);
+    expect(playing.full).toBe(1);
+    expect(playing.sounds).toBeGreaterThan(0);
+    // AAC は 1 秒で 47 コマほど。120 秒の少し先で止まる
+    expect(playing.sounds).toBeLessThan(125 * 47);
+    // 鳴らしている位置 (200 秒) から 100 秒先までなら返さない
+    expect(play(true, 200 * 90_000).full).toBe(0);
+    // 鳴らし始める前 (観る画面は始めに先をまとめて読む) と、追っかけでないときも返さない
+    expect(play(true, null).full).toBe(0);
+    expect(play(false, 0).full).toBe(0);
   });
 
   test("追っかけでなければ溢れを言わない (いちばん新しいキーフレームから持ち直す)", () => {

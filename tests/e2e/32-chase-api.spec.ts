@@ -83,6 +83,17 @@ test.describe("追っかけ再生の API", () => {
     expect(h264.headers.get("content-type")).toBe("video/mp4");
     encoded.abort();
 
+    // 音声だけ (ライブの `?audio=only` と同じ。回線に合わせて下げる最後の手)。段を付けても枠を使わず、段はそのまま返す
+    const sound = new AbortController();
+    const audio = await fetch(`${baseURL}/${rec.chase}?audio=only&rung=3`, {
+      signal: sound.signal,
+    });
+    expect(audio.status).toBe(200);
+    expect(audio.headers.get("content-type")).toBe("audio/mp4");
+    expect(audio.headers.get("x-denpa-codec")).toBe("audio");
+    expect(audio.headers.get("x-denpa-rung")).toBe("3");
+    sound.abort();
+
     // 無い録画は 404
     expect((await request.get("/api/recordings/999999/chase")).status()).toBe(
       404,

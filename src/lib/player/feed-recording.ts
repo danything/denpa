@@ -105,7 +105,8 @@ export class RecordingFeed {
 
   /**
    * canvas に描くときのリクエスト先。段 0 は選んだ形式そのまま。段を下げるなら変換で、コーデックはサーバが
-   * 描ける形式 (`drawable`) から選ぶ (MPEG-2 からは H.264 の変換としてリクエストする。`rungQuery`)。互換モードは音声だけにしない
+   * 描ける形式 (`drawable`) から選ぶ (MPEG-2 からは H.264 の変換としてリクエストする。`rungQuery`)。
+   * 音声だけは `<video>` と同じ `codec=audio` (映像の無い fMP4。canvas のプレイヤーは音だけ鳴らす)
    */
   canvasUrl(
     step: Step,
@@ -114,7 +115,8 @@ export class RecordingFeed {
     audio: string,
     drawable: LiveCodec[],
   ): string {
-    if (step === 0 || step === "audio") return this.streamUrl(codec, at, audio);
+    if (step === "audio") return this.streamUrl("audio", at, audio);
+    if (step === 0) return this.streamUrl(codec, at, audio);
     return (
       this.streamUrl(codec === "mpeg2" ? "h264" : codec, at, audio) +
       rungQuery(step, drawable)

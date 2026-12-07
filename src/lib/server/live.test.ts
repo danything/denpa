@@ -1348,14 +1348,14 @@ describe("段の指示 (parseCommand)", () => {
     ).toMatchObject({ codec: "hevc", rung: 1, playable: ["hevc"] });
   });
 
-  test("音声だけ (codec: audio) は選局でだけ受け、追っかけでは H.264 にする", () => {
+  test("音声だけ (codec: audio) は選局でも追っかけでも受ける", () => {
     expect(parseCommand({ ...tune, codec: "audio", rung: 3 })).toMatchObject({
       codec: "audio",
       rung: 3,
     });
     expect(
-      parseCommand({ type: "chase", recordingId: 3, codec: "audio" }),
-    ).toMatchObject({ codec: "h264" });
+      parseCommand({ type: "chase", recordingId: 3, codec: "audio", rung: 3 }),
+    ).toMatchObject({ codec: "audio", rung: 3 });
   });
 });
 
@@ -1546,6 +1546,24 @@ describe("4K の局のライブ", () => {
     // 4K の局の録画 (.mmts) も同じ決め方
     expect(chaseForm(ask("hevc", 0), "tlv", "hevc", noGpu).copy).toBe(true);
     expect(chaseForm(ask("hevc", 2), "tlv", "hevc", noGpu).codec).toBe("h264");
+  });
+
+  test("追っかけの音声だけは、どの録画でも映像を写さずに音声だけで、段は音声のビットレートにだけ効く (chaseForm)", () => {
+    const audio = {
+      codec: "audio" as const,
+      raw: false,
+      rung: 3 as const,
+      playable: [],
+    };
+    const only = {
+      codec: "audio" as const,
+      raw: false,
+      rung: 3 as const,
+      copy: false,
+    };
+    expect(chaseForm(audio, "ts", "mpeg2")).toEqual(only);
+    expect(chaseForm(audio, "ts", "hevc")).toEqual(only);
+    expect(chaseForm(audio, "tlv", "hevc")).toEqual(only);
   });
 
   test("元の TS で開いた追っかけは、録画の PMT の映像が HEVC なら放送の HEVC を写したものに替える (chaseRawServed)", () => {
