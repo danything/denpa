@@ -394,14 +394,14 @@ function judgeRetime(
     .from(reservations)
     .where(eq(reservations.id, recording.reservation_id))
     .get();
-  // 取り消した予約は動かさない (録画は取り消しが止める)
+  // 取り消した予約は動かさない (録画は取り消しが止める)。予約がこの形から戻ることは無いので、もう判定しない
   if (
     rec === undefined ||
     held === undefined ||
     held.state !== "scheduled" ||
     held.started_at === null
   )
-    return null;
+    return "done";
   const action = retimeAction({
     until: recordingUntil(rec),
     onAir: watch.onAir,
@@ -451,6 +451,10 @@ async function moveReservation(
   announced: boolean,
 ): Promise<boolean> {
   const at = now();
+  /*
+   * 番組表の行は、予約を移せなくても新しい時刻にする。p/f と番組表がそろって言っている放送の時刻で、
+   * 録画の行 (ここまで録ったもの) の時刻とは別のもの
+   */
   if (recording.program_id !== null) {
     orm()
       .update(programs)
