@@ -24,6 +24,7 @@ import { pad, size as formatSize } from "../format";
 import { config } from "./config";
 import { bootstrap, closeDatabase, MIGRATIONS, orm } from "./db";
 import { freeBytes } from "./disk";
+import { fileSize } from "./fsx";
 import {
   isLibraryId,
   readLibraryFile,
@@ -948,9 +949,16 @@ function inspect(): CheckResult {
           const inside = found.find((file) => !file.outside);
           if (inside !== undefined) {
             files.stored++;
-            if (files.probe === null) {
-              files.probe = relative(encodedDir, inside.path);
-              files.probeSize = statSync(inside.path).size;
+            // 起動のときに `placeMarker` が捨てるものは選ばない。見たあとで消えたものも飛ばす
+            const rel = relative(encodedDir, inside.path);
+            const size = fileSize(inside.path);
+            if (
+              files.probe === null &&
+              size !== null &&
+              probePath(encodedDir, rel) !== null
+            ) {
+              files.probe = rel;
+              files.probeSize = size;
             }
           }
           continue;
@@ -1300,25 +1308,19 @@ function emptyAtBoot(path: string): boolean {
 const machineName = () => (process.platform === "darwin" ? "Mac" : "PC");
 
 /**
- * `probe` を選んだ場所の中のパスにする。選んだ場所の外を指すもの
- * (空・`..` で始まる・絶対パス・ドライブ文字やストリーム名の `:` を含む) は null
+ * `probe` を `dir` の中のパスにする。`dir` の外を指すもの (空・`..` で始まる・絶対パス)、
+ * Windows ではドライブ文字やストリーム名の `:` を含むものは null
  */
-function probePath(target: ReadyStorage): string | null {
-  if (typeof target.probe !== "string") return null;
-  const base = resolve(target.path);
-  const path = resolve(base, target.probe);
+function probePath(
+  dir: string,
+  probe: string,
+  platform: string = process.platform,
+): string | null {
+  const base = resolve(dir);
+  const path = resolve(base, probe);
   const rel = relative(base, path);
-  return insideRelative(rel) && !rel.includes(":") ? path : null;
-}
-
-/** ファイルの大きさ。無いか読めなければ null */
-function sizeOf(path: string): number | null {
-  try {
-    const stat = statSync(path);
-    return stat.isFile() ? stat.size : null;
-  } catch {
-    return null;
-  }
+  if (!insideRelative(rel)) return null;
+  return platform === "win32" && rel.includes(":") ? null : path;
 }
 
 /**
@@ -1344,10 +1346,13 @@ function placeMarker(
   if (missing !== null) return unreachable(missing);
   if (!hasMarker(target.path, target.id)) {
     const { previous } = target;
-    const probe = probePath(target);
+    const probe =
+      typeof target.probe === "string"
+        ? probePath(target.path, target.probe)
+        : null;
     const same =
       (typeof previous === "string" && hasMarker(target.path, previous)) ||
-      (probe !== null && sizeOf(probe) === target.probeSize);
+      (probe !== null && fileSize(probe) === target.probeSize);
     if (!same && target.found !== 0)
       return {
         message: `選んだ保存先 (${target.path}) に、確かめたときのディスクが付いていません。そのディスクを繋いでから ${machineName()} を再起動するか、「取消」を押してください`,
@@ -1356,9 +1361,11 @@ function placeMarker(
             typeof previous === "string"
               ? `${markerName(previous)} がありません`
               : null,
-            probe === null
+            typeof target.probe !== "string"
               ? null
-              : `${probe} が無いか、大きさが ${target.probeSize} バイトではありません`,
+              : probe === null
+                ? `${target.probe} は選んだ場所の外を指しています`
+                : `${probe} が無いか、大きさが ${target.probeSize} バイトではありません`,
           ]
             .filter((part) => part !== null)
             .join("・") || "確かめたときに見つかった録画の記録がありません",
@@ -1399,14 +1406,16 @@ function finishStorage(target: ReadyStorage): void {
     const previous = target.previous;
     if (typeof previous === "string" && previous !== target.id)
       removeOrWarn(join(target.path, markerName(previous)));
-    // ほかの denpa も同じフォルダを使っていれば、その denpa が移している途中かもしれないので残す
+    // ほかの denpa も同じフォルダを使っていれば、その denpa が移している途中かもしれないので残す。
+    // 書き出しに古い機械の `id` が無い (前のバージョンの書き出し) ときは、どれがほかの denpa のものか分からないので残す
     const others = markerIds(target.path).filter(
       (id) => id !== target.id && id !== previous,
     );
-    if (others.length === 0) removePartials(target.path);
+    if (others.length === 0 && previous !== undefined)
+      removePartials(target.path);
     else
       console.warn(
-        `[transfer] ${target.path} はほかの denpa も使っているため、止まった移動の残り (*${PARTIAL}) を残しました`,
+        `[transfer] ${target.path} はほかの denpa も使っているかもしれないため、止まった移動の残り (*${PARTIAL}) を残しました`,
       );
   } else
     console.warn(

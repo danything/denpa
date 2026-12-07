@@ -30,10 +30,11 @@ export function pruneEmptyDirs(path: string): void {
   }
 }
 
-/** いまのファイルの大きさ。無ければ null (消された・まだ書き始めていない) */
+/** いまのファイルの大きさ。無いか、ふつうのファイルでなければ (フォルダなど) null (消された・まだ書き始めていない) */
 export function fileSize(path: string): number | null {
   try {
-    return statSync(path).size;
+    const stat = statSync(path);
+    return stat.isFile() ? stat.size : null;
   } catch {
     return null;
   }

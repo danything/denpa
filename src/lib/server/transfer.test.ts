@@ -1173,6 +1173,37 @@ describe("コピーせずに使う保存先", () => {
     transfer.cancel();
   });
 
+  test("確かめた録画の場所が選んだ場所の外を指していれば、外に同じ大きさのファイルがあっても書かない", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-probe-outside-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    rmSync(join(root, storage.markerName(OLD_ID)));
+    const file = join(where.data, "transfer", "ready", "storage.json");
+    const ready = JSON.parse(readFileSync(file, "utf8")) as {
+      probe: string;
+      probeSize: number;
+    };
+    writeFileSync(file, JSON.stringify({ ...ready, probe: "../x.mkv" }));
+    writeFileSync(join(root, "..", "x.mkv"), "v".repeat(ready.probeSize));
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  test("書き出した denpa に目印ファイルが無かった (id が null) ときは、ほかの目印ファイルが無ければ止まった移動の残りを消す", async () => {
+    const where = await prepared(null);
+    const { root, volume } = hdd(`hdd-no-library-${counter}`);
+    rmSync(join(root, storage.markerName(OLD_ID)));
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expectSwitched(where, root, id);
+  });
+
   test("確かめたときに録画が 1 本も無かった場所なら、denpa フォルダを作って目印ファイルを書く", async () => {
     const where = await prepared();
     const root = join(work, `empty-${counter}`, "denpa");
