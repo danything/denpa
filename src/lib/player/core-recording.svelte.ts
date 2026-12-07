@@ -158,6 +158,8 @@ export interface RecordingPlaybackOptions {
   ready: () => boolean;
   /** 開いた名前が家の中か (サーバが決める)。「自動」の形式を決めるのに使う */
   indoor: () => boolean;
+  /** 保存先に繋がっているかと、その場所 (`watch/[id]/+page.server.ts`)。繋がらない間に再生できなかったときの理由に使う */
+  storage: () => { reachable: boolean; path: string };
   /** この録画にデータ放送の変化ログがあるか */
   hasData: () => boolean;
   /** 録画の入口に自動起動の指定があるか (`server/recorded-bml.ts` の `recordedAutoStart`) */
@@ -1863,18 +1865,24 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    * 観られないわけ (幕の文言)。無ければ空。
    * サーバが混んでいて、その場の変換を断られた (CPU・GPU に変換を始める空きが無い) ときは、待っても空くとは限らないので、
    * サーバに変換させずに観られるもの (`lighter`) を勧める。
-   * 互換モードで出せないとき (`canvasProblem`) は、互換モードが `<video>` の止まる端末のためのものなので、ほかのブラウザを勧めない
+   * 互換モードで出せないとき (`canvasProblem`) は、互換モードが `<video>` の止まる端末のためのものなので、ほかのブラウザを勧めない。
+   * 保存先に繋がらない間に再生できなかったら、ブラウザのせいにせず「保存先 (<場所>) に繋がりません」と出す (サーバが保存先のファイルを開けない)
    */
-  const problem = $derived(
-    busy
-      ? lighter.length > 0
+  const problem = $derived.by(() => {
+    if (busy)
+      return lighter.length > 0
         ? "サーバが混んでいます"
-        : "サーバが混んでいます。しばらくしてから開き直してください"
-      : (canvasProblem ??
-          (broken
-            ? "このブラウザでは再生できませんでした。Chrome・Edge か、テレビのアプリ (denpa-tv) で観てください"
-            : "")),
-  );
+        : "サーバが混んでいます。しばらくしてから開き直してください";
+    const storage = options.storage();
+    if (broken && canvasProblem === null && !storage.reachable)
+      return `保存先 (${storage.path}) に繋がりません`;
+    return (
+      canvasProblem ??
+      (broken
+        ? "このブラウザでは再生できませんでした。Chrome・Edge か、テレビのアプリ (denpa-tv) で観てください"
+        : "")
+    );
+  });
   /** 繋ぎが切れて繋ぎ直している最中か (`recover`) */
   let resuming = $state(false);
   /**

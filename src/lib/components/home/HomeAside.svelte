@@ -29,6 +29,7 @@
     setFilter,
     counts,
     capacity,
+    storage,
     encoding,
     calendar,
     ...view
@@ -54,9 +55,9 @@
     <HomeCalendar {...calendar} />
   {/if}
 
-  {#if encoding.length > 0 || capacity !== null}
+  {#if encoding.length > 0 || capacity !== null || storage !== null}
     <h2 class="side-label">状態</h2>
-    <HomeState {encoding} {capacity} where="side" />
+    <HomeState {encoding} {capacity} {storage} where="side" />
   {/if}
 
   <h2 class="side-label">絞り込み</h2>

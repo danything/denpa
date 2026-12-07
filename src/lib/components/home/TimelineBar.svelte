@@ -16,8 +16,15 @@
   import HomeState from "./HomeState.svelte";
   import ViewList from "./ViewList.svelte";
 
-  let { filter, setFilter, counts, capacity, encoding, ...view }: HomeControls =
-    $props();
+  let {
+    filter,
+    setFilter,
+    counts,
+    capacity,
+    storage,
+    encoding,
+    ...view
+  }: HomeControls = $props();
 
   let viewOpen = $state(false);
   /** 見てほしいことのチップ (`shownAttention`) */
@@ -86,9 +93,9 @@
       </button>
     {/snippet}
     <!-- 状態は押せない先頭 (サイドバーの無い幅でも読めるように) -->
-    {#if encoding.length > 0 || capacity !== null}
+    {#if encoding.length > 0 || capacity !== null || storage !== null}
       <div class="menu-head">
-        <HomeState {encoding} {capacity} where="menu" />
+        <HomeState {encoding} {capacity} {storage} where="menu" />
       </div>
     {/if}
     <ViewList {...view} done={() => (viewOpen = false)} />

@@ -254,4 +254,17 @@ test.describe("エンコードしない", () => {
     await page.getByTestId("codec-av1").check();
     await expect(page.getByTestId("saved-result")).toBeVisible();
   });
+
+  test("Docker の denpa では、保存先のパスを出すだけで「変更」を出さない", async ({
+    page,
+  }) => {
+    // 場所はマウントで決める (Windows・Mac・Android だけが設定から選べる。docs/library.md)
+    await goto(page, "/settings/recording");
+    const section = page.getByTestId("storage-section");
+    await expect(section.getByTestId("storage-path")).toHaveText(/\S/);
+    await expect(section.getByTestId("storage-fixed")).toContainText(
+      "場所はサーバを立てるときに決めます",
+    );
+    await expect(section.getByTestId("storage-change")).toHaveCount(0);
+  });
 });

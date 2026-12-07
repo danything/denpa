@@ -205,7 +205,25 @@ export function reachable(): boolean {
   const library = chosenLibrary();
   if (library === null) return true;
   if (library.detach !== undefined) return false;
+  if (probed === false && isUnc(config.encodedDir)) return false;
   return hasMarker(config.encodedDir, library.id);
+}
+
+/**
+ * 5 分ごとの確認 (`storage-watch.watchStorage`) で、自分の目印ファイルを読めたか。まだ確かめていなければ null。
+ * **UNC (NAS) の保存先は、最後の確認で読めなかった間、`reachable()` が同期で触らずに偽を返す。** NAS が落ちていると SMB の応答を
+ * 数十秒待ち、その間 bun のイベントループが止まるため。読めた間とローカルのボリュームは、その場で目印ファイルを確かめる
+ */
+let probed: boolean | null = null;
+
+/** 5 分ごとの確認の結果を覚える (`storage-watch.ts` とテストだけが呼ぶ) */
+export function rememberProbe(ok: boolean | null): void {
+  probed = ok;
+}
+
+/** Windows のネットワークの共有のパス (`\\nas\share\…`) か */
+export function isUnc(path: string): boolean {
+  return path.startsWith("\\\\");
 }
 
 /** 断るときの文。「保存先 (<場所>) に繋がらないため、」に続けて、できないことを書く */

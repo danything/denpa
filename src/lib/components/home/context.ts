@@ -46,6 +46,8 @@ export interface HomeControls extends ViewControls {
   counts: Record<Filter, number>;
   /** 空きと、あと何時間録れるか (`disk.capacity`)。読めなければ null */
   capacity: { free: string; hours: string | null } | null;
+  /** 保存先に繋がらないときの文 (`storage-watch.storageNotice`)。繋がっていれば null */
+  storage: string | null;
   /** エンコードを待っている・している録画 (動いているものが先) */
   encoding: Rec[];
 }

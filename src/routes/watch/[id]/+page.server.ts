@@ -3,6 +3,7 @@ import { eq, getTableColumns } from "drizzle-orm";
 
 import { parseId } from "#lib/id.js";
 import { countClips, sceneTime } from "#lib/server/clips.js";
+import { config } from "#lib/server/config.js";
 import { orm } from "#lib/server/db.js";
 import { removeRecording } from "#lib/server/files.js";
 import { recordingJikkyo } from "#lib/server/jikkyo.js";
@@ -13,6 +14,7 @@ import { recordedData } from "#lib/server/recorded-bml.js";
 import { recordingFromForm, tsHeadOf } from "#lib/server/recording.js";
 import { lastEncodeError, recordings } from "#lib/server/schema.js";
 import { settings } from "#lib/server/settings.js";
+import { reachable } from "#lib/server/storage.js";
 import { viewingOptions } from "#lib/server/viewing.js";
 import { tsPathOf } from "#lib/source.js";
 import { fromTsTime } from "#lib/ts/watch.js";
@@ -101,6 +103,11 @@ export async function load({ params, url }) {
     clips: countClips({ recording: id }),
     /** 開いた名前が家の中か (`#lib/host.ts` の `indoorHost`)。録画しか無いときの「自動」の順に効く (`ts/playback.ts` の `pickOffer`) */
     indoor: viewing.indoor,
+    /**
+     * 保存先に繋がっているか (`storage.reachable`) と、その場所。繋がらない間は、再生できなかったときの理由を
+     * 「保存先 (<場所>) に繋がりません」にする (`player/core-recording.svelte.ts`)
+     */
+    storage: { reachable: reachable(), path: config.encodedDir },
   };
 }
 

@@ -17,6 +17,7 @@ import { basename, dirname, join, posix, win32 } from "node:path";
 import { and, eq, gt, isNull, lte, sql } from "drizzle-orm";
 
 import { size } from "../format";
+import type { StorageState } from "../storage-text";
 import type { Recording } from "../types";
 import { clipsBusy } from "./clips";
 import { config } from "./config";
@@ -34,7 +35,6 @@ import {
   hasMarker,
   isSwitching,
   MARKER_PREFIX,
-  markerIds,
   markerName,
   newId,
   reachable,
@@ -54,6 +54,7 @@ import {
 } from "./storage-check";
 import { copyFile, PARTIAL, Stopped } from "./storage-copy";
 import { freeAndTotal } from "./storage-volumes";
+import { storageState } from "./storage-watch";
 import { busy as transferBusy, restartSoon } from "./transfer";
 import { running as importRunning } from "./ts-import";
 import { openConnections } from "./ws";
@@ -294,6 +295,40 @@ function statInPass(path: string): Stats | null {
 /** 進み具合 (画面に出す)。今の周で見るファイルの合計と、済んだぶん */
 export const progress = { done: 0, total: 0 };
 
+/** 速さを見る長さ (ms)。残りの見込みは直近のこの間にコピーした量から出す */
+const SPEED_WINDOW = 60_000;
+/** 進み具合を画面に知らせる間隔 (ms)。知らせるたびに画面が読み直すので、細かくしない */
+const PROGRESS_EVERY = 5_000;
+/** コピーした量の記録 (時刻とその時点までの合計)。古いものから捨てる */
+let copied: { at: number; bytes: number }[] = [];
+let copiedTotal = 0;
+let lastProgress = 0;
+
+/** コピーした量を足し、間隔を空けて画面に知らせる */
+export function noteCopied(bytes: number, at: number = Date.now()): void {
+  progress.done += bytes;
+  copiedTotal += bytes;
+  copied.push({ at, bytes: copiedTotal });
+  while (copied.length > 2 && at - copied[0]!.at > SPEED_WINDOW) copied.shift();
+  if (at - lastProgress >= PROGRESS_EVERY) {
+    lastProgress = at;
+    emit("storage");
+  }
+}
+
+/** 残りの見込み (ms)。直近の速さで残りを割る。測れていないか、しばらくコピーしていなければ null */
+export function etaMs(at: number = Date.now()): number | null {
+  const first = copied[0];
+  const last = copied.at(-1);
+  if (first === undefined || last === undefined || at - last.at > SPEED_WINDOW)
+    return null;
+  const span = last.at - first.at;
+  const bytes = last.bytes - first.bytes;
+  if (span < 1000 || bytes <= 0) return null;
+  const left = progress.total - progress.done;
+  return left <= 0 ? null : (left / bytes) * span;
+}
+
 /** 中断・移さずに切り替えるときに立てる */
 const abort = { stopped: false };
 /** 動いている周。最後まで終えたら true */
@@ -393,6 +428,7 @@ async function syncPass(pass: Pass): Promise<void> {
   }
   progress.total = [...stats.values()].reduce((sum, s) => sum + s.size, 0);
   progress.done = 0;
+  copied = [];
   const reserve = sameVolume(pass.to, config.rawDir)
     ? config.diskLowThreshold
     : 0;
@@ -446,9 +482,7 @@ async function syncPass(pass: Pass): Promise<void> {
       await copyFile(join(pass.from, rel), target, {
         mtimeMs: source.mtimeMs,
         abort,
-        onBytes: (bytes) => {
-          progress.done += bytes;
-        },
+        onBytes: (bytes) => noteCopied(bytes),
         beforeMkdir: checkTo,
       });
     } catch (thrown) {
@@ -1490,14 +1524,22 @@ export function storageTick(): void {
 /** 設定の「録画」の「保存先」に出すもの (`load` の `storage`) */
 export interface StorageView {
   path: string;
+  /** 今の保存先の空き。繋がらない間は 0 */
   free: number;
   choosable: boolean;
-  state: "ok" | "missing" | "foreign";
+  /** Windows か (ネットワークの共有を入れる欄を出す) */
+  unc: boolean;
+  /** 2 回続けて読めなかったら `missing`・`foreign` (`storage-watch.storageState`) */
+  state: StorageState;
   rawKept: boolean;
+  /** 元の TS の置き場 (「元の TS も残す」がオンのときに出す) */
+  rawDir: string;
   move: {
     to: string;
     done: number;
     total: number;
+    /** 残りの見込み (ms)。直近の速さから出す。測れていなければ null */
+    etaMs: number | null;
     state: "copying" | "stopped";
     reason: string | null;
     waitingFor: string | null;
@@ -1515,34 +1557,20 @@ export interface StorageView {
   notice: string | null;
 }
 
-/** 今の保存先の状態。選んでいれば目印ファイルを直に見る (`detach` がある間も) */
-function storageState(): StorageView["state"] {
-  const library = chosenLibrary();
-  if (!existsSync(config.encodedDir)) return "missing";
-  if (library === null || hasMarker(config.encodedDir, library.id)) return "ok";
-  return markerIds(config.encodedDir).length > 0 ||
-    readdirSync(config.encodedDir).some((name) => !junk(name))
-    ? "foreign"
-    : "missing";
-}
-
 export function storageView(choosable: boolean): StorageView {
   const file = currentFile();
   const move = file?.move;
   const cleanup = file?.cleanup;
-  let state: StorageView["state"];
-  try {
-    state = storageState();
-  } catch {
-    state = "missing";
-  }
+  const state = storageState();
   const wait = move !== undefined || pending !== null ? waitingFor() : null;
   return {
     path: config.encodedDir,
-    free: freeAndTotal(config.encodedDir).free,
+    free: state === "ok" ? freeAndTotal(config.encodedDir).free : 0,
     choosable,
+    unc: process.platform === "win32",
     state,
     rawKept: settings().keepOriginal,
+    rawDir: config.rawDir,
     move:
       move === undefined
         ? null
@@ -1550,6 +1578,7 @@ export function storageView(choosable: boolean): StorageView {
             to: move.to,
             done: progress.done,
             total: progress.total,
+            etaMs: move.state === "copying" ? etaMs() : null,
             state: move.state,
             reason: move.reason,
             waitingFor:
@@ -1585,6 +1614,9 @@ export function resetForTest(): void {
   abort.stopped = false;
   progress.done = 0;
   progress.total = 0;
+  copied = [];
+  copiedTotal = 0;
+  lastProgress = 0;
 }
 
 /** テストから、今の周が終わるのを待つ */

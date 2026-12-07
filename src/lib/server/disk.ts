@@ -7,6 +7,7 @@ import { config } from "./config";
 import { orm } from "./db";
 import { fileSize } from "./fsx";
 import { activeEncodeJobId, recordings } from "./schema";
+import { reachable } from "./storage";
 import { notify } from "./webhook";
 
 /**
@@ -34,8 +35,13 @@ export function freeBytes(dir: string): number | null {
   }
 }
 
-/** 監視する置き場。元の TS の作業領域とエンコード済みの保存先 */
+/**
+ * 監視する置き場。元の TS の作業領域とエンコード済みの保存先。
+ * **選んだ保存先に繋がらない間は、元の TS の置き場だけを見る** (`storage.reachable`)。同じ場所に付いた別のディスクや、
+ * Mac で外れた HDD の名前の残った起動ディスクの空きを、保存先の空きとして出さないため
+ */
 function watched(): string[] {
+  if (!reachable()) return [config.rawDir];
   // 同じパスを指していることもあるので重複はまとめる
   return [...new Set([config.rawDir, config.encodedDir])];
 }

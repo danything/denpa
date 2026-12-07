@@ -44,6 +44,7 @@ import { prune as pruneSessions } from "./session";
 import { beginDraining } from "./shutdown";
 import { load as loadLibrary } from "./storage";
 import { bootStorage, moveTick, storageTick } from "./storage-move";
+import { watchStorage } from "./storage-watch";
 import { testTiming } from "./test-timing";
 import { redeem } from "./tickets";
 import { pruneTransfer, swapAtBoot } from "./transfer";
@@ -275,9 +276,12 @@ export function start(): void {
    */
   nowAndEvery(RECONCILE_INTERVAL, "reconcile", async () => {
     /*
+     * まず保存先に繋がっているかを確かめ、2 回続けて読めなければ通知する (`storage-watch.watchStorage`)。UNC の保存先は、
+     * この回の照合と置く処理もこの結果を使う (`storage.reachable`)。
      * 照合より先に、移さずに切り替えたあとの行の書き換え (繋がった回) と前の保存先の片付けをする (`storage-move.storageTick`)。
      * 照合のあとで、保存先に置くのを待っている録画を置き直す (`recorder.placePending`)
      */
+    await watchStorage();
     storageTick();
     reconcile();
     await placePending();

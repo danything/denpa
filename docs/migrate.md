@@ -428,6 +428,9 @@ Mac と Windows なら denpa を止めて、`denpa.env` と同じフォルダの
 | DB                 | 書き出しのファイルで移す  | 書き出しのファイルで移す  | 書き出しのファイルで移す                      | 書き出しのファイルで移す |
 
 - 元の TS は、元の TS を残す設定にしていたときと、エンコードを待っている録画があるときだけ写せば足ります
+- **Windows・Mac・Android で設定の「録画」の「保存先」を選んでいたなら、エンコードしたものはその保存先にあります** (外付けの HDD ならドライブの直下の `denpa`)。
+  選んだ場所 (DB の隣の `library.json`) は書き出しに入らず、取り込みでも変わりません。新しい機械では表の場所へ写してから取り込み、
+  そのあとで設定の「保存先」から外付けのディスクや NAS へ移します ([library.md](library.md#置き場を別のディスクに移す))
 - Docker Compose なら、写した場所を `compose.override.yml` で `/media/encoded`・`/media/raw` に重ねます
   ([置き場を別のディスクに移す](library.md#置き場を別のディスクに移す) と同じ。エージェントも `/media/raw` を見るので両方)。
   名前付きボリュームに入れるなら `docker run --rm -v denpa_denpa-library:/to -v <写した場所>:/from alpine cp -a /from/. /to/`

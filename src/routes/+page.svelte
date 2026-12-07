@@ -798,6 +798,7 @@
     showFinished: data.showFinished,
     showDeleted: data.showDeleted,
     capacity: data.capacity,
+    storage: data.storage,
     encoding,
   });
 
