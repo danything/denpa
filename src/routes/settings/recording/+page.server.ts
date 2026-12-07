@@ -9,6 +9,7 @@ import {
   SOFTWARE_CODECS,
 } from "#lib/hw.js";
 import { LIVE_CODECS } from "#lib/live.js";
+import { tokenRefusal } from "#lib/server/auth.js";
 import { choiceView } from "#lib/server/encode-choice.js";
 import { measureStatus, requestMeasure } from "#lib/server/encode-measure.js";
 import {
@@ -18,6 +19,9 @@ import {
   probe,
 } from "#lib/server/hwenc.js";
 import { saveSettings, settings } from "#lib/server/settings.js";
+import { checkTarget, type Target } from "#lib/server/storage-check.js";
+import { listVolumes } from "#lib/server/storage-volumes.js";
+import { choosable } from "#lib/server/storage.js";
 import { concurrencyView } from "#lib/server/transcode.js";
 
 /**
@@ -38,6 +42,24 @@ function forScreen(hw: HwEncode) {
   };
 }
 
+/**
+ * フォームの `volume` (一覧の値か `default`) か `unc` (Windows の NAS) を、確かめる場所にする。読めなければ理由
+ */
+async function storageTarget(form: FormData): Promise<Target | string> {
+  const unc = form.get("unc");
+  if (typeof unc === "string" && unc.trim() !== "") {
+    if (process.platform !== "win32")
+      return "ネットワークの共有は Windows だけで選べます";
+    return { kind: "unc", text: unc };
+  }
+  const volume = form.get("volume");
+  if (volume === "default") return { kind: "default" };
+  const found = (await listVolumes()).find((item) => item.volume === volume);
+  return found === undefined
+    ? "選んだボリュームが見つかりません。「再読み込み」を押してください"
+    : { kind: "volume", volume: found };
+}
+
 export function load() {
   const hw = hwEncode();
   return {
@@ -51,6 +73,20 @@ export function load() {
 }
 
 export const actions = {
+  /**
+   * 「保存先」の「変更」で選んだ場所を確かめる。ボリュームは、サーバが今並べられるものと同じでなければ断る
+   * (保存先のパスはサーバが組み立て、画面からはパスを受けない。Windows の UNC を除く)。確かめるだけで、移し始めない
+   */
+  storageCheck: async ({ request, locals }) => {
+    const refused = tokenRefusal(locals);
+    if (refused !== null) return fail(403, { message: refused });
+    if (!choosable())
+      return fail(404, { message: "この denpa では保存先を選べません" });
+    const target = await storageTarget(await request.formData());
+    if (typeof target === "string") return fail(400, { message: target });
+    return { storage: await checkTarget(target) };
+  },
+
   /**
    * エンコード。番組ごとに変えたくなることが実際にはほとんど無いので全体で 1 つ。
    * コーデックごとのエンコーダ (GPU) と元の TS も同じ節で受ける。

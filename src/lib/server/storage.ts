@@ -1,7 +1,18 @@
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { config } from "./config";
+import { within } from "./fsx";
+import {
+  isLibraryId,
+  type LibraryFile,
+  readLibraryFile,
+  removeLibraryFile,
+  selectable,
+  writeLibraryFile,
+} from "./library-file";
 
 /**
  * 録画の保存先 (`ENCODED_DIR`) を設定から選んだときの記録と、保存先に繋がっているかの判定 ([docs/library.md](../../../docs/library.md))。
@@ -9,27 +20,23 @@ import { config } from "./config";
  * 選んだ場所は DB の隣の `library.json` に持つ。DB の `settings` に持たないのは、別の機械へ移す取り込みが DB を丸ごと入れ替えるため
  * (`transfer.swapAtBoot`)。保存先はその機械のディスクの場所なので、古い機械の値を新しい機械に持ち込まない。
  * 読むのは Windows・Mac・Android だけ (`auth.warnIfProxyHidden` と同じ見分け方)。Docker・Helm と Linux の上で直に動かす denpa は
- * マウントで場所を決めるので、データのボリュームに `library.json` が紛れ込んでも読まない
+ * マウントで場所を決めるので、データのボリュームに `library.json` が紛れ込んでも読まない。
+ * `config.encodedDir` も起動のときに同じファイルから決める (`config.ts`)
  */
 
-/** `library.json` の中身のうち、繋がっているかの判定に使うもの */
+export { selectable };
+
+/** 起動のときに決めた保存先。繋がっているかの判定に使う */
 export interface Library {
   /** 保存先の絶対パス */
   path: string;
   /** 目印ファイルの名前に入れる乱数 (`markerName`) */
   id: string;
   /**
-   * 移さずに切り替えたときの前の保存先。起動の最初に、ファイルの無い行を書き換えたら消す (書き換えは保存先を移す処理とともに入る予定)。
+   * 移さずに切り替えたときの前の保存先。ファイルの無い行を書き換え終えたら消す。
    * ある間は `reachable()` が偽を返し、照合も置く処理も止める
    */
   detach?: string;
-}
-
-/** `library.json` を読む OS か */
-export function selectable(platform: string = process.platform): boolean {
-  return (
-    platform === "win32" || platform === "darwin" || platform === "android"
-  );
 }
 
 export function libraryFile(): string {
@@ -37,65 +44,118 @@ export function libraryFile(): string {
 }
 
 /**
- * `library.json` を読む。無い、`path` が無い (最初の場所から初めて移している途中)、読めない、のどれかなら null。
- *
- * **壊れた `library.json` は例外にする** (起動をやめる)。選んだ保存先を忘れて最初の場所に置き始めると、
- * 照合が保存先にある録画を全部消えたものと読むため
+ * `library.json` を読む。この OS で読まないか、無ければ null。**壊れていれば例外にする** (起動をやめる)。
+ * 選んだ保存先を忘れて最初の場所に置き始めると、照合が保存先にある録画を全部消えたものと読むため
  */
+export function readFile(
+  platform: string = process.platform,
+): LibraryFile | null {
+  return selectable(platform) ? readLibraryFile(libraryFile()) : null;
+}
+
+/** `library.json` から、起動のときに決める保存先を取り出す。`path` が無い (最初の場所から初めて移している途中) なら null */
 export function readLibrary(
   platform: string = process.platform,
 ): Library | null {
-  if (!selectable(platform)) return null;
-  let text: string;
-  try {
-    text = readFileSync(libraryFile(), "utf8");
-  } catch (thrown) {
-    if ((thrown as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw thrown;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    parsed = null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-    throw new Error(`${libraryFile()} を読めません`);
-  const { path, id, detach } = parsed as Record<string, unknown>;
-  if (detach !== undefined && typeof detach !== "string")
-    throw new Error(`${libraryFile()} の detach を読めません`);
-  if (path === undefined) return null;
-  if (
-    typeof path !== "string" ||
-    typeof id !== "string" ||
-    !/^[0-9a-f]{32}$/.test(id)
-  )
-    throw new Error(`${libraryFile()} の path・id を読めません`);
-  return { path, id, ...(typeof detach === "string" ? { detach } : {}) };
+  const file = readFile(platform);
+  if (file?.path === undefined || file.id === undefined) return null;
+  return {
+    path: file.path,
+    id: file.id,
+    ...(file.detach === undefined ? {} : { detach: file.detach }),
+  };
 }
 
-/** 起動のときに 1 度だけ読んだ `library.json` (`load`)。動いている間に書き換えても、効くのは次の起動から */
+/** 起動のときに読んだ保存先 (`load`)。`library.json` を動いている間に書き換えても、効くのは次の起動から (`detach` と、消したときを除く) */
 let chosen: Library | null | undefined;
+/** `library.json` の今の中身 (`saveFile` が書くたびに替わる) */
+let file: LibraryFile | null = null;
+/** 読んだ OS。テストが `win32` として読ませる */
+let platformRead: string = process.platform;
 
 /** `library.json` を読み直して覚える。起動のとき (`runtime.ts`) とテストから呼ぶ */
 export function load(platform: string = process.platform): Library | null {
+  platformRead = platform;
+  file = readFile(platform);
   chosen = readLibrary(platform);
   return chosen;
 }
 
-/** 起動のときに読んだ `library.json`。まだ読んでいなければ読む */
+/** 起動のときに読んだ保存先。まだ読んでいなければ読む */
 export function chosenLibrary(): Library | null {
   return chosen === undefined ? load() : chosen;
 }
 
+/** `library.json` の今の中身。無ければ null */
+export function currentFile(): LibraryFile | null {
+  if (chosen === undefined) load();
+  return file;
+}
+
+/** この denpa で保存先を選べるか (Windows・Mac・Android) */
+export function choosable(): boolean {
+  if (chosen === undefined) load();
+  return selectable(platformRead);
+}
+
+/**
+ * `library.json` を書く (null なら消す)。**起動のときに決めた保存先は変えない** (`config.encodedDir` は次の起動から)。
+ * 例外は 2 つで、その場で効かせる。`detach` を消したとき (行を書き換え終えたので照合を戻す) と、
+ * 最初の場所に戻して `library.json` を消したとき (その起動の間も `library.json` が無いときの動きにする)
+ */
+export function saveFile(next: LibraryFile | null): void {
+  if (next === null) removeLibraryFile(libraryFile());
+  else writeLibraryFile(libraryFile(), next);
+  file = next;
+  if (chosen === undefined || chosen === null) return;
+  if (next === null) chosen = null;
+  else if (next.detach === undefined && chosen.detach !== undefined) {
+    const { detach: _, ...rest } = chosen;
+    chosen = rest;
+  }
+}
+
+/** 目印ファイルの名前の先頭。後ろに `id` が付く */
+export const MARKER_PREFIX = ".denpa-library-";
+
 /** 保存先に置く目印ファイルの名前。`id` を入れるのは、手で写した古い目印ファイルが新しいものを上書きしないため */
 export function markerName(id: string): string {
-  return `.denpa-library-${id}`;
+  return `${MARKER_PREFIX}${id}`;
+}
+
+/** 新しい `id` (16 バイトの乱数を 16 進で) */
+export function newId(): string {
+  return randomBytes(16).toString("hex");
 }
 
 /** `dir` に `id` の目印ファイルがあるか。読めなければ無いとみなす */
 export function hasMarker(dir: string, id: string): boolean {
   return existsSync(join(dir, markerName(id)));
+}
+
+/** `dir` にある目印ファイルの `id`。読めなければ空 */
+export function markerIds(dir: string): string[] {
+  try {
+    return readdirSync(dir)
+      .filter((name) => name.startsWith(MARKER_PREFIX))
+      .map((name) => name.slice(MARKER_PREFIX.length))
+      .filter(isLibraryId);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * 目印ファイルを書く。中身に「消さないでください」と書き、Windows では隠し属性にする。
+ * **フォルダは作らない** (呼ぶ側が、作ってよい最後の 1 段だけを作ってから呼ぶ)
+ */
+export function writeMarker(dir: string, id: string): void {
+  const path = join(dir, markerName(id));
+  // 既にあれば書かない。Windows で隠し属性の付いたファイルを上書きすると EPERM になるため
+  if (existsSync(path)) return;
+  writeFileSync(path, "denpa の保存先の印です。消さないでください\n");
+  if (process.platform === "win32")
+    spawnSync("attrib", ["+h", path], { windowsHide: true });
 }
 
 /**
@@ -115,4 +175,24 @@ export function reachable(): boolean {
 /** 断るときの文。「保存先 (<場所>) に繋がらないため、」に続けて、できないことを書く */
 export function unreachableReason(what: string): string {
   return `保存先 (${config.encodedDir}) に繋がらないため、${what}`;
+}
+
+/** 保存先に繋がらないので置けない (`ensureDir`)。エンコードはこれを受けたらジョブを待ち行列に戻す */
+export class StorageUnreachable extends Error {
+  constructor() {
+    super(`保存先 (${config.encodedDir}) に繋がりません`);
+  }
+}
+
+/**
+ * **保存先の下にフォルダを作るときは、すべてここを通す。** 保存先に繋がらなければ作らずに `StorageUnreachable` を投げる。
+ * Mac で HDD が外れている間に `/Volumes/<名前>/denpa` を作ると起動ディスクに書いてしまい、Windows で別の USB メモリが同じドライブ文字に
+ * 付くとそちらに置いてしまうため。`library.json` があるときは、保存先そのものは作らない (目印ファイルがあれば、もうある)。
+ * 保存先の外のパスは受けない (取り違えを防ぐため例外にする)
+ */
+export function ensureDir(dir: string): void {
+  if (!within(resolve(config.encodedDir), resolve(dir)))
+    throw new Error(`${dir} は保存先 (${config.encodedDir}) の外です`);
+  if (!reachable()) throw new StorageUnreachable();
+  mkdirSync(dir, { recursive: true });
 }

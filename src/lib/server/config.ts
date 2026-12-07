@@ -9,6 +9,7 @@
 import { dirname, join } from "node:path";
 
 import type { VideoCodec } from "../types";
+import { readLibraryFile, selectable } from "./library-file";
 
 function str(key: string, fallback: string): string {
   const v = process.env[key];
@@ -91,6 +92,20 @@ const dataDir = dirname(dbPath);
  * エージェントも同じ変数で元の TS の置き場を決める (掛かったままの TS を後から復号するため)
  */
 const mediaDir = str("MEDIA_DIR", "/media");
+/** インストーラが決めた保存先 */
+const installedEncodedDir = str("ENCODED_DIR", join(mediaDir, "encoded"));
+
+/**
+ * 設定から選んだ保存先 (`library.json` の `path`)。Windows・Mac・Android のほかと、選んでいなければ null。
+ * **読めない `library.json` は例外にする** (起動をやめる。`library-file.ts`)
+ */
+export function chosenEncodedDir(
+  dir: string = dataDir,
+  platform: string = process.platform,
+): string | null {
+  if (!selectable(platform)) return null;
+  return readLibraryFile(join(dir, "library.json"))?.path ?? null;
+}
 
 export const config = {
   /**
@@ -147,8 +162,13 @@ export const config = {
   dataDir,
   /** 元の TS の置き場。エンコード後は (元の TS を残す設定でなければ) 消える作業領域 */
   rawDir: str("RAW_DIR", join(mediaDir, "raw")),
-  /** エンコード済みの置き場。プレイヤーにはここのファイルを配る */
-  encodedDir: str("ENCODED_DIR", join(mediaDir, "encoded")),
+  /**
+   * エンコード済みの置き場。プレイヤーにはここのファイルを配る。
+   * **Windows・Mac・Android で保存先を設定から選んでいれば、`library.json` (DB の隣) の場所が勝つ** (`storage.ts`)。起動のときに 1 度だけ決める
+   */
+  encodedDir: chosenEncodedDir() ?? installedEncodedDir,
+  /** インストーラが決めた最初の保存先 (`ENCODED_DIR`)。設定の「保存先」の「この PC (最初の場所)」 */
+  defaultEncodedDir: installedEncodedDir,
   /**
    * **ほかのソフトで録った TS を取り込んでよいフォルダ** (`ts-import.ts`)。区切りは OS のパスの区切り (Linux と Mac は `:`、Windows は `;`)。
    * 画面から指せるのはこの下だけで、空なら取り込みは使えない。サーバが読めるどこでも画面から読めてしまわないよう、立てる人が決める

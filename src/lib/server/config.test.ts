@@ -48,3 +48,24 @@ describe("環境変数の読み方", () => {
     );
   });
 });
+
+describe("保存先 (library.json)", () => {
+  test("Windows・Mac・Android だけが、library.json の path を保存先にする", async () => {
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { chosenEncodedDir } = await import("./config");
+    const dir = mkdtempSync(join(tmpdir(), "denpa-config-"));
+    expect(chosenEncodedDir(dir, "win32")).toBeNull();
+    writeFileSync(
+      join(dir, "library.json"),
+      JSON.stringify({
+        path: "E:\\denpa",
+        id: "0123456789abcdef0123456789abcdef",
+      }),
+    );
+    expect(chosenEncodedDir(dir, "win32")).toBe("E:\\denpa");
+    expect(chosenEncodedDir(dir, "darwin")).toBe("E:\\denpa");
+    expect(chosenEncodedDir(dir, "linux")).toBeNull();
+  });
+});
