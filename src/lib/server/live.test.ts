@@ -1186,13 +1186,13 @@ describe("段を下げた映像の引数", () => {
     );
     const hevc = videoArgs("hevc", null, true, 1);
     expect(hevc.encoder.join(" ")).toBe(
-      "-c:v libx265 -preset ultrafast -tune zerolatency -x265-params open-gop=0:repeat-headers=1:log-level=warning -crf 28 -maxrate:v 3000000 -bufsize:v 3000000 -g 30 -tag:v hev1",
+      "-c:v libx265 -preset ultrafast -tune zerolatency -x265-params open-gop=0:repeat-headers=1:lookahead-slices=0:log-level=warning -crf 28 -maxrate:v 3000000 -bufsize:v 3000000 -g 30 -tag:v hev1",
     );
   });
 
   test("段 0 の x265 は上限を付けず、hev1 で書かせる", () => {
     expect(videoArgs("hevc", null, true, 0).encoder.join(" ")).toBe(
-      "-c:v libx265 -preset ultrafast -tune zerolatency -x265-params open-gop=0:repeat-headers=1:log-level=warning -g 60 -tag:v hev1",
+      "-c:v libx265 -preset ultrafast -tune zerolatency -x265-params open-gop=0:repeat-headers=1:lookahead-slices=0:log-level=warning -g 60 -tag:v hev1",
     );
   });
 

@@ -123,7 +123,7 @@ denpa)
         -c:a aac -b:a 256k -ac 2 -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof live.mp4
     # AV1 を再生できない端末に送るライブの H.265 の引数 (libx265。GPU の H.265 と同じく hev1 で書かせる)
     ff -i in.ts -vf bwdif=mode=send_frame,format=yuv420p -c:v libx265 -preset ultrafast -tune zerolatency \
-        -x265-params open-gop=0:repeat-headers=1:log-level=warning -tag:v hev1 -g 60 -c:a aac -b:a 256k -ac 2 \
+        -x265-params open-gop=0:repeat-headers=1:lookahead-slices=0:log-level=warning -tag:v hev1 -g 60 -c:a aac -b:a 256k -ac 2 \
         -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof live-hevc.mp4
     # 4K の局のライブ (live.ts の uhdVideoArgs)。10 ビットの映像を縮めて、HLG を SDR に直す (HLG_TO_SDR)
     ff -f lavfi -i testsrc2=size=640x360:rate=60000/1001:duration=1 \
@@ -143,7 +143,7 @@ denpa)
     [ "$rate" -le 720000 ] || { echo "SVT-AV1 の段 3 が上限を超えました: ${rate} bit/s" >&2; exit 1; }
     ff -i busy.ts -map 0:v:0 -an -vf bwdif=mode=send_frame:deint=interlaced,fps=30000/1001,scale=-2:360 \
         -fpsmax 60000/1001 -c:v libx265 -preset ultrafast -tune zerolatency \
-        -x265-params open-gop=0:repeat-headers=1:log-level=warning -crf 28 -maxrate:v 600000 -bufsize:v 600000 \
+        -x265-params open-gop=0:repeat-headers=1:lookahead-slices=0:log-level=warning -crf 28 -maxrate:v 600000 -bufsize:v 600000 \
         -g 30 -tag:v hev1 -f matroska rung3-hevc.mkv
     # CM のチャプターを書き足す (cm.ts の chapterArgs)。H.264 の mkv にそのまま写して付ける
     run /usr/local/bin/bun -e '

@@ -675,7 +675,7 @@ function softwareArgs(
      * B フレーム・先読み・フレームのスレッドを切る。フレームのスレッドを切ると並列は行 (WPP) だけになり速さが落ちるが、
      * 戻すと遅れが数コマ増える。間に合うかは測った結果で決める。`open-gop=0` はキーフレームを IDR にするため
      * (共有しているライブに途中から入る人はキーフレームから受け取る)。`repeat-headers=1` はパラメータセットをキーフレームごとに
-     * ストリームにも入れ、`mp4/hvc1.ts` が GPU と同じく `hvcC` を作り直せるようにする。`log-level=warning` は info の数行を減らすため
+     * ストリームにも入れ、`mp4/hvc1.ts` が GPU と同じく `hvcC` を作り直せるようにする。`lookahead-slices=0` は、`-tune zerolatency` で先読みを切ってあり使わないもの。720p より低い段で x265 が切ると警告を出すため、先に切る。`log-level=warning` は info の数行を減らすため
      * (ライブは入力の情報を ffmpeg の info の出力から読む)。crf 28 は x265 の既定で、段 1〜3 だけ段の上限と組む
      */
     return [
@@ -686,7 +686,7 @@ function softwareArgs(
       "-tune",
       "zerolatency",
       "-x265-params",
-      "open-gop=0:repeat-headers=1:log-level=warning",
+      "open-gop=0:repeat-headers=1:lookahead-slices=0:log-level=warning",
       ...(cap === null
         ? []
         : ["-crf", "28", "-maxrate:v", String(cap), "-bufsize:v", String(cap)]),
