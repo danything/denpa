@@ -6,8 +6,8 @@
 #
 # **バージョンと組む部品は Dockerfile の `ffmpeg` 段から読む** (Renovate が上げるのはそちらだけ。
 # 部品の一覧を 2 か所に書くと、片方に足し忘れる)。読むのは FFMPEG_VERSION・SVT_AV1_VERSION・OPUS_VERSION と、
-# `--enable-<種類>=<名前の並び>` の行。Windows に無いもの (VA-API・Rockchip MPP のエンコーダとフィルタと、`--enable-libx265` を付けない libx265) は
-# configure が黙って外す。NVENC (h264_nvenc など) は Dockerfile の一覧にあるので、Windows でも組まれる。
+# `--enable-<種類>=<名前の並び>` の行。Windows に無いもの (VA-API・Rockchip MPP のエンコーダとフィルタ) は
+# configure が黙って外す。libx265 も Windows では `--enable-libx265` を付けないので同じ。NVENC (h264_nvenc など) は Dockerfile の一覧にあるので、Windows でも組まれる。
 # patches/ の直しも Linux と同じく当てる。
 #
 # Linux と同じく、SVT-AV1 と Opus はソースから組んで libavcodec に静的に繋ぎ、x264・dav1d・zimg は配布物
