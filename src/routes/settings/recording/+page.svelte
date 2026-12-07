@@ -241,7 +241,12 @@
                     class="text-button"
                     data-testid="encode-measure">再測定</button
                   >
-                  {#if hw.measure.waiting === "conversion"}
+                  {#if hw.measure.waiting === "conversion" && hw.measure.software}
+                    <span class="hint" data-testid="encode-measure-status"
+                      >ライブの変換が終わってから、ソフトウェアの AV1・H.265
+                      を測ります</span
+                    >
+                  {:else if hw.measure.waiting === "conversion"}
                     <span class="hint" data-testid="encode-measure-status"
                       >ライブの変換が終わってから測ります</span
                     >

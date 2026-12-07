@@ -31,7 +31,7 @@ function forScreen(hw: HwEncode) {
       ...device,
       summary: describeDevice(device),
     })),
-    choice: choiceView(measureStatus().waiting),
+    choice: choiceView(measureStatus().waiting, measureStatus().software),
     /** 同時に動かす本数と、測っているか (「再測定」の横に出す) */
     concurrency: concurrencyView(),
     measure: measureStatus(),

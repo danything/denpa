@@ -157,13 +157,16 @@ export function queuePressure(): boolean {
   return pressured;
 }
 
-/** そのエンコーダ・コーデックの行 */
+/** そのエンコーダ・コーデック・段の行。段を省けば段 0 (録画と、x264・GPU のライブの行) */
 function rowsFor(
   rows: readonly MeasureRow[],
   encoder: string,
   codec: HwCodec,
+  rung = 0,
 ): MeasureRow[] {
-  return rows.filter((r) => r.encoder === encoder && r.codec === codec);
+  return rows.filter(
+    (r) => r.encoder === encoder && r.codec === codec && r.rung === rung,
+  );
 }
 
 /** GPU の型番。同じ型番の GPU は同じ結果になるので、録画では 1 つの候補にまとめる */
@@ -465,10 +468,12 @@ function perHour(speed: number | null): string {
 }
 
 /**
- * **設定の画面に出す、自動で選んだものと注意。** `waiting` は測るのを待っている理由 (`encode-measure.measureStatus`)
+ * **設定の画面に出す、自動で選んだものと注意。** `waiting` は測るのを待っている理由、`software` は待っているのが
+ * ライブのソフトウェアの AV1・H.265 か (`encode-measure.measureStatus`)
  */
 export function choiceView(
   waiting: "conversion" | "encode" | "memory" | "material" | null,
+  software = false,
 ): ChoiceView {
   const devices = hwEncode().devices;
   const values = settings();
@@ -553,7 +558,8 @@ export function choiceView(
   if (slow) notes.push("ライブの H.264 の変換が実時間に間に合いません");
   if (waiting === "material")
     notes.push("エンコーダを測るため、次の録画を待っています");
-  if (waiting === "conversion")
+  // ソフトウェアの AV1・H.265 を待っているときは、画面の「再測定」の横の文 (`+page.svelte`) だけにする
+  if (waiting === "conversion" && !software)
     notes.push("ライブの変換が続いているため、GPU はまだ測っていません");
 
   const detail = auto.codecs.map((plan) => {

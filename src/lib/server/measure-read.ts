@@ -322,12 +322,26 @@ export function parallelNext(o: {
   return null;
 }
 
+/**
+ * **ライブのソフトウェアの AV1・H.265 が間に合うとみる速さ。** 素材の長さ ÷ かかった時間がこれ以上。1.25 は設計で決めた値で、測った値ではない。
+ * 録画のエンコードは nice 19 でもライブと SMT の同じ物理コアを取り合い、測るときに入らない音声のエンコードと TS の読み取りもあるので、
+ * そのぶんの余裕を見る。測るときは、最初の出力から素材の長さ ÷ これを過ぎたら止めて間に合わないとする (`encode-measure.ts`)
+ */
+export const SOFTWARE_LIVE_SPEED = 1.25;
+
 /** 測るエンコーダのうち、行を引くのに使うもの */
 export interface DueCandidate {
   purpose: "record" | "live";
   encoder: string;
   kind: string;
   codec: string;
+  /** ライブの段。省けば 0 */
+  rung?: number;
+  /**
+   * 段ごとに測るライブのソフトウェアの AV1・H.265 か。軽い段から 1 つずつ、空いているときだけ測り、間に合わないと分かったら
+   * 重い段を測らずに `unfit` の行を書く (`dueTasks`)
+   */
+  ladder?: boolean;
 }
 
 /** 表 `encode_measurements` の行のうち、測り直すかを決めるのに使うもの */
@@ -336,17 +350,22 @@ export interface DueRow {
   encoder: string;
   kind: string;
   codec: string;
+  rung: number;
   point: number;
   measured_at: number;
   busy: boolean;
   error: string | null;
+  unfit: boolean;
 }
 
-/** 1 回ぶんの測る仕事。`redo` は印の付いた値の速さと CPU だけを測り直す。`parallel` は並べられる本数 */
+/**
+ * 1 回ぶんの測る仕事。`redo` は印の付いた値の速さと CPU だけを測り直す。`parallel` は並べられる本数。
+ * `unfit` は測らずに「間に合わない」の行を書くだけ (軽い段か同じ段のほかの位置が間に合わなかった)
+ */
 export interface DueTask<C extends DueCandidate> {
   candidate: C;
   point: number;
-  mode: "new" | "redo" | "parallel";
+  mode: "new" | "redo" | "parallel" | "unfit";
 }
 
 /** 仕事に当たる行 */
@@ -356,22 +375,29 @@ function rowFor<R extends DueRow>(
 ): R | undefined {
   const purpose =
     task.mode === "parallel" ? "parallel" : task.candidate.purpose;
+  const rung = task.candidate.rung ?? 0;
   return rows.find(
     (row) =>
       row.purpose === purpose &&
       row.encoder === task.candidate.encoder &&
       row.kind === task.candidate.kind &&
       row.codec === task.candidate.codec &&
+      row.rung === rung &&
       row.point === task.point,
   );
 }
 
 /**
- * **測る仕事を、測る順に並べる。** 1 本ずつ測るもの (`candidates` の順。素材の位置ごと)、印を外す測り直し、並べられる本数 (最初の位置だけ)。
+ * **測る仕事を、測る順に並べる。** 1 本ずつ測るもの (`candidates` の順。素材の位置ごと)、印を外す測り直し、並べられる本数 (最初の位置だけ)、
+ * 段ごとに測るもの (`ladder`)。
  *
  * - 行が無いか、`requestedAt` (全部を測り直すよう押した時刻) より前の行は測る
  * - 失敗した行は、`retryAfter` あけてから測る
  * - ほかと並んで測った印 (`busy`) のある行は、速さと CPU だけを測り直す
+ * - 段ごとに測るものは、エンコーダとコーデックごとに軽い段 (3 → 0) から、位置の順に 1 つずつ測る。前のものが済むまで次は測らない
+ *   (前のものが失敗なら、1 日あけて測り直すまで待つ)。どれかが間に合わない (`unfit`) と分かったら、そのあとの位置 (同じ段の残りと
+ *   重い段の全部) は測らずに `unfit` の行を書く仕事を返す。前の組み合わせの合格した行を `measuredRows` が代わりに使わないため。
+ *   並べられる本数よりあとに測るのは、録画の選び方とその場の変換の枠に使う値を先に出すため
  */
 export function dueTasks<C extends DueCandidate>(o: {
   candidates: C[];
@@ -391,6 +417,7 @@ export function dueTasks<C extends DueCandidate>(o: {
   const fresh: DueTask<C>[] = [];
   const redo: DueTask<C>[] = [];
   for (const candidate of o.candidates) {
+    if (candidate.ladder === true) continue;
     for (const point of o.points) {
       const due = isDue(rowFor(o.rows, { candidate, point, mode: "new" }));
       if (due === "new") fresh.push({ candidate, point, mode: "new" });
@@ -408,5 +435,51 @@ export function dueTasks<C extends DueCandidate>(o: {
             mode: "parallel",
           }))
           .filter((task) => isDue(rowFor(o.rows, task)) !== null);
-  return [...fresh, ...redo, ...parallel];
+  return [...fresh, ...redo, ...parallel, ...ladderTasks(o, isDue)];
+}
+
+/** 段ごとに測るもの (`dueTasks` の説明)。エンコーダとコーデックごとに、軽い段から位置の順に並べて見る */
+function ladderTasks<C extends DueCandidate>(
+  o: {
+    candidates: C[];
+    rows: DueRow[];
+    points: readonly number[];
+    requestedAt: number;
+  },
+  isDue: (row: DueRow | undefined) => "new" | "redo" | null,
+): DueTask<C>[] {
+  const ladders = new Map<string, C[]>();
+  for (const candidate of o.candidates) {
+    if (candidate.ladder !== true) continue;
+    const key = `${candidate.encoder}\n${candidate.kind}\n${candidate.codec}`;
+    ladders.set(key, [...(ladders.get(key) ?? []), candidate]);
+  }
+  const tasks: DueTask<C>[] = [];
+  for (const steps of ladders.values()) {
+    const order = [...steps].sort((a, b) => (b.rung ?? 0) - (a.rung ?? 0));
+    let unfit = false;
+    let waiting = false;
+    for (const candidate of order) {
+      for (const point of o.points) {
+        const task: DueTask<C> = { candidate, point, mode: "new" };
+        const row = rowFor(o.rows, task);
+        const current = row !== undefined && row.measured_at >= o.requestedAt;
+        if (unfit) {
+          if (!(current && row.unfit)) tasks.push({ ...task, mode: "unfit" });
+          continue;
+        }
+        if (waiting) continue;
+        if (current && row.unfit) {
+          unfit = true;
+          continue;
+        }
+        const due = isDue(row);
+        // 印の付いた行 (`redo`) は段ごとに測るものには無いが、あれば測り直す (止まらないため)
+        if (due !== null) tasks.push(task);
+        // 測る仕事を出したか、失敗して測り直すのを待っているなら、そのあとは前のものが済むまで測らない
+        if (due !== null || row?.error !== null) waiting = true;
+      }
+    }
+  }
+  return tasks;
 }

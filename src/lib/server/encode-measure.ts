@@ -3,7 +3,8 @@
  * 表 `encode_measurements` に置く。考え方は docs/encode.md「エンコーダを測る」。
  *
  * - **測るもの。** 録画の引数で svt-av1・x264 と、起動時の試しのエンコードが通った GPU のエンコーダ (デバイス × コーデック)。
- *   ライブの段 0 の引数で x264 と GPU のエンコーダ。ソフトウェアの AV1 はライブでは測らない (メニューに出さない経路のため)。
+ *   ライブの段 0 の引数で x264 と GPU のエンコーダ。ライブのソフトウェアの AV1 (SVT-AV1) と H.265 (x265) は段 0〜3 の引数で測る
+ *   (段ごとに測るもの。下)。
  *   引数はエンコードする関数 (`encoder.videoArgs`・`live.videoArgs`) で作る
  * - **ffmpeg は 2 回に分ける。** 1 回目はエンコードだけをして `-benchmark` から速さ・CPU・メモリを、出力から大きさを取る。
  *   2 回目で出力と元を xpsnr で比べる。元にはエンコードと同じ前処理を通す (`encoder.encodeSteps`)。同じ ffmpeg で比べると、
@@ -15,6 +16,10 @@
  * - **邪魔しない。** 録画のエンコードの枠の外で、1 つずつ nice 19 で動かす (並べられる本数だけは 8 本まで同時)。ほかのジョブは止めず、待たせもしない。
  *   始めてよいか・止めるかは `measure-read.measureGate`・`measureAbort`。ほかと並んで測った速さと CPU には印 (`busy`) を付け、
  *   録画のエンコードも変換も無いときに速さと CPU だけを測り直して印を外す
+ * - **段ごとに測るもの** (ライブのソフトウェアの AV1・H.265)。軽い段から 1 つずつ、録画のエンコードも変換も無いときだけ測り、
+ *   画質は比べない。最初の出力から素材の長さ ÷ 1.25 (`SOFTWARE_LIVE_SPEED`) を過ぎたら止め、間に合わない (`unfit`) と書く。
+ *   間に合わないと分かったら、それより重い段は測らずに `unfit` を書く (`measure-read.dueTasks`)。ffmpeg にエンコーダが無ければ
+ *   ffmpeg を実行せずに `unfit` を書く。並べられる本数は測らない
  *
  * 測った結果は録画とライブのエンコーダの選び方 (`encode-choice.ts`) と、同時に動かす本数 (`encode-room.ts`・`transcode.ts`) が読む
  */
@@ -26,6 +31,7 @@ import { basename, join } from "node:path";
 import { and, desc, eq, max, ne } from "drizzle-orm";
 
 import { HW_CODECS, type HwCodec, type HwKind, SOFTWARE_CODECS } from "../hw";
+import type { Rung } from "../rungs";
 import { probeVideo } from "./cm";
 import { config } from "./config";
 import { now, orm } from "./db";
@@ -70,6 +76,7 @@ import {
   parseBenchmark,
   parseXpsnr,
   rigKey,
+  SOFTWARE_LIVE_SPEED,
 } from "./measure-read";
 import {
   type BlockedOn,
@@ -79,8 +86,12 @@ import {
   sinceConversionEnd,
 } from "./measure-signals";
 import {
+  cpuIdentity,
+  hasEncoder,
+  parseEncoders,
   readLink,
   readText,
+  setEncoders,
   setMeasureRig,
   usableCores,
   usableMemory,
@@ -99,6 +110,14 @@ const TICK = 60_000;
 /** 測っている間に、止めるかを見直す間隔 (ms)。2 本目のコーデックが枠を取ったときのように、合図の無い変化を見つける */
 const WATCH = 2_000;
 
+/** 段ごとに測るライブのソフトウェアのコーデックと、ffmpeg のエンコーダの名前 */
+const LADDER_ENCODERS = { av1: "libsvtav1", hevc: "libx265" } as const;
+const LADDER_CODECS = Object.keys(
+  LADDER_ENCODERS,
+) as (keyof typeof LADDER_ENCODERS)[];
+/** 段ごとに測る段。測る順は `measure-read.dueTasks` が決める (軽い段から) */
+const LADDER_RUNGS: readonly Rung[] = [0, 1, 2, 3];
+
 /** 測るエンコーダ 1 つ */
 interface Candidate {
   purpose: "record" | "live";
@@ -107,6 +126,10 @@ interface Candidate {
   encoder: string;
   kind: HwKind | "software";
   identity: string;
+  /** ライブの段。録画は 0 */
+  rung: Rung;
+  /** 段ごとに測るライブのソフトウェアの AV1・H.265 (`measure-read.DueCandidate`) */
+  ladder: boolean;
   /** 素材ごとの映像の引数。`input` は `-i` より前、`encoder` は `-c:v` から */
   video: (material: Material) => {
     input: string[];
@@ -157,6 +180,8 @@ let stepping: Promise<void> | null = null;
 let current: Current | null = null;
 /** 待っている理由 (`measureStatus`) */
 let waiting: GateWait | "material" | null = null;
+/** 待っているのが段ごとに測るソフトウェアの AV1・H.265 か (`measureStatus`。画面の文を分ける) */
+let waitingSoftware = false;
 /** 古い組み合わせの行を消したか (組み合わせが変わるたびに 1 回) */
 let pruned: string | null = null;
 /** 読んだ素材と、そのときの更新時刻。素材を切り出し直したら読み直す */
@@ -175,6 +200,8 @@ function recordCandidate(
     encoder: device?.path ?? "software",
     kind: way?.kind ?? "software",
     identity: device === null ? "" : identityOf(device),
+    rung: 0,
+    ladder: false,
     video: (m) => {
       const v = recordVideoArgs(
         codec,
@@ -196,21 +223,25 @@ function recordCandidate(
   };
 }
 
-/** ライブの段 0 の引数で測るエンコーダ。GPU は `liveHw` と同じ選び方 (デコードから GPU で通せればそれ) */
+/** ライブの引数で測るエンコーダ。GPU は `liveHw` と同じ選び方 (デコードから GPU で通せればそれ)。`rung` は段 (ソフトウェアの AV1・H.265 だけ 1〜3 も測る) */
 function liveCandidate(
   codec: HwCodec,
   device: HwDevice | null,
+  rung: Rung = 0,
 ): Candidate | null {
   const hw = device === null ? null : liveHw(codec, 0, [device]);
   if (device !== null && hw === null) return null;
+  const ladder = device === null && codec !== "h264";
   return {
     purpose: "live",
     codec,
     encoder: device?.path ?? "software",
     kind: hw?.way.kind ?? "software",
-    identity: device === null ? "" : identityOf(device),
+    identity: device === null ? (ladder ? cpuName() : "") : identityOf(device),
+    rung,
+    ladder,
     video: () => {
-      const v = liveVideoArgs(codec, hw, true, 0);
+      const v = liveVideoArgs(codec, hw, true, rung);
       // コマ数の上限はライブと同じ (`live.encodeArgs`)
       return {
         input: v.input,
@@ -226,6 +257,11 @@ function liveCandidate(
   };
 }
 
+/** CPU の型番と使えるコアの数 (段ごとに測る行の `identity`。`measure-store.cpuIdentity`) */
+function cpuName(): string {
+  return cpuIdentity(cpus()[0]?.model ?? "", usableCores());
+}
+
 function identityOf(device: HwDevice): string {
   return deviceIdentity(device, readText, readLink);
 }
@@ -238,6 +274,11 @@ function listCandidates(devices: HwDevice[]): Candidate[] {
       HW_CODECS.map((codec) => recordCandidate(codec, device)),
     ),
     liveCandidate("h264", null),
+    // ソフトウェアの AV1・H.265 は段ごとに、ffmpeg のエンコーダの一覧にかかわらず並べる (組み合わせの印を一覧に左右させないため。
+    // 一覧に無いものは測らずに `unfit` の行を書く)
+    ...LADDER_CODECS.flatMap((codec) =>
+      LADDER_RUNGS.map((rung) => liveCandidate(codec, null, rung)),
+    ),
     ...devices.flatMap((device) =>
       HW_CODECS.map((codec) => liveCandidate(codec, device)),
     ),
@@ -249,7 +290,7 @@ function listCandidates(devices: HwDevice[]): Candidate[] {
  * 並べられる本数を測るエンコーダ。x264 と、GPU のデバイスごとにライブの H.264 (無ければ最初に通ったコーデック)
  */
 function parallelCandidates(): Candidate[] {
-  const live = candidates.filter((c) => c.purpose === "live");
+  const live = candidates.filter((c) => c.purpose === "live" && !c.ladder);
   const devices = [...new Set(live.map((c) => c.encoder))];
   return devices.flatMap((encoder) => {
     const own = live.filter((c) => c.encoder === encoder);
@@ -268,6 +309,20 @@ const SAMPLE: Material = {
   size: { width: 1920, height: 1080 },
 };
 
+/** `ffmpeg -encoders` のエンコーダの名前。読めなければ null (その起動ではライブのソフトウェアの AV1・H.265 を使わない) */
+async function readEncoders(): Promise<string[] | null> {
+  try {
+    const result = await run([config.ffmpeg, "-hide_banner", "-encoders"], {
+      stdout: true,
+    });
+    if (result.code !== 0) return null;
+    const names = parseEncoders(new TextDecoder().decode(result.stdout));
+    return names.length === 0 ? null : names;
+  } catch {
+    return null;
+  }
+}
+
 /** いまの機材の組み合わせを出す */
 async function currentRig(devices: HwDevice[]): Promise<string> {
   const version = await run([config.ffmpeg, "-version"], { stdout: true });
@@ -278,16 +333,26 @@ async function currentRig(devices: HwDevice[]): Promise<string> {
     cores: usableCores(),
     devices: devices.map((d) => `${d.path} ${identityOf(d)}`),
     ffmpeg,
-    args: candidates.map((c) =>
-      JSON.stringify([
-        c.purpose,
-        c.encoder,
-        c.kind,
-        c.codec,
-        c.video(SAMPLE),
-        c.reference(SAMPLE),
-      ]),
-    ),
+    args: [
+      ...candidates.map((c) =>
+        JSON.stringify([
+          c.purpose,
+          c.encoder,
+          c.kind,
+          c.codec,
+          c.rung,
+          c.video(SAMPLE),
+          c.reference(SAMPLE),
+        ]),
+      ),
+      /*
+       * ffmpeg に無いと分かっている段ごとのエンコーダ。無いために書いた `unfit` の行は測り直さないので、`-version` の 1 行目が
+       * 同じまま libx265 入りの ffmpeg に替えたときに測り直せるよう、印に入れる。一覧を読めなかったときは、あるものとして数える
+       */
+      JSON.stringify(
+        Object.values(LADDER_ENCODERS).filter((e) => hasEncoder(e) === false),
+      ),
+    ],
   });
 }
 
@@ -389,23 +454,31 @@ async function loadMaterial(
   return material;
 }
 
-/** ffmpeg を 1 本動かして、`-benchmark` の値と出力の大きさ・最初の出力までの時間を取る */
+/**
+ * ffmpeg を 1 本動かして、`-benchmark` の値と出力の大きさ・最初の出力までの時間を取る。
+ * `limit` (ms) を渡すと、最初の出力が届いてからその時間を過ぎたら止めて `timedOut` を立てる (段ごとに測るもの。間に合わないと分かるため)。
+ * 起動と入力を開く時間は rtime に入らないので、最初の出力から数える。この止め方は `signal` (結果を捨てる止め方) と分ける
+ */
 async function encodeOnce(
   candidate: Candidate,
   material: Material,
   output: string | null,
   signal: AbortSignal,
+  limit: number | null = null,
 ): Promise<{
   code: number;
   stderr: string;
   bench: ReturnType<typeof parseBenchmark>;
   bytes: number;
   latency: number | null;
+  timedOut: boolean;
 }> {
   const v = candidate.video(material);
   const bench: string[] = [];
   let bytes = 0;
   let latency: number | null = null;
+  const timed = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = null;
   const sink = output === null ? null : Bun.file(output).writer();
   const startedAt = performance.now();
   let result: Awaited<ReturnType<typeof run>>;
@@ -433,7 +506,7 @@ async function encodeOnce(
           : ["-f", "matroska", "-flush_packets", "1", "pipe:1"]),
       ],
       {
-        signal,
+        signal: AbortSignal.any([signal, timed.signal]),
         timeoutMs: MEASURE_TIMEOUT,
         lowPriority: true,
         onStderrLine: (line) => {
@@ -447,7 +520,11 @@ async function encodeOnce(
                  * 最初に届くのは Matroska の先頭 (EBML・トラック)。ffmpeg はエンコーダを開いたとき (最初のコマがエンコーダに届いたとき) に書く。
                  * 遅れはそこまでで、エンコーダの中で溜めるコマのぶんは入らない (docs/encode.md)
                  */
-                latency ??= performance.now() - startedAt;
+                if (latency === null) {
+                  latency = performance.now() - startedAt;
+                  if (limit !== null)
+                    timer = setTimeout(() => timed.abort(), limit);
+                }
                 bytes += chunk.length;
                 void sink.write(chunk);
               },
@@ -455,6 +532,7 @@ async function encodeOnce(
       },
     );
   } finally {
+    if (timer !== null) clearTimeout(timer);
     // 失敗しても書き込み先を閉じる (閉じないと出力のファイルを消せない OS がある)
     await sink?.end();
   }
@@ -464,6 +542,7 @@ async function encodeOnce(
     bench: parseBenchmark(bench.join("\n")),
     bytes,
     latency,
+    timedOut: timed.signal.aborted && !signal.aborted,
   };
 }
 
@@ -506,7 +585,7 @@ async function compare(
   };
 }
 
-/** 測った 1 行を置く (同じ組み合わせ・用途・エンコーダ・コーデック・位置の行は置き換える) */
+/** 測った 1 行を置く (同じ組み合わせ・用途・エンコーダ・コーデック・段・位置の行は置き換える) */
 function save(
   task: Task,
   values: Partial<
@@ -522,6 +601,7 @@ function save(
       | "parallel"
       | "busy"
       | "error"
+      | "unfit"
     >
   >,
   replace: boolean,
@@ -536,8 +616,10 @@ function save(
     kind: candidate.kind,
     identity: candidate.identity,
     codec: candidate.codec,
+    rung: candidate.rung,
     point: task.point,
-    measured_at: now(),
+    // 時計が「再測定」を押した時刻より前に戻っても、書いた行を古い行として測り直し続けない
+    measured_at: Math.max(now(), requestedAt),
     ...(replace
       ? {
           speed: null,
@@ -550,6 +632,7 @@ function save(
           parallel: null,
           busy: false,
           error: null,
+          unfit: false,
         }
       : {}),
     ...values,
@@ -564,6 +647,7 @@ function save(
         encodeMeasurements.encoder,
         encodeMeasurements.kind,
         encodeMeasurements.codec,
+        encodeMeasurements.rung,
         encodeMeasurements.point,
       ],
       set: row,
@@ -577,9 +661,11 @@ function taskLabel(task: Task): string {
   const what =
     task.mode === "parallel"
       ? "並べる本数"
-      : candidate.purpose === "live"
-        ? "ライブ"
-        : "録画";
+      : candidate.ladder
+        ? `ライブの段 ${candidate.rung}`
+        : candidate.purpose === "live"
+          ? "ライブ"
+          : "録画";
   return `${candidate.encoder === "software" ? "ソフトウェア" : `${basename(candidate.encoder)} の ${candidate.kind}`} (${candidate.codec}・${what}・${task.point} 秒の所)`;
 }
 
@@ -589,20 +675,34 @@ function failed(task: Task, reason: string): void {
   save(task, { error: reason }, task.mode !== "redo");
 }
 
+/** 段ごとに測るものを、間に合わないとして書く (値は持たない)。失敗ではないので測り直さない (`measure-read.dueTasks`) */
+function unfit(task: Task, reason: string): void {
+  console.log(`[measure] ${taskLabel(task)} は間に合いません: ${reason}`);
+  save(task, { unfit: true }, true);
+}
+
 /** 1 本ずつ測る (`new`) か、印の付いた値の速さと CPU だけを測り直す (`redo`) */
 async function measureOne(task: Task, material: Material): Promise<void> {
   const own = current!;
   const output = join(measureDir(), "measuring.mkv");
   try {
+    const ladder = task.candidate.ladder;
     const encoded = await encodeOnce(
       task.candidate,
       material,
       output,
       own.controller.signal,
+      ladder ? (material.duration / SOFTWARE_LIVE_SPEED) * 1000 : null,
     );
     if (own.controller.signal.aborted) return;
-    if (encoded.code !== 0) return failed(task, failureReason(encoded.stderr));
     const bench = encoded.bench;
+    if (ladder && (bench === null || encoded.code !== 0)) {
+      // 時間で止めたもの・ffmpeg にエンコーダが無いものは、失敗ではなく間に合わないとして書く (測り直さない)
+      if (encoded.timedOut) return unfit(task, "時間内に終わりませんでした");
+      if (encoded.stderr.includes("Unknown encoder"))
+        return unfit(task, "ffmpeg にエンコーダがありません");
+    }
+    if (encoded.code !== 0) return failed(task, failureReason(encoded.stderr));
     if (bench === null || bench.rtime <= 0)
       return failed(task, "-benchmark の値を読めませんでした");
     // 印は速さを測った 1 回目のぶんだけ (2 回目の xpsnr は速さに入らない)
@@ -615,6 +715,29 @@ async function measureOne(task: Task, material: Material): Promise<void> {
     if (task.mode === "redo") {
       // 大きさと画質はほかが動いていても変わらないので、速さと CPU だけを置き換える。また並んでいたら印は残る
       save(task, timing, false);
+      return;
+    }
+    if (ladder) {
+      /*
+       * 段ごとに測るものは画質を比べない (ライブの選び方は画質を使わない)。メモリ・遅れ・大きさはここで書く。
+       * 最後まで終わっても速さが基準に届かなければ、値を書いたうえで間に合わないとする
+       */
+      const fits = timing.speed >= SOFTWARE_LIVE_SPEED;
+      save(
+        task,
+        {
+          ...timing,
+          maxrss: bench.maxrss,
+          bytes: encoded.bytes,
+          latency_ms:
+            encoded.latency === null ? null : Math.round(encoded.latency),
+          unfit: !fits,
+        },
+        true,
+      );
+      console.log(
+        `[measure] ${taskLabel(task)} を測りました (${timing.speed.toFixed(2)} 倍速${fits ? "" : "。間に合いません"})`,
+      );
       return;
     }
     // 2 回目は CPU だけを使う。GPU の印を外し、変換が始まっても止めない
@@ -735,6 +858,7 @@ async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
       // 素材が無い (切り出し直している) なら、失敗にせずに素材を待つ
       if (!existsSync(materialPath(task.point))) {
         waiting = "material";
+        waitingSoftware = false;
         return false;
       }
       const material = await loadMaterial(task.point, own.controller.signal);
@@ -811,6 +935,7 @@ async function step(): Promise<void> {
   if (rig === null) return;
   if (!hasMaterial()) {
     waiting = "material";
+    waitingSoftware = false;
     return;
   }
   const tasks = dueTasks({
@@ -827,9 +952,33 @@ async function step(): Promise<void> {
     pruneRigs(rig);
     return;
   }
+  // 測らずに書くだけのもの (軽い段か同じ段のほかの位置が間に合わなかった) は、待たずにまとめて書く (ffmpeg を動かさない)
+  for (const task of tasks)
+    if (task.mode === "unfit")
+      unfit(task, "軽い段か同じ段のほかの位置が間に合いませんでした");
+  if (tasks.every((task) => task.mode === "unfit")) {
+    setTimeout(kick, 0);
+    return;
+  }
   let reason: GateWait | null = null;
+  let reasonSoftware = false;
   for (const task of tasks) {
-    const kind: MeasureKind = task.mode === "new" ? "one" : "idle";
+    if (task.mode === "unfit") continue;
+    const { candidate } = task;
+    // ffmpeg に無いと分かっているエンコーダは、ffmpeg を実行せずに書く。一覧を読めなかったときは ffmpeg を実行し、「Unknown encoder」で決める
+    if (
+      candidate.ladder &&
+      hasEncoder(
+        LADDER_ENCODERS[candidate.codec as keyof typeof LADDER_ENCODERS],
+      ) === false
+    ) {
+      unfit(task, "ffmpeg にエンコーダがありません");
+      setTimeout(kick, 0);
+      return;
+    }
+    // 段ごとに測るものは、はじめから空いているときだけ測る (ほかと並んで測った値で、CPU が間に合うかを決めないため)
+    const kind: MeasureKind =
+      task.mode === "new" && !candidate.ladder ? "one" : "idle";
     const wait = measureGate(
       gateInput(
         kind,
@@ -837,14 +986,21 @@ async function step(): Promise<void> {
       ),
     );
     if (wait !== null) {
-      reason ??= wait;
+      // 画面に出すのは最初に待ったものの理由。段ごとに測るものは `dueTasks` の最後に並ぶので、ほかに待っているものがあれば
+      // そちらの文 (GPU の文) を出し、段ごとに測るものだけが待っているときにソフトウェアの文を出す
+      if (reason === null) {
+        reason = wait;
+        reasonSoftware = candidate.ladder;
+      }
       continue;
     }
     waiting = null;
+    waitingSoftware = false;
     if (!(await runTask(task, kind))) setTimeout(kick, 0);
     return;
   }
   waiting = reason;
+  waitingSoftware = reasonSoftware;
 }
 
 /** 測るものがあれば測り始める。測っている間は何もしない */
@@ -905,12 +1061,14 @@ export function startMeasuring(): void {
   );
   void hwReady()
     .then(async (hw) => {
+      setEncoders(await readEncoders());
       candidates = listCandidates(hw.devices);
       rig = await currentRig(hw.devices);
       // 選び方 (`encode-choice.ts`) が読む行を決める
       setMeasureRig(
         rig,
         new Map(hw.devices.map((d) => [d.path, identityOf(d)])),
+        cpuName(),
       );
       kick();
     })
@@ -930,6 +1088,12 @@ export function requestMeasure(): void {
 export function measureStatus(): {
   measuring: boolean;
   waiting: GateWait | "material" | null;
+  /** 待っているのが段ごとに測るソフトウェアの AV1・H.265 か */
+  software: boolean;
 } {
-  return { measuring: current !== null, waiting };
+  return {
+    measuring: current !== null,
+    waiting,
+    software: waiting !== null && waitingSoftware,
+  };
 }

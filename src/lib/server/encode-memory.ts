@@ -120,10 +120,11 @@ export function recordRss(): number {
   return runningRecord();
 }
 
-/** いまの機材の組み合わせの行の、maxrss のいちばん大きいもの。用途とエンコーダで絞れる。無ければ 0 */
+/** いまの機材の組み合わせの行の、maxrss のいちばん大きいもの。用途とエンコーダ (とライブの段 0 の H.264) で絞れる。無ければ 0 */
 function measuredRss(
   purpose?: MeasureRow["purpose"],
   encoder?: string,
+  x264Live = false,
 ): number {
   const rig = measureRig();
   if (rig === null) return 0;
@@ -141,6 +142,12 @@ function measuredRss(
           ...(encoder === undefined
             ? []
             : [eq(encodeMeasurements.encoder, encoder)]),
+          ...(x264Live
+            ? [
+                eq(encodeMeasurements.codec, "h264"),
+                eq(encodeMeasurements.rung, 0),
+              ]
+            : []),
         ),
       )
       .get()?.rss ?? 0
@@ -169,7 +176,8 @@ export function recordEstimate(uhd: boolean): number {
 export function transcodeRss(): number | null {
   const parallel = measuredRss("parallel");
   if (parallel > 0) return parallel;
-  const live = measuredRss("live", "software");
+  // ソフトウェアの AV1・H.265 の行は、変換 1 本 (x264) の見積もりに混ぜない
+  const live = measuredRss("live", "software", true);
   return live > 0 ? live : null;
 }
 

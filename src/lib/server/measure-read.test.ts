@@ -418,10 +418,12 @@ describe("dueTasks", () => {
     encoder: "software",
     kind: "software",
     codec: "h264",
+    rung: 0,
     point: 300,
     measured_at: at - 1000,
     busy: false,
     error: null,
+    unfit: false,
     ...over,
   });
   const plan = (rows: DueRow[], requestedAt = 0, candidates = [x264]) =>
@@ -502,5 +504,127 @@ describe("dueTasks", () => {
         parallelRow,
       ]),
     ).toEqual(["new record 300"]);
+  });
+});
+
+describe("dueTasks (段ごとに測るもの)", () => {
+  const DAY = 24 * 60 * 60_000;
+  const at = 10 * DAY;
+  const points = [300, 600] as const;
+  const step = (codec: string, rung: number): DueCandidate => ({
+    purpose: "live",
+    encoder: "software",
+    kind: "software",
+    codec,
+    rung,
+    ladder: true,
+  });
+  const ladder = [0, 1, 2, 3].map((rung) => step("av1", rung));
+  const row = (rung: number, point: number, over: Partial<DueRow> = {}) =>
+    ({
+      purpose: "live",
+      encoder: "software",
+      kind: "software",
+      codec: "av1",
+      rung,
+      point,
+      measured_at: at - 1000,
+      busy: false,
+      error: null,
+      unfit: false,
+      ...over,
+    }) satisfies DueRow;
+  const plan = (rows: DueRow[], candidates = ladder, requestedAt = 0) =>
+    dueTasks({
+      candidates,
+      parallel: [],
+      rows,
+      points,
+      at,
+      requestedAt,
+      retryAfter: DAY,
+    }).map(
+      (t) => `${t.mode} ${t.candidate.codec} ${t.candidate.rung} ${t.point}`,
+    );
+
+  test("軽い段から 1 つずつ。前のものが済むまで次は測らない", () => {
+    expect(plan([])).toEqual(["new av1 3 300"]);
+    expect(plan([row(3, 300)])).toEqual(["new av1 3 600"]);
+    expect(plan([row(3, 300), row(3, 600)])).toEqual(["new av1 2 300"]);
+  });
+
+  test("コーデックごとに別に進める", () => {
+    expect(plan([], [...ladder, step("hevc", 3), step("hevc", 0)])).toEqual([
+      "new av1 3 300",
+      "new hevc 3 300",
+    ]);
+  });
+
+  test("間に合わないと分かったら、同じ段の残りと重い段の全部に unfit を書く", () => {
+    expect(
+      plan([row(3, 300), row(3, 600), row(2, 300, { unfit: true })]),
+    ).toEqual([
+      "unfit av1 2 600",
+      "unfit av1 1 300",
+      "unfit av1 1 600",
+      "unfit av1 0 300",
+      "unfit av1 0 600",
+    ]);
+  });
+
+  test("重い段に前の合格の行が残っていても、unfit で書き直す。書いたあとは何もしない", () => {
+    const failed = [row(3, 300, { unfit: true })];
+    expect(plan([...failed, row(0, 300)])).toContain("unfit av1 0 300");
+    const all = [3, 2, 1, 0].flatMap((rung) =>
+      points.map((point) => row(rung, point, { unfit: true })),
+    );
+    expect(plan(all)).toEqual([]);
+  });
+
+  test("unfit の行は失敗ではないので測り直さない。全部を測り直すよう押したら測り直す", () => {
+    const all = [3, 2, 1, 0].flatMap((rung) =>
+      points.map((point) => row(rung, point, { unfit: true })),
+    );
+    expect(plan(all, ladder, at + 1)).toEqual(["new av1 3 300"]);
+  });
+
+  test("軽い段が失敗なら、1 日あけて測り直すまで重い段は待つ", () => {
+    expect(plan([row(3, 300, { error: "落ちた" })])).toEqual([]);
+    expect(
+      plan([row(3, 300, { error: "落ちた", measured_at: at - DAY })]),
+    ).toEqual(["new av1 3 300"]);
+  });
+
+  test("段 0 だけが候補のコーデックは、段 0 を待たずに測る", () => {
+    expect(plan([], [step("av1", 0)])).toEqual(["new av1 0 300"]);
+  });
+
+  test("段の違う行を取り違えない", () => {
+    expect(plan([row(0, 300), row(0, 600)])).toEqual(["new av1 3 300"]);
+  });
+
+  test("並べられる本数のあとに並べる", () => {
+    const live: DueCandidate = {
+      purpose: "live",
+      encoder: "software",
+      kind: "software",
+      codec: "h264",
+    };
+    expect(
+      dueTasks({
+        candidates: [live, ...ladder],
+        parallel: [live],
+        rows: [],
+        points,
+        at,
+        requestedAt: 0,
+        retryAfter: DAY,
+      }).map((t) => `${t.mode} ${t.candidate.codec} ${t.point}`),
+    ).toEqual([
+      "new h264 300",
+      "new h264 600",
+      "parallel h264 300",
+      "new av1 300",
+    ]);
   });
 });
