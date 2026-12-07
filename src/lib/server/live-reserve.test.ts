@@ -7,7 +7,7 @@ import { fakeAgentTls, fakeAgentUrl } from "./fake-agent";
 import { trustFakeAgent } from "./fake-agent-trust";
 
 /**
- * **段 0 のソフトウェアの AV1 の CPU の予約** (`Session.reserved`)。HTTP のライブ (`liveStream`) が起こすと決めたその場で取り、
+ * **段 0 のソフトウェアの AV1 の CPU の予約** (`Session.reserved`)。HTTP のライブ (`liveStream`) が始めると決めたその場で取り、
  * 同じものを共有するリクエストは取らず、セッションを止めたら返す。
  * ffmpeg は標準入力を読み続けるだけの偽物、エージェントは何も流さずに繋いでおく偽物。GPU は無いものとする
  */
@@ -117,7 +117,7 @@ async function settle(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
 }
 
-test("起こすと決めたその場で予約し、共有するリクエストは取らず、止めたら返す", async () => {
+test("始めると決めたその場で予約し、共有するリクエストは取らず、止めたら返す", async () => {
   const first = liveStream(SERVICE, "av1", undefined, 0, ["av1", "h264"]);
   expect(first).toBeInstanceOf(ReadableStream);
   const lives = cpuLives();
@@ -139,7 +139,7 @@ test("起こすと決めたその場で予約し、共有するリクエスト�
 test("H.264 を再生できない端末の AV1 は予約しない (今までどおり、残りを見ずにソフトウェアの SVT-AV1)", async () => {
   const stream = liveStream(SERVICE, "av1", undefined, 0, ["av1"]);
   expect(stream).toBeInstanceOf(ReadableStream);
-  // ffmpeg を起こすときに数える (`convert`)。決めた時点では数えない
+  // ffmpeg を起動するときに数える (`convert`)。決めた時点では数えない
   expect(cpuLives()).toHaveLength(0);
   await (stream as ReadableStream<Uint8Array>).cancel();
   await settle();

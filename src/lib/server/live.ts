@@ -1061,7 +1061,7 @@ export function rungPlan(o: {
 
 /**
  * **このコーデックと段を、ソフトウェアで流せるか** (測った結果で決まり、CPU とメモリの残りは見ない)。
- * メニューと自動に並べるもの (`liveRealtime`) はこれだけを見る。いま起こしてよいかは、起こす所が CPU の残りで決める (`transcodeRoom`)。
+ * メニューと自動に並べるもの (`liveRealtime`) はこれだけを見る。いま始めてよいかは、始める所が CPU の残りで決める (`transcodeRoom`)。
  *
  * - H.264 はいつも真
  * - AV1・H.265 は、1080i の MPEG-2 を変換するとき (`interlaced`) だけ。4K の局とエンコード済みの録画は偽 (測ったのは 1080i の MPEG-2 で、
@@ -1095,7 +1095,7 @@ export function softwareFits(
 
 /**
  * **このコーデックをソフトウェアでエンコードしてよいか。** H.264 はいつも、AV1 は段 0 ならいつも (今までの SVT-AV1。速さは見ない)、
- * ほかは流せると測った段だけ (`softwareFits`。段を下げた AV1 と H.265)。駄目なものは GPU が失敗してもソフトウェアに切り替えず、
+ * ほかは流せると測った段だけ (`softwareFits`。段を下げた AV1 と H.265)。使えないものは GPU が失敗してもソフトウェアに切り替えず、
  * そこで止めて失敗した方式を覚える (`Session.runEncode`・`server/playback.ts` の `withFallback`)
  */
 export function softwareEncodes(
@@ -1127,7 +1127,7 @@ export function softwareFor(
 }
 
 /**
- * **この設計で新しくソフトウェアで流すようにしたものか** (段を下げた AV1 と H.265)。起こす前に CPU の残りと、録画のエンコードを
+ * **この設計で新しくソフトウェアで流すようにしたものか** (段を下げた AV1 と H.265)。始める前に CPU の残りと、録画のエンコードを
  * 先にするか (`encode-choice.queuePressure`) を見る。H.264 と段 0 の AV1 は今までどおり見ない
  */
 function newSoftware(codec: StreamCodec, rung: Rung): boolean {
@@ -2010,8 +2010,8 @@ class Session {
 
   /**
    * **ffmpeg 1 本ぶんの変換を数える。** 枠を取ったセッションは、数えた場所を実際に使う場所 (`hw`) へ移すだけ。
-   * 段 0 のライブはその場所に `live` として数える。ソフトウェアの AV1・H.265 を起こすと決めた時点で取った予約 (`reserved`) があれば、
-   * ソフトウェアで起こすあいだ使い回す。映像を変換しないなら数えない (予約も返す)
+   * 段 0 のライブはその場所に `live` として数える。ソフトウェアの AV1・H.265 を始めると決めた時点で取った予約 (`reserved`) があれば、
+   * ソフトウェアで始めるあいだ使い回す。映像を変換しないなら数えない (予約も返す)
    */
   private convert(
     hw: LiveHw | null,
@@ -2048,7 +2048,7 @@ class Session {
   private readonly lives = new Set<Held>();
 
   /**
-   * **段 0 のソフトウェアの AV1・H.265 を起こすと決めた時点で取った CPU の予約** (`attend`・`liveStream`)。残りを見ることと数えることの
+   * **段 0 のソフトウェアの AV1・H.265 を始めると決めた時点で取った CPU の予約** (`attend`・`liveStream`)。残りを見ることと数えることの
    * 間に、ほかのリクエストを挟まないため。ffmpeg を作り直しても返さずに使い回し (`convert`)、セッションを止めるときに返す
    */
   reserved: Held | null = null;
@@ -2086,8 +2086,8 @@ class Session {
   }
 
   /**
-   * **ソフトウェアで新しく起こしてよいか** (段を下げた AV1 と H.265。`newSoftware`)。GPU が失敗したときと、GPU を選べなかったとき
-   * (`Session.runEncode`)。録画のエンコードを先にしている間は起こさない。CPU の残りは、自分が枠で数えているぶん (段 1〜3) を除いて見る。
+   * **ソフトウェアで新しく始めてよいか** (段を下げた AV1 と H.265。`newSoftware`)。GPU が失敗したときと、GPU を選べなかったとき
+   * (`Session.runEncode`)。録画のエンコードを先にしている間は始めない。CPU の残りは、自分が枠で数えているぶん (段 1〜3) を除いて見る。
    * 段 0 の GPU の `live` は ffmpeg が終了したときに返しているので除くものは無い
    */
   private softwareRoom(interlaced: boolean): boolean {
@@ -2228,7 +2228,7 @@ class Session {
   playable: readonly LiveFormat[] | null = null;
 
   /**
-   * 起こした端末が送ってきた再生できるコーデック (WebSocket の `playable`、HTTP の `?playable=`)。送っていなければ null。
+   * 始めた端末が送ってきた再生できるコーデック (WebSocket の `playable`、HTTP の `?playable=`)。送っていなければ null。
    * TS で送る 4K の局と分かったあとの選び直し (`hevcTsCodec`) と、ソフトウェアに切り替えてよいか (`softwareFor`) が読む。
    * `playable` に入れないのは、あちらは TS で送る 4K の局の放送のまま (`servedFormat`) を替えるのに使うため
    */
@@ -2996,8 +2996,8 @@ class Session {
         ) {
           /*
            * ソフトウェアでエンコードしてはいけないもの (`softwareFor`) と、ソフトウェアで流せても CPU に残りが無い段を下げた AV1・H.265
-           * (`softwareRoom`。自分が枠で数えているぶんは除く) はソフトウェアに切り替えない。覚えて (同時に開ける数を超えただけなら
-           * 覚えない) 止める。画面は次の形式をリクエストし直す。段を下げたときは、同じ段をリクエストし直すと次のコーデックになる (`rungCodec`)
+           * (`softwareRoom`。自分が枠で数えているぶんは除く) はソフトウェアに切り替えない。記録して (同時に開ける数を超えただけなら
+           * 記録しない) 止める。画面は次の形式をリクエストし直す。段を下げたときは、同じ段をリクエストし直すと次のコーデックになる (`rungCodec`)
            */
           if (gpuOnly() || !this.softwareRoom(video !== "hevc")) {
             blameLiveHw(this.codec, hw, this.busy);
@@ -5154,7 +5154,7 @@ export interface CodecDecision {
   /** H.264 に替えたときの理由。替えていないか、端末に合わせて替えたなら null */
   downgraded: Downgrade | null;
   /**
-   * CPU の残りを見て、ソフトウェアの AV1・H.265 を新しく起こすと決めたか。段 0 のライブは、共有するセッションが無ければ
+   * CPU の残りを見て、ソフトウェアの AV1・H.265 を新しく始めると決めたか。段 0 のライブは、共有するセッションが無ければ
    * その場で予約を取る (`Session.reserved`)
    */
   software: boolean;
@@ -5166,12 +5166,12 @@ export interface CodecDecision {
  * 4K の局と段を下げたものは呼ぶ側が別に決める (`liveForm`・`rungCodec`)。
  *
  * - H.264 と、GPU に載るものはそのまま
- * - 同じものがもう動いていれば (`shared`)、替えずに入る (何も新しく起こさない)。ただしソフトウェアの H.265 は、
+ * - 同じものがもう動いていれば (`shared`)、替えずに入る (何も新しく始めない)。ただしソフトウェアの H.265 は、
  *   この端末へ送ってよいとき (`softwareFor`) だけ
  * - 端末が H.264 を再生できない AV1 は替えない (今までどおり、残りを見ずにソフトウェアの SVT-AV1)
  * - ソフトウェアで流せない (`softwareFits` が偽。4K の局はいつも偽) なら H.264 (`unable`)
  * - 端末に送ってよくない (`softwareFor` が偽。`playable` が分からないか AV1 を再生できる端末の H.265) なら H.264 (理由なし)
- * - `room` を渡したら、新しく起こす残りも見る。録画のエンコードを先にしている (`record`) か、CPU とメモリの残りが重さに足りない (`cpu`)
+ * - `room` を渡したら、新しく始める残りも見る。録画のエンコードを先にしている (`record`) か、CPU とメモリの残りが重さに足りない (`cpu`)
  *   なら H.264。追っかけ (`transcode`) は変換の下限込みの残りで見る (`encode-room.transcodeRoom`)
  *
  * 決めるだけで、何も数えない (予約は呼ぶ側が共有を探したあとで取る)。`gpu` はテストで差し替えるときだけ渡す
@@ -5621,7 +5621,7 @@ export function attend(connection: Connection): void {
     /*
      * **AV1・H.265 を出せなければ H.264 にする** (`liveForm`。GPU に載らず、ソフトウェアで流せると測っていない・「使わない」を選んだ・
      * 最近落ちた・端末に合わせて替えた)。画面は答え (`tuned`) のコーデックで受け取るので、そのまま観られる。替えたことは断り書きで伝える。
-     * ここでは CPU の残りを見ない。残りは段 0 で起こすと決める所 (`decideStart`) だけで見る。
+     * ここでは CPU の残りを見ない。残りは段 0 で始めると決める所 (`decideStart`) だけで見る。
      * 4K の局の放送のままは、放送の HEVC の詰め替え (`liveForm`)
      */
     // 映像の無い局は、どの形式をリクエストされても音声だけ (`AUDIO_FORM`)。段も下げない
@@ -5711,7 +5711,7 @@ export function attend(connection: Connection): void {
     let same = sameAs({ codec, rung });
 
     /*
-     * **段 0 でソフトウェアの AV1・H.265 を起こすなら、CPU の残りを見て決める** (`liveCodec`)。段 0 のリクエストと、段を下げられずに
+     * **段 0 でソフトウェアの AV1・H.265 を始めるなら、CPU の残りを見て決める** (`liveCodec`)。段 0 のリクエストと、段を下げられずに
      * 段 0 で開くときの 2 か所だけ。いま観ているのと同じなら見ない (止めずにそのまま入る)。残りは、このリクエストのあとで止めるもの
      * (ひとりで観ている今のセッションと、先回りしただけのセッション) を除いて見る。決めるだけで何も数えず、予約は共有を探したあとで取る
      */
@@ -5889,7 +5889,7 @@ export function attend(connection: Connection): void {
     }
 
     /*
-     * 段 0 のソフトウェアの AV1・H.265 を新しく起こすなら、決めた時点の残りのまま CPU に予約を取る (`Session.reserved`)。
+     * 段 0 のソフトウェアの AV1・H.265 を新しく始めるなら、決めた時点の残りのまま CPU に予約を取る (`Session.reserved`)。
      * 共有したセッションに入るなら取らない (`watch` も、共有したら返す)
      */
     const reserved =

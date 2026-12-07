@@ -61,7 +61,7 @@ export interface Usage {
   load?: LiveLoad | null;
 }
 
-/** 起こすもの (`transcodeRoom`) */
+/** 始めるもの (`transcodeRoom`) */
 export interface RoomForm {
   codec: string;
   /** 段 (`#lib/rungs.ts`)。省けば 0 */
@@ -87,7 +87,7 @@ export interface RoomInput {
   gpuAny: boolean;
   /**
    * ソフトウェアの AV1・H.265 の、使える段ごとの重さ (`<コーデック>:<段>`。`live-load.liveLoads`)。1080i の MPEG-2 を
-   * CPU で変換するものを起こすときに引く。無いものは 1 本で数える
+   * CPU で変換するものを始めるときに引く。無いものは 1 本で数える
    */
   loads: ReadonlyMap<string, LiveLoad>;
   /**
@@ -121,7 +121,7 @@ function cpuOf(input: RoomInput, u: Usage): number {
   return input.share.get(u.place) ?? 0;
 }
 
-/** 起こすものの、測った重さと maxrss (`RoomInput.loads`)。CPU で 1080i の MPEG-2 を変換するソフトウェアの AV1・H.265 だけ */
+/** 始めるものの、測った重さと maxrss (`RoomInput.loads`)。CPU で 1080i の MPEG-2 を変換するソフトウェアの AV1・H.265 だけ */
 function loadOf(
   input: RoomInput,
   place: string,
@@ -133,7 +133,7 @@ function loadOf(
 
 /**
  * **今の下限 2 本と `CPU_AV1_MOST` をかけるか。** 枠を取る変換 (`transcode`) のうち、前からソフトウェアで変換してよいもの
- * (H.264 と段 0 の AV1) だけ。段 1〜3 の AV1 と H.265、段 0 のライブは、残りが重さ以上のときだけ起こす
+ * (H.264 と段 0 の AV1) だけ。段 1〜3 の AV1 と H.265、段 0 のライブは、残りが重さ以上のときだけ始める
  */
 function floored(form: RoomForm): boolean {
   return (
@@ -176,10 +176,10 @@ function placeRoom(input: RoomInput, place: string, form: RoomForm): number {
  * - 測ったあとの GPU は、並べられる本数から、そのデバイスで動いているもの全部 (ライブ・変換・録画・測っているもの) を引く
  * - 測ったあとの CPU は、並べられる本数から CPU の変換とライブ、GPU の変換が使う CPU (`share`) を引く。録画は nice 19 で譲るので引かない。
  *   CPU で動くものは x264 の段 0 の 1 本を 1 とし、ソフトウェアの AV1・H.265 は測った重さで数える (`Usage.load`)。
- *   残りを起こすものの重さで割って切り捨てる。H.264 と段 0 の AV1 の変換には今の既定の 2 本を下限にし (下限からはライブを引かない)、
+ *   残りを始めるものの重さで割って切り捨てる。H.264 と段 0 の AV1 の変換には今の既定の 2 本を下限にし (下限からはライブを引かない)、
  *   AV1 は 2 本まで (`floored`)
  * - メモリは全部の場所で 1 つ。半分から録画と測るもののぶんと、動いている変換のぶん (測った maxrss か変換 1 本の値) を引き、
- *   起こすもののぶんで割る。CPU の下限より優先する (超えて OOM になると、録っている途中の録画も切れるため)
+ *   始めるもののぶんで割る。CPU の下限より優先する (超えて OOM になると、録っている途中の録画も切れるため)
  */
 export function transcodeRoom(
   input: RoomInput,

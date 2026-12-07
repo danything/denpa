@@ -97,7 +97,7 @@ function roomInput(except: readonly Held[] = []): RoomInput {
 
 /**
  * **その場所で、あと何本始められるか** (`encode-room.transcodeRoom`)。`place` は CPU (`software`) か GPU のデバイスの path。
- * `form` は起こすもののコーデック・段・1080i の MPEG-2 を変換するか・使い方 (段 0 のライブか、枠を取る変換か)
+ * `form` は始めるもののコーデック・段・1080i の MPEG-2 を変換するか・使い方 (段 0 のライブか、枠を取る変換か)
  */
 export function transcodeRoom(
   place: string,
