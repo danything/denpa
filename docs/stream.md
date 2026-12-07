@@ -599,7 +599,7 @@ ffmpeg -nostats -probesize <小さく> [<GPU のデコードの指定>] -i pipe:
 
 GPU の遅れは測って設定の「詳しく」に出す ([encode.md](encode.md#ライブのエンコーダ))。
 
-**H.265 はライブのエンコーダが GPU のときだけ出す** (ソフトウェアのエンコーダを組んでいない。[encode.md](encode.md#h265-は-gpu-でだけ))。
+**H.265 はライブのエンコーダが GPU のときだけ出す** (ソフトウェアの H.265 はまだライブに使わない。[encode.md](encode.md#h265-は-gpu-でだけ))。
 AV1 を受け取れず H.265 なら受け取れる端末 (Safari など) 向けで、同じ画質なら H.264 より小さい。音声は AAC、入れ物の中の名前は
 `hvc1` (Safari は `hev1` を受け取らない)。ffmpeg には `hev1` で書かせ、サーバが最初のコマの VPS・SPS・PPS から `hvcC` を作り直して `hvc1` にする
 (`mp4/hvc1.ts`)。ffmpeg に `hvc1` で書かせると `hvcC` がエンコーダの extradata だけから作られ、extradata とストリームの中身が食い違う
