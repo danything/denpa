@@ -227,7 +227,8 @@ if [ "$input" = "pipe:0" ]; then
         fi
         # 音声だけ (映像を名指しせずに音声をエンコードする。`server/live.ts` の `encodeArgs` の `audio`) は、映像を外したものを流す
         if ! printf '%s\n' "$@" | grep -qE -- ':v:0$' &&
-            printf '%s\n' "$@" | grep -qx -- '-c:a'; then
+            printf '%s\n' "$@" | grep -qx -- '-c:a' &&
+            printf '%s\n' "$@" | grep -qx -- '-frag_duration'; then
             exec bun "$(dirname "$0")/fmp4-loop.ts" "$(dirname "$0")/live-h264.mp4" audio
         fi
     fi

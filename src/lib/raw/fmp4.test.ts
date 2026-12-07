@@ -125,7 +125,7 @@ describe("Fmp4Video (追っかけで抱えきれないとき)", () => {
     expect(seen.full).toBe(1);
   });
 
-  test("音声だけでも、鳴らしている位置より 120 秒先の音が届いたら full を返す。追っかけでなければ言わない", () => {
+  test("音声だけでも、鳴らしている位置より 120 秒先の音が届いたら full を返す。鳴らす前と追っかけでないときは返さない", () => {
     // 音声だけ (回線に合わせて下げる最後の手) の作り置き。300 秒ぶんを時刻を進めて並べる
     const clip = readClip(
       audioOnly(
@@ -143,14 +143,16 @@ describe("Fmp4Video (追っかけで抱えきれないとき)", () => {
       for (const part of parts) video.feed(part.data);
       return seen;
     };
-    // 鳴らし始める前は最初に届いた音と比べる。120 秒を超えたところで 1 回だけ
-    const early = play(true, null);
-    expect(early.full).toBe(1);
-    expect(early.sounds).toBeGreaterThan(0);
-    expect(early.sounds).toBeLessThan(300 * 47);
-    // 鳴らしている位置 (200 秒) から 100 秒先までなら言わない
+    // 鳴らしている位置 (0 秒) から 120 秒を超えたところで 1 回だけ。そこから先は受け取らない
+    const playing = play(true, 0);
+    expect(playing.full).toBe(1);
+    expect(playing.sounds).toBeGreaterThan(0);
+    expect(playing.sounds).toBeLessThan(300 * 47);
+    // 鳴らしている位置 (200 秒) から 100 秒先までなら返さない
     expect(play(true, 200 * 90_000).full).toBe(0);
-    expect(play(false, null).full).toBe(0);
+    // 鳴らし始める前 (観る画面は始めに先をまとめて読む) と、追っかけでないときも返さない
+    expect(play(true, null).full).toBe(0);
+    expect(play(false, 0).full).toBe(0);
   });
 
   test("追っかけでなければ溢れを言わない (いちばん新しいキーフレームから持ち直す)", () => {
