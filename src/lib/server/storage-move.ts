@@ -418,7 +418,8 @@ async function syncPass(pass: Pass): Promise<void> {
     if (!hasMarker(pass.to, pass.id)) throw new MoveStop(pass.toReason);
   };
   // Windows は届かない UNC を ENOENT に読み替え、`fromCheck` は UNC では 5 分ごとの確認の結果を返す。
-  // そのため UNC の元は、消えたと決める直前にその場で目印ファイルを確かめ、読めなければ何も消さない
+  // そのため UNC の元は、消えたと決める直前と、元を読めずに止める直前に、その場で目印ファイルを確かめる。
+  // 読めなければ何も消さず、止めもせずに `fromLost` を投げる (移す周は見送る)
   const confirmFrom = async () => {
     if (isUnc(pass.from) && (await probe(pass.from, pass.fromId)) !== "ok")
       throw pass.fromLost();
@@ -429,13 +430,20 @@ async function syncPass(pass: Pass): Promise<void> {
   try {
     rels = collect(pass.from);
   } catch (thrown) {
-    if (thrown instanceof Unreadable) throw new MoveStop(thrown.message);
-    throw thrown;
+    if (!(thrown instanceof Unreadable)) throw thrown;
+    await confirmFrom();
+    throw new MoveStop(thrown.message);
   }
   const { entries } = readList();
   const stats = new Map<string, Stats>();
   for (const rel of rels) {
-    const found = statInPass(join(pass.from, rel));
+    let found: Stats | null;
+    try {
+      found = statInPass(join(pass.from, rel));
+    } catch (thrown) {
+      await confirmFrom();
+      throw thrown;
+    }
     if (found !== null) stats.set(rel, found);
   }
   progress.total = [...stats.values()].reduce((sum, s) => sum + s.size, 0);
@@ -508,6 +516,7 @@ async function syncPass(pass: Pass): Promise<void> {
       }
       if (code === "EFBIG") throw new MoveStop(fat32Message());
       if (code === "ENOSPC") throw new MoveStop("空きが足りません");
+      await confirmFrom();
       throw new MoveStop(
         `${rel} をコピーできません (${(thrown as Error).message})`,
       );
@@ -985,9 +994,33 @@ async function tryPending(): Promise<void> {
 
 // ---- 片付け ----
 
-/** 前の保存先に繋がっているか。`fromId` が null (最初の場所) なら開けるか */
+/**
+ * 前の保存先に繋がっているか。`fromId` が null (最初の場所) なら開けるか。
+ * **UNC (NAS) の前の保存先は、ファイルシステムに触らず、最後に確かめた結果 (`probePrevious`) だけを返す** (`storage.reachable` と同じ理由)
+ */
 function previousReachable(from: string, fromId: string | null): boolean {
+  if (isUnc(from)) return previousProbed?.dir === from && previousProbed.ok;
   return fromId === null ? existsSync(from) : hasMarker(from, fromId);
+}
+
+/** UNC の前の保存先を最後に確かめた結果。まだ確かめていなければ null (繋がらない) */
+let previousProbed: { dir: string; ok: boolean } | null = null;
+
+/** 前の保存先をその場で確かめ直す。UNC は打ち切り付きで非同期に確かめて覚え (`storage-watch.probe`)、ほかは `previousReachable` と同じ */
+async function probePrevious(
+  from: string,
+  fromId: string | null,
+): Promise<boolean> {
+  if (!isUnc(from)) return previousReachable(from, fromId);
+  const ok = (await probe(from, fromId)) === "ok";
+  previousProbed = { dir: from, ok };
+  return ok;
+}
+
+/** 片付けの途中なら、前の保存先を確かめ直す (`cleanupPass` の前) */
+async function probeCleanup(): Promise<void> {
+  const cleanup = currentFile()?.cleanup;
+  if (cleanup !== undefined) await probePrevious(cleanup.from, cleanup.fromId);
 }
 
 /** `library.json` から `cleanup` を消す。最初の場所に戻したなら `library.json` を消し、そのあとで最初の場所の目印ファイルを消す */
@@ -1085,12 +1118,14 @@ function workFiles(root: string, under = ""): string[] {
 }
 
 /** 前の保存先と今の保存先のどちらかが外れたままのときの「片付けを中断」。`cleanup` と一覧を捨てる。前の保存先のファイルは残す */
-export function cancelCleanup(): string | null {
+export async function cancelCleanup(): Promise<string | null> {
   const file = currentFile();
   const cleanup = file?.cleanup;
   if (file === null || cleanup === undefined || cleanup.stage !== "delete")
     return "片付けの途中ではありません";
-  const fromOk = previousReachable(cleanup.from, cleanup.fromId);
+  const fromOk = await probePrevious(cleanup.from, cleanup.fromId);
+  // 確かめている間に別の処理が片付けを終えていれば、何もしない
+  if (currentFile()?.cleanup === undefined) return null;
   if (reachable() && fromOk)
     return "両方の保存先に繋がっているため、片付けを続けます";
   removeList();
@@ -1456,6 +1491,8 @@ async function confirmOrRevert(
 ): Promise<boolean> {
   const library = { id: libraryId };
   try {
+    // UNC の前の保存先は、ここで確かめた結果を周の初めの確認 (`fromCheck`) に使う
+    await probePrevious(cleanup.from, cleanup.fromId);
     await syncPass({
       from: cleanup.from,
       to: config.encodedDir,
@@ -1517,6 +1554,7 @@ export async function bootStorage(): Promise<boolean> {
     clearPartials(move);
     if (move.state === "copying") void startPass().then(maybeSwitch);
   }
+  await probeCleanup();
   cleanupPass();
   return true;
 }
@@ -1542,8 +1580,9 @@ export async function moveTick(): Promise<void> {
 /**
  * 5 分ごとの確認。移さずに切り替えたあとの行の書き換え (照合より先) と、前のものを消す処理
  */
-export function storageTick(): void {
+export async function storageTick(): Promise<void> {
   if (currentFile()?.detach !== undefined) rewriteDetached();
+  await probeCleanup();
   cleanupPass();
 }
 
@@ -1641,6 +1680,7 @@ export function pendingRefusal(): string | null {
 /** テストから状態を戻す */
 export function resetForTest(): void {
   pending = null;
+  previousProbed = null;
   notice = null;
   restarting = false;
   lastPass = 0;

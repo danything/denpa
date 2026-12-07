@@ -29,8 +29,9 @@ import { notify } from "./webhook";
  * - **通知 (`storage.down`) と画面の「繋がりません」は、2 回続けて読めなかったときに出す。** 起動の直後に USB の機材が遅れて見えるときや、
  *   回転を止めたディスクを初めて読み書きするときに、切断と復帰の通知を繰り返さないため。戻ったら 1 回で `storage.up` を送る。
  *   照合を飛ばすか・置く直前に置けるかは、ここを待たずにその場の 1 回で決める (`storage.reachable`)。UNC の保存先だけは、この確認の最後の結果を使う
- * - **stat は 5 秒で打ち切り、読めなかったことにする。** NAS が落ちていると SMB の応答を数十秒待つため。打ち切った stat が終わるまでは
- *   次の stat を出さない (読めなかったことにする)。1 分を過ぎても終わらない stat は待たずに捨て、次の stat を出す
+ * - **stat は 5 秒で打ち切り、読めなかったことにする。** NAS が落ちていると SMB の応答を数十秒待つため。打ち切った stat が終わるまでは、
+ *   同じ場所へ次の stat を出さない (読めなかったことにする)。打ち切らずに終わる stat どうしは重なってもよい。
+ *   1 分を過ぎても終わらない stat は待たずに捨て、次の stat を出す
  * - 確かめている途中で呼ばれたら (起動したときと照合の 1 回目が重なったとき)、同じ確認の終わりを待つ。読めなかった回数は 1 回だけ数える
  * - UNC の保存先は、ファイルシステムに触る前に名前を引き直し、LAN の中のアドレスでなければ読めなかったことにする
  *   (確かめたあとで名前の向き先が変わったとき。`storage-unc.uncRefusal`)
@@ -47,8 +48,8 @@ let state: StorageState = "ok";
 let misses = 0;
 /** 打ち切ったあとも終わっていない stat を、待たずに捨てるまでの長さ (ms) */
 export const INFLIGHT_LIMIT = 60_000;
-/** 終わっていない stat と、出した時刻。終わるまで (`INFLIGHT_LIMIT` まで) 次を出さない */
-let inflight: { run: Promise<StorageState>; at: number } | null = null;
+/** 打ち切ったあとも終わっていない stat と、出した時刻 (場所ごと)。終わるまで (`INFLIGHT_LIMIT` まで) その場所へは次を出さない */
+const inflight = new Map<string, { run: Promise<StorageState>; at: number }>();
 /** 終わっていない確認 (`watchStorage`)。重ねて呼ばれたら同じものを返す */
 let watching: Promise<void> | null = null;
 
@@ -87,25 +88,32 @@ export async function look(
 }
 
 /**
- * 打ち切り付きで 1 回確かめる。前の stat が終わっていなければ出さずに読めなかったことにする
- * (`INFLIGHT_LIMIT` を過ぎていれば捨てて出し直す)。保存先を移す周も、UNC の元から消えたと決める直前にこれで確かめる (`storage-move.syncPass`)
+ * 打ち切り付きで 1 回確かめる。同じ場所へ出して打ち切った stat が終わっていなければ、出さずに読めなかったことにする
+ * (`INFLIGHT_LIMIT` を過ぎていれば捨てて出し直す)。保存先を移す周も、UNC の元に繋がっているかをこれで確かめる (`storage-move.syncPass`・`previousReachable`)
  */
 export async function probe(
   dir: string,
   id: string | null,
 ): Promise<StorageState> {
-  if (inflight !== null && Date.now() - inflight.at < INFLIGHT_LIMIT)
+  const stuck = inflight.get(dir);
+  if (stuck !== undefined && Date.now() - stuck.at < INFLIGHT_LIMIT)
     return "missing";
+  const at = Date.now();
+  let done = false;
   const run = seam.look(dir, id).finally(() => {
-    if (inflight?.run === run) inflight = null;
+    done = true;
+    if (inflight.get(dir)?.run === run) inflight.delete(dir);
   });
-  inflight = { run, at: Date.now() };
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<StorageState>((resolve) => {
-    timer = setTimeout(() => resolve("missing"), seam.timeout);
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), seam.timeout);
   });
   try {
-    return await Promise.race([run, late]);
+    const seen = await Promise.race([run, late]);
+    if (seen !== "late") return seen;
+    // 打ち切った。終わるまでは、この場所へ次の stat を出さない
+    if (!done) inflight.set(dir, { run, at });
+    return "missing";
   } finally {
     clearTimeout(timer);
   }
@@ -179,7 +187,7 @@ export function storageNotice(): string | null {
 export function resetWatchForTest(): void {
   state = "ok";
   misses = 0;
-  inflight = null;
+  inflight.clear();
   watching = null;
   probeForTest(null);
   rememberProbe(null);

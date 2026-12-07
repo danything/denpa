@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -424,9 +425,9 @@ describe("前のものを消す", () => {
   test("片付けを中断: 両方に繋がっていれば断り、外れていれば cleanup と一覧を捨ててファイルを残す", async () => {
     await switched();
     await move.finalPass();
-    expect(move.cancelCleanup()).not.toBeNull();
+    expect(await move.cancelCleanup()).not.toBeNull();
     rmSync(join(current, markerName(OLD)));
-    expect(move.cancelCleanup()).toBeNull();
+    expect(await move.cancelCleanup()).toBeNull();
     expect(currentFile()?.cleanup).toBeUndefined();
     expect(existsSync(move.listFile())).toBe(false);
     expect(existsSync(join(current, "番組/a.mkv"))).toBe(true);
@@ -1220,6 +1221,38 @@ describe("UNC の保存先から移す", () => {
       await move.settled();
       expect(existsSync(join(next, "a.mkv"))).toBe(false);
       expect(move.readList().entries.size).toBe(0);
+    } finally {
+      watch.probeForTest(null);
+      process.chdir(cwd);
+    }
+  });
+
+  test("元のフォルダを読めなくなっても、その場で目印ファイルを読めなければ止めずに周を見送る", async () => {
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      current = `\\\\nas${n}\\denpa`;
+      config.encodedDir = current;
+      mkdirSync(current);
+      chosen();
+      storage.rememberProbe(true);
+      put(current, "a.mkv", "aaa");
+      await startAndSettle(next);
+      // NAS が落ちた。一覧を読む readdir が失敗する (`collect` の `Unreadable`)
+      renameSync(current, `${current}.down`);
+      watch.probeForTest({ look: async () => "missing", timeout: 1000 });
+      move.resetForTest();
+      await move.moveTick();
+      await move.settled();
+      expect(currentFile()?.move?.state).toBe("copying");
+      expect(readFileSync(join(next, "a.mkv"), "utf8")).toBe("aaa");
+      // その場で読めるのに一覧を読めなければ、理由を出して止める
+      watch.probeForTest({ look: async () => "ok", timeout: 1000 });
+      move.resetForTest();
+      await move.moveTick();
+      await move.settled();
+      expect(currentFile()?.move?.state).toBe("stopped");
+      expect(existsSync(join(next, "a.mkv"))).toBe(true);
     } finally {
       watch.probeForTest(null);
       process.chdir(cwd);

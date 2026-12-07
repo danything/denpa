@@ -286,7 +286,7 @@ export function start(): void {
      * 照合のあとで、保存先に置くのを待っている録画を置き直す (`recorder.placePending`)
      */
     await watchStorage();
-    storageTick();
+    await storageTick();
     reconcile();
     await placePending();
   });

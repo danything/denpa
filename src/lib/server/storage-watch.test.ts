@@ -31,6 +31,7 @@ const { libraryFile, load, markerName, reachable, rememberProbe } = storage;
 const {
   INFLIGHT_LIMIT,
   look,
+  probe,
   probeForTest,
   resetWatchForTest,
   storageNotice,
@@ -239,6 +240,33 @@ describe("打ち切りと、終わっていない stat", () => {
     expect(nas.calls).toBe(1);
     // 1 回だけ数えたので、まだ知らせない
     expect(posted).toHaveLength(0);
+    nas.release();
+  });
+
+  test("打ち切らずに終わる stat が重なっても、どちらも読めたことにする", async () => {
+    let calls = 0;
+    probeForTest({
+      look: async () => {
+        calls += 1;
+        await Bun.sleep(5);
+        return "ok";
+      },
+      timeout: 1000,
+    });
+    const both = await Promise.all([
+      probe(config.encodedDir, null),
+      probe(config.encodedDir, null),
+    ]);
+    expect(both).toEqual(["ok", "ok"]);
+    expect(calls).toBe(2);
+  });
+
+  test("打ち切った stat は、その場所への次の stat だけを止める", async () => {
+    const nas = hanging();
+    expect(await probe("\\\\nas\\denpa", null)).toBe("missing");
+    probeForTest({ look: async () => "ok", timeout: 1000 });
+    expect(await probe(config.encodedDir, null)).toBe("ok");
+    expect(await probe("\\\\nas\\denpa", null)).toBe("missing");
     nas.release();
   });
 });
