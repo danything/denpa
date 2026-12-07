@@ -820,6 +820,9 @@
         )?.key ?? null
       );
     },
+    get storageDown() {
+      return data.storage !== null;
+    },
     deleting,
     cancelable,
     watchLink,

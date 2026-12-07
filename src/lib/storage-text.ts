@@ -49,3 +49,6 @@ export function storageProgress(
   const eta = storageEta(etaMs);
   return eta === "" ? head : `${head}・${eta}`;
 }
+
+/** 保存先に繋がらない間、エンコードを待つ録画に添える文 (一覧の行とサイドバーの「エンコード」) */
+export const STORAGE_WAIT = "保存先に繋がるまで待っています";

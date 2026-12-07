@@ -61,6 +61,8 @@ interface HomeContext {
   readonly nowStatus: NowStatus | null;
   /** バーの先に「いま」の時刻を出す、いちばん上の録画中の行のキー (無ければ null で、「いま」の行を見せる。`TimelineHeading`) */
   readonly firstLiveKey: string | null;
+  /** 保存先に繋がらないか (`storage-watch.storageNotice` が文を返すとき)。エンコードを待つ行に「保存先に繋がるまで待っています」を添える */
+  readonly storageDown: boolean;
   /** 削除の 2 回押し (録画と録り逃しで共用。録り逃しのキーは負の値) */
   readonly deleting: Arming;
   /** 取り消せる予約か */

@@ -6,9 +6,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -183,6 +186,23 @@ class DenpaService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * SD カードなどに、このアプリだけの置き場 (`Android/data/<パッケージ>/files`) を作らせる。本体は `/storage/` の下をこの名前で探して、
+     * 設定の「録画」の「保存先」に並べる (`storage-volumes.ts` の `readAndroidVolumes`)。Android はアプリにボリュームの直下を書かせないため、
+     * 起動したときとストレージが付いたとき (`ACTION_MEDIA_MOUNTED`) に呼ぶ
+     */
+    private fun prepareVolumes() {
+        try {
+            getExternalFilesDirs(null)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "外部ストレージの置き場を作れませんでした", error)
+        }
+    }
+
+    private val mounted = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = prepareVolumes()
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -201,6 +221,14 @@ class DenpaService : Service() {
         wakeLock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "denpa:agent")
         acquireWakeLock()
         broker = UsbBroker(this, File(dataDir, "u"), DeviceFilter.load(this)).also { it.start() }
+        prepareVolumes()
+        registerReceiver(
+            mounted,
+            IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply { addDataScheme("file") },
+            null,
+            worker,
+            Context.RECEIVER_NOT_EXPORTED,
+        )
         agent = Slot("エージェント", AGENT_TAG, agentFile) { Launch(emptyList(), agentEnvironment()) }
         server = serverSlot()
         slots = listOfNotNull(agent, server)
@@ -245,6 +273,7 @@ class DenpaService : Service() {
 
     override fun onDestroy() {
         instance = null
+        unregisterReceiver(mounted)
         broker?.stop()
         broker = null
         advertiser.stop()

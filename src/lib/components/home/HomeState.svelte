@@ -6,6 +6,7 @@
    */
   import { encodeLive } from "#lib/encode-live.svelte.js";
   import { encodeDetail } from "#lib/format.js";
+  import { STORAGE_WAIT } from "#lib/storage-text.js";
 
   import type { HomeControls } from "./context";
 
@@ -51,7 +52,7 @@
           <!-- 一覧の行と同じ決まりで出す (`encodeDetail`) -->
           {encodeDetail(encodeLive.entries[running.id], running)}
         {:else}
-          待ち
+          {storage !== null ? STORAGE_WAIT : "待ち"}
         {/if}
         {#if encoding.length > 1}<span class="muted"
             >(ほか {encoding.length - 1} 本)</span
