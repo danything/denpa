@@ -303,6 +303,8 @@ test.describe("ライブの自動", () => {
       liveCodecs: ["h264"],
       hidden: ["av1", "hevc"],
       hevc: false,
+      uhdCodecs: ["h264"],
+      uhdHidden: ["av1", "hevc"],
     });
   });
 });
