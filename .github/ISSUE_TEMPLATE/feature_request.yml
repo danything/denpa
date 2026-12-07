@@ -19,7 +19,7 @@ body:
     id: problem
     attributes:
       label: 何に困っているか
-      description: その場面で、いまの denpa だと何が起きて、なぜ困るのか。画面に出た文や数字があれば添えてください
+      description: その場面で、今の denpa だと何が起きて、なぜ困るのか。画面に出た文や数字があれば添えてください
       placeholder: 数分おきに止まり、そのたびに数秒観られない
     validations:
       required: true
