@@ -14,8 +14,8 @@ mkdirSync(join(root, "data"));
 config.encodedDir = join(root, "library");
 mkdirSync(config.encodedDir);
 
-const { libraryFile, load, markerName, reachable, readLibrary } =
-  await import("./storage");
+const storage = await import("./storage");
+const { libraryFile, load, markerName, reachable, readLibrary } = storage;
 
 const ID = "0123456789abcdef0123456789abcdef";
 const write = (value: unknown) =>
@@ -87,5 +87,46 @@ describe("繋がっているか", () => {
     load("win32");
     write({ path: config.encodedDir, id: ID });
     expect(reachable()).toBe(true);
+  });
+});
+
+describe("書く", () => {
+  test("detach を消すと、その場で繋がっていると判定し直す", () => {
+    const { saveFile } = storage;
+    write({ path: config.encodedDir, id: ID, detach: "D:\\denpa" });
+    writeFileSync(join(config.encodedDir, markerName(ID)), "");
+    load("win32");
+    expect(reachable()).toBe(false);
+    saveFile({ path: config.encodedDir, id: ID });
+    expect(reachable()).toBe(true);
+  });
+
+  test("library.json を消すと、その場で選んでいない動きに戻る", () => {
+    const { saveFile, chosenLibrary } = storage;
+    write({ path: config.encodedDir, id: ID });
+    load("win32");
+    saveFile(null);
+    expect(chosenLibrary()).toBeNull();
+    expect(reachable()).toBe(true);
+  });
+
+  test("ensureDir は繋がらなければ作らず、保存先の外は受けない", () => {
+    const { ensureDir, StorageUnreachable } = storage;
+    write({ path: config.encodedDir, id: ID });
+    load("win32");
+    const dir = join(config.encodedDir, "番組");
+    expect(() => ensureDir(dir)).toThrow(StorageUnreachable);
+    writeFileSync(join(config.encodedDir, markerName(ID)), "");
+    ensureDir(dir);
+    expect(() => ensureDir(join(root, "外"))).toThrow("の外です");
+  });
+
+  test("目印ファイルは 2 回書いても通り、markerIds が読む", () => {
+    const { writeMarker, markerIds } = storage;
+    writeMarker(config.encodedDir, ID);
+    writeMarker(config.encodedDir, ID);
+    writeFileSync(join(config.encodedDir, `${markerName("x")}`), "");
+    expect(markerIds(config.encodedDir)).toContain(ID);
+    expect(markerIds(config.encodedDir)).not.toContain("x");
   });
 });

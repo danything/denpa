@@ -116,9 +116,6 @@ export function start(): void {
     throw error;
   }
 
-  // 選んだ保存先 (`library.json`) を読む。壊れていれば起動を止める (`storage.readLibrary`)。取り込みが書き換えるようにする予定なので、入れ替えたあとに読む
-  loadLibrary();
-
   /*
    * 前のバージョンの置き場の変数は読まない (docs/config.md「置き場を変えた」)。黙って既定に変わると
    * 空の置き場を見て「録画が全部消えた」ように見えるので、残っていたら警告する
@@ -131,7 +128,8 @@ export function start(): void {
     }
   }
   mkdirSync(config.rawDir, { recursive: true });
-  mkdirSync(config.encodedDir, { recursive: true });
+  // 保存先を選んでいれば作らない。外れている間に作ると、Mac では起動ディスクに書いてしまう (`storage.ensureDir`)
+  if (loadLibrary() === null) mkdirSync(config.encodedDir, { recursive: true });
 
   // 取り込んだ TS は、読むたびに取り込んだときのファイルかを確かめる (`recording-io` の「取り込んだ TS」)。何かを読み始める前に足す
   guardImportedOnBoot();
