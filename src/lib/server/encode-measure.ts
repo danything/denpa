@@ -19,7 +19,7 @@
  * - **段ごとに測るもの** (ライブのソフトウェアの AV1・H.265)。軽い段から 1 つずつ、録画のエンコードも変換も無いときだけ測り、
  *   画質は比べない。最初の出力から素材の長さ ÷ 1.25 (`SOFTWARE_LIVE_SPEED`) を過ぎたら止め、間に合わない (`unfit`) と書く。
  *   間に合わないと分かったら、それより重い段は測らずに `unfit` を書く (`measure-read.dueTasks`)。ffmpeg にエンコーダが無ければ
- *   起こさずに `unfit` を書く。並べられる本数は測らない
+ *   ffmpeg を実行せずに `unfit` を書く。並べられる本数は測らない
  *
  * 測った結果は録画とライブのエンコーダの選び方 (`encode-choice.ts`) と、同時に動かす本数 (`encode-room.ts`・`transcode.ts`) が読む
  */
@@ -697,7 +697,7 @@ async function measureOne(task: Task, material: Material): Promise<void> {
     if (own.controller.signal.aborted) return;
     const bench = encoded.bench;
     if (ladder && (bench === null || encoded.code !== 0)) {
-      // 時間で止めたもの・ffmpeg にエンコーダが無いもの (Mac・Android など) は、失敗ではなく間に合わないとして書く (測り直さない)
+      // 時間で止めたもの・ffmpeg にエンコーダが無いものは、失敗ではなく間に合わないとして書く (測り直さない)
       if (encoded.timedOut) return unfit(task, "時間内に終わりませんでした");
       if (encoded.stderr.includes("Unknown encoder"))
         return unfit(task, "ffmpeg にエンコーダがありません");
@@ -965,7 +965,7 @@ async function step(): Promise<void> {
   for (const task of tasks) {
     if (task.mode === "unfit") continue;
     const { candidate } = task;
-    // ffmpeg に無いと分かっているエンコーダは起こさずに書く。一覧を読めなかったときは ffmpeg を起こし、「Unknown encoder」で決める
+    // ffmpeg に無いと分かっているエンコーダは、ffmpeg を実行せずに書く。一覧を読めなかったときは ffmpeg を実行し、「Unknown encoder」で決める
     if (
       candidate.ladder &&
       hasEncoder(
@@ -986,6 +986,8 @@ async function step(): Promise<void> {
       ),
     );
     if (wait !== null) {
+      // 画面に出すのは最初に待ったものの理由。段ごとに測るものは `dueTasks` の最後に並ぶので、ほかに待っているものがあれば
+      // そちらの文 (GPU の文) を出し、段ごとに測るものだけが待っているときにソフトウェアの文を出す
       if (reason === null) {
         reason = wait;
         reasonSoftware = candidate.ladder;
