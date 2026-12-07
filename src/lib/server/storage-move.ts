@@ -93,7 +93,7 @@ interface ListEntry {
 
 /**
  * 一覧を引くときの鍵。Windows と Mac のファイルシステムは大文字と小文字を区別しないことが多いので、そろえて引く。
- * 名前の大文字と小文字だけを変えたファイルを、別のファイルとして写して元のほうを「元から消えた」と読まないため
+ * 名前の大文字と小文字だけを変えたファイルを、別のファイルとしてコピーして元のほうを「元から消えた」と読まないため
  */
 function listKey(rel: string): string {
   return process.platform === "win32" || process.platform === "darwin"
@@ -639,6 +639,8 @@ async function maybeSwitch(): Promise<void> {
   )
     return;
   const library = chosenLibrary();
+  // 前の切り替えで残った失敗の記録を、この切り替えの 2 度目と読まないため
+  clearFailure();
   saveFile({
     path: move.to,
     id: move.id,
@@ -726,7 +728,7 @@ function clearPartials(move: LibraryMove): void {
 }
 
 /**
- * 移す先に写したものを消す (`cancelMove`)。移す先に `move.id` の目印ファイルが
+ * 移す先にコピーしたものを消す (`cancelMove`)。移す先に `move.id` の目印ファイルが
  * あるときだけ、移動の一覧にあるもの (「前からあった」ものを除く) と書きかけ・目印ファイルを消す。一覧は消さない (呼ぶ側が消す)
  */
 function discardMoved(move: LibraryMove): void {
@@ -867,7 +869,7 @@ async function tryPending(): Promise<void> {
       saveFile({ path: to, id, detach: config.encodedDir });
       wrote = null;
       /*
-       * 止まった移動の先からは、書きかけと `move.id` の目印ファイルだけを消す。写したものは残す。
+       * 止まった移動の先からは、書きかけと `move.id` の目印ファイルだけを消す。コピーしたものは残す。
        * 別の場所を選んだときは、壊れた前の保存先の、残っている唯一のコピーかもしれないため
        */
       tidy = () => {
@@ -879,7 +881,7 @@ async function tryPending(): Promise<void> {
             rmSync(join(move.to, markerName(move.id)), { force: true });
           }
           if (!chosenMoveTo)
-            console.log(`[storage] ${move.to} に写した録画は残します`);
+            console.log(`[storage] ${move.to} にコピーした録画は残します`);
         }
         // 一覧は library.json を書けたあとに消す
         removeList();
@@ -1293,55 +1295,72 @@ export async function finalPass(): Promise<boolean> {
   );
   /*
    * 思わぬ例外 (ほとんどは library.json を書けない) でも、503 を返したまま残らないようにする。
-   * 1 度目は失敗したことを library.json の外 (`switchFailedFile`) に書いて再起動する。
-   * 同じ前の保存先で 2 度目なら、再起動を繰り返さないよう「確定しない」と同じく前の保存先に戻す。
-   * 戻す間も 503 は外さない。再起動を待つ間 (録画が終わるまで) に、新しい保存先へ録画を置かないため
+   * 1 度目は失敗したことを library.json の外 (`switchFailedFile`) に移す先の id で書いて再起動する。
+   * 同じ移す先で 2 度目か、記録を書けなければ、再起動を繰り返さないよう「確定しない」と同じく前の保存先に戻す。
+   * 戻す間も 503 は外さない。再起動を待つ間 (録画が終わるまで) に、新しい保存先へ録画を置かないため。
+   * 503 を外すのは、戻せなかったとき (再起動もしない) だけ
    */
+  let confirmed: boolean;
   try {
-    const confirmed = await confirmOrRevert(file, library.id, cleanup);
-    rmSync(switchFailedFile(), { force: true });
-    return confirmed;
+    confirmed = await confirmOrRevert(file, library.id, cleanup);
   } catch (thrown) {
     const reason = `切り替えられませんでした (${(thrown as Error).message})`;
-    if (!failedBefore(cleanup.from)) {
+    if (!failedBefore(library.id) && recordFailure(library.id)) {
       console.error(
         `[storage] 保存先の切り替えの途中で失敗しました。再起動します: ${reason}`,
       );
-      try {
-        writeFileSync(switchFailedFile(), cleanup.from);
-      } catch (error) {
-        console.error(`[storage] 失敗したことを記録できませんでした: ${error}`);
-      }
       restarting = true;
       restart();
       return false;
     }
     console.error(
-      `[storage] 保存先の切り替えに 2 度続けて失敗したため、前の保存先に戻します: ${reason}`,
+      `[storage] 保存先の切り替えに続けて失敗したため、前の保存先に戻します: ${reason}`,
     );
     try {
       revert(file, library.id, cleanup, reason);
-      rmSync(switchFailedFile(), { force: true });
     } catch (error) {
-      // 戻せなければ再起動もしないので、503 を外す
       setSwitching(false);
       console.error(`[storage] 前の保存先に戻せませんでした: ${error}`);
+      return false;
     }
+    clearFailure();
     return false;
   }
+  clearFailure();
+  return confirmed;
 }
 
-/** 最後の 1 周が思わぬ例外で失敗したときに、前の保存先のパスを書くファイル (DB の隣) */
+/** 最後の 1 周が思わぬ例外で失敗したときに、移す先の id を書くファイル (DB の隣) */
 export function switchFailedFile(): string {
   return join(dirname(config.dbPath), "library-switch-failed");
 }
 
-/** 同じ前の保存先で、最後の 1 周が前にも思わぬ例外で失敗したか */
-function failedBefore(from: string): boolean {
+/** 同じ移す先 (`id`) で、最後の 1 周が前にも思わぬ例外で失敗したか */
+function failedBefore(id: string): boolean {
   try {
-    return readFileSync(switchFailedFile(), "utf8") === from;
+    return readFileSync(switchFailedFile(), "utf8") === id;
   } catch {
     return false;
+  }
+}
+
+/** 失敗したことを書く。書けなければ false */
+function recordFailure(id: string): boolean {
+  try {
+    writeFileSync(switchFailedFile(), id);
+    return true;
+  } catch (error) {
+    console.error(`[storage] 失敗したことを記録できませんでした: ${error}`);
+    return false;
+  }
+}
+
+/** 失敗の記録を消す。消せなくても切り替えは進める (記録は移す先の id で比べるので、別の切り替えでは 2 度目と読まない) */
+function clearFailure(): void {
+  try {
+    rmSync(switchFailedFile(), { force: true });
+  } catch (error) {
+    console.warn(`[storage] 失敗の記録を消せませんでした: ${error}`);
   }
 }
 

@@ -167,7 +167,7 @@ describe("保存先に置く (ensureDir を通す)", () => {
 });
 
 describe("コピーと移動の一覧", () => {
-  test("今の保存先のファイルを同じ相対パスへ写し、一覧に足す。コピーしないものは写さない", async () => {
+  test("今の保存先のファイルを同じ相対パスへコピーし、一覧に足す。コピーしないものはコピーしない", async () => {
     chosen();
     put(current, "番組/1.mkv", "one");
     put(current, "番組/1.mkv.1.encoding", "work");
@@ -207,7 +207,7 @@ describe("コピーと移動の一覧", () => {
     expect(statSync(join(next, "a.mkv")).ino).toBe(before);
   });
 
-  test("追いつく周: 新しいもの・変わったものを写し、元から消えたものを新しい保存先と一覧から消す", async () => {
+  test("追いつく周: 新しいもの・変わったものをコピーし、元から消えたものを新しい保存先と一覧から消す", async () => {
     chosen();
     put(current, "a.mkv", "aaa");
     put(current, "b.mkv", "bbb");
@@ -699,7 +699,7 @@ describe("起動の最初", () => {
 });
 
 describe("移さずに切り替える (止まった移動の先を選ぶ)", () => {
-  test("library.json を書いたあと、一覧の書きかけと move.id の目印ファイルを消し、一覧を消す。写したファイルは残る", async () => {
+  test("library.json を書いたあと、一覧の書きかけと move.id の目印ファイルを消し、一覧を消す。コピーしたファイルは残る", async () => {
     const MOVING = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     unblock();
     mkdirSync(next);
@@ -962,7 +962,7 @@ describe("最後の 1 周 (続き)", () => {
 });
 
 describe("移している途中に、別の場所へ移さずに切り替える", () => {
-  test("library.json を書けたら、移す先の目印ファイルと一覧を消し、写したものは残す", async () => {
+  test("library.json を書けたら、移す先の目印ファイルと一覧を消し、コピーしたものは残す", async () => {
     chosen();
     put(current, "a.mkv", "aaa");
     await startAndSettle(next);
@@ -1012,6 +1012,8 @@ describe("最後の 1 周が思わぬ例外で失敗したとき", () => {
   test("1 度目は記録して再起動し、2 度目は 503 を外さずに前の保存先へ戻して記録を消す", async () => {
     await switched();
     restarts = 0;
+    // 移す先の id で記録する
+    const movingId = currentFile()!.id!;
     const real = storage.saveFile;
     // 確定の書き込み (stage を delete にする) だけを失敗させる
     const fail = () =>
@@ -1025,7 +1027,7 @@ describe("最後の 1 周が思わぬ例外で失敗したとき", () => {
       spy.mockRestore();
     }
     expect(restarts).toBe(1);
-    expect(readFileSync(move.switchFailedFile(), "utf8")).toBe(current);
+    expect(readFileSync(move.switchFailedFile(), "utf8")).toBe(movingId);
     expect(currentFile()?.cleanup?.stage).toBe("sync");
     expect(storage.isSwitching()).toBe(true);
 
@@ -1047,5 +1049,49 @@ describe("最後の 1 周が思わぬ例外で失敗したとき", () => {
     // 再起動を待つ間も、新しい保存先へ録画を置かない
     expect(storage.isSwitching()).toBe(true);
     expect(existsSync(move.switchFailedFile())).toBe(false);
+  });
+});
+
+describe("最後の 1 周が思わぬ例外で失敗したとき (記録を消せない)", () => {
+  test("2 度目に戻したあと記録を消せなくても、503 を外さない", async () => {
+    await switched();
+    restarts = 0;
+    const fs = await import("node:fs");
+    writeFileSync(move.switchFailedFile(), currentFile()!.id!);
+    const save = spyOn(storage, "saveFile").mockImplementationOnce(() => {
+      throw new Error("書けません");
+    });
+    const realRm = fs.rmSync;
+    const rm = spyOn(fs, "rmSync").mockImplementation((path, options) => {
+      if (path === move.switchFailedFile()) throw new Error("消せません");
+      realRm(path, options);
+    });
+    try {
+      expect(await move.finalPass()).toBe(false);
+    } finally {
+      save.mockRestore();
+      rm.mockRestore();
+    }
+    expect(restarts).toBe(1);
+    expect(currentFile()?.path).toBe(current);
+    expect(storage.isSwitching()).toBe(true);
+    // 消せなかった記録は残る (差し替えた rmSync を通った)
+    expect(existsSync(move.switchFailedFile())).toBe(true);
+  });
+});
+
+describe("元の TS も置き場のものも無い録画", () => {
+  test("置くのを待つのをやめ、理由を録画に書く", async () => {
+    chosen();
+    const { placeRecorded } = await import("./recorder");
+    row(1, {
+      ts_path: join(config.rawDir, `missing${n}.m2ts`),
+      place_pending: true,
+      series: "無い",
+    });
+    expect(await placeRecorded(1)).toBe(false);
+    const got = orm().select().from(recordings).get()!;
+    expect(got.place_pending).toBe(false);
+    expect(got.error).toContain("元の TS");
   });
 });

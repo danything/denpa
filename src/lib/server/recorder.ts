@@ -1174,6 +1174,23 @@ async function placeOne(recordingId: number): Promise<boolean> {
   const before = placedBefore(recording, ts);
   // 拡張子 (伝送の形式) はそのまま (`.m2ts`・`.mmts`)
   const dest = before ?? libraryPath(recording, extname(ts));
+  // 元の TS も置き場のものも無ければ、置き直しても同じなので待つのをやめ、理由を録画に書く
+  if (before === null && !existsSync(ts)) {
+    orm()
+      .update(recordings)
+      .set({
+        place_pending: false,
+        error: `元の TS (${ts}) が見つからないため、保存先に置けませんでした`,
+        updated_at: now(),
+      })
+      .where(eq(recordings.id, recording.id))
+      .run();
+    emit("recordings");
+    console.warn(
+      `[recorder] 録画 ${recording.id} の元の TS (${ts}) が見つからないため、保存先に置くのをやめます`,
+    );
+    return false;
+  }
   try {
     if (before === null) await placeFile(ts, dest);
     else {

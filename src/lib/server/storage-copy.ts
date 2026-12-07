@@ -1,5 +1,13 @@
 import { mkdirSync, unlinkSync } from "node:fs";
-import { open, rename, rm, stat, unlink, utimes } from "node:fs/promises";
+import {
+  type FileHandle,
+  open,
+  rename,
+  rm,
+  stat,
+  unlink,
+  utimes,
+} from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { syncDir } from "./library-file";
@@ -24,12 +32,16 @@ export class Stopped extends Error {
 }
 
 /**
- * 1 回の読み書きを待つ長さの上限 (ms)。応答しない NAS・外れかけのディスクで、コピーが終わらないまま残らないため。
- * 置く処理は 1 本ずつ順に流すので (`recorder.placeRecorded`)、1 本が止まるとあとの録画も置けなくなる
+ * 1 MB ずつの読み書きと rename を待つ長さの上限 (ms)。応答しない NAS・外れかけのディスクで、コピーが終わらないまま残らないため。
+ * 置く処理は 1 本ずつ順に流すので (`recorder.placeRecorded`)、1 本が止まるとあとの録画も置けなくなる。
+ * fsync と close には付けない。遅いディスクでは fsync が長くかかるので、付けると毎回失敗する
  */
 export const STALL_MS = 2 * 60_000;
 
-/** `task` が `STALL_MS` のうちに終わらなければ失敗にする */
+/** 読み書きが `STALL_MS` のうちに終わらなかった */
+class StallError extends Error {}
+
+/** `task` が `STALL_MS` のうちに終わらなければ `StallError` にする */
 async function stalled<T>(task: Promise<T>, path: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -39,7 +51,7 @@ async function stalled<T>(task: Promise<T>, path: string): Promise<T> {
         timer = setTimeout(
           () =>
             reject(
-              new Error(
+              new StallError(
                 `${path} の読み書きが ${STALL_MS / 60_000} 分進まないため、止めました`,
               ),
             ),
@@ -50,6 +62,12 @@ async function stalled<T>(task: Promise<T>, path: string): Promise<T> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** 開いたファイルを閉じる。打ち切ったあと (`StallError`) は、閉じるのも止まり得るので待たない */
+async function closeAfter(handle: FileHandle, error: unknown): Promise<void> {
+  if (error instanceof StallError) void handle.close().catch(() => {});
+  else await handle.close();
 }
 
 export interface CopyOptions {
@@ -79,6 +97,7 @@ export async function copyFile(
   const temporary = `${to}${PARTIAL}`;
   const input = await open(from, "r");
   let written = 0;
+  let failure: unknown = null;
   try {
     const output = await open(temporary, "w");
     try {
@@ -94,15 +113,19 @@ export async function copyFile(
         written += bytesRead;
         options.onBytes?.(bytesRead);
       }
-      await stalled(output.sync(), to);
+      await output.sync();
+    } catch (thrown) {
+      failure = thrown;
+      throw thrown;
     } finally {
-      await stalled(output.close(), to);
+      await closeAfter(output, failure);
     }
   } catch (thrown) {
-    await rm(temporary, { force: true });
+    failure = thrown;
+    await stalled(rm(temporary, { force: true }), temporary).catch(() => {});
     throw thrown;
   } finally {
-    await input.close();
+    await closeAfter(input, failure);
   }
   const size = (await stat(temporary)).size;
   if (size !== written || size !== source.size) {
@@ -111,7 +134,7 @@ export async function copyFile(
       `${to} の大きさが合いません (書いた ${size} バイト・元 ${source.size} バイト)`,
     );
   }
-  await rename(temporary, to);
+  await stalled(rename(temporary, to), to);
   syncDir(dirname(to));
   const at = new Date(options.mtimeMs ?? source.mtimeMs);
   await utimes(to, at, at);
