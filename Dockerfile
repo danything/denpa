@@ -215,7 +215,7 @@ ARG OPUS_VERSION=1.6.1
 # 割り当てられず、スレッドの束を作らずに 1 本で動く (`No thread pool allocated, --wpp disabled`。trixie のコンテナで確かめた)。
 # libnuma を外して組むと、使えるコアの数だけスレッドを作る。ライブは 8 ビットで出すので、8 ビットだけを組む
 # renovate: datasource=bitbucket-tags depName=multicoreware/x265_git
-ARG X265_VERSION=4.1
+ARG X265_VERSION=4.2
 # Rockchip MPP (arm64 だけ。上の説明)。FFmpeg の configure が求めるのは pkg-config で `rockchip_mpp >= 1.3.8`
 # renovate: datasource=github-tags depName=rockchip-linux/mpp
 ARG MPP_VERSION=1.1.0
