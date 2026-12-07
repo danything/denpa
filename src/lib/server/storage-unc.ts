@@ -53,7 +53,10 @@ export function parseUnc(
   return { host, share, path: `\\\\${[host, share, ...rest].join("\\")}` };
 }
 
-/** LAN の中のアドレスか。プライベート・リンクローカルで、ループバックでないもの */
+/**
+ * LAN の中のアドレスか。プライベート・リンクローカルで、ループバックでないもの。
+ * `100.64.0.0/10` (CGNAT・Tailscale などの VPN) は家の外へ出る経路なので受けない
+ */
 export function homeAddress(address: string): boolean {
   return [
     "10.0.0.0/8",
