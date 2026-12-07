@@ -726,6 +726,14 @@ export const recordings = sqliteTable(
     imported_ts: text("imported_ts"),
     ts_size: integer("ts_size").notNull().default(0),
     /**
+     * **エンコードしない録画と映像の無い録画を、保存先に置くのを待っている** (`recorder.placeRecorded`)。録り終えたとき、
+     * 非同期のコピーを始める前に立て、置き終えたら下ろす。保存先に繋がらない間は元の TS を `RAW_DIR` に残したまま待ち、
+     * 5 分ごとの確認 (`recorder.placePending`) が置き直す。コピーの途中で落ちたときも同じ
+     */
+    place_pending: flag("place_pending")
+      .notNull()
+      .default(sql`0`),
+    /**
      * エンコードしたもの (再生で主に使う)。いくつものコーデックでエンコードしたときは、
      * **AV1 → H.265 → H.264 の先頭** (小さいので既定の再生に向く。`#lib/hw.ts` の `HW_CODECS`)
      */

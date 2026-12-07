@@ -1,0 +1,1 @@
+ALTER TABLE `recordings` ADD `place_pending` integer DEFAULT 0 NOT NULL;

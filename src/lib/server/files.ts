@@ -94,7 +94,7 @@ export function deleteRecordingFiles(
 
 /**
  * **ファイルを消さずに、見つからない録画の行だけを直す。** 選んだ保存先 (`library.json`) があるときの照合と、
- * 移さずに保存先を切り替えたあとの起動の最初の書き換えでも使う予定。
+ * 移さずに保存先を切り替えたあとの行の書き換え (`storage-move.rewriteDetached`) で使う。
  *
  * - 元の TS を残している録画は、エンコードしたものの列を空にして残す。元の TS で観られるまま一覧に残る
  * - ほかの録画は削除済みにする (理由は `MISSING`)。元の TS は残していないので消すものは無い
@@ -225,7 +225,8 @@ export function reconcile(): {
   pruned: number;
 } {
   const library = chosenLibrary();
-  if (library !== null && !reachable()) {
+  // 選んでいない denpa でも、最後の 1 周の間 (`storage.isSwitching`) は偽になる
+  if (!reachable()) {
     console.warn(
       `[files] 保存先 (${config.encodedDir}) に繋がらないため、照合しません`,
     );

@@ -108,7 +108,13 @@ import {
   UNMEASURED,
   windowLabel,
 } from "./fps";
-import { fileSize, pruneEmptyDirs, removeIfExists, scratchBase } from "./fsx";
+import {
+  fileSize,
+  pruneEmptyDirs,
+  removeIfExists,
+  scratchBase,
+  within,
+} from "./fsx";
 import {
   hwArgs,
   hwChain,
@@ -148,6 +154,7 @@ import { recordingInput, verifyRecording } from "./recording-io";
 import { encodeJobs, programs, recordings, services } from "./schema";
 import { descramble, isDecoded, isScrambled, scrambledBody } from "./scramble";
 import { settings } from "./settings";
+import { ensureDir, reachable, StorageUnreachable } from "./storage";
 import { chunks, lines, lowerPriority, run, sideOutput } from "./stream";
 import { displayTitle } from "./title";
 import { parallelCounts } from "./transcode";
@@ -1492,8 +1499,32 @@ function clearScratch(input: string): void {
  */
 function scratchPath(input: string, suffix: string): string {
   const path = `${scratchBase(input)}${suffix}`;
-  mkdirSync(dirname(path), { recursive: true });
+  // 保存先の中なら `storage.ensureDir` を通す (繋がらなければ作らない)。元の TS の置き場の側は今までどおり作る
+  if (within(config.encodedDir, dirname(path))) ensureDir(dirname(path));
+  else mkdirSync(dirname(path), { recursive: true });
   return path;
+}
+
+/**
+ * **保存先に繋がらないので、ジョブを失敗にせず待ち行列に戻す** (`storage.StorageUnreachable`)。取り出した回数 (`attempts`) も戻す。
+ * 待ち行列のジョブは、繋がるまで `pump` が始めない
+ */
+function requeueForStorage(jobId: number): void {
+  orm()
+    .update(encodeJobs)
+    .set({
+      state: "queued",
+      phase: "encode",
+      percent: 0,
+      eta_ms: null,
+      started_at: null,
+      attempts: sql`MAX(${encodeJobs.attempts} - 1, 0)`,
+    })
+    .where(eq(encodeJobs.id, jobId))
+    .run();
+  console.warn(
+    `[encode] 保存先 (${config.encodedDir}) に繋がらないため、ジョブ ${jobId} を待ち行列に戻しました`,
+  );
 }
 
 /** スクランブルを復号した作業ファイル (`descramble`) */
@@ -1822,7 +1853,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * `libraryPath` の「空いているか」がどちらにも空いて見える。
    * いま要るのは置き場所ではなく**フォルダ**だけ
    */
-  mkdirSync(dirname(libraryPath(recording, ".mkv")), { recursive: true });
+  ensureDir(dirname(libraryPath(recording, ".mkv")));
 
   // スクランブルが掛かったまま録れていたら、ここで復号する (scramble.ts)
   /** 後始末で消す作業ファイル。元の TS を置き換えたときは残す側になるので null のまま */
@@ -2564,6 +2595,14 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * データ放送の変化ログだけは、新しいものに無ければ書かない (`saveRecordedBml`) ので、前のものを消しておく
    * (先頭を捨てた長さが変わると位置がずれる)。置けなければ (Windows で前のものを開いているなど) そのコーデックは落ちたものと同じに扱う。1 本も置けなければ前のものを全部残す
    */
+  /*
+   * **置き換える直前 (前のものを消す前) に、保存先に繋がっているかを確かめ直す。** エンコードしている間に外れていたら、
+   * 作りかけを捨ててジョブを待ち行列に戻す (`requeueForStorage`)。前のものには触らない
+   */
+  if (!reachable()) {
+    cleanup();
+    throw new StorageUnreachable();
+  }
   const placed: (Made & { path: string })[] = [];
   for (const m of made) {
     const path = encodedPath(recording, m.codec);
@@ -3006,6 +3045,8 @@ async function detectCm(
         return;
       }
     }
+    // 置き換える直前に保存先を確かめ直す。外れていれば書いたもの (`.post`) を捨てて待ち行列に戻す (`requeueForStorage`)
+    if (!reachable()) throw new StorageUnreachable();
     for (const [i, file] of files.entries()) renameSync(outputs[i]!, file);
   } finally {
     // 例外のときも書きかけ (`.post`) を残さない。片付け (`files.orphan`) も消すが、消すのは書いてから 1 時間経ったあと (`files.SETTLE`)
@@ -3189,6 +3230,11 @@ function recordMemory(): number {
  * - GPU を確かめる前は決めずに取り出す (`runJob` が確かめ終わるのを待ち、デバイスの空きを待って選ぶ)
  */
 export function pump(): void {
+  /*
+   * **保存先に繋がらない間は、どのジョブも始めない** (`storage.reachable`)。待ち行列で待たせ、繋がったら次の周期で始める。
+   * 置く先が無いままエンコードしても置けず、最後の 1 周 (`storage-move.finalPass`) の間に始めると前の保存先に書くため
+   */
+  if (!reachable()) return;
   forgetUhd();
   const skipped: number[] = [];
   // この回で方式を選べなかった 1080p (`false`) と 4K (`true`)。ジョブを始めても空きは増えないので、選び直さない
@@ -3305,11 +3351,13 @@ export function pump(): void {
     // 待機中が動き出したことも伝える。押した直後に何も変わらないと止まって見える
     emit("recordings");
     void (next.kind === "cm" ? runCmJob(jobId) : runJob(jobId, start))
-      // 中止したあとの例外は失敗にしない (中止として終える)
+      // 中止したあとの例外は失敗にしない (中止として終える)。保存先に繋がらなかったものは待ち行列に戻す
       .catch((error) =>
         canceled.has(jobId)
           ? finishCanceled(jobId, null)
-          : markFailed(jobId, String(error)),
+          : error instanceof StorageUnreachable
+            ? requeueForStorage(jobId)
+            : markFailed(jobId, String(error)),
       )
       .finally(() => {
         start?.held.release();

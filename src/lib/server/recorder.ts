@@ -5,7 +5,7 @@ import { dirname, extname } from "node:path";
 import type { EitEvent } from "@danything/arib/eit";
 import { MmtServiceFilter } from "@danything/arib/mmt-service-filter";
 import { ServiceFilter } from "@danything/arib/service-filter";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 
 import { RECORDED_EXT } from "#lib/source.js";
 import { TsHead } from "#lib/ts/ts-head.js";
@@ -24,7 +24,7 @@ import { now, orm } from "./db";
 import { aribServiceId, encodeInput, enqueue } from "./encoder";
 import { savePrograms } from "./epg";
 import { emit } from "./events";
-import { fileSize, moveFile, removeIfExists } from "./fsx";
+import { fileSize, removeIfExists } from "./fsx";
 import { libraryPath, recordedPath } from "./library";
 import { refreshLineup } from "./lineup-follow";
 import { sidecarPaths, writeThumbnail } from "./metadata";
@@ -43,6 +43,8 @@ import { duplicateAtStart } from "./rules";
 import { programs, recordings, reservations, rules, services } from "./schema";
 import { seriesParts } from "./series-heads";
 import { settings } from "./settings";
+import { reachable, StorageUnreachable } from "./storage";
+import { placeFile } from "./storage-copy";
 import { chunks } from "./stream";
 import { parseTitle } from "./title";
 import {
@@ -1075,40 +1077,125 @@ function finish(recordingId: number, size: number): void {
     return;
   }
 
-  // エンコードしないなら元の TS をそのまま保存先へ移す。拡張子 (伝送の形式) はそのまま (`.m2ts`・`.mmts`)
-  const dest = libraryPath(recording, extname(recording.ts_path!));
-  moveFile(recording.ts_path!, dest);
   /*
-   * 4K の局の録画 (TLV) は ffmpeg が読めないので、サムネイルを作らない (エンコードすれば、詰め替えた MP4 から作る。`encoder.ts`)。
-   * TS で送る 4K の局の録画は、縮めて SDR に直して取る (`encoder.encodeInput` の `uhd`)。映像の無い録画には作るものが無い
+   * エンコードしないなら元の TS をそのまま保存先へ移す。**移す前に「置くのを待っている」印を立てる** (`place_pending`)。
+   * 保存先に繋がらない間は元の TS を `RAW_DIR` に残して待ち、繋がったら 5 分ごとの確認 (`placePending`) が置く。
+   * コピーの途中で落ちても、同じ確認が置き直す。待っている間も元の TS で観られる
    */
-  const kind = encodeInput(dest, program);
-  if (!video) {
-    /*
-     * 映像の無い録画のデータ放送は、エンコードするときと同じくサイドカーに取り出す (`recorded-bml.ts`)。観る画面の物差しは元の TS なので
-     * 先頭で捨てた長さは 0。付け足しなので、失敗しても録画は失敗にしない
-     */
-    void saveRecordedBml(dest, sidecarPaths(dest).dataBroadcast, recording, 0)
-      .then(() => emit("recordings"))
-      .catch((error: unknown) =>
-        console.warn(
-          `[recorder] 録画 ${recording.id} のデータ放送を取り出せませんでした: ${String(error)}`,
-        ),
-      );
-  } else if (!kind.tlv)
-    void writeThumbnail(
-      dest,
-      // 録れた長さ (測れていなければ予定の尺)。途中で切れた録画で、位置が尺を超えないように
-      (recording.duration_ms || recording.end_at - recording.start_at) / 1000,
-      undefined,
-      kind.uhd,
-    );
-  // 保存先に置いた時点で「視聴可能」になる
   orm()
     .update(recordings)
-    .set({ library_path: dest, ts_path: null, updated_at: now() })
+    .set({ place_pending: true, updated_at: now() })
     .where(eq(recordings.id, recording.id))
     .run();
+  void placeRecorded(recording.id);
+}
+
+/** 置いている途中の録画。5 分ごとの確認が同じ録画を 2 回置かないため */
+const placing = new Set<number>();
+
+/**
+ * **エンコードしない録画と映像の無い録画を保存先に置く** (`place_pending` が立っているもの)。
+ * フォルダは `storage.ensureDir` で作り、ボリュームが違えば非同期でコピーする (`storage-copy.placeFile`)。
+ * 保存先に繋がらなければ置かずに待つ (印は立てたまま)
+ *
+ * @returns 置けたら true
+ */
+export async function placeRecorded(recordingId: number): Promise<boolean> {
+  if (placing.has(recordingId)) return false;
+  const recording = recordingById(recordingId);
+  if (
+    recording === undefined ||
+    !recording.place_pending ||
+    recording.deleted_at !== null ||
+    recording.ts_path === null
+  )
+    return false;
+  if (!reachable()) {
+    console.log(
+      `[recorder] 保存先に繋がらないため、録画 ${recording.id} を置くのを待ちます (元の TS は ${recording.ts_path} に残します)`,
+    );
+    return false;
+  }
+  placing.add(recordingId);
+  try {
+    const program = aribServiceId(recording.service_id);
+    const { video } = recordedMedia(recording.ts_path, program);
+    // 拡張子 (伝送の形式) はそのまま (`.m2ts`・`.mmts`)
+    const dest = libraryPath(recording, extname(recording.ts_path));
+    try {
+      await placeFile(recording.ts_path, dest);
+    } catch (error) {
+      if (error instanceof StorageUnreachable) {
+        console.log(
+          `[recorder] 保存先に繋がらないため、録画 ${recording.id} を置くのを待ちます`,
+        );
+        return false;
+      }
+      console.warn(
+        `[recorder] 録画 ${recording.id} を保存先に置けませんでした。5 分後にもう一度置きます: ${String(error)}`,
+      );
+      return false;
+    }
+    /*
+     * 4K の局の録画 (TLV) は ffmpeg が読めないので、サムネイルを作らない (エンコードすれば、詰め替えた MP4 から作る。`encoder.ts`)。
+     * TS で送る 4K の局の録画は、縮めて SDR に直して取る (`encoder.encodeInput` の `uhd`)。映像の無い録画には作るものが無い
+     */
+    const kind = encodeInput(dest, program);
+    if (!video) {
+      /*
+       * 映像の無い録画のデータ放送は、エンコードするときと同じくサイドカーに取り出す (`recorded-bml.ts`)。観る画面の物差しは元の TS なので
+       * 先頭で捨てた長さは 0。付け足しなので、失敗しても録画は失敗にしない
+       */
+      void saveRecordedBml(dest, sidecarPaths(dest).dataBroadcast, recording, 0)
+        .then(() => emit("recordings"))
+        .catch((error: unknown) =>
+          console.warn(
+            `[recorder] 録画 ${recording.id} のデータ放送を取り出せませんでした: ${String(error)}`,
+          ),
+        );
+    } else if (!kind.tlv)
+      void writeThumbnail(
+        dest,
+        // 録れた長さ (測れていなければ予定の尺)。途中で切れた録画で、位置が尺を超えないように
+        (recording.duration_ms || recording.end_at - recording.start_at) / 1000,
+        undefined,
+        kind.uhd,
+      );
+    // 保存先に置いた時点で「視聴可能」になる
+    orm()
+      .update(recordings)
+      .set({
+        library_path: dest,
+        ts_path: null,
+        place_pending: false,
+        updated_at: now(),
+      })
+      .where(eq(recordings.id, recording.id))
+      .run();
+    emit("recordings");
+    return true;
+  } finally {
+    placing.delete(recordingId);
+  }
+}
+
+/** 置くのを待っている録画を置き直す (5 分ごと。`runtime.ts`)。保存先に繋がらなければ何もしない */
+export async function placePending(): Promise<number> {
+  if (!reachable()) return 0;
+  const waiting = orm()
+    .select({ id: recordings.id })
+    .from(recordings)
+    .where(
+      and(
+        eq(recordings.place_pending, true),
+        isNull(recordings.deleted_at),
+        isNotNull(recordings.finished_at),
+      ),
+    )
+    .all();
+  let placed = 0;
+  for (const { id } of waiting) if (await placeRecorded(id)) placed++;
+  return placed;
 }
 
 /**

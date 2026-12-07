@@ -159,13 +159,49 @@ export function writeMarker(dir: string, id: string): void {
 }
 
 /**
+ * 起動の最初に、移した保存先と前の保存先を突き合わせ直している間 (`storage-move.finalPass`)。
+ * この間は `reachable()` を偽に固定し、ページと `/api/*` に 503 を返す (`hooks.server.ts`)
+ */
+let switching = false;
+
+/** 最後の 1 周の間か */
+export function isSwitching(): boolean {
+  return switching;
+}
+
+/** 最後の 1 周を始める・終える (`storage-move.finalPass` だけが呼ぶ) */
+export function setSwitching(value: boolean): void {
+  switching = value;
+}
+
+/** 最後の 1 周の間に返す文 */
+export const SWITCHING_MESSAGE = "保存先を切り替えています";
+
+/**
+ * 最後の 1 周の間なら、ページと `/api/*` に返す 503 (`hooks.server.ts` の `handle`)。ほかは null。
+ * 静的ファイル (`/_app/`) と `/api/health` は通す
+ */
+export function switchingResponse(pathname: string): Response | null {
+  if (!switching) return null;
+  if (pathname.startsWith("/_app/") || pathname === "/api/health") return null;
+  return new Response(SWITCHING_MESSAGE, {
+    status: 503,
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "retry-after": "10",
+    },
+  });
+}
+
+/**
  * **保存先に繋がっているか。** `library.json` があるときは、保存先 (`config.encodedDir`) に自分の目印ファイルがあるかで決める。
  * 開けないときも、別のディスクが同じ場所に付いていて目印ファイルが無いときも偽。移さずに切り替えたあと、行を書き換え終えるまで
- * (`detach` がある間) も偽を返す。
+ * (`detach` がある間) と、起動の最初の最後の 1 周の間 (`isSwitching`) も偽を返す。
  *
  * `library.json` が無い (選んだことが無い) denpa は真を返し、今までどおりに動く。保存先が開けるかは、使う側が今までどおり見る
  */
 export function reachable(): boolean {
+  if (switching) return false;
   const library = chosenLibrary();
   if (library === null) return true;
   if (library.detach !== undefined) return false;
