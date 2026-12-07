@@ -225,7 +225,9 @@ if [ "$input" = "pipe:0" ]; then
         if printf '%s\n' "$@" | grep -qx -- 'libx264'; then
             exec bun "$(dirname "$0")/fmp4-loop.ts" "$(dirname "$0")/live-h264.mp4"
         fi
-        # 音声だけ (映像を名指しせずに音声をエンコードする。`server/live.ts` の `encodeArgs` の `audio`) は、映像を外したものを流す
+        # 音声だけ (映像を名指しせずに音声をエンコードする。`server/live.ts` の `encodeArgs` の `audio`) は、映像を外したものを流す。
+        # 出口が fMP4 (`-frag_duration`) のものだけ。ADTS で出す `file?audio=only` は外す。観る画面の `stream?codec=audio` も当たるが、
+        # 今の E2E は観る画面の応答を `page.route` で返している
         if ! printf '%s\n' "$@" | grep -qE -- ':v:0$' &&
             printf '%s\n' "$@" | grep -qx -- '-c:a' &&
             printf '%s\n' "$@" | grep -qx -- '-frag_duration'; then

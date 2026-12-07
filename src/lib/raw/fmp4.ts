@@ -335,7 +335,8 @@ export class Fmp4Video {
    * **音声だけの追っかけで、鳴らしている位置より `FOLLOW_AHEAD_MOST` 先の音が届いたか。** 届いたら受け取るのをやめて `full` を返す。
    * 音はデコードして鳴らす側 (`playout.ts`) へすぐ渡り、追っかけでは捨てないので、映像の圧縮のキュー (`pending`) が無いと
    * 倍速で読む録画のぶんだけ溜まり続ける。**鳴らし始める前は見ない。** 観る画面は始めに先をまとめて読む (`canvas-player.ts` の `EARLY_BYTES`。
-   * 96k の音声だけなら 11 分ほど) ので、届いたものどうしで比べると、遅い端末では鳴らす前に読み直しになる
+   * 96k の音声だけなら 11 分ほど) ので、届いたものどうしで比べると、遅い端末では鳴らす前に読み直しになる。
+   * 鳴らす前に受け取る量は、観る画面は `EARLY_BYTES`、追っかけは worker の `FOLLOW_BYTES_MOST` が抑える
    */
   private audioOverflow(pts: number): boolean {
     if (!this.follow || this.video !== null || this.heardAt === null)

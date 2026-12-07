@@ -147,7 +147,8 @@ describe("Fmp4Video (追っかけで抱えきれないとき)", () => {
     const playing = play(true, 0);
     expect(playing.full).toBe(1);
     expect(playing.sounds).toBeGreaterThan(0);
-    expect(playing.sounds).toBeLessThan(300 * 47);
+    // AAC は 1 秒で 47 コマほど。120 秒の少し先で止まる
+    expect(playing.sounds).toBeLessThan(125 * 47);
     // 鳴らしている位置 (200 秒) から 100 秒先までなら返さない
     expect(play(true, 200 * 90_000).full).toBe(0);
     // 鳴らし始める前 (観る画面は始めに先をまとめて読む) と、追っかけでないときも返さない
