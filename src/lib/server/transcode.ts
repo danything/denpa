@@ -63,7 +63,8 @@ function gpuShares(): Map<string, number> {
   const cores = new Map<string, number[]>();
   for (const row of measuredRows("live")) {
     if (row.error !== null || row.busy || row.cores === null) continue;
-    if (row.encoder !== CPU && row.codec !== "h264") continue;
+    // CPU も GPU も、ライブの段 0 の H.264 の行だけ (ソフトウェアの AV1・H.265 の行を x264 の平均に混ぜない)
+    if (row.codec !== "h264" || row.rung !== 0) continue;
     const list = cores.get(row.encoder) ?? [];
     list.push(row.cores);
     cores.set(row.encoder, list);

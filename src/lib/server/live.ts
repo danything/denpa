@@ -573,8 +573,8 @@ function broadcastFilters(smooth: boolean): string[] {
  *
  * ## H.265
  *
- * **GPU でだけエンコードする** (ソフトウェアの H.265 はまだライブに使わない。`#lib/hw.ts` の `SOFTWARE_CODECS`)。
- * GPU が無いのにリクエストされたら例外にする。選局の指示を受けるところで H.264 に替えてあるので (`attend`)、ふつうは来ない。
+ * GPU があれば GPU で、無ければソフトウェアの x265 でエンコードする (`softwareArgs`)。ソフトウェアで流してよいかは選ぶ所
+ * (`softwareEncodes`) が決め、引数を組む所は決めない。測る側が、測る前に全部の候補の引数を組むため (`encode-measure.ts`)。
  * コンテナ内のタグは、ffmpeg には `hev1` で書かせ、サーバが `hvc1` にして配る (`HEV1`)。
  * 音声は H.264 と同じ AAC (`audioArgs`)
  *
@@ -636,7 +636,6 @@ export function videoArgs(
       ],
     };
   }
-  if (codec === "hevc") throw new Error("H.265 は GPU でだけエンコードします");
   return {
     input: [],
     filter: interlaced ? broadcastFilters(smooth).join(",") : "",
@@ -644,19 +643,56 @@ export function videoArgs(
   };
 }
 
-/** ソフトウェアでエンコードするときの `-c:v` から (上の説明) */
-function softwareArgs(codec: Exclude<LiveCodec, "hevc">, gop = "60"): string[] {
+/**
+ * ソフトウェアでエンコードするときの `-c:v` から (上の説明)。`cap` は段を下げたときのビットレートの上限 (bit/s。`rungVideo`)。
+ * 段 0 は null。H.264 の段 1〜3 は `rungX264` で、ここには来ない
+ */
+function softwareArgs(
+  codec: LiveCodec,
+  gop = "60",
+  cap: number | null = null,
+): string[] {
   if (codec === "av1") {
-    // -g は H.264 と揃える。合流の待ちはキーフレームの間隔で決まる
+    /*
+     * -g は H.264 と揃える。合流の待ちはキーフレームの間隔で決まる。段 1〜3 は同じ preset と `lookahead=0` に、録画と同じ crf 37 と
+     * 段の上限を付ける (上限つきの crf。SVT-AV1 の `mbr`)。preset 12 は録画の preset 8 と画質が違い、画質は測っていない
+     */
     return [
       "-c:v",
       "libsvtav1",
       "-preset",
       "12",
+      ...(cap === null ? [] : ["-crf", "37", "-maxrate", String(cap)]),
       "-g",
       gop,
       "-svtav1-params",
       "lookahead=0",
+    ];
+  }
+  if (codec === "hevc") {
+    /*
+     * **x265 は AV1 を再生できない端末のためのもの** (docs/encode.md)。x264 の段 0 と同じ考え方で、`-tune zerolatency` で
+     * B フレーム・先読み・フレームのスレッドを切る。フレームのスレッドを切ると並列は行 (WPP) だけになり速さが落ちるが、
+     * 戻すと遅れが数コマ増える。間に合うかは測った結果で決める。`open-gop=0` はキーフレームを IDR にするため
+     * (共有しているライブに途中から入る人はキーフレームから受け取る)。`repeat-headers=1` はパラメータセットをキーフレームごとに
+     * ストリームにも入れ、`mp4/hvc1.ts` が GPU と同じく `hvcC` を作り直せるようにする。`log-level=warning` は info の数行を減らすため
+     * (ライブは入力の情報を ffmpeg の info の出力から読む)。crf 28 は x265 の既定で、段 1〜3 だけ段の上限と組む
+     */
+    return [
+      "-c:v",
+      "libx265",
+      "-preset",
+      "ultrafast",
+      "-tune",
+      "zerolatency",
+      "-x265-params",
+      "open-gop=0:repeat-headers=1:log-level=warning",
+      ...(cap === null
+        ? []
+        : ["-crf", "28", "-maxrate:v", String(cap), "-bufsize:v", String(cap)]),
+      "-g",
+      gop,
+      ...HEV1,
     ];
   }
   /*
@@ -724,8 +760,8 @@ function softwareArgs(codec: Exclude<LiveCodec, "hevc">, gop = "60"): string[] {
  *   低いビットレートでは粗さが目立つ。`-tune zerolatency` は段 0 と同じ (B フレームを作らない)
  * - **GPU** は段の上限を渡す (`hwenc.liveHwArgs` の `cap`)。デコードから GPU に載せる VA-API・QSV は GPU の上で縮め (`scale_vaapi`・`vpp_qsv`)、
  *   それ以外は CPU で縮めてから渡す
- * - **ソフトウェアでエンコードするのは H.264 だけ。** SVT-AV1 は段を下げても重く、H.265 はソフトウェアのエンコーダをまだ使わない。
- *   コーデックの選び方は `rungCodec`
+ * - **SVT-AV1 と x265 は段 0 の引数に段の上限を付ける** (`softwareArgs`)。引数はどのコーデックでも組み、ソフトウェアで流してよいかは
+ *   選ぶ所 (`softwareEncodes`) が決める。コーデックの選び方は `rungCodec`
  */
 function rungVideo(
   codec: LiveCodec,
@@ -764,9 +800,12 @@ function rungVideo(
       ],
     };
   }
-  if (!softwareEncodes(codec, rung))
-    throw new Error("段を下げた変換のソフトウェアは H.264 だけです");
-  return { input: [], filter: cpu.join(","), encoder: rungX264(bps, gop) };
+  return {
+    input: [],
+    filter: cpu.join(","),
+    encoder:
+      codec === "h264" ? rungX264(bps, gop) : softwareArgs(codec, gop[1]!, bps),
+  };
 }
 
 /** 段を下げた変換のソフトウェアの H.264 (`rungVideo` の説明。上限つきの crf) */

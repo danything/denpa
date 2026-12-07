@@ -705,10 +705,9 @@ describe("GPU でエンコードする", () => {
   });
 
   /*
-   * **H.265 は GPU でだけ。** 音声は H.264 と同じ AAC。ffmpeg には `hev1` で書かせ、サーバが `hvc1` にして配る (`mp4/hvc1.ts`)。
-   * GPU が無いのにリクエストされたら例外にする (選局の指示を受けるところで H.264 にしてあるので、ふつうは来ない)
+   * **GPU の H.265。** 音声は H.264 と同じ AAC。ffmpeg には `hev1` で書かせ、サーバが `hvc1` にして配る (`mp4/hvc1.ts`)
    */
-  test("H.265 は GPU でだけエンコードし、hev1 で書かせ、音声は AAC", () => {
+  test("GPU の H.265 は hev1 で書かせ、音声は AAC", () => {
     const args = encodeArgs(1024, stereo, "hevc", 0, {
       way: { device, kind: "vaapi" },
       full: false,
@@ -720,7 +719,6 @@ describe("GPU でエンコードする", () => {
     expect(codecsFor("hevc")).toBe(
       'video/mp4; codecs="hvc1.1.6.L123.B0,mp4a.40.2"',
     );
-    expect(() => encodeArgs(1024, stereo, "hevc", 0, null)).toThrow();
   });
 
   test("音声だけなら GPU デバイスも開かない", () => {
@@ -1178,9 +1176,24 @@ describe("段を下げた映像の引数", () => {
     );
   });
 
-  test("ソフトウェアで段を下げるのは H.264 だけ (SVT-AV1・x265 は使わない)", () => {
-    expect(() => videoArgs("av1", null, true, 1)).toThrow();
-    expect(() => videoArgs("hevc", null, true, 1)).toThrow();
+  test("段 1〜3 の SVT-AV1 と x265 は、段 0 の引数に段の上限を付ける (使うかは選ぶ所が決める)", () => {
+    const av1 = videoArgs("av1", null, true, 3);
+    expect(av1.filter).toBe(
+      "bwdif=mode=send_frame:deint=interlaced,fps=30000/1001,scale=-2:360",
+    );
+    expect(av1.encoder.join(" ")).toBe(
+      "-c:v libsvtav1 -preset 12 -crf 37 -maxrate 600000 -g 30 -svtav1-params lookahead=0",
+    );
+    const hevc = videoArgs("hevc", null, true, 1);
+    expect(hevc.encoder.join(" ")).toBe(
+      "-c:v libx265 -preset ultrafast -tune zerolatency -x265-params open-gop=0:repeat-headers=1:log-level=warning -crf 28 -maxrate:v 3000000 -bufsize:v 3000000 -g 30 -tag:v hev1",
+    );
+  });
+
+  test("段 0 の x265 は上限を付けず、hev1 で書かせる", () => {
+    expect(videoArgs("hevc", null, true, 0).encoder.join(" ")).toBe(
+      "-c:v libx265 -preset ultrafast -tune zerolatency -x265-params open-gop=0:repeat-headers=1:log-level=warning -g 60 -tag:v hev1",
+    );
   });
 
   test("段 1〜3 の音声は 96k", () => {

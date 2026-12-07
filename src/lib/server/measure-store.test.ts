@@ -20,7 +20,13 @@ afterAll(() => {
 
 const { orm } = await import("./db");
 const { encodeMeasurements } = await import("./schema");
-const { noteJobSpeed, setMeasureRig } = await import("./measure-store");
+const {
+  cpuIdentity,
+  measuredRows,
+  noteJobSpeed,
+  parseEncoders,
+  setMeasureRig,
+} = await import("./measure-store");
 const { liveDevices } = await import("./encode-choice");
 const { saveSettings } = await import("./settings");
 const { MEASURE_POINTS } = await import("./measure-material");
@@ -127,5 +133,61 @@ describe("liveDevices", () => {
     live(A.path, "h264", 0.5);
     live(B.path, "h264", 2);
     expect(liveDevices("h264", [A, B]).map((d) => d.path)).toEqual([A.path]);
+  });
+});
+
+describe("measuredRows", () => {
+  const cpu = cpuIdentity("Ryzen 7 5700U", 16);
+
+  test("段ごとに分ける (同じエンコーダ・コーデック・位置でも段が違えば別の行)", () => {
+    insert({ purpose: "live", codec: "av1", rung: 0, identity: cpu, speed: 1 });
+    insert({ purpose: "live", codec: "av1", rung: 3, identity: cpu, speed: 3 });
+    setMeasureRig("rig", new Map(), cpu);
+    expect(
+      measuredRows("live")
+        .map((r) => `${r.rung} ${r.speed}`)
+        .sort(),
+    ).toEqual(["0 1", "3 3"]);
+  });
+
+  test("ライブのソフトウェアの AV1・H.265 の行は、CPU が同じときだけ前の組み合わせから引き継ぐ", () => {
+    insert({
+      rig: "old",
+      purpose: "live",
+      codec: "av1",
+      rung: 3,
+      identity: cpu,
+    });
+    insert({
+      rig: "old",
+      purpose: "live",
+      codec: "h264",
+      rung: 0,
+      identity: "",
+    });
+    setMeasureRig("new", new Map(), cpu);
+    expect(
+      measuredRows("live")
+        .map((r) => r.codec)
+        .sort(),
+    ).toEqual(["av1", "h264"]);
+    setMeasureRig("new", new Map(), cpuIdentity("Celeron N5105", 4));
+    expect(measuredRows("live").map((r) => r.codec)).toEqual(["h264"]);
+  });
+});
+
+describe("parseEncoders", () => {
+  test("区切りより後ろの行から名前を読む", () => {
+    const stdout = [
+      "Encoders:",
+      " V..... = Video",
+      " A..... = Audio",
+      " ------",
+      " V....D libx264              libx264 H.264 / AVC / MPEG-4 AVC (codec h264)",
+      " V....D libsvtav1            SVT-AV1(Scalable Video Technology for AV1) encoder (codec av1)",
+      " A....D libopus              libopus Opus (codec opus)",
+      "",
+    ].join("\n");
+    expect(parseEncoders(stdout)).toEqual(["libx264", "libsvtav1", "libopus"]);
   });
 });

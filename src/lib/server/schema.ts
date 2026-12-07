@@ -964,14 +964,14 @@ export const encodeJobs = sqliteTable(
 );
 
 /**
- * 測ったものの用途。`record` は録画の引数、`live` はライブの段 0 の引数で 1 本ずつ測ったもの、
+ * 測ったものの用途。`record` は録画の引数、`live` はライブの引数で 1 本ずつ測ったもの (x264 と GPU は段 0、ソフトウェアの AV1・H.265 は段 0〜3)、
  * `parallel` はライブの段 0 の引数で並べられる本数を測ったもの (`encode-measure.ts`)
  */
 export const MEASURE_PURPOSES = ["record", "live", "parallel"] as const;
 
 /**
  * **エンコーダを測った結果** (`encode-measure.ts`)。設定ではなく機械の状態なので、設定の表とは分ける。
- * 1 行は「機材の組み合わせ × 用途 × エンコーダ × コーデック × 素材の位置」の 1 回ぶん。
+ * 1 行は「機材の組み合わせ × 用途 × エンコーダ × コーデック × 段 × 素材の位置」の 1 回ぶん。
  * 機材の組み合わせが変わったら新しい行を作り、前の組み合わせの行は測り終えるまで残す (`measure-read.rigKey`)
  */
 export const encodeMeasurements = sqliteTable(
@@ -985,11 +985,16 @@ export const encodeMeasurements = sqliteTable(
     encoder: text("encoder").notNull(),
     /** `software` か、GPU でエンコードする方式 (`#lib/hw.ts` の `HwKind`) */
     kind: text("kind").notNull(),
-    /** デバイスの作り手とドライバの名前 (`measure-read.deviceIdentity`)。ソフトウェアは空 */
+    /**
+     * デバイスの作り手とドライバの名前 (`measure-read.deviceIdentity`)。ソフトウェアは空。ただしライブのソフトウェアの AV1・H.265 は
+     * CPU の型番と使えるコアの数 (`measure-store.cpuIdentity`)。前の組み合わせの行を、CPU が同じときだけ引き継ぐ (`measuredRows`)
+     */
     identity: text("identity").notNull().default(""),
     codec: text("codec", { enum: HW_CODECS }).notNull(),
     /** 素材の位置 (録画の先頭からの秒。300・600)。並べられる本数の行は 300 の素材で測る */
     point: integer("point").notNull(),
+    /** ライブの段 (`#lib/rungs.ts`。0 は今の段 0)。ライブのソフトウェアの AV1・H.265 だけが段 1〜3 の行を持つ */
+    rung: integer("rung").notNull().default(0),
     /** 素材の長さ ÷ かかった時間 (`-benchmark` の rtime)。1 以上なら実時間に間に合う。並べた行は、いちばん遅い 1 本。録画の行は終わったジョブの値を混ぜる (`measure-store.noteJobSpeed`) */
     speed: real("speed"),
     /** (utime + stime) ÷ rtime。1 本が使うコアの数 */
@@ -1015,6 +1020,13 @@ export const encodeMeasurements = sqliteTable(
       .default(sql`0`),
     /** 測るのに失敗した理由。失敗した行は 1 日あけて測り直す */
     error: text("error"),
+    /**
+     * 間に合わないと分かった行 (ライブのソフトウェアの AV1・H.265)。時間で止めた行 (値は持たない) と、最後まで終わったが
+     * 速さが 1.25 未満の行 (値も持つ)、ffmpeg にエンコーダが無い行。失敗ではないので測り直さない (`measure-read.dueTasks`)
+     */
+    unfit: integer("unfit", { mode: "boolean" })
+      .notNull()
+      .default(sql`0`),
     measured_at: integer("measured_at").notNull(),
   },
   (t) => [
@@ -1024,6 +1036,7 @@ export const encodeMeasurements = sqliteTable(
       t.encoder,
       t.kind,
       t.codec,
+      t.rung,
       t.point,
     ),
   ],

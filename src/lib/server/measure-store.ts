@@ -59,13 +59,61 @@ export function usableMemory(): number {
   return limit === null ? total : Math.min(total, limit);
 }
 
-/** いまの機材の組み合わせと、デバイスごとの名前を置く (`encode-measure.startMeasuring`) */
+/** CPU の型番と使えるコアの数 (`cpuIdentity`)。出す前は空 */
+let cpu = "";
+
+/**
+ * **CPU の型番と使えるコアの数。** ライブのソフトウェアの AV1・H.265 の行の `identity` に入れ、前の組み合わせの行を CPU が同じときだけ
+ * 引き継ぐ (`measuredRows`)。DB を遅い機械に移したとき、前の機械で間に合った行を使わないため
+ */
+export function cpuIdentity(model: string, cores: number): string {
+  return `${model} ${cores}`;
+}
+
+/** いまの機材の組み合わせと、デバイスごとの名前、CPU (`cpuIdentity`) を置く (`encode-measure.startMeasuring`) */
 export function setMeasureRig(
   key: string,
   devices: ReadonlyMap<string, string>,
+  cpuName = "",
 ): void {
   rig = key;
   identities = new Map(devices);
+  cpu = cpuName;
+}
+
+/** 起動時に読んだ `ffmpeg -encoders` のエンコーダの名前。読む前・読めなかったときは null */
+let encoders: ReadonlySet<string> | null = null;
+
+/** `ffmpeg -encoders` の一覧を置く (`encode-measure.startMeasuring`)。読めなければ null */
+export function setEncoders(names: Iterable<string> | null): void {
+  encoders = names === null ? null : new Set(names);
+}
+
+/**
+ * **ffmpeg にそのエンコーダがあるか。** 一覧を読む前・読めなかったときは null。ライブのソフトウェアの AV1・H.265 は、
+ * 一覧にあると分かったときだけ使い (`live.softwareFits`)、無いと分かれば測らずに `unfit` の行を書く (`encode-measure.ts`)
+ */
+export function hasEncoder(name: string): boolean | null {
+  return encoders === null ? null : encoders.has(name);
+}
+
+/**
+ * `ffmpeg -hide_banner -encoders` の出力からエンコーダの名前を読む。行は ` V....D libx264  …` の形 (先頭の 6 文字が印、次が名前)。
+ * 一覧の前の説明の行 (` V..... = Video` など) と区切り (` ------`) は飛ばす
+ */
+export function parseEncoders(stdout: string): string[] {
+  const names: string[] = [];
+  let listing = false;
+  for (const line of stdout.split("\n")) {
+    if (/^\s*-+\s*$/.test(line)) {
+      listing = true;
+      continue;
+    }
+    if (!listing) continue;
+    const found = /^\s*[VAS][A-Z.]{5}\s+(\S+)/.exec(line);
+    if (found !== null) names.push(found[1]!);
+  }
+  return names;
 }
 
 /** いまの機材の組み合わせ。出す前は null */
@@ -76,7 +124,8 @@ export function measureRig(): string | null {
 /**
  * **選び方に使う行。** いまの組み合わせの行があればそれ。無い所は、ほかの組み合わせの行のうち新しいものを使う
  * (新しい結果が出るまでは前の結果を使う)。ほかの組み合わせの行は、ソフトウェアか、デバイスの作り手とドライバの名前まで
- * いまと同じものだけ (同じ path に挿し替えた別の GPU は測る前として扱う)。組み合わせを出す前は空
+ * いまと同じものだけ (同じ path に挿し替えた別の GPU は測る前として扱う)。ソフトウェアのうちライブの AV1・H.265 の行は、
+ * CPU の型番とコアの数 (`cpuIdentity`) がいまと同じものだけ。組み合わせを出す前は空
  */
 export function measuredRows(purpose: MeasureRow["purpose"]): MeasureRow[] {
   if (rig === null) return [];
@@ -86,7 +135,7 @@ export function measuredRows(purpose: MeasureRow["purpose"]): MeasureRow[] {
     .where(eq(encodeMeasurements.purpose, purpose))
     .all();
   const key = (r: MeasureRow) =>
-    `${r.encoder}\n${r.kind}\n${r.codec}\n${r.point}`;
+    `${r.encoder}\n${r.kind}\n${r.codec}\n${r.rung}\n${r.point}`;
   const picked = new Map<string, MeasureRow>();
   for (const row of rows) {
     if (row.rig === rig) {
@@ -95,7 +144,7 @@ export function measuredRows(purpose: MeasureRow["purpose"]): MeasureRow[] {
     }
     const same =
       row.encoder === "software"
-        ? row.identity === ""
+        ? row.identity === "" || row.identity === cpu
         : identities.get(row.encoder) === row.identity;
     if (!same) continue;
     const before = picked.get(key(row));
