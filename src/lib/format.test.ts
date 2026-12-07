@@ -383,10 +383,13 @@ describe("種別の並びの名前", () => {
 describe("大きさ", () => {
   const MB = 1024 ** 2;
   const GB = 1024 ** 3;
-  test("単位は丸めたあとの値で決める", () => {
+  test("丸めた値が 1024 以上になったときだけ上の単位に上げる", () => {
     expect(size(0)).toBe("-");
     expect(size(300 * MB)).toBe("300 MB");
-    expect(size(1000 * MB)).toBe("1.0 GB");
+    expect(size(1000 * MB)).toBe("1000 MB");
+    expect(size(1023.4 * MB)).toBe("1023 MB");
+    expect(size(1023.6 * MB)).toBe("1.0 GB");
+    expect(size(1000 * GB)).toBe("1000.0 GB");
     expect(size(1.26 * GB)).toBe("1.3 GB");
     expect(size(1023.95 * GB)).toBe("1.0 TB");
     expect(size(1.5 * 1024 * GB)).toBe("1.5 TB");

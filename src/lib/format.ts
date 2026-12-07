@@ -206,17 +206,18 @@ export function recordedDuration(recording: {
 }
 
 /**
- * 大きさ。1 TB からは TB、1 GB からは GB (どちらも小数 1 桁)、それより小さければ MB。0 以下は「-」。
- * 単位は、上の単位で小数 1 桁に丸めた値で決める (1023.95 GB は「1.0 TB」、1000 MB は「1.0 GB」。「1024.0 GB」「1024 MB」と出さない)
+ * 大きさ。MB (整数)、GB・TB (小数 1 桁) の順に、丸めた値が 1024 未満になる単位で出す。0 以下は「-」。
+ * 丸めた値が 1024 以上になったときだけ上の単位に上げる (1000 MB は「1000 MB」、1023.6 MB は「1.0 GB」、1023.95 GB は「1.0 TB」。
+ * 「1024 MB」「1024.0 GB」と出さない)
  */
 export function size(bytes: number): string {
   if (bytes <= 0) return "-";
+  const mb = Math.round(bytes / 1024 ** 2);
+  if (mb < 1024) return `${mb} MB`;
   const tenth = (value: number) => Math.round(value * 10) / 10;
-  const tb = tenth(bytes / 1024 ** 4);
-  if (tb >= 1) return `${tb.toFixed(1)} TB`;
   const gb = tenth(bytes / 1024 ** 3);
-  if (gb >= 1) return `${gb.toFixed(1)} GB`;
-  return `${Math.round(bytes / 1024 ** 2)} MB`;
+  if (gb < 1024) return `${gb.toFixed(1)} GB`;
+  return `${tenth(bytes / 1024 ** 4).toFixed(1)} TB`;
 }
 
 /**

@@ -89,7 +89,7 @@ export async function look(
 
 /**
  * 打ち切り付きで 1 回確かめる。同じ場所へ出して打ち切った stat が終わっていなければ、出さずに読めなかったことにする
- * (`INFLIGHT_LIMIT` を過ぎていれば捨てて出し直す)。保存先を移す周も、UNC の元に繋がっているかをこれで確かめる (`storage-move.syncPass`・`previousReachable`)
+ * (`INFLIGHT_LIMIT` を過ぎていれば捨てて出し直す)。保存先を移す処理も、UNC の元と前の保存先に繋がっているかをこれで確かめる (`storage-move.syncPass` の `confirmFrom`・`probePrevious`)
  */
 export async function probe(
   dir: string,

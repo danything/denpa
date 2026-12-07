@@ -395,7 +395,7 @@ interface Pass {
   fromCheck: () => string | null;
   /** 元の目印ファイルの `id`。目印ファイルが無ければ null (開けるかだけを見る) */
   fromId: string | null;
-  /** UNC の元を、消えたと決める直前に確かめて読めなかったときに投げるもの */
+  /** UNC の元を、消えたと決める直前か、元を読めずに止める直前に確かめて、読めなかったときに投げるもの */
   fromLost: () => Error;
   /** 新しい保存先に繋がらないときの理由 */
   toReason: string;
@@ -407,7 +407,8 @@ interface Pass {
  * 1 周たどって、元と新しい保存先を合わせる (初めの 1 周・追いつく周・最後の 1 周)。
  * 一覧と比べて、新しいものと大きさか更新時刻が変わったものをコピーし、元から消えたものを新しい保存先と一覧から消す。
  * **周の初めと、元から消えたと決める前に、両方に繋がっているかを確かめる。** 新しい保存先はフォルダを作る前にも確かめる。
- * UNC の元は、消えたと決める直前にその場で目印ファイルを確かめ (`storage-watch.probe`)、読めなければ `fromLost` を投げる
+ * UNC の元は、消えたと決める直前と、元の一覧・stat・コピーで読めずに止める直前に、その場で目印ファイルを確かめ
+ * (`storage-watch.probe`)、読めなければ `fromLost` を投げる
  */
 async function syncPass(pass: Pass): Promise<void> {
   const checkFrom = () => {
@@ -1017,10 +1018,11 @@ async function probePrevious(
   return ok;
 }
 
-/** 片付けの途中なら、前の保存先を確かめ直す (`cleanupPass` の前) */
+/** 前のものを消す段 (`stage` が `delete`) なら、前の保存先を確かめ直す (`cleanupPass` の前) */
 async function probeCleanup(): Promise<void> {
   const cleanup = currentFile()?.cleanup;
-  if (cleanup !== undefined) await probePrevious(cleanup.from, cleanup.fromId);
+  if (cleanup?.stage === "delete")
+    await probePrevious(cleanup.from, cleanup.fromId);
 }
 
 /** `library.json` から `cleanup` を消す。最初の場所に戻したなら `library.json` を消し、そのあとで最初の場所の目印ファイルを消す */
@@ -1124,12 +1126,13 @@ export async function cancelCleanup(): Promise<string | null> {
   if (file === null || cleanup === undefined || cleanup.stage !== "delete")
     return "片付けの途中ではありません";
   const fromOk = await probePrevious(cleanup.from, cleanup.fromId);
-  // 確かめている間に別の処理が片付けを終えていれば、何もしない
-  if (currentFile()?.cleanup === undefined) return null;
+  // 確かめている間に別の処理が片付けを終えていれば、何もしない。続いていれば、読み直した library.json から cleanup を消す
+  const now = currentFile();
+  if (now?.cleanup === undefined) return null;
   if (reachable() && fromOk)
     return "両方の保存先に繋がっているため、片付けを続けます";
   removeList();
-  dropCleanup(file);
+  dropCleanup(now);
   if (fromOk && cleanup.fromId !== null)
     rmSync(join(cleanup.from, markerName(cleanup.fromId)), { force: true });
   console.log(`[storage] 前の保存先 (${cleanup.from}) の片付けを中断しました`);
@@ -1554,7 +1557,7 @@ export async function bootStorage(): Promise<boolean> {
     clearPartials(move);
     if (move.state === "copying") void startPass().then(maybeSwitch);
   }
-  await probeCleanup();
+  // UNC の前の保存先は確かめるまで繋がらないとみなすので、ここでは何もしない。照合の回 (`storageTick`。起動の直後と 5 分ごと) が確かめて消す
   cleanupPass();
   return true;
 }

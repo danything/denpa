@@ -1259,3 +1259,51 @@ describe("UNC の保存先から移す", () => {
     }
   });
 });
+
+describe("UNC の前の保存先", () => {
+  /** 前の保存先を UNC にして切り替え、最後の 1 周を終えた状態にする。`fn` のあとで今のフォルダと確かめる関数を戻す */
+  async function uncSwitched(fn: () => Promise<void>): Promise<void> {
+    const cwd = process.cwd();
+    process.chdir(root);
+    try {
+      current = `\\\\nas${n}\\denpa`;
+      config.encodedDir = current;
+      mkdirSync(current);
+      storage.rememberProbe(true);
+      watch.probeForTest({ look: async () => "ok", timeout: 1000 });
+      await switched();
+      expect(await move.finalPass()).toBe(true);
+      expect(currentFile()?.cleanup?.stage).toBe("delete");
+      await fn();
+    } finally {
+      watch.probeForTest(null);
+      process.chdir(cwd);
+    }
+  }
+
+  test("片付けは、その場で確かめた結果だけで動く・止まる", async () => {
+    await uncSwitched(async () => {
+      // ファイルは読めるが、確かめた結果が missing なら消さない
+      watch.probeForTest({ look: async () => "missing", timeout: 1000 });
+      await move.storageTick();
+      expect(existsSync(join(current, "番組/a.mkv"))).toBe(true);
+      expect(currentFile()?.cleanup).toBeDefined();
+      expect(move.cleanupPass()).toBe(false);
+      watch.probeForTest({ look: async () => "ok", timeout: 1000 });
+      await move.storageTick();
+      expect(existsSync(join(current, "番組/a.mkv"))).toBe(false);
+      expect(currentFile()?.cleanup).toBeUndefined();
+    });
+  });
+
+  test("片付けを中断は、その場で確かめて読めなければ外れているとみなす", async () => {
+    await uncSwitched(async () => {
+      expect(await move.cancelCleanup()).not.toBeNull();
+      watch.probeForTest({ look: async () => "missing", timeout: 1000 });
+      expect(await move.cancelCleanup()).toBeNull();
+      expect(currentFile()?.cleanup).toBeUndefined();
+      expect(existsSync(join(current, "番組/a.mkv"))).toBe(true);
+      expect(existsSync(join(current, markerName(OLD)))).toBe(true);
+    });
+  });
+});
