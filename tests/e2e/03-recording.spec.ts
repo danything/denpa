@@ -254,7 +254,10 @@ test.describe("エンコードしない", () => {
     await page.getByTestId("codec-av1").check();
     await expect(page.getByTestId("saved-result")).toBeVisible();
   });
+});
 
+/** 設定の「録画」の「保存先」。録画もエンコードも待たない */
+test.describe("保存先", () => {
   test("Docker の denpa では、保存先のパスを出すだけで「変更」を出さない", async ({
     page,
   }) => {

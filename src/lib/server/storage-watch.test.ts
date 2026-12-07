@@ -1,4 +1,11 @@
-import { afterEach, describe, expect, mock, test } from "bun:test";
+import {
+  afterEach,
+  describe,
+  expect,
+  mock,
+  setSystemTime,
+  test,
+} from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,8 +28,15 @@ mkdirSync(config.encodedDir);
 
 const storage = await import("./storage");
 const { libraryFile, load, markerName, reachable, rememberProbe } = storage;
-const { look, resetWatchForTest, storageNotice, storageState, watchStorage } =
-  await import("./storage-watch");
+const {
+  INFLIGHT_LIMIT,
+  look,
+  probeForTest,
+  resetWatchForTest,
+  storageNotice,
+  storageState,
+  watchStorage,
+} = await import("./storage-watch");
 
 const ID = "0123456789abcdef0123456789abcdef";
 const marker = join(config.encodedDir, markerName(ID));
@@ -42,6 +56,7 @@ afterEach(() => {
   load("win32");
   resetWatchForTest();
   posted.length = 0;
+  setSystemTime();
 });
 
 describe("繋がっているかを確かめる", () => {
@@ -133,5 +148,97 @@ describe("UNC の保存先", () => {
     writeFileSync(marker, "");
     rememberProbe(false);
     expect(reachable()).toBe(true);
+  });
+});
+
+describe("UNC の保存先 (確認の結果だけを使う)", () => {
+  test("確認で読めた間は、ファイルシステムに触らずに繋がっているとみなす。まだ確かめていなければ繋がっていない", () => {
+    const encoded = config.encodedDir;
+    // 無い NAS の名前。読みに行けば偽になる
+    config.encodedDir = "\\\\denpa-no-such-nas\\share\\denpa";
+    try {
+      writeFileSync(
+        libraryFile(),
+        JSON.stringify({ path: config.encodedDir, id: ID }),
+      );
+      load("win32");
+      rememberProbe(null);
+      expect(reachable()).toBe(false);
+      rememberProbe(true);
+      expect(reachable()).toBe(true);
+    } finally {
+      config.encodedDir = encoded;
+    }
+  });
+});
+
+describe("library.json が無い denpa", () => {
+  test("保存先が無くても、通知も画面の文も出さない", async () => {
+    rmSync(config.encodedDir, { recursive: true, force: true });
+    await watchStorage();
+    await watchStorage();
+    expect(posted).toHaveLength(0);
+    expect(storageState()).toBe("ok");
+    expect(storageNotice()).toBeNull();
+  });
+});
+
+describe("打ち切りと、終わっていない stat", () => {
+  /** 答えない stat (落ちた NAS)。`release` で終わらせる */
+  function hanging(): { calls: number; release: () => void } {
+    const box = { calls: 0, release: () => {} };
+    const done = new Promise<"ok">((resolve) => {
+      box.release = () => resolve("ok");
+    });
+    probeForTest({
+      look: () => {
+        box.calls += 1;
+        return done;
+      },
+      timeout: 10,
+    });
+    return box;
+  }
+
+  test("答えなければ打ち切って読めなかったことにし、終わるまで次の stat を出さない", async () => {
+    choose();
+    writeFileSync(marker, "");
+    const nas = hanging();
+    await watchStorage();
+    expect(nas.calls).toBe(1);
+    await watchStorage();
+    // 2 回目は stat を出さずに読めなかったことにする。2 回続いたので切断を送る
+    expect(nas.calls).toBe(1);
+    expect(posted.map((p) => p.event)).toEqual(["storage.down"]);
+    nas.release();
+    await Bun.sleep(0);
+    probeForTest(null);
+    await watchStorage();
+    expect(posted.map((p) => p.event)).toEqual(["storage.down", "storage.up"]);
+  });
+
+  test("1 分を過ぎても終わらない stat は捨てて、次の stat を出す", async () => {
+    choose();
+    const nas = hanging();
+    const start = Date.now();
+    setSystemTime(start);
+    await watchStorage();
+    setSystemTime(start + INFLIGHT_LIMIT - 1);
+    await watchStorage();
+    expect(nas.calls).toBe(1);
+    setSystemTime(start + INFLIGHT_LIMIT);
+    await watchStorage();
+    expect(nas.calls).toBe(2);
+    nas.release();
+  });
+
+  test("確かめている途中で呼ばれたら、同じ確認を待ち、読めなかった回数を 1 回だけ数える", async () => {
+    choose();
+    const nas = hanging();
+    await Promise.all([watchStorage(), watchStorage()]);
+    expect(nas.calls).toBe(1);
+    // 1 回だけ数えたので、まだ知らせない
+    expect(posted).toHaveLength(0);
+    nas.release();
   });
 });

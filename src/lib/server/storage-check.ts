@@ -341,7 +341,7 @@ export async function checkPath(
 
   // 同じ場所は、目印ファイルが消えた今の保存先を選び直すときだけ通す
   if (samePath(to, current) && !(markerLost && markerIds(current).length === 0))
-    return refuse(to, "いまの保存先です");
+    return refuse(to, "今の保存先です");
   const ourIds = [library?.id, file?.move?.id, file?.cleanup?.fromId].filter(
     (id): id is string => typeof id === "string",
   );
@@ -349,7 +349,7 @@ export async function checkPath(
     !samePath(to, current) &&
     (overlaps(to, current) || insideOurs(to, ourIds))
   )
-    return refuse(to, "いまの保存先と重なる場所には移せません");
+    return refuse(to, "今の保存先と重なる場所には移せません");
   for (const other of [config.rawDir, dirname(config.dbPath)])
     if (overlaps(to, other))
       return refuse(to, `${other} と重なる場所には置けません`);
@@ -373,7 +373,7 @@ export async function checkPath(
     if (connected)
       return refuse(
         to,
-        `いまの保存先に繋がっているため、${to} には切り替えられません`,
+        `今の保存先に繋がっているため、${to} には切り替えられません`,
       );
     if (file?.move !== undefined) return refuse(to, MOVE_MESSAGE);
     const { found, total } = lostCount ?? (await countFound(to));
@@ -411,7 +411,7 @@ export async function checkPath(
       to,
       bytes: 0,
       free,
-      message: `いまの保存先 (${current}) に繋がらないため、録画を移さずに切り替えます。${missing} 本は削除済みになります。元の TS を残していた録画は、元の TS で観られるまま残ります。2 週間以内に、前の保存先にある録画を新しい保存先へコピーすれば、denpa が録った録画は戻ります`,
+      message: `今の保存先 (${current}) に繋がらないため、録画を移さずに切り替えます。${missing} 本は削除済みになります。元の TS を残していた録画は、元の TS で観られるまま残ります。2 週間以内に、前の保存先にある録画を新しい保存先へコピーすれば、denpa が録った録画は戻ります`,
       needsConfirm: true,
       marker: moving ? "moving" : null,
     };

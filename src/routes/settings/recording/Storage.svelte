@@ -288,7 +288,7 @@
           <p class="small muted">
             {!cleanup.fromReachable
               ? "前の保存先"
-              : "いまの保存先"}に繋がらないため、繋がるまで待っています。外れたままにするなら「片付けを中断」を押してください。前の保存先のファイルはそのまま残ります
+              : "今の保存先"}に繋がらないため、繋がるまで待っています。外れたままにするなら「片付けを中断」を押してください。前の保存先のファイルはそのまま残ります
           </p>
           <div class="cluster">
             <ActionButton
@@ -323,7 +323,7 @@
         denpa が移します
       </p>
       {#if volumes === null && busy === "list"}
-        <p class="small muted">ボリュームを読んでいます…</p>
+        <p class="small muted">読み込んでいます…</p>
       {:else if volumes !== null}
         <div
           class="side-list volumes"

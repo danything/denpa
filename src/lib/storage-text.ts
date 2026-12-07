@@ -11,7 +11,7 @@ export function storageAlert(state: StorageState, path: string): string | null {
   if (state === "missing")
     return `保存先 (${path}) に繋がりません。繋がるまで、録画は元の TS のまま残し、エンコードを待ちます`;
   if (state === "foreign")
-    return `${path} は、この denpa の保存先ではありません。保存先のディスクを繋いでください`;
+    return `${path} はこの denpa の保存先ではありません。保存先のディスクを繋いでください`;
   return null;
 }
 
@@ -38,7 +38,7 @@ export function storageEta(ms: number | null): string {
   return `残り約 ${Math.round(minutes / 60)} 時間`;
 }
 
-/** 移している途中の進み具合 (「1.2 TB 中 300 GB (25%)・残り約 2 時間」) */
+/** 移している途中の進み具合 (「1.2 TB 中 300 GB (24%)・残り約 2 時間」) */
 export function storageProgress(
   done: number,
   total: number,

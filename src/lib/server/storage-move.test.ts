@@ -87,6 +87,7 @@ afterEach(async () => {
   await move.settled();
   move.resetForTest();
   storage.setSwitching(false);
+  storage.rememberProbe(null);
   rmSync(libraryFile(), { force: true });
   rmSync(move.listFile(), { force: true });
   rmSync(move.switchFailedFile(), { force: true });
@@ -1125,5 +1126,64 @@ describe("元の TS も保存先のものも無い録画", () => {
     const got = orm().select().from(recordings).get()!;
     expect(got.place_pending).toBe(true);
     expect(got.deleted_at).toBeNull();
+  });
+});
+
+describe("UNC の今の保存先", () => {
+  test("5 分ごとの確認で読めなかった間は、移すのを止めずにその周を見送る", async () => {
+    // 無い NAS の名前。`reachable()` は確認の結果だけを返し、ここを読みに行かない
+    const unc = "\\\\denpa-no-such-nas\\share\\denpa";
+    config.encodedDir = unc;
+    mkdirSync(next);
+    writeFileSync(join(next, markerName(ID)), "");
+    saveFile({
+      path: unc,
+      id: OLD,
+      move: { to: next, id: ID, state: "copying", reason: null },
+    });
+    load("win32");
+    storage.rememberProbe(false);
+    await move.moveTick();
+    await move.settled();
+    expect(currentFile()?.move).toEqual({
+      to: next,
+      id: ID,
+      state: "copying",
+      reason: null,
+    });
+    expect(move.readList().firstDone).toBe(false);
+  });
+});
+
+describe("進み具合", () => {
+  test("直近の速さで残りを見込む。しばらくコピーしていなければ出さない", () => {
+    move.progress.total = 10_000;
+    const at = 1_000_000;
+    move.noteCopied(1000, at);
+    expect(move.etaMs(at)).toBeNull();
+    move.noteCopied(1000, at + 2000);
+    expect(move.progress.done).toBe(2000);
+    // 2 秒で 1000 バイト。残り 8000 バイトは 16 秒
+    expect(move.etaMs(at + 2000)).toBe(16_000);
+    expect(move.etaMs(at + 2000 + 60_001)).toBeNull();
+  });
+
+  test("1 分より前のコピーは速さに数えない", () => {
+    move.progress.total = 100_000;
+    const at = 1_000_000;
+    move.noteCopied(10_000, at);
+    move.noteCopied(1000, at + 60_000);
+    move.noteCopied(1000, at + 61_000);
+    // 最初の 1 つは捨て、60 秒から 61 秒の 1000 バイトで見込む。残り 88000 バイトは 88 秒
+    expect(move.etaMs(at + 61_000)).toBe(88_000);
+  });
+});
+
+describe("保存先の表示", () => {
+  test("今の保存先に繋がらない間は、空きを 0 にする", () => {
+    chosen();
+    expect(move.storageView(true).free).toBeGreaterThan(0);
+    rmSync(join(current, markerName(OLD)));
+    expect(move.storageView(true).free).toBe(0);
   });
 });

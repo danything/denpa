@@ -85,6 +85,6 @@
   }
   .storage-text {
     margin: 0;
-    color: var(--dp-muted);
+    color: var(--dp-fg);
   }
 </style>

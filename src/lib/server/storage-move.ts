@@ -34,6 +34,7 @@ import {
   currentFile,
   hasMarker,
   isSwitching,
+  isUnc,
   MARKER_PREFIX,
   markerName,
   newId,
@@ -346,7 +347,7 @@ const FRESH_PASS = 30_000;
 /** 周を止める理由 (画面に出す) */
 class MoveStop extends Error {}
 
-export const FROM_UNREACHABLE = "いまの保存先に繋がりません";
+export const FROM_UNREACHABLE = "今の保存先に繋がりません";
 export const TO_UNREACHABLE = "新しい保存先に繋がりません";
 export const PREVIOUS_UNREACHABLE = "前の保存先に繋がりません";
 /** FAT32 で 4 GB を超えるファイルを書けなかった (EFBIG)。確かめるときの文言 (`storage-check.checkPath`) とそろえる */
@@ -518,10 +519,19 @@ async function syncPass(pass: Pass): Promise<void> {
   }
 }
 
-/** 今の保存先に繋がっているか (移している間)。`path` のある `library.json` があれば目印ファイル、無ければ開けるか */
+/** 周を見送る (止めずに、次の確認で読めれば続ける) */
+class PassSkipped extends Error {}
+
+/**
+ * 今の保存先に繋がっているか (移している間)。`path` のある `library.json` があれば目印ファイル、無ければ開けるか。
+ * **UNC (NAS) の保存先は、5 分ごとの確認で読めなかった間、止めずにその周を見送る** (`PassSkipped`)。`reachable()` はその確認の結果だけを
+ * 返すので、NAS が 1 回答えなかっただけで移すのを止めないため。外れたことは保存先の確認が知らせる (`storage-watch.ts`)
+ */
 function currentCheck(): string | null {
-  const ok =
-    chosenLibrary() !== null ? reachable() : existsSync(config.encodedDir);
+  const chosen = chosenLibrary() !== null;
+  if (chosen && isUnc(config.encodedDir) && !reachable())
+    throw new PassSkipped();
+  const ok = chosen ? reachable() : existsSync(config.encodedDir);
   return ok ? null : FROM_UNREACHABLE;
 }
 
@@ -577,7 +587,8 @@ function startPass(): Promise<boolean> {
       lastPass = Date.now();
       return !abort.stopped;
     } catch (thrown) {
-      if (thrown instanceof Stopped) return false;
+      if (thrown instanceof Stopped || thrown instanceof PassSkipped)
+        return false;
       stopMove(
         thrown instanceof MoveStop
           ? thrown.message
@@ -1565,7 +1576,9 @@ export function storageView(choosable: boolean): StorageView {
   const wait = move !== undefined || pending !== null ? waitingFor() : null;
   return {
     path: config.encodedDir,
-    free: state === "ok" ? freeAndTotal(config.encodedDir).free : 0,
+    // UNC の保存先は、5 分ごとの確認で読めた間だけ測る (`storage.reachable` は確認の結果だけを返す)
+    free:
+      state === "ok" && reachable() ? freeAndTotal(config.encodedDir).free : 0,
     choosable,
     unc: process.platform === "win32",
     state,

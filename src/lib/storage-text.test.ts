@@ -30,7 +30,7 @@ describe("保存先の文言", () => {
   test("繋がらないときの文。繋がっていれば無い", () => {
     expect(storageAlert("ok", "E:\\denpa")).toBeNull();
     expect(storageAlert("foreign", "E:\\denpa")).toBe(
-      "E:\\denpa は、この denpa の保存先ではありません。保存先のディスクを繋いでください",
+      "E:\\denpa はこの denpa の保存先ではありません。保存先のディスクを繋いでください",
     );
   });
 });
