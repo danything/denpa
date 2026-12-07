@@ -883,17 +883,33 @@ describe("同じ回は最初の放送だけ録る", () => {
     const soon = at + 10 * 60 * 1000;
     const on = (rule: number) => rule === 1;
     expect(
-      keepsReservation({ manual: false, start_at: later, rule_id: 1 }, at, on),
+      keepsReservation(
+        { manual: false, start_at: later, rule_id: 1, retimed_at: null },
+        at,
+        on,
+      ),
     ).toBe(false);
     expect(
       keepsReservation(
-        { manual: true, start_at: later, rule_id: null },
+        { manual: true, start_at: later, rule_id: null, retimed_at: null },
         at,
         on,
       ),
     ).toBe(true);
     expect(
-      keepsReservation({ manual: false, start_at: soon, rule_id: 1 }, at, on),
+      keepsReservation(
+        { manual: false, start_at: soon, rule_id: 1, retimed_at: null },
+        at,
+        on,
+      ),
+    ).toBe(true);
+    // 録っている間に放送時刻が動いて移した予約は、猶予の外でも引っ込めない (`recorder.moveReservation`)
+    expect(
+      keepsReservation(
+        { manual: false, start_at: later, rule_id: 1, retimed_at: at },
+        at,
+        on,
+      ),
     ).toBe(true);
   });
 
@@ -902,11 +918,15 @@ describe("同じ回は最初の放送だけ録る", () => {
     const soon = at + 10 * 60 * 1000;
     const on = (rule: number) => rule === 1;
     expect(
-      keepsReservation({ manual: false, start_at: soon, rule_id: 2 }, at, on),
+      keepsReservation(
+        { manual: false, start_at: soon, rule_id: 2, retimed_at: null },
+        at,
+        on,
+      ),
     ).toBe(false);
     expect(
       keepsReservation(
-        { manual: false, start_at: soon, rule_id: null },
+        { manual: false, start_at: soon, rule_id: null, retimed_at: null },
         at,
         on,
       ),

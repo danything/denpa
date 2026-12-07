@@ -119,12 +119,13 @@ describe("0039_agent-channels", () => {
     const { agents, channelReception } = await import("./schema");
     const agent = orm().select().from(agents).get()!;
     const after = new Database(config.dbPath);
-    // 上げたあとの予約には、人が決めた時刻 (0051。足す前の行は 0) と引き取る前の形の列が足される
+    // 上げたあとの予約には、人が決めた時刻 (0051。足す前の行は 0)、引き取る前の形、予約を移した時刻 (0056) の列が足される
     expect(rows(after, "reservations")).toEqual(
       before.reservations.map((row) => ({
         ...row,
         decided_at: 0,
         claimed_from: null,
+        retimed_at: null,
       })),
     );
     // 上げたあとの録画には、録ったエージェントの列 (0040) と取り込んだ元の TS の列 (0049) が null で足される

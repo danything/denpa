@@ -2,11 +2,10 @@ import { once } from "node:events";
 import { mkdirSync } from "node:fs";
 import { dirname, extname } from "node:path";
 
-import { type EitEvent, EpgReader } from "@danything/arib/eit";
-import { MmtEpgReader } from "@danything/arib/mh-eit";
+import type { EitEvent } from "@danything/arib/eit";
 import { MmtServiceFilter } from "@danything/arib/mmt-service-filter";
 import { ServiceFilter } from "@danything/arib/service-filter";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 
 import { RECORDED_EXT } from "#lib/source.js";
 import { TsHead } from "#lib/ts/ts-head.js";
@@ -34,6 +33,12 @@ import { saveRecordedBml } from "./recorded-bml";
 import { recordedMedia } from "./recorded-broadcast";
 import { fillTsHead, recordingSummary } from "./recording";
 import { appendRecording } from "./recording-io";
+import {
+  JUDGE_INTERVAL,
+  retimeAction,
+  retimeEpgReader,
+  RetimeWatch,
+} from "./retime";
 import { duplicateAtStart } from "./rules";
 import { programs, recordings, reservations, rules, services } from "./schema";
 import { seriesParts } from "./series-heads";
@@ -320,8 +325,7 @@ function refreshFromPf(recording: Recording, event: EitEvent): void {
  * (`reservations.reserve` が録り始めた時刻を空に戻す)
  */
 function skipDuplicate(recording: Recording, reason: string): void {
-  removeIfExists(recording.ts_path);
-  orm().delete(recordings).where(eq(recordings.id, recording.id)).run();
+  discardRecording(recording);
   if (recording.reservation_id !== null) {
     orm()
       .update(reservations)
@@ -339,6 +343,201 @@ function skipDuplicate(recording: Recording, reason: string): void {
   );
   emit("recordings");
   emit("reservations");
+}
+
+/**
+ * 録らないと決めた録画の、元の TS と録画の行を消す (`skipDuplicate`。`moveReservation` は予約の書き換えと同じトランザクションで消す)。
+ * 録画中に作るほかの行は無い (エンコードのジョブ・CM 検出の材料・字幕のインデックスは録り終えてから作る)
+ */
+function discardRecording(recording: Recording): void {
+  removeIfExists(recording.ts_path);
+  orm().delete(recordings).where(eq(recordings.id, recording.id)).run();
+}
+
+/** 放送時刻が後ろへ動いて録画をやめたときの、予約の移す先 (`judgeRetime`) */
+interface Retime {
+  startAt: number;
+  endAt: number;
+  /** 判定したときに読んだ、予約の録り始めた時刻。移すときに、これが変わっていないことを確かめる */
+  startedAt: number;
+}
+
+/** ログと通知に出す時刻 (時:分)。プロセスの TZ は Asia/Tokyo (`server/library.ts`) */
+function clockOf(at: number): string {
+  return new Date(at).toLocaleTimeString("ja-JP", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/**
+ * **繰り下げを 1 回判定する** (`retime.retimeAction`)。移すと決めたら移す先を返す。
+ * 終わりを延ばしたとき・録る番組が「いま」に来たときは `"done"` を返し、呼ぶ側はもう判定しない
+ */
+function judgeRetime(
+  recording: Recording,
+  watch: RetimeWatch,
+): Retime | "done" | null {
+  if (watch.onAir) return "done";
+  if (recording.reservation_id === null) return "done";
+  const rec = orm()
+    .select({ end_at: recordings.end_at, record_to: recordings.record_to })
+    .from(recordings)
+    .where(eq(recordings.id, recording.id))
+    .get();
+  const held = orm()
+    .select({
+      state: reservations.state,
+      started_at: reservations.started_at,
+      retimed_at: reservations.retimed_at,
+    })
+    .from(reservations)
+    .where(eq(reservations.id, recording.reservation_id))
+    .get();
+  // 取り消した予約は動かさない (録画は取り消しが止める)。予約がこの形から戻ることは無いので、もう判定しない
+  if (
+    rec === undefined ||
+    held === undefined ||
+    held.state !== "scheduled" ||
+    held.started_at === null
+  )
+    return "done";
+  const action = retimeAction({
+    until: recordingUntil(rec),
+    onAir: watch.onAir,
+    otherOnAir: watch.otherOnAir,
+    following: watch.following,
+    followingUndecided: watch.followingUndecided,
+    scheduled: watch.scheduled,
+    moved: held.retimed_at !== null,
+    now: Date.now(),
+    startMargin: config.startMargin,
+  });
+  if (action === null) return null;
+  if (action.kind === "extend") {
+    console.log(
+      `[recorder] 録画 ${recording.id}: 放送時刻が ${clockOf(action.startAt)} からに変わりました。` +
+        `録り直しが間に合わないので録画を続けます`,
+    );
+    extendIfLonger(recording, action.endAt);
+    return "done";
+  }
+  const minutes = Math.round((action.startAt - recording.start_at) / 60_000);
+  console.log(
+    `[recorder] 録画 ${recording.id}: 放送時刻が ${clockOf(action.startAt)} からに変わりました (${minutes} 分の繰り下げ)。` +
+      `録画を中断し、予約を移します`,
+  );
+  return {
+    startAt: action.startAt,
+    endAt: action.endAt,
+    startedAt: held.started_at,
+  };
+}
+
+/**
+ * **放送時刻が後ろへ動いた録画をやめ、予約を新しい時刻に移す** (`judgeRetime`)。
+ *
+ * 書いたのは番組の前の放送だけなので、ファイルも録画の行も消す (`skipDuplicate` と同じ)。予約は録り始めていない形に戻し
+ * (`started_at` を空に戻す)、新しい時刻でチューナーを割り振り直す。新しい開始が来れば、スケジューラがふつうに録り始める。
+ * 番組表の行にも新しい時刻を書く。書かないと、次の番組表の取得のあとの追従 (`epg.syncReservationTimes`) が予約を古い時刻へ戻す。
+ *
+ * 予約は、判定したときと同じ録り始めた時刻のまま「録画予定」で、まだ移していないときだけ書き換える。
+ * 当たらなければ (人が取り消した・録り直した) 移さずに false を返し、呼ぶ側はふつうに録画を終える。
+ * 開始を知らせたあと (`announced`) なら、終わりの通知を「録画失敗」で送る (このあと録画完了も録画失敗も来ない)。
+ * 開始を知らせる前なら何も送らない。録り直しは「録画開始」から知らせる
+ */
+async function moveReservation(
+  recording: Recording,
+  to: Retime,
+  announced: boolean,
+): Promise<boolean> {
+  const at = now();
+  const row = recordingById(recording.id) ?? recording;
+  /*
+   * 予約の書き換えと録画の行の削除は 1 つのトランザクションで行う。途中で落ちても、録画の行が無いのに予約が
+   * 録り始めたままのもの (もう録り始めない) や、予約を移したのに録画中の行が残るものを作らない。ファイルは書き終えてから消す
+   */
+  const moved = orm().transaction((tx) => {
+    /*
+     * 番組表の行は、予約を移せなくても新しい時刻にする。p/f と番組表がそろって言っている放送の時刻で、
+     * 録画の行 (ここまで録ったもの) の時刻とは別のもの
+     */
+    if (recording.program_id !== null) {
+      tx.update(programs)
+        .set({ start_at: to.startAt, end_at: to.endAt, updated_at: at })
+        .where(eq(programs.id, recording.program_id))
+        .run();
+    }
+    if (recording.reservation_id === null) return undefined;
+    const done = tx
+      .update(reservations)
+      .set({
+        start_at: to.startAt,
+        end_at: to.endAt,
+        started_at: null,
+        record_from: null,
+        record_to: null,
+        conflict_reason: null,
+        retimed_at: at,
+        updated_at: at,
+      })
+      .where(
+        and(
+          eq(reservations.id, recording.reservation_id),
+          eq(reservations.state, "scheduled"),
+          eq(reservations.started_at, to.startedAt),
+          isNull(reservations.retimed_at),
+        ),
+      )
+      .returning({ id: reservations.id })
+      .get();
+    if (done !== undefined)
+      tx.delete(recordings).where(eq(recordings.id, recording.id)).run();
+    return done;
+  });
+  emit("programs");
+  if (moved === undefined) {
+    console.warn(
+      `[recorder] 録画 ${recording.id}: 予約が変わっていたので移しません。録画をここで終えます`,
+    );
+    return false;
+  }
+  removeIfExists(row.ts_path);
+  emit("recordings");
+  /*
+   * 新しい時刻でチューナーを割り振り直す。scheduler は recorder を読むので、ここで読む。
+   * 割り振れなくても移したことは変わらない (次の割り振りで決まる)
+   */
+  try {
+    const { resolveConflicts } = await import("./scheduler");
+    await resolveConflicts();
+  } catch (error) {
+    console.warn(
+      `[recorder] 録画 ${recording.id}: チューナーを割り振り直せませんでした: ${error}`,
+    );
+  }
+  emit("reservations");
+  if (announced) {
+    const after = orm()
+      .select({
+        state: reservations.state,
+        conflict_reason: reservations.conflict_reason,
+      })
+      .from(reservations)
+      .where(eq(reservations.id, moved.id))
+      .get();
+    const clock = clockOf(to.startAt);
+    notify({
+      event: "recording.failed",
+      text: `録画を中断しました: ${row.name} (${row.service_name})`,
+      recording: recordingSummary(row),
+      error:
+        after?.state === "conflict"
+          ? `放送時刻が変わったため、${clock} からの予約に移しましたが、録画できません: ${after.conflict_reason ?? ""}`
+          : `放送時刻が変わったため、${clock} から録り直します`,
+    });
+  }
+  return true;
 }
 
 /** 選局を試す回数と、次に試すまでの間 (ms) */
@@ -471,14 +670,30 @@ async function pump(
    * 4K の局 (TLV) も同じで、1 局に絞った TLV のまま置く (`MmtServiceFilter`。画質を落とさない。docs/library.md)
    */
   const filter = recordFilter(service.transport, service.service_id);
-  /*
-   * 同じ TS から番組表も読む。**延長の追従はここから。**
-   * 番組情報を誰かに聞き直す必要は無い。4K の局は MH-EIT を読む (`MmtEpgReader`)
-   */
-  const epg =
-    service.transport === "tlv" ? new MmtEpgReader() : new EpgReader();
   const eventId =
     recording.program_id === null ? null : recording.program_id % 100000;
+  /*
+   * **録る番組がまだ始まっていない間、放送時刻が後ろへ動いていないかを見る** (`retime.ts`)。
+   * 続きから録るもの (再起動をまたいだもの) は見ない。番組をもう書いたかが分からない
+   */
+  let watch =
+    eventId !== null &&
+    recording.reservation_id !== null &&
+    (fileSize(path) ?? 0) === 0
+      ? new RetimeWatch(service.service_id, eventId)
+      : null;
+  /*
+   * 同じ TS から番組表も読む。**延長の追従はここから。**
+   * 番組情報を誰かに聞き直す必要は無い。4K の局は MH-EIT を読む (`MmtEpgReader`)。
+   * 読んだ p/f と番組表は繰り下げの判定にも渡す
+   */
+  const epg = retimeEpgReader(service.transport, (section) =>
+    watch?.note(section),
+  );
+  /** 放送時刻が後ろへ動いたので録画をやめたときの、予約の移す先 (`moveReservation`) */
+  let retime: Retime | null = null;
+  /** 最後に繰り下げを判定した時刻 */
+  let judgedAt = 0;
 
   let written = 0;
   /** 選局の答えの形式が控えと違った (`expectTransport`)。そこで録画を終える */
@@ -630,13 +845,18 @@ async function pump(
 
         // 取り直したら PCR が飛ぶので、そこまでに測れていなければ測るのをやめる (エンコードのときに測る)
         if (written > 0) measure = null;
+        // 切れる前の p/f では判定しない。新しいストリームで受け取り直す
+        watch?.forgetPf();
 
         try {
           for await (const chunk of chunks(stream)) {
+            /** この塊で p/f の待ちが終わったか。開始の通知は、繰り下げを判定してから送る */
+            let waited = false;
             if (pf !== null) {
               const seen = pf.feed(chunk);
               if (seen !== null) {
                 pf = null;
+                waited = true;
                 if (seen === "timeout") {
                   console.warn(
                     `[recorder] 録画 ${recording.id}: 番組の EIT[p/f] が届かないので、番組表の情報のまま録ります`,
@@ -653,7 +873,6 @@ async function pump(
                   controller.abort();
                   break;
                 }
-                announceOnce();
               }
             }
             if (epg.feed(chunk) && eventId !== null) {
@@ -671,6 +890,26 @@ async function pump(
                 savePrograms(epg.all(), { type: service.type });
               }
             }
+            /*
+             * **繰り下げは p/f の待ちが終わってから判定する。** 同じ回の見直し (`duplicateAtStart`) を先に済ませる
+             * (同じ回なら録画をやめるほうが勝つ)
+             */
+            if (
+              watch !== null &&
+              pf === null &&
+              Date.now() - judgedAt >= JUDGE_INTERVAL
+            ) {
+              judgedAt = Date.now();
+              const judged = judgeRetime(recording, watch);
+              if (judged === "done") watch = null;
+              else if (judged !== null) {
+                retime = judged;
+                watch = null;
+                controller.abort();
+                break;
+              }
+            }
+            if (waited) announceOnce();
 
             const out = filter.filter(chunk);
             /*
@@ -760,6 +999,9 @@ async function pump(
     skipDuplicate(recording, duplicate);
     return;
   }
+  // 予約を移せなければ (人が取り消した・録り直した)、ここまで録ったものでふつうに終える
+  if (retime !== null && (await moveReservation(recording, retime, announced)))
+    return;
   // p/f を待っている間に終わった (取り消した・終了時刻が来た) ものも、開始は知らせる
   announceOnce();
 

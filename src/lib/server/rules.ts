@@ -925,10 +925,18 @@ export const RULE_RETRACT_GRACE = 60 * 60_000;
 /**
  * 外れても引っ込めない予約か (`applyRules` と下見が同じ決まりで見る)。手動のものと、**有効なルール** (`enabled`) の予約で
  * もうすぐ始まる (猶予の内) もの。ルールごと消された・止められた予約は、直前でも引っ込める (人が押した結果なので)。
- * 録り始めたものは予約の候補 (`started_at` が空) に入らないので、ここには来ない
+ * 録り始めたものは予約の候補 (`started_at` が空) に入らないので、ここには来ない。
+ *
+ * **録っている間に放送時刻が動いて移した予約 (`retimed_at`) も、ルールが有効なあいだは猶予の外でも引っ込めない。**
+ * 外れた理由は問わない (時間帯・曜日のほか、番組表の書き換えでキーワードに当たらなくなったときも)。録り始めた番組の続きなので録る
  */
 export function keepsReservation(
-  held: { manual: boolean; start_at: number; rule_id: number | null },
+  held: {
+    manual: boolean;
+    start_at: number;
+    rule_id: number | null;
+    retimed_at: number | null;
+  },
   at: number,
   enabled: (rule: number) => boolean,
 ): boolean {
@@ -936,7 +944,7 @@ export function keepsReservation(
   return (
     held.rule_id !== null &&
     enabled(held.rule_id) &&
-    held.start_at < at + RULE_RETRACT_GRACE
+    (held.retimed_at !== null || held.start_at < at + RULE_RETRACT_GRACE)
   );
 }
 
@@ -1272,6 +1280,7 @@ export function applyRules(options: { rule?: number } = {}): RuleSync {
           start_at: reservations.start_at,
           decided_at: reservations.decided_at,
           claimed_from: reservations.claimed_from,
+          retimed_at: reservations.retimed_at,
         })
         .from(reservations)
         .where(

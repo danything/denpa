@@ -955,6 +955,11 @@ function syncReservationTimes(): number {
           inArray(reservations.state, HELD_STATES),
           // 録り始めた予約は動かさない。延長への追従は録画の行のほうでやる
           isNull(reservations.started_at),
+          /*
+           * **録っている間に放送時刻が動いて移した予約 (`retimed_at`) は、もう終わった時刻へは戻さない。**
+           * ほかの TS から読んだ古い番組表が元の時刻のまま届くことがあり、戻すとスケジューラが録り逃しにする
+           */
+          or(isNull(reservations.retimed_at), gt(programs.end_at, now())),
           or(
             ne(reservations.start_at, programs.start_at),
             ne(reservations.end_at, programs.end_at),
