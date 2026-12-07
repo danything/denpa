@@ -269,7 +269,12 @@
     if (volume.fs !== "") parts.push(volume.fs);
     parts.push(`空き ${storageBytes(volume.free)}`);
     if (volume.reason !== null) parts.push(volume.reason);
-    else if (volume.volume !== "default" && volume.library !== null)
+    else if (
+      volume.volume !== "default" &&
+      (volume.library === "other" ||
+        volume.library === "ours" ||
+        volume.library === "moving")
+    )
       parts.push("denpa の録画があります");
     return parts.join("・");
   }
@@ -335,9 +340,8 @@
         </p>
         {#if status.storageChoosable}
           <p>
-            録画が外付けの HDD にあるなら、写さずに済みます。HDD
-            を新しい機械に挿し、確かめた結果の下で保存先に選んでください。録画はボリュームの直下の
-            <code>denpa</code> フォルダに置いておきます。
+            録画が外付けの HDD のボリュームの直下の <code>denpa</code>
+            フォルダにあるなら、写さずに済みます。HDD を新しい機械に挿し、確かめた結果の下で保存先に選んでください。
           </p>
         {/if}
         <p>
@@ -398,9 +402,9 @@
         にはもう録画・ルール・手動予約・録画の履歴のどれかがあるので、取り込めません。取り込めるのは、まだ使っていない
         denpa だけです
       </p>
-    {:else if status.storageBlocked !== null && phase !== "restarting"}
-      <div class="notice error" data-testid="transfer-storage-blocked">
-        {status.storageBlocked}
+    {:else if status.swapBlocked !== null && phase !== "restarting"}
+      <div class="notice error" data-testid="transfer-swap-blocked">
+        {status.swapBlocked}
       </div>
       <div class="cluster">
         {@render cancelButton(false)}
@@ -583,6 +587,19 @@
                     </button>
                   {/each}
                 </div>
+                <div class="cluster reload">
+                  <button
+                    type="button"
+                    class="small secondary outline"
+                    disabled={busy || storageBusy !== null}
+                    onclick={() => void loadVolumes()}
+                    data-testid="transfer-volumes-reload"
+                  >
+                    {storageBusy === "list"
+                      ? "読み込んでいます…"
+                      : "再読み込み"}
+                  </button>
+                </div>
                 {#if status.storageUnc}
                   <form
                     class="unc"
@@ -723,6 +740,9 @@
     justify-content: center;
     gap: 0;
     padding-block: var(--dp-space-2);
+  }
+  .reload {
+    margin-top: var(--dp-space-2);
   }
   .volume:disabled {
     opacity: 1;

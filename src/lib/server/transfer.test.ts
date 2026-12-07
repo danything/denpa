@@ -257,6 +257,8 @@ describe("書き出す", () => {
       recordings: 1,
       logos: 1,
     });
+    // 保存先を選べない OS (この Linux) の書き出しなので、目印ファイルの id は無い
+    expect(manifest.libraryId).toBeNull();
 
     exportedDb = Buffer.concat(files["denpa.db"]!);
     const path = join(work, "exported.db");
@@ -590,13 +592,19 @@ const { closeDatabase } = await import("./db");
 describe("コピーせずに使う保存先", () => {
   /** 古い機械の目印ファイルの `id` */
   const OLD_ID = "a".repeat(32);
+  /** 同じ HDD を使っている、ほかの denpa の目印ファイルの `id` (消さない) */
+  const OTHER_ID = "c".repeat(32);
 
-  /** 古い機械から外した HDD。ボリュームの直下の `denpa` に録画と、古い目印ファイルと、止まった移動の残りがある */
+  /**
+   * 古い機械から外した HDD。ボリュームの直下の `denpa` に録画と、古い機械とほかの denpa の目印ファイルと、
+   * 止まった移動の残りがある
+   */
   function hdd(name: string): { root: string; volume: Volume } {
     const root = join(work, name, "denpa");
     mkdirSync(join(root, "シリーズ"), { recursive: true });
     writeFileSync(join(root, "シリーズ", "第1話.mkv"), "video");
     writeFileSync(join(root, storage.markerName(OLD_ID)), "");
+    writeFileSync(join(root, storage.markerName(OTHER_ID)), "");
     writeFileSync(join(root, "シリーズ", "第2話.mkv.denpa-move"), "half");
     return {
       root,
@@ -617,14 +625,28 @@ describe("コピーせずに使う保存先", () => {
     volumes: async () => volumes,
   });
 
-  /** 新しい機械に送って確かめ終えたところ */
-  async function prepared(): Promise<ReturnType<typeof machine>> {
+  /**
+   * 新しい機械に送って確かめ終えたところ。書き出しの控えの `libraryId` は古い機械の `id` にする。
+   * `absent` なら欄の無い古いバージョンの書き出し
+   */
+  async function prepared(
+    libraryId: string | null | "absent" = OLD_ID,
+  ): Promise<ReturnType<typeof machine>> {
     const fresh = machine(`storage-${counter}`);
     use(fresh);
-    await upload(exported);
+    const manifest: Record<string, unknown> = { version: "dev", exportedAt: 1 };
+    if (libraryId !== "absent") manifest["libraryId"] = libraryId;
+    await upload(
+      await pack({
+        "denpa-export.json": JSON.stringify(manifest),
+        "denpa.db": new Uint8Array(exportedDb),
+      }),
+    );
     await transfer.check();
     return fresh;
   }
+
+  const markers = (root: string) => storage.markerIds(root).sort();
 
   const libraryJson = (where: ReturnType<typeof machine>) =>
     join(where.data, "library.json");
@@ -648,7 +670,8 @@ describe("コピーせずに使う保存先", () => {
       path: root,
       id,
     });
-    expect(storage.markerIds(root)).toEqual([id]);
+    // 消すのは書き出した古い機械の目印ファイルだけ。ほかの denpa のものは残す
+    expect(markers(root)).toEqual([id, OTHER_ID].sort());
     expect(existsSync(join(root, "シリーズ", "第2話.mkv.denpa-move"))).toBe(
       false,
     );
@@ -680,7 +703,7 @@ describe("コピーせずに使う保存先", () => {
     expect(existsSync(join(where.data, "transfer", "storage.json"))).toBe(
       false,
     );
-    expect(storage.markerIds(root)).toEqual([OLD_ID]);
+    expect(markers(root)).toEqual([OLD_ID, OTHER_ID].sort());
     transfer.cancel();
   });
 
@@ -838,7 +861,7 @@ describe("コピーせずに使う保存先", () => {
     expect(existsSync(choice)).toBe(false);
   });
 
-  test("取り込むと、次の起動で目印ファイル → DB → ほかの目印ファイルを消す → library.json の順に替え、保存先も替えたと返す", async () => {
+  test("取り込むと、次の起動で目印ファイル → DB → 書き出した denpa の目印ファイルを消す → library.json の順に替え、保存先も替えたと返す", async () => {
     const where = await prepared();
     const { root, volume } = hdd(`hdd-swap-${counter}`);
     await chooseTransferStorage({ volume: "E:" }, windows([volume]));
@@ -846,7 +869,7 @@ describe("コピーせずに使う保存先", () => {
     // 取り込みでは library.json に触らない。DB より先に選んだ場所を置く
     expect(existsSync(libraryJson(where))).toBe(false);
     const id = readyId(where);
-    expect(storage.markerIds(root)).toEqual([OLD_ID]);
+    expect(markers(root)).toEqual([OLD_ID, OTHER_ID].sort());
 
     expect(transfer.swapAtBoot()).toBe("storage");
     expectSwitched(where, root, id);
@@ -854,24 +877,38 @@ describe("コピーせずに使う保存先", () => {
     expect(transfer.swapAtBoot()).toBe("none");
   });
 
-  /** `ready/denpa.db` を置いたところまで進める (`swapAtBoot` の 2 を外から真似る) */
+  /**
+   * `ready/denpa.db` を置いたところまで進める (`swapAtBoot` の 2 を外から真似る)。
+   * DB を置く直前に `storage.json` を `storage-commit.json` に改名するのも同じにする
+   */
   function placeDb(where: ReturnType<typeof machine>): void {
+    const ready = join(where.data, "transfer", "ready");
+    renameSync(join(ready, "storage.json"), join(ready, "storage-commit.json"));
     closeDatabase();
     for (const suffix of ["", "-wal", "-shm"])
       rmSync(`${config.dbPath}${suffix}`, { force: true });
-    renameSync(
-      join(where.data, "transfer", "ready", "denpa.db"),
-      config.dbPath,
-    );
+    renameSync(join(ready, "denpa.db"), config.dbPath);
   }
 
+  /** どこで落ちたか・何をして落ちたことにするか・次の起動でどうなるか */
   const crashes: [
     string,
     (where: ReturnType<typeof machine>, root: string, id: string) => void,
+    "switched" | "discarded",
   ][] = [
+    [
+      // apply が ready/storage.json を書き、DB を置く前に落ちた。取り込みは決まっていないので捨てる
+      "取り込みで選んだ場所を置き、DB を置く前",
+      (where) =>
+        rmSync(join(where.data, "transfer", "ready", "denpa.db"), {
+          force: true,
+        }),
+      "discarded",
+    ],
     [
       "目印ファイルを書いたところ",
       (_, root, id) => storage.writeMarker(root, id),
+      "switched",
     ],
     [
       "DB を置いたところ",
@@ -879,15 +916,17 @@ describe("コピーせずに使う保存先", () => {
         storage.writeMarker(root, id);
         placeDb(where);
       },
+      "switched",
     ],
     [
-      "ほかの目印ファイルを消したところ",
+      "書き出した denpa の目印ファイルを消したところ",
       (where, root, id) => {
         storage.writeMarker(root, id);
         placeDb(where);
         rmSync(join(root, storage.markerName(OLD_ID)));
         rmSync(join(root, "シリーズ", "第2話.mkv.denpa-move"));
       },
+      "switched",
     ],
     [
       "library.json を書いたところ",
@@ -898,20 +937,42 @@ describe("コピーせずに使う保存先", () => {
         rmSync(join(root, "シリーズ", "第2話.mkv.denpa-move"));
         writeFileSync(libraryJson(where), JSON.stringify({ path: root, id }));
       },
+      "switched",
     ],
   ];
-  for (const [label, crash] of crashes)
-    test(`${label}で落ちても、次の起動で同じ id のまま同じ形になる`, async () => {
+  for (const [label, crash, outcome] of crashes)
+    test(`${label}で落ちても、次の起動で同じ id のまま決まった形になる`, async () => {
       const where = await prepared();
       const { root, volume } = hdd(`hdd-crash-${counter}`);
       await chooseTransferStorage({ volume: "E:" }, windows([volume]));
       transfer.apply(false);
       const id = readyId(where);
       crash(where, root, id);
-      expect(transfer.swapAtBoot()).toBe("storage");
-      expectSwitched(where, root, id);
+      if (outcome === "switched") {
+        expect(transfer.swapAtBoot()).toBe("storage");
+        expectSwitched(where, root, id);
+      } else {
+        // 目印ファイルの無いまま library.json を書かない
+        expect(transfer.swapAtBoot()).toBe("none");
+        expect(existsSync(libraryJson(where))).toBe(false);
+        expect(existsSync(join(where.data, "transfer", "ready"))).toBe(false);
+        expect(markers(root)).toEqual([OLD_ID, OTHER_ID].sort());
+      }
       expect(transfer.swapAtBoot()).toBe("none");
     });
+
+  test("書き出しに古い機械の id が無ければ (前のバージョンの書き出し)、HDD の目印ファイルを 1 つも消さない", async () => {
+    const where = await prepared("absent");
+    const { root, volume } = hdd(`hdd-legacy-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expect(markers(root)).toEqual([OLD_ID, OTHER_ID, id].sort());
+    expect(existsSync(join(root, "シリーズ", "第2話.mkv.denpa-move"))).toBe(
+      false,
+    );
+  });
 
   test("DB を置いたあとに落ち、HDD も外れていたら、library.json だけを書いてほかの目印ファイルは残す", async () => {
     const where = await prepared();
@@ -929,9 +990,7 @@ describe("コピーせずに使う保存先", () => {
       id,
     });
     expect(existsSync(join(where.data, "transfer", "ready"))).toBe(false);
-    expect(storage.markerIds(`${root}.away`).sort()).toEqual(
-      [OLD_ID, id].sort(),
-    );
+    expect(markers(`${root}.away`)).toEqual([OLD_ID, OTHER_ID, id].sort());
   });
 
   test("選んだ場所に目印ファイルを書けなければ、DB を入れ替えずに起動を続け、取消を出す", async () => {
@@ -950,12 +1009,32 @@ describe("コピーせずに使う保存先", () => {
     expect(existsSync(libraryJson(where))).toBe(false);
     const status = transfer.status();
     expect(status.ready).toBe(true);
-    expect(status.storageBlocked).toContain(
-      `選んだ保存先 (${root}) に繋がりません`,
+    expect(status.swapBlocked).toBe(
+      `選んだ保存先 (${root}) に繋がりません。繋いでから PC を再起動するか、「取消」を押してください`,
     );
 
     transfer.cancel();
     expect(transfer.status().ready).toBe(false);
-    expect(transfer.status().storageBlocked).toBeNull();
+    expect(transfer.status().swapBlocked).toBeNull();
+  });
+
+  test("入れ替えを待つ間にこの denpa でルールを作ったら、入れ替えずに理由を出す", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-used-later-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    orm()
+      .insert(schema.rules)
+      .values({ name: "待つ間に作ったルール", keyword: "x", created_at: now })
+      .run();
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(orm().select().from(schema.rules).all()[0]?.name).toBe(
+      "待つ間に作ったルール",
+    );
+    expect(existsSync(libraryJson(where))).toBe(false);
+    expect(markers(root)).toEqual([OLD_ID, OTHER_ID].sort());
+    expect(transfer.status().swapBlocked).toContain("入れ替えませんでした");
+    transfer.cancel();
   });
 });

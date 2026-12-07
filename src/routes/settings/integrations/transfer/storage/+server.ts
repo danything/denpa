@@ -13,13 +13,29 @@ import { failure, migrating, refuse } from "../guard.server";
 export async function POST(event) {
   const refused = refuse(event) ?? migrating();
   if (refused !== null) return refused;
+  const choice = readChoice(
+    (await event.request.json().catch(() => null)) as unknown,
+  );
+  if (choice === null)
+    return json(
+      { message: "volume か unc のどちらか 1 つを文字列で送ってください" },
+      { status: 400 },
+    );
   try {
-    const body = (await event.request.json().catch(() => ({}))) as {
-      volume?: unknown;
-      unc?: unknown;
-    };
-    return json(await chooseTransferStorage(body));
+    return json(await chooseTransferStorage(choice));
   } catch (error) {
     return failure(error);
   }
+}
+
+/** 本文を読む。`volume` か `unc` のどちらか 1 つだけが文字列であるものを受ける。形が違えば null */
+function readChoice(
+  body: unknown,
+): { volume: string } | { unc: string } | null {
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    return null;
+  const { volume, unc } = body as Record<string, unknown>;
+  if (typeof volume === "string" && unc === undefined) return { volume };
+  if (typeof unc === "string" && volume === undefined) return { unc };
+  return null;
 }
