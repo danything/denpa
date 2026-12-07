@@ -1131,7 +1131,7 @@ describe("コピーせずに使う保存先", () => {
     transfer.cancel();
   });
 
-  test("書き出しに目印ファイルの id が無ければ、denpa フォルダが無いディスクには書かない", async () => {
+  test("書き出しに目印ファイルの id が無ければ、denpa フォルダも確かめた録画も無いディスクには書かない", async () => {
     const where = await prepared("absent");
     const { root, volume } = hdd(`hdd-legacy-gone-${counter}`);
     await chooseTransferStorage({ volume: "E:" }, windows([volume]));
@@ -1140,6 +1140,35 @@ describe("コピーせずに使う保存先", () => {
 
     expect(transfer.swapAtBoot()).toBe("none");
     expect(existsSync(root)).toBe(false);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  test("書き出しに目印ファイルの id が無ければ、空の denpa フォルダだけがある別のディスクには書かない", async () => {
+    const where = await prepared("absent");
+    const { root, volume } = hdd(`hdd-legacy-empty-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    renameSync(root, `${root}.real`);
+    mkdirSync(root);
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  test("確かめた録画と同じ名前でも大きさが違うファイルなら、別のディスクとみなして書かない", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-same-name-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    // 古い機械の目印ファイルは無く、同じ名前で中身の違う録画だけがある
+    rmSync(join(root, storage.markerName(OLD_ID)));
+    writeFileSync(join(root, "シリーズ", "第1話.mkv"), "another video");
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([]);
     expect(existsSync(libraryJson(where))).toBe(false);
     transfer.cancel();
   });

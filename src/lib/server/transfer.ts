@@ -16,7 +16,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { and, asc, count, eq, gt, inArray, or } from "drizzle-orm";
 
@@ -135,6 +135,8 @@ interface FileCheck {
   stored: number;
   /** `stored` で最初に見つかったファイルの、保存先からの相対パス。無ければ null */
   probe: string | null;
+  /** `probe` の大きさ (バイト)。無ければ null */
+  probeSize: number | null;
   /** 無いものの先頭から (名前と DB にある場所) */
   list: { name: string; path: string }[];
 }
@@ -205,6 +207,8 @@ interface ReadyStorage {
   found?: number;
   /** そのとき見つかった録画のうち 1 本の、選んだ場所からの相対パス (`FileCheck.probe`)。`placeMarker` で同じディスクかを見る */
   probe?: string | null;
+  /** `probe` の大きさ (バイト)。`placeMarker` は、ある上に大きさも同じときだけ同じディスクとみなす */
+  probeSize?: number | null;
 }
 
 /** `ready/` の保存先を読む。無ければ null。**読めない中身は例外にする** (起動をやめる。`library.json` と同じ) */
@@ -220,15 +224,16 @@ function readReadyStorage(file: string): ReadyStorage | null {
   const found = raw["found"];
   if (typeof found === "number" && Number.isSafeInteger(found) && found >= 0)
     value.found = found;
-  // 選んだ場所の外を指すものは使わない
+  // 選んだ場所の中を指すかは `placeMarker` が見る
   const probe = raw["probe"];
+  if (typeof probe === "string") value.probe = probe;
+  const probeSize = raw["probeSize"];
   if (
-    typeof probe === "string" &&
-    probe !== "" &&
-    !isAbsolute(probe) &&
-    !probe.split(/[\\/]/).includes("..")
+    typeof probeSize === "number" &&
+    Number.isSafeInteger(probeSize) &&
+    probeSize >= 0
   )
-    value.probe = probe;
+    value.probeSize = probeSize;
   return value;
 }
 
@@ -872,14 +877,18 @@ async function prepare(): Promise<void> {
   writeFileSync(prepared(), JSON.stringify({ manifest, at: Date.now() }));
 }
 
-/** DB にある場所を、この機械の置き場で引く。置き場の外の絶対パスはそのまま */
+/** `base` からの相対パスが、`base` の中を指すか (空・`..` で始まる・絶対パスは外) */
+function insideRelative(rel: string): boolean {
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+/**
+ * DB にある場所を、この機械の置き場で引く。置き場の外の絶対パスはそのまま。
+ * 相対パスでも、`..` で置き場の外を指すものは外と数える
+ */
 function locate(raw: string, base: string): { path: string; outside: boolean } {
-  if (!isAbsolute(raw)) return { path: join(base, raw), outside: false };
-  const rel = relative(base, raw);
-  return {
-    path: raw,
-    outside: rel === "" || rel.startsWith("..") || isAbsolute(rel),
-  };
+  const path = isAbsolute(raw) ? raw : join(base, raw);
+  return { path, outside: !insideRelative(relative(base, path)) };
 }
 
 /** 選んだ保存先 (`storage.json`)。選んでいなければ null */
@@ -920,6 +929,7 @@ function inspect(): CheckResult {
       jobsMissing: 0,
       stored: 0,
       probe: null,
+      probeSize: null,
       list: [],
     };
     const note = (name: string, path: string) => {
@@ -938,7 +948,10 @@ function inspect(): CheckResult {
           const inside = found.find((file) => !file.outside);
           if (inside !== undefined) {
             files.stored++;
-            files.probe ??= relative(encodedDir, inside.path);
+            if (files.probe === null) {
+              files.probe = relative(encodedDir, inside.path);
+              files.probeSize = statSync(inside.path).size;
+            }
           }
           continue;
         }
@@ -1065,6 +1078,7 @@ export function apply(force: boolean): CheckResult {
       id: newId(),
       found: result.files.stored,
       probe: result.files.probe,
+      probeSize: result.files.probeSize,
     };
     if (manifest !== null && "libraryId" in manifest)
       value.previous = isLibraryId(manifest.libraryId)
@@ -1286,13 +1300,35 @@ function emptyAtBoot(path: string): boolean {
 const machineName = () => (process.platform === "darwin" ? "Mac" : "PC");
 
 /**
+ * `probe` を選んだ場所の中のパスにする。選んだ場所の外を指すもの
+ * (空・`..` で始まる・絶対パス・ドライブ文字やストリーム名の `:` を含む) は null
+ */
+function probePath(target: ReadyStorage): string | null {
+  if (typeof target.probe !== "string") return null;
+  const base = resolve(target.path);
+  const path = resolve(base, target.probe);
+  const rel = relative(base, path);
+  return insideRelative(rel) && !rel.includes(":") ? path : null;
+}
+
+/** ファイルの大きさ。無いか読めなければ null */
+function sizeOf(path: string): number | null {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() ? stat.size : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * 選んだ場所に目印ファイルを書く (`swapAtBoot` の 1)。作ってよいのは最後の 1 段 (`denpa`。UNC は入れたパスの最後の段) だけで、
  * 親が無ければ作らない (`storage.missingParent`)。
  *
  * **自分の目印ファイルがまだ無いときは、確かめたときと同じディスクに見えるときだけ書く。** 再起動の間に別のディスクが同じ場所に付くと、
  * 空のディスクを保存先にしてしまうため。同じディスクとみなすのは次のどれか。
  * - 書き出した denpa の目印ファイル (`previous`) がある
- * - 確かめたときに見つかった録画の 1 本 (`probe`) がある
+ * - 確かめたときに見つかった録画の 1 本 (`probe`) が、同じ大きさ (`probeSize`) である。選んだ場所の外を指すものは使わない
  * - 確かめたときに録画が 1 本も見つからなかった (`found` が 0)。このときだけフォルダを作る
  *
  * 書かなければ、画面に出す文と、ログに出す理由
@@ -1307,10 +1343,11 @@ function placeMarker(
   const missing = missingParent(target.path);
   if (missing !== null) return unreachable(missing);
   if (!hasMarker(target.path, target.id)) {
-    const { previous, probe } = target;
+    const { previous } = target;
+    const probe = probePath(target);
     const same =
       (typeof previous === "string" && hasMarker(target.path, previous)) ||
-      (typeof probe === "string" && existsSync(join(target.path, probe)));
+      (probe !== null && sizeOf(probe) === target.probeSize);
     if (!same && target.found !== 0)
       return {
         message: `選んだ保存先 (${target.path}) に、確かめたときのディスクが付いていません。そのディスクを繋いでから ${machineName()} を再起動するか、「取消」を押してください`,
@@ -1319,10 +1356,12 @@ function placeMarker(
             typeof previous === "string"
               ? `${markerName(previous)} がありません`
               : null,
-            typeof probe === "string" ? `${probe} がありません` : null,
+            probe === null
+              ? null
+              : `${probe} が無いか、大きさが ${target.probeSize} バイトではありません`,
           ]
             .filter((part) => part !== null)
-            .join("・") || "確かめたときに見つかった録画を覚えていません",
+            .join("・") || "確かめたときに見つかった録画の記録がありません",
       };
   }
   try {
@@ -1350,7 +1389,8 @@ function removeOrWarn(path: string): void {
 
 /**
  * 選んだ場所に保存先を替える (`swapAtBoot` の 3 と 4)。書き出した denpa の目印ファイルと `.denpa-move` を消すのは、
- * 自分の目印ファイルがあるとき (選んだ場所に繋がっているとき) だけ。消せないものは残して進む。
+ * 自分の目印ファイルがあるとき (選んだ場所に繋がっているとき) だけ。自分と書き出した denpa のほかに目印ファイルがあれば、
+ * `.denpa-move` は消さない (ほかの denpa が移している途中かもしれないため)。消せないものは残して進む。
  * `library.json` を書けないときだけ例外にする (書けないまま進むと、保存先を替えずに入れ替えた DB で動くため)
  */
 function finishStorage(target: ReadyStorage): void {
