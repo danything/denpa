@@ -112,7 +112,7 @@ mock.module("./transcode", () => ({
 const { now, orm } = await import("./db");
 const { services } = await import("./schema");
 const { placeServices } = await import("./fake-channels");
-const { attend } = await import("./live");
+const { attend, warm } = await import("./live");
 const { Connection } = await import("./ws");
 
 orm()
@@ -241,5 +241,58 @@ describe("段を下げる枠が空かないとき", () => {
     expect(usesNow().filter((u) => u.use === "live")).toEqual([]);
 
     a.connection.finish();
+  });
+});
+
+describe("先回りしただけのセッション (`warm`)", () => {
+  const h264 = (rung: number) => ({
+    ...tune(rung),
+    codec: "h264",
+    playable: ["h264"],
+  });
+
+  /** 段 0 の変換を数えているものが無くなるまで待つ (前のテストのセッションが終わるのを待つ) */
+  async function settled(): Promise<void> {
+    await until(() => usesNow().length === 0);
+  }
+
+  test("開いてすぐ段を下げても、先回りした段 0 の変換を枠に数えない", async () => {
+    measured = true;
+    await settled();
+    warm("CATV", "QC30", SERVICE, undefined, "h264");
+    await until(() => usesNow().some((u) => u.use === "live"));
+
+    const a = viewer();
+    a.connection.onmessage?.(h264(3));
+    expect(a.notices[0]).toMatchObject({ type: "tuned", rung: 3 });
+    expect(a.notices).not.toContainEqual(
+      expect.objectContaining({ type: "notice" }),
+    );
+    // チューナーを使えたら、先回りしたものを止める (`dropWarm`)。残るのは段 3 の枠だけ
+    await until(() => !usesNow().some((u) => u.use === "live"));
+    expect(transcodesInUse()).toBe(1);
+
+    a.connection.finish();
+  });
+
+  test("先回りしたセッションに誰かが入っていれば、今までどおり枠に数える", async () => {
+    measured = true;
+    await settled();
+    warm("CATV", "QC30", SERVICE, undefined, "h264");
+    await until(() => usesNow().some((u) => u.use === "live"));
+    // b が先回りしたものと同じ段 0 の H.264 で観る (同じセッションに入る)
+    const b = viewer();
+    b.connection.onmessage?.(h264(0));
+    expect(b.notices[0]).toMatchObject({ type: "tuned", rung: 0 });
+
+    const a = viewer();
+    a.connection.onmessage?.(h264(3));
+    expect(a.notices[0]).toMatchObject({ type: "tuned", rung: 0 });
+    expect(a.notices).toContainEqual(
+      expect.objectContaining({ type: "notice" }),
+    );
+
+    a.connection.finish();
+    b.connection.finish();
   });
 });
