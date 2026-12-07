@@ -23,6 +23,35 @@ export class Stopped extends Error {
   }
 }
 
+/**
+ * 1 回の読み書きを待つ長さの上限 (ms)。応答しない NAS・外れかけのディスクで、コピーが終わらないまま残らないため。
+ * 置く処理は 1 本ずつ順に流すので (`recorder.placeRecorded`)、1 本が止まるとあとの録画も置けなくなる
+ */
+export const STALL_MS = 2 * 60_000;
+
+/** `task` が `STALL_MS` のうちに終わらなければ失敗にする */
+async function stalled<T>(task: Promise<T>, path: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `${path} の読み書きが ${STALL_MS / 60_000} 分進まないため、止めました`,
+              ),
+            ),
+          STALL_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface CopyOptions {
   /** 合わせる更新時刻 (ms)。無ければ元の更新時刻 */
   mtimeMs?: number;
@@ -56,15 +85,18 @@ export async function copyFile(
       const buffer = Buffer.allocUnsafe(CHUNK);
       for (;;) {
         if (options.abort?.stopped === true) throw new Stopped();
-        const { bytesRead } = await input.read(buffer, 0, CHUNK, written);
+        const { bytesRead } = await stalled(
+          input.read(buffer, 0, CHUNK, written),
+          from,
+        );
         if (bytesRead === 0) break;
-        await output.write(buffer, 0, bytesRead);
+        await stalled(output.write(buffer, 0, bytesRead), to);
         written += bytesRead;
         options.onBytes?.(bytesRead);
       }
-      await output.sync();
+      await stalled(output.sync(), to);
     } finally {
-      await output.close();
+      await stalled(output.close(), to);
     }
   } catch (thrown) {
     await rm(temporary, { force: true });
@@ -92,7 +124,7 @@ export async function copyFile(
 export async function placeFile(from: string, to: string): Promise<void> {
   ensureDir(dirname(to));
   try {
-    await rename(from, to);
+    await stalled(rename(from, to), to);
     return;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;

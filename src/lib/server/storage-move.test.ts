@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -88,6 +89,7 @@ afterEach(async () => {
   storage.setSwitching(false);
   rmSync(libraryFile(), { force: true });
   rmSync(move.listFile(), { force: true });
+  rmSync(move.switchFailedFile(), { force: true });
   load("win32");
 });
 
@@ -849,6 +851,26 @@ describe("保存先に置く (同じ名前・消された録画・落ちたあ�
       collectFiles(current).filter((rel) => rel.endsWith(".m2ts")),
     ).toHaveLength(1);
   });
+
+  test("同じボリュームで rename したあと行を書く前に落ちた録画は、録ったときの大きさで見つけて使う", async () => {
+    chosen();
+    const { placeRecorded } = await import("./recorder");
+    const { libraryCandidates } = await import("./library");
+    const ts = waiting(1, "aaa");
+    orm()
+      .update(recordings)
+      .set({ ts_size: 3 })
+      .where(eq(recordings.id, 1))
+      .run();
+    const recording = orm().select().from(recordings).get()!;
+    const [bare] = libraryCandidates(recording, ".m2ts");
+    put(dirname(bare!), basename(bare!), "aaa");
+    rmSync(ts);
+    expect(await placeRecorded(1)).toBe(true);
+    const got = orm().select().from(recordings).get()!;
+    expect(got.library_path).toBe(bare!);
+    expect(got.ts_path).toBeNull();
+  });
 });
 
 /** 目印ファイルを除いた、置き場のファイル */
@@ -940,7 +962,7 @@ describe("最後の 1 周 (続き)", () => {
 });
 
 describe("移している途中に、別の場所へ移さずに切り替える", () => {
-  test("library.json を書けたら、移す先に写したものと目印ファイルを消し、一覧を消す", async () => {
+  test("library.json を書けたら、移す先の目印ファイルと一覧を消し、写したものは残す", async () => {
     chosen();
     put(current, "a.mkv", "aaa");
     await startAndSettle(next);
@@ -957,7 +979,11 @@ describe("移している途中に、別の場所へ移さずに切り替える"
     expect(restarts).toBe(1);
     expect(currentFile()?.path).toBe(other);
     expect(currentFile()?.move).toBeUndefined();
-    expect(existsSync(join(next, "a.mkv"))).toBe(false);
+    // 壊れた前の保存先の、残っている唯一のコピーかもしれないので残す
+    expect(readFileSync(join(next, "a.mkv"), "utf8")).toBe("aaa");
+    expect(
+      readdirSync(next).filter((name) => name.startsWith(".denpa-library-")),
+    ).toEqual([]);
     expect(existsSync(move.listFile())).toBe(false);
     // 元の保存先のものは消さない
     expect(existsSync(join(current, "a.mkv"))).toBe(true);
@@ -979,5 +1005,47 @@ describe("移動の一覧の鍵", () => {
     }
     // ほかの OS では別のファイル
     expect(move.readList().entries.size).toBe(1);
+  });
+});
+
+describe("最後の 1 周が思わぬ例外で失敗したとき", () => {
+  test("1 度目は記録して再起動し、2 度目は 503 を外さずに前の保存先へ戻して記録を消す", async () => {
+    await switched();
+    restarts = 0;
+    const real = storage.saveFile;
+    // 確定の書き込み (stage を delete にする) だけを失敗させる
+    const fail = () =>
+      spyOn(storage, "saveFile").mockImplementationOnce(() => {
+        throw new Error("書けません");
+      });
+    let spy = fail();
+    try {
+      expect(await move.finalPass()).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(restarts).toBe(1);
+    expect(readFileSync(move.switchFailedFile(), "utf8")).toBe(current);
+    expect(currentFile()?.cleanup?.stage).toBe("sync");
+    expect(storage.isSwitching()).toBe(true);
+
+    move.resetForTest();
+    spy = fail();
+    try {
+      expect(await move.finalPass()).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(storage.saveFile).toBe(real);
+    expect(restarts).toBe(2);
+    const file = currentFile()!;
+    expect(file.path).toBe(current);
+    expect(file.id).toBe(OLD);
+    expect(file.cleanup).toBeUndefined();
+    expect(file.move?.state).toBe("stopped");
+    expect(file.move?.reason).toContain("書けません");
+    // 再起動を待つ間も、新しい保存先へ録画を置かない
+    expect(storage.isSwitching()).toBe(true);
+    expect(existsSync(move.switchFailedFile())).toBe(false);
   });
 });

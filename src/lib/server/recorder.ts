@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname, extname } from "node:path";
 
 import type { EitEvent } from "@danything/arib/eit";
@@ -1097,10 +1097,12 @@ function finish(recordingId: number, size: number): void {
 /** 置いている途中と、置くのを待っている録画。5 分ごとの確認が同じ録画を 2 回置かないため */
 const placing = new Set<number>();
 /**
- * 置く処理を 1 本ずつ流す鎖。名前を決めてから行を書くまでの間に、同じ名前の別の録画が同じ置き場のパス
- * (と書きかけの `.denpa-move`) に書かないため
+ * 置く処理を 1 本ずつ順に流すための Promise (最後に足した処理が終わると解決する)。名前を決めてから行を書くまでの間に、
+ * 同じ名前の別の録画が同じ置き場のパス (と書きかけの `.denpa-move`) に書かないため。
+ * 1 本が止まると、あとの録画も置けなくなる。止まったままにならないよう、コピーの 1 回の読み書きは
+ * `storage-copy.STALL_MS` で打ち切る
  */
-let placeChain: Promise<unknown> = Promise.resolve();
+let placeQueue: Promise<unknown> = Promise.resolve();
 
 /** 置いている途中か、置くのを待っている録画があるか (保存先の切り替えを待たせる。`storage-move.waitingFor`) */
 export function placingRecordings(): boolean {
@@ -1110,26 +1112,28 @@ export function placingRecordings(): boolean {
 /**
  * **エンコードしない録画と映像の無い録画を保存先に置く** (`place_pending` が立っているもの)。
  * フォルダは `storage.ensureDir` で作り、ボリュームが違えば非同期でコピーする (`storage-copy.placeFile`)。
- * 保存先に繋がらなければ置かずに待つ (印は立てたまま)。置く処理は 1 本ずつ流す (`placeChain`)
+ * 保存先に繋がらなければ置かずに待つ (印は立てたまま)。置く処理は 1 本ずつ順に流す (`placeQueue`)
  *
  * @returns 置けたら true
  */
 export function placeRecorded(recordingId: number): Promise<boolean> {
   if (placing.has(recordingId)) return Promise.resolve(false);
   placing.add(recordingId);
-  const run = placeChain
+  const run = placeQueue
     .then(() => placeOne(recordingId))
     .finally(() => placing.delete(recordingId));
-  placeChain = run.catch(() => undefined);
+  placeQueue = run.catch(() => undefined);
   return run;
 }
 
 /**
  * 置き場にもう置いてあるものを探す。落ちる前に途中まで置いていた録画で、2 本目を作らないため。
- * 名前の候補 (`libraryCandidates`) にあり、大きさが元の TS と同じで、どの行も指していないものを返す
+ * 名前の候補 (`libraryCandidates`) にあり、大きさが元の TS と同じで、どの行も指していないものを返す。
+ * 同じボリュームで rename したあと行を書く前に落ちると元の TS が無いので、そのときは録ったときに測った大きさ (`ts_size`) と比べる
  */
 function placedBefore(recording: Recording, ts: string): string | null {
-  const size = fileSize(ts);
+  const size =
+    fileSize(ts) ?? (recording.ts_size > 0 ? recording.ts_size : null);
   if (size === null) return null;
   for (const candidate of libraryCandidates(recording, extname(ts))) {
     if (fileSize(candidate) !== size) continue;
@@ -1167,7 +1171,6 @@ async function placeOne(recordingId: number): Promise<boolean> {
   }
   const ts = recording.ts_path;
   const program = aribServiceId(recording.service_id);
-  const { video } = recordedMedia(ts, program);
   const before = placedBefore(recording, ts);
   // 拡張子 (伝送の形式) はそのまま (`.m2ts`・`.mmts`)
   const dest = before ?? libraryPath(recording, extname(ts));
@@ -1177,7 +1180,7 @@ async function placeOne(recordingId: number): Promise<boolean> {
       console.log(
         `[recorder] 録画 ${recording.id} は ${dest} に置いてあったので、それを使います`,
       );
-      removeIfExists(ts);
+      if (existsSync(ts)) removeIfExists(ts);
     }
   } catch (error) {
     if (error instanceof StorageUnreachable) {
@@ -1217,6 +1220,7 @@ async function placeOne(recordingId: number): Promise<boolean> {
    * 4K の局の録画 (TLV) は ffmpeg が読めないので、サムネイルを作らない (エンコードすれば、詰め替えた MP4 から作る。`encoder.ts`)。
    * TS で送る 4K の局の録画は、縮めて SDR に直して取る (`encoder.encodeInput` の `uhd`)。映像の無い録画には作るものが無い
    */
+  const { video } = recordedMedia(dest, program);
   const kind = encodeInput(dest, program);
   if (!video) {
     /*
@@ -1257,7 +1261,16 @@ export async function placePending(): Promise<number> {
     )
     .all();
   let placed = 0;
-  for (const { id } of waiting) if (await placeRecorded(id)) placed++;
+  // 1 本が例外で落ちても、残りは置く
+  for (const { id } of waiting) {
+    try {
+      if (await placeRecorded(id)) placed++;
+    } catch (error) {
+      console.warn(
+        `[recorder] 録画 ${id} を保存先に置けませんでした: ${String(error)}`,
+      );
+    }
+  }
   return placed;
 }
 

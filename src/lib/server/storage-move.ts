@@ -726,7 +726,7 @@ function clearPartials(move: LibraryMove): void {
 }
 
 /**
- * 移す先に写したものを消す (中断・止まった移動とは別の場所へ移さずに切り替えたとき)。移す先に `move.id` の目印ファイルが
+ * 移す先に写したものを消す (`cancelMove`)。移す先に `move.id` の目印ファイルが
  * あるときだけ、移動の一覧にあるもの (「前からあった」ものを除く) と書きかけ・目印ファイルを消す。一覧は消さない (呼ぶ側が消す)
  */
 function discardMoved(move: LibraryMove): void {
@@ -866,12 +866,21 @@ async function tryPending(): Promise<void> {
       wrote = join(to, markerName(id));
       saveFile({ path: to, id, detach: config.encodedDir });
       wrote = null;
+      /*
+       * 止まった移動の先からは、書きかけと `move.id` の目印ファイルだけを消す。写したものは残す。
+       * 別の場所を選んだときは、壊れた前の保存先の、残っている唯一のコピーかもしれないため
+       */
       tidy = () => {
-        if (move !== undefined && samePath(to, move.to)) {
-          for (const { rel: entry } of readList().entries.values())
-            rmSync(`${join(move.to, entry)}${PARTIAL}`, { force: true });
-          rmSync(join(move.to, markerName(move.id)), { force: true });
-        } else if (move !== undefined) discardMoved(move);
+        if (move !== undefined) {
+          const chosenMoveTo = samePath(to, move.to);
+          if (chosenMoveTo || hasMarker(move.to, move.id)) {
+            for (const { rel: entry } of readList().entries.values())
+              rmSync(`${join(move.to, entry)}${PARTIAL}`, { force: true });
+            rmSync(join(move.to, markerName(move.id)), { force: true });
+          }
+          if (!chosenMoveTo)
+            console.log(`[storage] ${move.to} に写した録画は残します`);
+        }
         // 一覧は library.json を書けたあとに消す
         removeList();
       };
@@ -1127,7 +1136,7 @@ type Rewrite =
  * ファイルがあるか。無い (ENOENT・ENOTDIR) ときだけ false。**ほかの理由 (権限・読み取りの失敗) で読めなければ例外にする。**
  * 読めないファイルを「無い」と読んで、行を削除済みにしないため
  */
-function foundInPass(path: string): boolean {
+function existsOrThrow(path: string): boolean {
   try {
     statSync(path);
     return true;
@@ -1179,9 +1188,9 @@ export function rewriteDetached(): boolean {
   const plans: Rewrite[] = [];
   try {
     const here = (value: string | null) =>
-      relative(value) && foundInPass(join(config.encodedDir, value));
+      relative(value) && existsOrThrow(join(config.encodedDir, value));
     const missing = (value: string | null) =>
-      relative(value) && !foundInPass(join(config.encodedDir, value));
+      relative(value) && !existsOrThrow(join(config.encodedDir, value));
     for (const row of rows) {
       const hevc = missing(row.hevc_path) ? null : row.hevc_path;
       const alt = missing(row.alt_path) ? null : row.alt_path;
@@ -1283,38 +1292,55 @@ export async function finalPass(): Promise<boolean> {
     `[storage] 前の保存先 (${cleanup.from}) と突き合わせ直しています`,
   );
   /*
-   * 思わぬ例外でも、503 を返したまま残らないようにする。1 度目は `cleanup.failed` を書いて再起動する。
-   * 同じ cleanup で 2 度目なら、再起動を繰り返さないよう「確定しない」と同じく前の保存先に戻す
+   * 思わぬ例外 (ほとんどは library.json を書けない) でも、503 を返したまま残らないようにする。
+   * 1 度目は失敗したことを library.json の外 (`switchFailedFile`) に書いて再起動する。
+   * 同じ前の保存先で 2 度目なら、再起動を繰り返さないよう「確定しない」と同じく前の保存先に戻す。
+   * 戻す間も 503 は外さない。再起動を待つ間 (録画が終わるまで) に、新しい保存先へ録画を置かないため
    */
   try {
-    return await confirmOrRevert(file, library.id, cleanup);
+    const confirmed = await confirmOrRevert(file, library.id, cleanup);
+    rmSync(switchFailedFile(), { force: true });
+    return confirmed;
   } catch (thrown) {
     const reason = `切り替えられませんでした (${(thrown as Error).message})`;
-    if (cleanup.failed !== true) {
+    if (!failedBefore(cleanup.from)) {
       console.error(
         `[storage] 保存先の切り替えの途中で失敗しました。再起動します: ${reason}`,
       );
       try {
-        saveFile({
-          ...(currentFile() ?? file),
-          cleanup: { ...cleanup, failed: true },
-        });
+        writeFileSync(switchFailedFile(), cleanup.from);
       } catch (error) {
-        console.error(`[storage] library.json を書けませんでした: ${error}`);
+        console.error(`[storage] 失敗したことを記録できませんでした: ${error}`);
       }
       restarting = true;
       restart();
       return false;
     }
-    setSwitching(false);
     console.error(
       `[storage] 保存先の切り替えに 2 度続けて失敗したため、前の保存先に戻します: ${reason}`,
     );
     try {
       revert(file, library.id, cleanup, reason);
+      rmSync(switchFailedFile(), { force: true });
     } catch (error) {
+      // 戻せなければ再起動もしないので、503 を外す
+      setSwitching(false);
       console.error(`[storage] 前の保存先に戻せませんでした: ${error}`);
     }
+    return false;
+  }
+}
+
+/** 最後の 1 周が思わぬ例外で失敗したときに、前の保存先のパスを書くファイル (DB の隣) */
+export function switchFailedFile(): string {
+  return join(dirname(config.dbPath), "library-switch-failed");
+}
+
+/** 同じ前の保存先で、最後の 1 周が前にも思わぬ例外で失敗したか */
+function failedBefore(from: string): boolean {
+  try {
+    return readFileSync(switchFailedFile(), "utf8") === from;
+  } catch {
     return false;
   }
 }
@@ -1372,8 +1398,7 @@ async function confirmOrRevert(
     return false;
   }
   const { move: _, ...rest } = file;
-  const { failed: __, ...kept } = cleanup;
-  saveFile({ ...rest, cleanup: { ...kept, stage: "delete" } });
+  saveFile({ ...rest, cleanup: { ...cleanup, stage: "delete" } });
   setSwitching(false);
   console.log(`[storage] 保存先を ${config.encodedDir} に切り替えました`);
   return true;
