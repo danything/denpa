@@ -1421,13 +1421,24 @@ function transcodePlaces(
  * どこにも残りが無ければ残りで選ばない (使える最初の GPU)。選び方が替わると、同じ段のセッションを共有できなくなるため
  * (断るかは `attend` が決める)。順番 (`liveTurn`) は進めない
  */
-function roomyLiveHw(codec: LiveCodec, interlaced: boolean): LiveHw | null {
+function roomyLiveHw(
+  codec: LiveCodec,
+  interlaced: boolean,
+  except: readonly Held[] = [],
+): LiveHw | null {
   const gpus = transcodePlaces(codec, 1, interlaced, 0).filter(
     (p) => p.hw !== null,
   );
-  const roomy = gpus.find((p) => transcodeRoom(p.place, codec) > 0);
+  const roomy = gpus.find((p) => transcodeRoom(p.place, codec, except) > 0);
   if (roomy !== undefined) return roomy.hw;
-  return transcodeRoom(CPU, "h264") > 0 ? null : (gpus[0]?.hw ?? null);
+  return transcodeRoom(CPU, "h264", except) > 0 ? null : (gpus[0]?.hw ?? null);
+}
+
+/** 除くもの (`except`) を数えずに選ぶ `roomyLiveHw` (`rungCodec` の `pick`)。除くものが無ければ既定のまま */
+function roomyExcept(except: readonly Held[]): Parameters<typeof rungCodec>[2] {
+  return except.length === 0
+    ? undefined
+    : (codec, interlaced) => roomyLiveHw(codec, interlaced, except);
 }
 
 /** そのコーデックと段の変換を、あと何本始められるか (場所ごとの残りのいちばん大きいもの。`attend` の `rungPlan`) */
@@ -1494,9 +1505,11 @@ export function holdTranscode(
   codec: LiveCodec,
   rung: Rung = 0,
   interlaced = true,
+  /** 数えないもの (`attend` の先回りしただけのセッション。`idleWarmUses`) */
+  except: readonly Held[] = [],
 ): Slot | null {
   const pick = transcodePlaces(codec, rung, interlaced, liveTurn++).find(
-    (p) => transcodeRoom(p.place, codec) > 0,
+    (p) => transcodeRoom(p.place, codec, except) > 0,
   );
   if (pick === undefined) return null;
   return slotOf(holdUse(pick.place, "transcode", codec), pick.hw);
@@ -2470,11 +2483,16 @@ class Session {
              * 端末が再生できる形式を送っていなければ (画面の WebSocket・`?playable=` の無い HTTP)、どの端末でも再生できる H.264
              */
             const was = this.codec;
+            /*
+             * 先回りしただけのセッションが残っていれば、GPU の残りに数えない (`idleWarmUses`)。
+             * HTTP のライブも通るが、先回りしたものは `WARM_WAIT` (8 秒) で終わるので、ずれるのはその間だけ
+             */
             this.codec = hevcTsCodec(
               this.codec,
               this.rung,
               this.source === undefined,
               this.playable,
+              roomyExcept(idleWarmUses(this.serviceId, this)),
             );
             const lowered = this.codec !== was;
             if (lowered) {
@@ -4668,6 +4686,29 @@ const WARM_WAIT = 8_000;
 const warmed = new Set<Session>();
 
 /**
+ * **その局を先回りしただけで、まだ誰も観ていないセッション** (`warm`)。脇から字幕かデータ放送だけ受け取っている人は数えない
+ * (`Session.empty`)。先回りしていない普通のセッションは、映像を観る人が抜けても含めない
+ */
+function idleWarm(serviceId: number): Session[] {
+  return [...warmed].filter(
+    (session) =>
+      session.serviceId === serviceId && session.alive && session.empty,
+  );
+}
+
+/**
+ * **先回りしただけのセッションが数えている変換** (`Session.counted`)。段を下げた変換の枠を数えるときに除く (`attend`・
+ * `Session.runEncode`)。先回りしたものは画面へ送っておらず、画面のリクエストがチューナーを使えた時点で終える (`dropWarm`) ので、
+ * 枠を使っているものとして数えると、変換の枠が小さい機械では開いた直後に段を下げられず、GPU も埋まって見えて
+ * ソフトウェアの H.264 を選ぶ。終えるまで、長くても誰も来ないときに終える `WARM_WAIT` (8 秒) までは ffmpeg が重なる
+ */
+function idleWarmUses(serviceId: number, besides?: Session): Held[] {
+  return idleWarm(serviceId)
+    .filter((session) => session !== besides)
+    .flatMap((session) => session.counted);
+}
+
+/**
  * **画面が先回りと違う形式をリクエストしたら、先回りしたセッションを終える。**
  *
  * 先回りの形式はサーバの推定 (`viewing.warmFormat`) で、画面が決めた形式と食い違うことがある (MPEG-2 をデコードできない
@@ -4680,10 +4721,7 @@ const warmed = new Set<Session>();
  * @param by 画面がリクエストしたセッション。先回りしたものに入ったのなら、それは誰かが観ているので終えない
  */
 function dropWarm(serviceId: number, by: Session): void {
-  const idle = [...warmed].filter(
-    (session) =>
-      session !== by && session.serviceId === serviceId && session.empty,
-  );
+  const idle = idleWarm(serviceId).filter((session) => session !== by);
   if (idle.length === 0) return;
   by.whenTuned(() => {
     for (const session of idle) if (session.empty) session.stop();
@@ -5082,10 +5120,15 @@ export function attend(connection: Connection): void {
      * 音声だけは段で音声のビットレートだけを下げる (`audioArgs`)。映像をエンコードしないので枠は使わない
      */
     let rung: Rung = raw || !video ? 0 : asked.rung;
+    /*
+     * 先回りしただけのセッションが数えている変換は、段を下げた変換の枠に数えない (`idleWarmUses`)。開いた直後に段を下げても
+     * 断られず、GPU も埋まって見えない。いま観ているセッションが先回りしたものなら、観ている人がいるので含めない
+     */
+    const idle = rung === 0 ? [] : idleWarmUses(serviceId);
     let codec: StreamCodec =
       rung === 0 || plain === "audio"
         ? plain
-        : liveRungCodec(asked.playable, broadcast);
+        : liveRungCodec(asked.playable, broadcast, roomyExcept(idle));
 
     const now = nowPlaying(
       serviceId,
@@ -5143,7 +5186,7 @@ export function attend(connection: Connection): void {
       const plan = rungPlan({
         shared: shared(),
         // 選べる場所 (GPU・ソフトウェア) ごとの残りのいちばん大きいもの
-        room: transcodeRoomFor(lowered, rung, interlaced),
+        room: transcodeRoomFor(lowered, rung, interlaced, idle),
         /*
          * 抜けたときの残り。段を下げたセッションは枠が空き、段 0 のライブも、並べられる本数を測ったあとはそのエンコードが空く
          * (数えないと、本数が小さい機械で段 0 のライブが残りを使い切り、回線が悪くても段を下げられない)。
@@ -5155,7 +5198,10 @@ export function attend(connection: Connection): void {
           current.codec !== "audio" &&
           current.alone(viewer) &&
           (current.rung !== 0 || perDevice())
-            ? transcodeRoomFor(lowered, rung, interlaced, current.counted)
+            ? transcodeRoomFor(lowered, rung, interlaced, [
+                ...current.counted,
+                ...idle,
+              ])
             : null,
       });
       if (plan === "leave") leave();
@@ -5164,7 +5210,7 @@ export function attend(connection: Connection): void {
         plan === "stay"
           ? null
           : rungSlot(rungNow, shared(), () =>
-              holdTranscode(lowered, rungNow, interlaced),
+              holdTranscode(lowered, rungNow, interlaced, idle),
             );
       if (release === null) {
         refused = true;
