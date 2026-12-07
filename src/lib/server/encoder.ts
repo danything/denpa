@@ -277,7 +277,7 @@ function wayName(way: HwWay | undefined): string {
 
 /**
  * エンコードするコーデックの並び。**先頭 (1 本目) が CM を一緒に探す。** 選んだもの (AV1 → H.265 → H.264 の順。
- * `settings.parseCodecs`) のまま、H.265 をエンコードできる GPU が無ければ H.265 は外す (ソフトウェアのエンコーダを組んでいない)
+ * `settings.parseCodecs`) のまま、H.265 をエンコードできる GPU が無ければ H.265 は外す (録画はソフトウェアで H.265 をエンコードしない)
  */
 export function encodeOrder(
   chosen: readonly HwCodec[],
@@ -371,7 +371,7 @@ export function videoArgs(
    * **8bit で出す** (10bit は 2% 小さいだけで 15% 遅く、Main10 をデコードできる相手が要る)。
    * 実測は docs/encode.md「10bit では出しません」
    *
-   * **H.265 はソフトウェアでエンコードしない** (libx265 を組んでいない。GPU が全部落ちたら、その 1 本は失敗にする。
+   * **H.265 はソフトウェアでエンコードしない** (libx265 は録画に使わない。GPU が全部落ちたら、その 1 本は失敗にする。
    * `runJob` の `encodeWays`)。ここに来るのは呼ぶ側の誤りなので、別のコーデックにせず例外にする
    */
   if (codec === "hevc")

@@ -121,7 +121,7 @@ denpa)
     # ライブと録画の変換 (live.ts・playback.ts)。fMP4、主音声だけ、H.264 の mkv の変換、音声だけ
     ff -i in.ts -vf bwdif=mode=send_frame -af "pan=stereo|c0=c0|c1=c0" -c:v libx264 -preset ultrafast -g 60 \
         -c:a aac -b:a 256k -ac 2 -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof live.mp4
-    # AV1 を再生できない端末に送るライブの H.265 (libx265。hev1 で書かせ、サーバが hvc1 にして配る)
+    # AV1 を再生できない端末に送るライブの H.265 の引数 (libx265。GPU の H.265 と同じく hev1 で書かせる)
     ff -i in.ts -vf bwdif=mode=send_frame,format=yuv420p -c:v libx265 -preset ultrafast -tune zerolatency \
         -x265-params open-gop=0:log-level=warning -tag:v hev1 -g 60 -c:a aac -b:a 256k -ac 2 \
         -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof live-hevc.mp4

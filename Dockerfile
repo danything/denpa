@@ -195,7 +195,9 @@ ENV CURL="curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-time
 # libc6-dev が連れてくる linux-libc-dev) だけで、ライブラリは足さない。configure は自分で見つけるが、
 # 見つからないまま組み上がらないよう `--enable-v4l2-m2m` で求め、組んだあとにエンコーダがあるかも見る。
 # /dev/video* が無ければ試さないだけ
-ENV DEV="curl ca-certificates build-essential cmake pkg-config nasm patch zlib1g-dev libx264-dev libx265-dev libdav1d-dev libva-dev libzimg-dev"
+#
+# libnuma-dev は libx265 のため。`--pkg-config-flags="--static"` で組むので、x265.pc の Libs.private にある `-lnuma` も繋ぐ
+ENV DEV="curl ca-certificates build-essential cmake pkg-config nasm patch zlib1g-dev libx264-dev libx265-dev libnuma-dev libdav1d-dev libva-dev libzimg-dev"
 
 # renovate: datasource=github-tags depName=FFmpeg/FFmpeg extractVersion=^n(?<version>.*)$
 ENV FFMPEG_VERSION=9.1
@@ -295,6 +297,7 @@ RUN case "${TARGETARCH}" in \
       --enable-libopus \
       --enable-libsvtav1 \
       --enable-libx264 \
+      --enable-libx265 \
       --enable-libdav1d \
       --enable-libzimg \
       --enable-vaapi \
