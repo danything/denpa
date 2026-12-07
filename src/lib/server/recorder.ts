@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { existsSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, type Stats, statSync } from "node:fs";
 import { dirname, extname } from "node:path";
 
 import type { EitEvent } from "@danything/arib/eit";
@@ -1130,14 +1130,19 @@ export function placeRecorded(recordingId: number): Promise<boolean> {
 /**
  * 保存先にもう置いてあるものを探す。落ちる前に途中まで置いていた録画で、2 本目を作らないため。
  * 名前の候補 (`libraryCandidates`) にあり、大きさが元の TS と同じで、どの行も指していないものを返す。
+ * 元の TS があるときは、更新時刻も 2 秒の違いまで同じかを見る (コピーは更新時刻を元に合わせるため。2 秒は FAT の刻み)。
  * 同じボリュームで rename したあと行を書く前に落ちると元の TS が無いので、そのときは録ったときに測った大きさ (`ts_size`) と比べる
  */
 function placedBefore(recording: Recording, ts: string): string | null {
+  const source = statOrNull(ts);
   const size =
-    fileSize(ts) ?? (recording.ts_size > 0 ? recording.ts_size : null);
+    source?.size ?? (recording.ts_size > 0 ? recording.ts_size : null);
   if (size === null) return null;
   for (const candidate of libraryCandidates(recording, extname(ts))) {
-    if (fileSize(candidate) !== size) continue;
+    const placed = statOrNull(candidate);
+    if (placed === null || placed.size !== size) continue;
+    if (source !== null && Math.abs(placed.mtimeMs - source.mtimeMs) > 2000)
+      continue;
     const owner = orm()
       .select({ id: recordings.id })
       .from(recordings)
@@ -1153,6 +1158,14 @@ function placedBefore(recording: Recording, ts: string): string | null {
     if (owner === undefined) return candidate;
   }
   return null;
+}
+
+function statOrNull(path: string): Stats | null {
+  try {
+    return statSync(path);
+  } catch {
+    return null;
+  }
 }
 
 /** 元の TS が無いか。RAW_DIR があって、TS だけが無い (ENOENT) ときだけ true。ほかの理由で読めなければ待つ */

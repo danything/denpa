@@ -127,6 +127,10 @@ export async function copyFile(
     }
   } catch (thrown) {
     failure = thrown;
+    /*
+     * 打ち切ったあとも元の読み書きは終わっていないことがあり、Windows ではこの削除が失敗して `.denpa-move` が残る。
+     * 残ったものは次の周の書きかけの片付け (`partials`) が消す
+     */
     await stalled(rm(temporary, { force: true }), temporary, "削除").catch(
       () => {},
     );
@@ -136,7 +140,9 @@ export async function copyFile(
   }
   const size = (await stat(temporary)).size;
   if (size !== written || size !== source.size) {
-    await rm(temporary, { force: true });
+    await stalled(rm(temporary, { force: true }), temporary, "削除").catch(
+      () => {},
+    );
     throw new Error(
       `${to} の大きさが合いません (書いた ${size} バイト・元 ${source.size} バイト)`,
     );

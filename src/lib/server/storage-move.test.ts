@@ -852,6 +852,23 @@ describe("保存先に置く (同じ名前・消された録画・落ちたあ�
     ).toHaveLength(1);
   });
 
+  test("大きさが同じでも更新時刻が元の TS と違うものは使わず、別の名前で置く", async () => {
+    chosen();
+    const { placeRecorded } = await import("./recorder");
+    const { libraryCandidates } = await import("./library");
+    waiting(1, "aaa");
+    const recording = orm().select().from(recordings).get()!;
+    const [bare] = libraryCandidates(recording, ".m2ts");
+    put(dirname(bare!), basename(bare!), "bbb");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(bare!, old, old);
+    expect(await placeRecorded(1)).toBe(true);
+    const placed = orm().select().from(recordings).get()!.library_path;
+    expect(placed).not.toBe(bare!);
+    expect(readFileSync(bare!, "utf8")).toBe("bbb");
+    expect(readFileSync(placed!, "utf8")).toBe("aaa");
+  });
+
   test("同じボリュームで rename したあと行を書く前に落ちた録画は、録ったときの大きさで見つけて使う", async () => {
     chosen();
     const { placeRecorded } = await import("./recorder");
