@@ -14,6 +14,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
+import { stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { and, asc, count, eq, gt, inArray, or } from "drizzle-orm";
@@ -898,11 +899,41 @@ function chosenStorage(): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
+/** ファイルがあるかと、ふつうのファイルならその大きさ (`inspect` が見るもの) */
+interface Seen {
+  exists: boolean;
+  size: number | null;
+}
+
+const MISSING: Seen = { exists: false, size: null };
+
+function lookSync(path: string): Seen {
+  try {
+    const found = statSync(path);
+    return { exists: true, size: found.isFile() ? found.size : null };
+  } catch {
+    return MISSING;
+  }
+}
+
+async function lookAsync(path: string): Promise<Seen> {
+  try {
+    const found = await stat(path);
+    return { exists: true, size: found.isFile() ? found.size : null };
+  } catch {
+    return MISSING;
+  }
+}
+
 /**
  * 写しの件数と、録画のファイルが置き場にあるか。コピーせずに使う保存先を選んでいれば (`storage.json`)、
- * エンコードしたものはそこで探す。選んでいなければこの機械の `ENCODED_DIR` で探す
+ * エンコードしたものはそこで探す。選んでいなければこの機械の `ENCODED_DIR` で探す。
+ * ファイルを見るのは `look` (ふだんは同期。選んだ場所を確かめるときは `inspectAsync` が先に集めて渡す)
  */
-function inspect(storage: string | null = chosenStorage()): CheckResult {
+function inspect(
+  storage: string | null = chosenStorage(),
+  look: (path: string) => Seen = lookSync,
+): CheckResult {
   const encodedDir = storage ?? config.encodedDir;
   const manifest =
     readJson<{ manifest: Manifest | null }>(prepared())?.manifest ?? null;
@@ -942,7 +973,9 @@ function inspect(storage: string | null = chosenStorage()): CheckResult {
         const others = [row.hevc_path, row.alt_path].flatMap((path) =>
           path === null ? [] : [locate(path, encodedDir)],
         );
-        const found = [main, ...others].filter((file) => existsSync(file.path));
+        const found = [main, ...others].filter(
+          (file) => look(file.path).exists,
+        );
         if (found.length > 0) {
           files.present++;
           const inside = found.find((file) => !file.outside);
@@ -950,7 +983,7 @@ function inspect(storage: string | null = chosenStorage()): CheckResult {
             files.stored++;
             // 起動のときに `placeMarker` が捨てるものは選ばない。見たあとで消えたものも飛ばす
             const rel = relative(encodedDir, inside.path);
-            const size = fileSize(inside.path);
+            const size = look(inside.path).size;
             if (
               files.probe === null &&
               size !== null &&
@@ -968,7 +1001,7 @@ function inspect(storage: string | null = chosenStorage()): CheckResult {
       } else if (row.ts_path !== null && row.finished_at !== null) {
         // 録り終えて、まだエンコードしていない (か、しない) もの。録画中の行は起動時に回収される
         const ts = locate(row.ts_path, config.rawDir);
-        if (existsSync(ts.path)) {
+        if (look(ts.path).exists) {
           files.present++;
           continue;
         }
@@ -986,7 +1019,7 @@ function inspect(storage: string | null = chosenStorage()): CheckResult {
     files.jobsMissing = jobs.filter(
       (job) =>
         job.ts_path === null ||
-        !existsSync(locate(job.ts_path, config.rawDir).path),
+        !look(locate(job.ts_path, config.rawDir).path).exists,
     ).length;
 
     const counts: Counts = {
@@ -1007,6 +1040,25 @@ function inspect(storage: string | null = chosenStorage()): CheckResult {
   } finally {
     db.close();
   }
+}
+
+/**
+ * `inspect` と同じものを、ファイルを非同期に見て返す。選んだ場所が NAS の共有 (UNC) だと 1 つずつ同期で見ると
+ * その間サーバが止まるため。1 回目に見るファイルを集め、まとめて見てから、2 回目に結果を引いて数える
+ */
+async function inspectAsync(storage: string): Promise<CheckResult> {
+  const paths = new Set<string>();
+  inspect(storage, (path) => {
+    paths.add(path);
+    return MISSING;
+  });
+  const seen = new Map<string, Seen>();
+  await Promise.all(
+    [...paths].map(async (path) => {
+      seen.set(path, await lookAsync(path));
+    }),
+  );
+  return inspect(storage, (path) => seen.get(path) ?? lookSync(path));
 }
 
 /**
@@ -1179,19 +1231,23 @@ export function storageRefusal(
 
 /**
  * 選んだ保存先を `storage.json` に書き (null なら消して `ENCODED_DIR` に戻す)、確かめ直す。
- * 場所を確かめるのは呼ぶ側 (`transfer-storage.ts`)。ここでは選べる状態かと、ほかの denpa が今使っているフォルダでないかを見る
+ * 場所を確かめるのは呼ぶ側 (`transfer-storage.ts`)。ここでは選べる状態かと、ほかの denpa が今使っているフォルダでないかを見る。
+ * 選んだ場所のファイルは非同期に見る (`inspectAsync`)
  */
-export function chooseStorage(
+export async function chooseStorage(
   path: string | null,
   platform: string = process.platform,
-): CheckResult {
+): Promise<CheckResult> {
   const refused = storageRefusal(platform);
   if (refused !== null) throw refused;
   if (path === null) {
     rmSync(storageChoice(), { force: true });
     return inspect();
   }
-  const result = inspect(path);
+  const result = await inspectAsync(path);
+  // 見ている間に取り込みや取消が進んでいれば、書かずに断る
+  const again = storageRefusal(platform);
+  if (again !== null) throw again;
   const inUse = inUseRefusal(path, result);
   if (inUse !== null) throw new TransferError(409, inUse);
   writeFileSync(storageChoice(), JSON.stringify({ path }));
@@ -1275,14 +1331,18 @@ export function swapAtBoot(): "none" | "swapped" | "storage" {
     existsSync(config.dbPath) &&
     !existsSync(`${config.dbPath}.before-import-${at}`)
   ) {
-    // 読めなければ、入れ替えずに理由と「取消」を出して起動を続ける (例外で止めると、画面から取消もできなくなる)
-    let empty: boolean;
+    /*
+     * 読めなければ (壊れている・ロックされている)、ログに出して入れ替えを進める。取り込みを押せたのは今の DB が空だったときだけで、
+     * 今の DB は `*.before-import-<時刻>` に退けるだけで消さないので、あとから戻せる。
+     * 入れ替えずに止めると、読めない DB のまま起動することになる
+     */
+    let empty = true;
     try {
       empty = emptyAtBoot(config.dbPath);
     } catch (thrown) {
-      swapBlocked = `今の DB (${config.dbPath}) を読めないため、取り込んだ DB に入れ替えませんでした (${(thrown as Error).message})。「取消」を押してください`;
-      console.error(`[transfer] ${swapBlocked}`);
-      return "none";
+      console.error(
+        `[transfer] 今の DB (${config.dbPath}) を読めないまま、取り込んだ DB に入れ替えます。今の DB は ${config.dbPath}.before-import-${at} に残します: ${(thrown as Error).message}`,
+      );
     }
     if (!empty) {
       swapBlocked = NOT_EMPTY_SWAP;
@@ -1384,8 +1444,11 @@ function probePath(
  * 空のディスクを保存先にしてしまうため。同じディスクとみなすのは次のどれか。
  * - 書き出した denpa の目印ファイル (`previous`) がある
  * - 確かめたときに見つかった録画の 1 本 (`probe`) が、同じ大きさ (`probeSize`) である。選んだ場所の外を指すものは使わない
- * - 書き出した denpa が保存先を選んでいなかった (`previous` が文字列でない) うえで、確かめたときに録画が 1 本も見つからなかった
- *   (`found` が 0)。このときだけフォルダを作る
+ * - 書き出した denpa が保存先を選んでいなかった (`previous` が文字列でない) うえで、確かめたときに録画が 1 本も見つからず
+ *   (`found` が 0)、目印ファイルが 1 つも無い。このときだけフォルダを作る
+ *
+ * UNC の名前とアドレスは選ぶときだけ確かめ (`transfer-storage.ts`)、ここでは確かめ直さない。
+ * ふだんの起動で `library.json` の保存先を確かめ直さないのと同じ
  *
  * 書かなければ、画面に出す文と、ログに出す理由
  */
@@ -1407,8 +1470,13 @@ function placeMarker(
     const same =
       (typeof previous === "string" && hasMarker(target.path, previous)) ||
       (probe !== null && fileSize(probe) === target.probeSize);
-    // 古い機械が保存先を選んでいた (`previous` がある) なら、録画が 0 本でもその目印ファイルを手がかりにする
-    if (!same && (typeof previous === "string" || target.found !== 0))
+    // 古い機械が保存先を選んでいた (`previous` がある) なら、録画が 0 本でもその目印ファイルを手がかりにする。
+    // 録画が 0 本でも、ほかの denpa の目印ファイルがあるフォルダは、確かめたときと違うディスクとみなす
+    const others = markerIds(target.path);
+    if (
+      !same &&
+      (typeof previous === "string" || target.found !== 0 || others.length > 0)
+    )
       return {
         message: `選んだ保存先 (${target.path}) に、確かめたときのディスクが付いていません。そのディスクを繋いでから ${machineName()} を再起動するか、「取消」を押してください`,
         reason:
@@ -1416,6 +1484,7 @@ function placeMarker(
             typeof previous === "string"
               ? `${markerName(previous)} がありません`
               : null,
+            others.length > 0 ? `${markerName(others[0]!)} があります` : null,
             typeof target.probe !== "string"
               ? null
               : probe === null

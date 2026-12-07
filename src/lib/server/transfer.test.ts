@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { count, sql } from "drizzle-orm";
 
@@ -1315,6 +1315,30 @@ describe("コピーせずに使う保存先", () => {
     });
   });
 
+  test("古い機械で保存先を選んでおらず録画が 1 本も無くても、再起動の間にほかの denpa の目印ファイルが付いていれば書かない", async () => {
+    const where = await prepared(null);
+    const root = join(work, `empty-other-${counter}`, "denpa");
+    mkdirSync(root, { recursive: true });
+    const volume: Volume = {
+      volume: "E:",
+      label: "空 (E:)",
+      fs: "NTFS",
+      free: 1024 ** 4,
+      total: 1024 ** 4,
+      root,
+      reason: null,
+    };
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(true);
+    // 再起動の間に、同じ場所へほかの denpa の保存先が付いた
+    writeFileSync(join(root, storage.markerName(OTHER_ID)), "");
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([OTHER_ID]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
   test("古い機械で保存先を選んでいたなら、録画が 1 本も無くても古い機械の目印ファイルが無い場所には書かない", async () => {
     const where = await prepared();
     const root = join(work, `empty-marked-${counter}`, "denpa");
@@ -1340,25 +1364,50 @@ describe("コピーせずに使う保存先", () => {
     transfer.cancel();
   });
 
-  test("今の DB を読めなければ、入れ替えずに理由と取消を出して起動を続ける", async () => {
+  /** 退けた今の DB (`*.before-import-<時刻>`) */
+  const asideDb = () =>
+    readdirSync(dirname(config.dbPath))
+      .filter((name) =>
+        name.startsWith(`${basename(config.dbPath)}.before-import-`),
+      )
+      .map((name) => join(dirname(config.dbPath), name));
+
+  test("今の DB を読めなければ、ログに出して入れ替え、今の DB は退けて残す", async () => {
     const where = await prepared();
     const { root, volume } = hdd(`hdd-broken-db-${counter}`);
     await chooseTransferStorage({ volume: "E:" }, windows([volume]));
     transfer.apply(false);
+    const id = readyId(where);
     closeDatabase();
     for (const suffix of ["-wal", "-shm"])
       rmSync(`${config.dbPath}${suffix}`, { force: true });
-    writeFileSync(config.dbPath, "これは DB ではありません".repeat(100));
+    const broken = "これは DB ではありません".repeat(100);
+    writeFileSync(config.dbPath, broken);
 
-    expect(transfer.swapAtBoot()).toBe("none");
-    expect(storage.markerIds(root)).toEqual([OLD_ID]);
-    expect(existsSync(libraryJson(where))).toBe(false);
-    // 画面 (`status`) は DB を開くので、読める DB に戻してから見る
-    rmSync(config.dbPath);
-    expect(transfer.status().swapBlocked).toStartWith(
-      `今の DB (${config.dbPath}) を読めないため`,
-    );
-    transfer.cancel();
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expectSwitched(where, root, id);
+    expect(asideDb().map((path) => readFileSync(path, "utf8"))).toEqual([
+      broken,
+    ]);
+  });
+
+  test("今の DB をほかの接続がロックしていても、止まらずに入れ替える", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-locked-db-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    closeDatabase();
+    const holder = new Database(config.dbPath);
+    holder.run("BEGIN EXCLUSIVE");
+    try {
+      expect(transfer.swapAtBoot()).toBe("storage");
+    } finally {
+      holder.run("ROLLBACK");
+      holder.close();
+    }
+    expectSwitched(where, root, id);
+    expect(asideDb()).toHaveLength(1);
   });
 
   test("取消で、起動の最初に書いた新しい目印ファイルだけを消す", async () => {

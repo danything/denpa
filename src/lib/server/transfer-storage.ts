@@ -1,7 +1,7 @@
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 
 import { config } from "./config";
-import { overlaps, writeRefusal } from "./storage-check";
+import { overlaps, samePath, writeRefusal } from "./storage-check";
 import { parseUnc, uncRefusal } from "./storage-unc";
 import { listVolumes, type Volume } from "./storage-volumes";
 import {
@@ -80,8 +80,7 @@ export async function chooseTransferStorage(
   }
 
   // 今の `ENCODED_DIR` そのものは選べる (最初の場所に録画を写してあるとき)。その中か外側だけを断る
-  const encoded =
-    resolve(to) === resolve(config.encodedDir) ? [] : [config.encodedDir];
+  const encoded = samePath(to, config.encodedDir) ? [] : [config.encodedDir];
   for (const other of [config.rawDir, dirname(config.dbPath), ...encoded])
     if (overlaps(to, other))
       throw new TransferError(409, `${other} と重なる場所には置けません`);
