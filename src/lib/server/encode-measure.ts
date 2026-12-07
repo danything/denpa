@@ -333,17 +333,26 @@ async function currentRig(devices: HwDevice[]): Promise<string> {
     cores: usableCores(),
     devices: devices.map((d) => `${d.path} ${identityOf(d)}`),
     ffmpeg,
-    args: candidates.map((c) =>
-      JSON.stringify([
-        c.purpose,
-        c.encoder,
-        c.kind,
-        c.codec,
-        c.rung,
-        c.video(SAMPLE),
-        c.reference(SAMPLE),
-      ]),
-    ),
+    args: [
+      ...candidates.map((c) =>
+        JSON.stringify([
+          c.purpose,
+          c.encoder,
+          c.kind,
+          c.codec,
+          c.rung,
+          c.video(SAMPLE),
+          c.reference(SAMPLE),
+        ]),
+      ),
+      /*
+       * ffmpeg に無いと分かっている段ごとのエンコーダ。無いために書いた `unfit` の行は測り直さないので、`-version` の 1 行目が
+       * 同じまま libx265 入りの ffmpeg に替えたときに測り直せるよう、印に入れる。一覧を読めなかったときは、あるものとして数える
+       */
+      JSON.stringify(
+        Object.values(LADDER_ENCODERS).filter((e) => hasEncoder(e) === false),
+      ),
+    ],
   });
 }
 
@@ -609,7 +618,8 @@ function save(
     codec: candidate.codec,
     rung: candidate.rung,
     point: task.point,
-    measured_at: now(),
+    // 時計が「再測定」を押した時刻より前に戻っても、書いた行を古い行として測り直し続けない
+    measured_at: Math.max(now(), requestedAt),
     ...(replace
       ? {
           speed: null,
@@ -848,6 +858,7 @@ async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
       // 素材が無い (切り出し直している) なら、失敗にせずに素材を待つ
       if (!existsSync(materialPath(task.point))) {
         waiting = "material";
+        waitingSoftware = false;
         return false;
       }
       const material = await loadMaterial(task.point, own.controller.signal);
@@ -924,6 +935,7 @@ async function step(): Promise<void> {
   if (rig === null) return;
   if (!hasMaterial()) {
     waiting = "material";
+    waitingSoftware = false;
     return;
   }
   const tasks = dueTasks({

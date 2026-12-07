@@ -191,3 +191,13 @@ describe("parseEncoders", () => {
     expect(parseEncoders(stdout)).toEqual(["libx264", "libsvtav1", "libopus"]);
   });
 });
+
+describe("transcodeRss", () => {
+  test("変換 1 本の見積もりに、ソフトウェアの AV1・H.265 のライブの行を混ぜない", async () => {
+    const { transcodeRss } = await import("./encode-memory");
+    insert({ purpose: "live", codec: "h264", rung: 0, maxrss: 100 });
+    insert({ purpose: "live", codec: "av1", rung: 0, maxrss: 900 });
+    insert({ purpose: "live", codec: "hevc", rung: 3, maxrss: 800 });
+    expect(transcodeRss()).toBe(100);
+  });
+});

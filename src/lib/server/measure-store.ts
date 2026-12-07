@@ -91,7 +91,7 @@ export function setEncoders(names: Iterable<string> | null): void {
 
 /**
  * **ffmpeg にそのエンコーダがあるか。** 一覧を読む前・読めなかったときは null。ライブのソフトウェアの AV1・H.265 は、
- * 一覧にあると分かったときだけ使い (`live.softwareFits`)、無いと分かれば測らずに `unfit` の行を書く (`encode-measure.ts`)
+ * 無いと分かれば測らずに `unfit` の行を書く (`encode-measure.ts`)
  */
 export function hasEncoder(name: string): boolean | null {
   return encoders === null ? null : encoders.has(name);

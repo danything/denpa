@@ -474,7 +474,8 @@ function ladderTasks<C extends DueCandidate>(
           continue;
         }
         const due = isDue(row);
-        if (due === "new") tasks.push(task);
+        // 印の付いた行 (`redo`) は段ごとに測るものには無いが、あれば測り直す (止まらないため)
+        if (due !== null) tasks.push(task);
         // 測る仕事を出したか、失敗して測り直すのを待っているなら、そのあとは前のものが済むまで測らない
         if (due !== null || row?.error !== null) waiting = true;
       }
