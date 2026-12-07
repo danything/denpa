@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -28,6 +29,11 @@ const { cmMaterials, encodeJobs, recordings, reservations } =
 const { pruneHistory, reconcile, removeRecording } = await import("./files");
 const { subscribe } = await import("./events");
 const { encodedCandidates } = await import("./library");
+const {
+  libraryFile,
+  load: loadLibrary,
+  markerName,
+} = await import("./storage");
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = Date.now();
@@ -686,9 +692,154 @@ describe("実体との照合", () => {
       .from(recordings)
       .where(eq(recordings.id, 25))
       .get()!;
-    expect(removeRecording(row, "削除")).toBe(true);
+    expect(removeRecording(row, "削除")).toBeNull();
     expect(reconcile().restored).toBe(0);
     expect(rowOf(25).deleted).not.toBeNull();
+  });
+
+  /*
+   * **保存先を選んでいる (`library.json` がある) ときは、照合がファイルを消さない。** HDD を丸ごと写した古い写しが
+   * 同じ場所に付いて目印ファイルで繋がったと判定されても、`RAW_DIR` に残した元の TS を消さないため
+   */
+  describe("保存先を選んでいるとき", () => {
+    const ID = "0123456789abcdef0123456789abcdef";
+    /** `library.json` を書いて読み直す。`marker` が真なら保存先に目印ファイルも置く */
+    function choose(
+      marker: boolean,
+      extra: Record<string, unknown> = {},
+    ): void {
+      writeFileSync(
+        libraryFile(),
+        JSON.stringify({ path: config.encodedDir, id: ID, ...extra }),
+      );
+      if (marker) writeFileSync(join(config.encodedDir, markerName(ID)), "");
+      loadLibrary("win32");
+    }
+    afterEach(() => {
+      rmSync(libraryFile(), { force: true });
+      loadLibrary("win32");
+    });
+
+    test("元の TS を残した録画は、列を空にして残す。TS は消さない", () => {
+      fresh();
+      placedRecording(31, ["av1"]);
+      const kept = placedRecording(32, []);
+      choose(true);
+      const result = reconcile();
+      expect(result).toMatchObject({ removed: 0, emptied: 1, skipped: false });
+      expect(rowOf(32)).toMatchObject({ lib: null, alt: null, deleted: null });
+      expect(existsSync(kept.ts)).toBe(true);
+    });
+
+    test("元の TS の無い録画は削除済みにし、写し戻せば戻す", () => {
+      fresh();
+      placedRecording(33, ["av1"]);
+      const gone = placedRecording(34, ["av1", "h264"]);
+      rmSync(gone.ts);
+      // 保存先の外へ移しておく (中に置くと、照合が元の動画の無い付属ファイルとして片付ける)
+      const moved = join(dirname(config.encodedDir), "退けた.mkv");
+      renameSync(gone.av1, moved);
+      rmSync(gone.h264);
+      choose(true);
+      expect(reconcile()).toMatchObject({ removed: 1, emptied: 0 });
+      expect(rowOf(34)).toMatchObject({
+        lib: null,
+        error: "保存先から消えていました",
+      });
+      expect(rowOf(34).deleted).not.toBeNull();
+      renameSync(moved, gone.av1);
+      expect(reconcile().restored).toBe(1);
+      expect(rowOf(34)).toMatchObject({
+        lib: gone.av1,
+        deleted: null,
+        error: null,
+      });
+    });
+
+    test("目印ファイルが無ければ、何もしない (戻す・片付けるも)", () => {
+      fresh();
+      placedRecording(35, ["av1"]);
+      const kept = placedRecording(36, []);
+      const leftover = put(config.encodedDir, "きえた.m2ts.chapters.txt");
+      choose(false);
+      expect(reconcile()).toMatchObject({
+        checked: 0,
+        skipped: true,
+        unreachable: true,
+        swept: 0,
+      });
+      expect(rowOf(36).lib).not.toBeNull();
+      expect(existsSync(kept.ts)).toBe(true);
+      expect(existsSync(leftover)).toBe(true);
+    });
+
+    test("移さずに切り替えたあと (`detach` がある間) は、目印ファイルがあっても何もしない", () => {
+      fresh();
+      placedRecording(37, []);
+      placedRecording(38, ["av1"]);
+      choose(true, { detach: "/old" });
+      expect(reconcile().skipped).toBe(true);
+      expect(rowOf(37).lib).not.toBeNull();
+    });
+
+    test("2 本以上ある録画が 1 本も見つからない回は、今までどおり行を書き換えない", () => {
+      fresh();
+      placedRecording(39, []);
+      placedRecording(40, []);
+      choose(true);
+      expect(reconcile()).toMatchObject({
+        unreachable: true,
+        skipped: false,
+        removed: 0,
+        emptied: 0,
+      });
+      expect(rowOf(39).lib).not.toBeNull();
+    });
+
+    test("Docker・Linux では library.json を読まず、今までどおり元の TS も消す", () => {
+      fresh();
+      placedRecording(41, ["av1"]);
+      const gone = placedRecording(42, []);
+      writeFileSync(
+        libraryFile(),
+        JSON.stringify({ path: config.encodedDir, id: ID }),
+      );
+      loadLibrary("linux");
+      expect(reconcile()).toMatchObject({ removed: 1, emptied: 0 });
+      expect(existsSync(gone.ts)).toBe(false);
+    });
+
+    test("繋がらない間は、保存先にファイルがある録画を消さない。元の TS だけの録画は消せる", () => {
+      fresh();
+      placedRecording(43, ["av1"]);
+      choose(false);
+      const row = (id: number) =>
+        orm().select().from(recordings).where(eq(recordings.id, id)).get()!;
+      expect(removeRecording(row(43), "手動削除")).toBe(
+        `保存先 (${config.encodedDir}) に繋がらないため、削除できません`,
+      );
+      expect(rowOf(43).deleted).toBeNull();
+      orm()
+        .update(recordings)
+        .set({ library_path: null, alt_path: null })
+        .where(eq(recordings.id, 43))
+        .run();
+      expect(removeRecording(row(43), "手動削除")).toBeNull();
+      expect(rowOf(43).deleted).not.toBeNull();
+    });
+
+    test("繋がっていれば、保存先にファイルがある録画も消せる", () => {
+      fresh();
+      const { av1 } = placedRecording(44, ["av1"]);
+      choose(true);
+      const row = orm()
+        .select()
+        .from(recordings)
+        .where(eq(recordings.id, 44))
+        .get()!;
+      expect(removeRecording(row, "手動削除")).toBeNull();
+      expect(existsSync(av1)).toBe(false);
+    });
   });
 });
 
@@ -721,7 +872,7 @@ describe("人が消す", () => {
     const recording = insert(id, finishedAt);
     const events: string[] = [];
     const stop = subscribe((event) => events.push(event));
-    const removed = removeRecording(recording, "手動削除");
+    const removed = removeRecording(recording, "手動削除") === null;
     stop();
     return { removed, events };
   };

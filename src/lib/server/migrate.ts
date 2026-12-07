@@ -62,6 +62,7 @@ import {
   services,
 } from "./schema";
 import { seriesParts } from "./series-heads";
+import { reachable } from "./storage";
 import { parseTitle } from "./title";
 import { busy as transferBusy, BUSY_MESSAGE } from "./transfer";
 
@@ -203,9 +204,11 @@ function temporaryPath(
  * 書きかけのうち、`keep` に無いもの (もう対象に無い・取り込み済みになった) を消す。
  *
  * 置き場は元の TS の置き場の直下と、保存先のシリーズのフォルダ (`libraryPath` の形式)。
- * 走るのは一度に 1 つだけ (`start`) なので、ここで見つかるものは誰も書いていない
+ * 走るのは一度に 1 つだけ (`start`) なので、ここで見つかるものは誰も書いていない。
+ * 保存先に繋がらない間は、同じ場所に付いた別のディスクのものを消さないよう何もしない (`storage.reachable`)
  */
 export function sweepTemporaries(keep: ReadonlySet<string>): number {
+  if (!reachable()) return 0;
   const dirs = [config.rawDir, config.encodedDir];
   try {
     for (const entry of readdirSync(config.encodedDir, {

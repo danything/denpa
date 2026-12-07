@@ -111,8 +111,8 @@ export const actions = {
     const recording = recordingFromForm(form);
     if (recording === undefined)
       return fail(400, { message: "録画が見つかりません" });
-    if (!removeRecording(recording, "手動削除"))
-      return fail(409, { message: "録画中は消せません" });
+    const refused = removeRecording(recording, "手動削除");
+    if (refused !== null) return fail(409, { message: refused });
     /*
      * 消したら一覧へ戻す。ここで返すと SvelteKit が `load` を回し直し、消えた録画に 410 を返して
      * 観ていた画面がエラー画面に変わる

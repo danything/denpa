@@ -110,7 +110,13 @@ export function DELETE({ url }) {
   if (ids.length === 0) error(400, "消す切り抜きを指定してください");
   if (ids.length > DELETE_MOST)
     error(400, `一度に消せるのは ${DELETE_MOST} 枚までです`);
-  const deleted = deleteClips(ids);
+  let deleted: number;
+  try {
+    deleted = deleteClips(ids);
+  } catch (thrown) {
+    if (thrown instanceof ClipError) error(thrown.status, thrown.message);
+    throw thrown;
+  }
   if (deleted > 0) emit("clips");
   return json({ deleted });
 }
