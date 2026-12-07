@@ -145,7 +145,7 @@ ENV FFPROBE=/usr/bin/ffprobe
 CMD ["bun", "scripts/capture-docs.ts"]
 
 # ---------------------------------------------------------------------------
-# ffmpeg (自前ビルド。AV1 libsvtav1/dav1d + H.264 x264 + Opus + Intel・AMD の GPU (VA-API) + NVIDIA NVENC (amd64) + Rockchip MPP (arm64)。
+# ffmpeg (自前ビルド。AV1 libsvtav1/dav1d + H.264 x264 + H.265 x265 + Opus + Intel・AMD の GPU (VA-API) + NVIDIA NVENC (amd64) + Rockchip MPP (arm64)。
 # 上流に送る直しがあれば patches/ から当てる。ARIB 字幕はデコードせずに写すだけなので
 # デコーダ (libaribcaption) は組み込まない。`-c:s copy` にデコーダは要らない)
 # ---------------------------------------------------------------------------
@@ -210,6 +210,12 @@ ARG SVT_AV1_VERSION=v4.3.0
 # 配布物は xiph のもの (GitHub の tar には組むときに生成するファイルが無い)
 # renovate: datasource=github-tags depName=xiph/opus extractVersion=^v(?<version>.*)$
 ARG OPUS_VERSION=1.6.1
+# x265 も**ソースから組んで libavcodec に静的に繋ぐ**。ライブと追っかけ再生で、AV1 を再生できない端末に送る H.265 に使う
+# (録画には使わない)。Debian の libx265 は libnuma を繋いで組まれていて、コンテナの中では NUMA のノードにスレッドを
+# 割り当てられず、スレッドの束を作らずに 1 本で動く (`No thread pool allocated, --wpp disabled`。trixie のコンテナで確かめた)。
+# libnuma を外して組むと、使えるコアの数だけスレッドを作る。ライブは 8 ビットで出すので、8 ビットだけを組む
+# renovate: datasource=bitbucket-tags depName=multicoreware/x265_git
+ARG X265_VERSION=4.1
 # Rockchip MPP (arm64 だけ。上の説明)。FFmpeg の configure が求めるのは pkg-config で `rockchip_mpp >= 1.3.8`
 # renovate: datasource=github-tags depName=rockchip-linux/mpp
 ARG MPP_VERSION=1.1.0
@@ -238,8 +244,8 @@ COPY patches/ /patches/
 # - lavfi の入力 (GPU の試しの素材) は wrapped_avframe で届くので、その「デコーダ」も要る。
 #   pcm_s16le のデコーダは lavfi の音 (sine) を受ける。データ放送だけの局のライブの無音 (live.ts の SILENCE) と、イメージの確かめで使う
 # - エンコーダ: wrapped_avframe と pcm_s16le は `-f null` の既定。mpeg2video は GPU の試しの素材、mjpeg はサムネイル、
-#   rawvideo は CM 検出のロゴのコマ。H.265 (hevc_*) は GPU のものだけで、libx265 は組まない
-#   (ソフトウェアでは H.265 をエンコードしない。docs/encode.md「H.265 は GPU でだけ」)。
+#   rawvideo は CM 検出のロゴのコマ。libx265 はライブと追っかけ再生で、AV1 を再生できない端末に送る H.265 にだけ使う。
+#   録画は H.265 を GPU でだけエンコードする (docs/encode.md「H.265 は GPU でだけ」)。組んだあとに libx265 があるかも見る。
 #   nvenc は amd64、rkmpp は arm64 だけで、相手の arch では configure が黙って外す
 # - パーサ: demuxer が頼るのに configure が自分で足さないもの。画像の *_pipe は区切りをパーサに任せる
 # - bsf: extract_extradata は libavformat が入力を調べるときに使う (無いと `-ss` で途中から読んだ MPEG-2 が次のシーケンスヘッダまで
@@ -282,6 +288,12 @@ RUN case "${TARGETARCH}" in \
       -DCMAKE_POSITION_INDEPENDENT_CODE=ON && \
     cmake --build build -j$(nproc) && cmake --install build && \
     mkdir -p /out/doc/svt-av1 && cp LICENSE.md PATENTS.md /out/doc/svt-av1/ && \
+    mkdir /tmp/x265 && cd /tmp/x265 && \
+    $CURL https://bitbucket.org/multicoreware/x265_git/downloads/x265_${X265_VERSION}.tar.gz | tar -xz --strip-components=1 && \
+    cmake -S source -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_SHARED=OFF -DENABLE_CLI=OFF -DENABLE_LIBNUMA=OFF \
+      -DENABLE_HDR10_PLUS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON && \
+    cmake --build build -j$(nproc) && cmake --install build && \
+    mkdir -p /out/doc/x265 && cp COPYING /out/doc/x265/ && \
     mkdir /tmp/ffmpeg_sources && cd /tmp/ffmpeg_sources && \
     $CURL https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.bz2 | tar -xj --strip-components=1 && \
     for p in /patches/ffmpeg-*.patch; do [ -e "$p" ] || continue; patch -p1 --fuzz=0 < "$p"; done && \
@@ -295,6 +307,7 @@ RUN case "${TARGETARCH}" in \
       --enable-libopus \
       --enable-libsvtav1 \
       --enable-libx264 \
+      --enable-libx265 \
       --enable-libdav1d \
       --enable-libzimg \
       --enable-vaapi \
@@ -303,7 +316,7 @@ RUN case "${TARGETARCH}" in \
       --disable-everything \
       --disable-network \
       --enable-decoder=mpeg2video,h264,aac,opus,libdav1d,png,mjpeg,webp,hevc,ac3,eac3,mp2,aac_latm,wrapped_avframe,pcm_s16le \
-      --enable-encoder=libsvtav1,libx264,libopus,aac,h264_vaapi,av1_vaapi,hevc_vaapi,h264_nvenc,av1_nvenc,hevc_nvenc,h264_rkmpp,hevc_rkmpp,h264_v4l2m2m,hevc_v4l2m2m,mpeg2video,mjpeg,rawvideo,wrapped_avframe,pcm_s16le \
+      --enable-encoder=libsvtav1,libx264,libx265,libopus,aac,h264_vaapi,av1_vaapi,hevc_vaapi,h264_nvenc,av1_nvenc,hevc_nvenc,h264_rkmpp,hevc_rkmpp,h264_v4l2m2m,hevc_v4l2m2m,mpeg2video,mjpeg,rawvideo,wrapped_avframe,pcm_s16le \
       --enable-hwaccel=mpeg2_vaapi,h264_vaapi \
       --enable-demuxer=mpegts,matroska,mov,ffmetadata,image2,png_pipe,jpeg_pipe,webp_pipe \
       --enable-muxer=matroska,mp4,adts,avif,rawvideo,null,image2,mpegts \
@@ -314,7 +327,7 @@ RUN case "${TARGETARCH}" in \
       --enable-protocol=file,pipe \
     && \
     make -j$(nproc) && make install && \
-    want="h264_v4l2m2m hevc_v4l2m2m" && \
+    want="libx265 h264_v4l2m2m hevc_v4l2m2m" && \
     if [ "${TARGETARCH}" = arm64 ]; then want="$want h264_rkmpp hevc_rkmpp"; fi && \
     for e in $want; do \
       /usr/local/bin/ffmpeg -hide_banner -encoders | grep -qw "$e" || { echo "ffmpeg に $e が組み込まれていません" >&2; exit 1; }; \
@@ -467,7 +480,7 @@ COPY --from=ffmpeg /out/bin/ /usr/local/bin/
 COPY --from=ffmpeg /out/lib/ /usr/local/lib/
 # AMD の VA-API ドライバ (`mesa` 段。arm64 では空)。Debian のパッケージのものではないので、下で別に扱う
 COPY --from=mesa /out/dri/ /usr/local/lib/dri/
-# 自前で組んだもののうち、Debian のパッケージの copyright に載らないもののライセンス (Opus・SVT-AV1・arm64 の Rockchip MPP・amd64 の Mesa)
+# 自前で組んだもののうち、Debian のパッケージの copyright に載らないもののライセンス (Opus・SVT-AV1・x265・arm64 の Rockchip MPP・amd64 の Mesa)
 COPY --from=ffmpeg /out/doc/ /rootfs/usr/share/doc/
 COPY --from=mesa /out/doc/ /rootfs/usr/share/doc/
 

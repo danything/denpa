@@ -573,7 +573,7 @@ function broadcastFilters(smooth: boolean): string[] {
  *
  * ## H.265
  *
- * **GPU でだけエンコードする** (ソフトウェアのエンコーダを組んでいない。`#lib/hw.ts` の `SOFTWARE_CODECS`)。
+ * **GPU でだけエンコードする** (ソフトウェアの H.265 はまだライブに使わない。`#lib/hw.ts` の `SOFTWARE_CODECS`)。
  * GPU が無いのにリクエストされたら例外にする。選局の指示を受けるところで H.264 に替えてあるので (`attend`)、ふつうは来ない。
  * コンテナ内のタグは、ffmpeg には `hev1` で書かせ、サーバが `hvc1` にして配る (`HEV1`)。
  * 音声は H.264 と同じ AAC (`audioArgs`)
@@ -724,7 +724,7 @@ function softwareArgs(codec: Exclude<LiveCodec, "hevc">, gop = "60"): string[] {
  *   低いビットレートでは粗さが目立つ。`-tune zerolatency` は段 0 と同じ (B フレームを作らない)
  * - **GPU** は段の上限を渡す (`hwenc.liveHwArgs` の `cap`)。デコードから GPU に載せる VA-API・QSV は GPU の上で縮め (`scale_vaapi`・`vpp_qsv`)、
  *   それ以外は CPU で縮めてから渡す
- * - **ソフトウェアでエンコードするのは H.264 だけ。** SVT-AV1 は段を下げても重く、H.265 はソフトウェアのエンコーダを組んでいない。
+ * - **ソフトウェアでエンコードするのは H.264 だけ。** SVT-AV1 は段を下げても重く、H.265 はソフトウェアのエンコーダをまだ使わない。
  *   コーデックの選び方は `rungCodec`
  */
 function rungVideo(
@@ -958,7 +958,7 @@ export function rungPlan(o: {
 
 /**
  * **このコーデックをソフトウェアでエンコードしてよいか。** H.264 はいつも、AV1 は段 0 だけ (SVT-AV1 は段を下げても重い)、
- * H.265 はいつも駄目 (ソフトウェアのエンコーダを組んでいない)。駄目なものは GPU が失敗してもソフトウェアに切り替えず、
+ * H.265 はいつも駄目 (ソフトウェアのエンコーダをまだ使わない)。駄目なものは GPU が失敗してもソフトウェアに切り替えず、
  * そこで止めて失敗した方式を覚える (`Session.runEncode`・`server/playback.ts` の `withFallback`)
  */
 export function softwareEncodes(codec: LiveCodec, rung: Rung): boolean {

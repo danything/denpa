@@ -78,7 +78,7 @@ denpa)
     '
 
     encoders=$(run /usr/local/bin/ffmpeg -hide_banner -encoders)
-    want="libx264 libsvtav1 libopus aac mjpeg h264_vaapi av1_vaapi hevc_vaapi h264_v4l2m2m hevc_v4l2m2m"
+    want="libx264 libsvtav1 libx265 libopus aac mjpeg h264_vaapi av1_vaapi hevc_vaapi h264_v4l2m2m hevc_v4l2m2m"
     arch=$(docker image inspect -f '{{.Architecture}}' "$image")
     # NVIDIA の NVENC は amd64、Rockchip の MPP は arm64 だけ (Dockerfile の ffmpeg 段)。MPP の .so は上の ld.so の確かめに入る。
     # NVENC のドライバのライブラリはホストから差し込まれるもので、イメージには無い (ld.so の確かめにも入らない)
@@ -121,6 +121,10 @@ denpa)
     # ライブと録画の変換 (live.ts・playback.ts)。fMP4、主音声だけ、H.264 の mkv の変換、音声だけ
     ff -i in.ts -vf bwdif=mode=send_frame -af "pan=stereo|c0=c0|c1=c0" -c:v libx264 -preset ultrafast -g 60 \
         -c:a aac -b:a 256k -ac 2 -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof live.mp4
+    # AV1 を再生できない端末に送るライブの H.265 の引数 (libx265。GPU の H.265 と同じく hev1 で書かせる)
+    ff -i in.ts -vf bwdif=mode=send_frame,format=yuv420p -c:v libx265 -preset ultrafast -tune zerolatency \
+        -x265-params open-gop=0:repeat-headers=1:log-level=warning -tag:v hev1 -g 60 -c:a aac -b:a 256k -ac 2 \
+        -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof live-hevc.mp4
     # 4K の局のライブ (live.ts の uhdVideoArgs)。10 ビットの映像を縮めて、HLG を SDR に直す (HLG_TO_SDR)
     ff -f lavfi -i testsrc2=size=640x360:rate=60000/1001:duration=1 \
         -vf "format=yuv420p10le,scale=-2:180,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv,zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p" \

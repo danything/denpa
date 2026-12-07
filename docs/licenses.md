@@ -21,7 +21,7 @@ Debian のパッケージ (libva・ドライバなど) は要るファイルだ�
 
 ### 自前ビルドの ffmpeg と、そこに繋がるもの
 
-`--enable-gpl` で x264 を繋ぎ、`--enable-version3` も付けて組んでいるので、**出来上がる ffmpeg / ffprobe と、
+`--enable-gpl` で x264・x265 を繋ぎ、`--enable-version3` も付けて組んでいるので、**出来上がる ffmpeg / ffprobe と、
 2 つが共有する `libav*` の共有ライブラリ (`/usr/local/lib`) は GPL-3.0-or-later** になります。
 version3 は arm64 で Rockchip MPP (Apache-2.0。GPLv2 とは組み合わせられない) を繋ぐためで、
 FFmpeg の configure が rkmpp を version3 の一覧に入れています。ライセンスが arch で分かれないよう amd64 もそろえています。
@@ -31,6 +31,7 @@ denpa 本体は AGPL-3.0-or-later で、GPLv3 のものと一緒に配れます�
 | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------- |
 | FFmpeg                                                                          | エンコード・字幕・サムネイル・ライブ                                                                   | <https://ffmpeg.org>                            | LGPL-2.1+ (`--enable-gpl --enable-version3` で GPL-3.0+)                  |
 | x264                                                                            | H.264 のエンコード                                                                                     | <https://www.videolan.org/developers/x264.html> | GPL-2.0+                                                                  |
+| x265 (ソースから組み、libavcodec に静的リンク)                                  | ライブと追っかけ再生で、AV1 を再生できない端末に送る H.265 のエンコード                                | <https://bitbucket.org/multicoreware/x265_git>  | GPL-2.0+                                                                  |
 | SVT-AV1 (ソースから組み、libavcodec に静的リンク)                               | AV1 のエンコード                                                                                       | <https://gitlab.com/AOMediaCodec/SVT-AV1>       | BSD-3-Clause-Clear + AOM 特許ライセンス                                   |
 | dav1d                                                                           | AV1 のデコード                                                                                         | <https://code.videolan.org/videolan/dav1d>      | BSD-2-Clause                                                              |
 | zimg (libzimg。Debian のパッケージ)                                             | 4K の局のライブと録画で、HLG を SDR に直す (`zscale`)                                                  | <https://github.com/sekrit-twc/zimg>            | WTFPL                                                                     |
