@@ -60,8 +60,10 @@ export async function look(
 ): Promise<StorageState> {
   if (isUnc(dir)) {
     const unc = parseUnc(dir);
-    if ("error" in unc || (await uncRefusal(unc.host)) !== null)
-      return "missing";
+    if ("error" in unc) return "missing";
+    // 名前を引けずに例外になっても、繋がらないとして返す (照合と置く処理の回を止めないため)
+    const refused = await uncRefusal(unc.host).catch(() => "unresolved");
+    if (refused !== null) return "missing";
   }
   if (id === null) {
     try {
