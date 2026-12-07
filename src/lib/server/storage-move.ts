@@ -1305,7 +1305,8 @@ export async function finalPass(): Promise<boolean> {
     confirmed = await confirmOrRevert(file, library.id, cleanup);
   } catch (thrown) {
     const reason = `切り替えられませんでした (${(thrown as Error).message})`;
-    if (!failedBefore(library.id) && recordFailure(library.id)) {
+    const again = failedBefore(library.id);
+    if (!again && recordFailure(library.id)) {
       console.error(
         `[storage] 保存先の切り替えの途中で失敗しました。再起動します: ${reason}`,
       );
@@ -1314,7 +1315,9 @@ export async function finalPass(): Promise<boolean> {
       return false;
     }
     console.error(
-      `[storage] 保存先の切り替えに続けて失敗したため、前の保存先に戻します: ${reason}`,
+      again
+        ? `[storage] 保存先の切り替えに 2 度続けて失敗したため、前の保存先に戻します: ${reason}`
+        : `[storage] 失敗したことを記録できないため、前の保存先に戻します: ${reason}`,
     );
     try {
       revert(file, library.id, cleanup, reason);

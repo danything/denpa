@@ -34,15 +34,19 @@ export class Stopped extends Error {
 /**
  * 1 MB ずつの読み書きと rename を待つ長さの上限 (ms)。応答しない NAS・外れかけのディスクで、コピーが終わらないまま残らないため。
  * 置く処理は 1 本ずつ順に流すので (`recorder.placeRecorded`)、1 本が止まるとあとの録画も置けなくなる。
- * fsync と close には付けない。遅いディスクでは fsync が長くかかるので、付けると毎回失敗する
+ * fsync と close には付けない。遅いディスクでは fsync が長くかかり、close も書き残しの fsync を待つことがあるので、付けると毎回失敗する
  */
 export const STALL_MS = 2 * 60_000;
 
 /** 読み書きが `STALL_MS` のうちに終わらなかった */
 class StallError extends Error {}
 
-/** `task` が `STALL_MS` のうちに終わらなければ `StallError` にする */
-async function stalled<T>(task: Promise<T>, path: string): Promise<T> {
+/** `task` が `STALL_MS` のうちに終わらなければ `StallError` にする。`what` は文言に出す操作の名前 */
+async function stalled<T>(
+  task: Promise<T>,
+  path: string,
+  what: "読み書き" | "名前の変更" | "削除",
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
@@ -52,7 +56,7 @@ async function stalled<T>(task: Promise<T>, path: string): Promise<T> {
           () =>
             reject(
               new StallError(
-                `${path} の読み書きが ${STALL_MS / 60_000} 分進まないため、止めました`,
+                `${path} の${what}が ${STALL_MS / 60_000} 分終わらないため、止めました`,
               ),
             ),
           STALL_MS,
@@ -107,9 +111,10 @@ export async function copyFile(
         const { bytesRead } = await stalled(
           input.read(buffer, 0, CHUNK, written),
           from,
+          "読み書き",
         );
         if (bytesRead === 0) break;
-        await stalled(output.write(buffer, 0, bytesRead), to);
+        await stalled(output.write(buffer, 0, bytesRead), to, "読み書き");
         written += bytesRead;
         options.onBytes?.(bytesRead);
       }
@@ -122,7 +127,9 @@ export async function copyFile(
     }
   } catch (thrown) {
     failure = thrown;
-    await stalled(rm(temporary, { force: true }), temporary).catch(() => {});
+    await stalled(rm(temporary, { force: true }), temporary, "削除").catch(
+      () => {},
+    );
     throw thrown;
   } finally {
     await closeAfter(input, failure);
@@ -134,7 +141,7 @@ export async function copyFile(
       `${to} の大きさが合いません (書いた ${size} バイト・元 ${source.size} バイト)`,
     );
   }
-  await stalled(rename(temporary, to), to);
+  await stalled(rename(temporary, to), to, "名前の変更");
   syncDir(dirname(to));
   const at = new Date(options.mtimeMs ?? source.mtimeMs);
   await utimes(to, at, at);
@@ -147,7 +154,7 @@ export async function copyFile(
 export async function placeFile(from: string, to: string): Promise<void> {
   ensureDir(dirname(to));
   try {
-    await stalled(rename(from, to), to);
+    await stalled(rename(from, to), to, "名前の変更");
     return;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;

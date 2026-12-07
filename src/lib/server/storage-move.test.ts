@@ -167,7 +167,7 @@ describe("保存先に置く (ensureDir を通す)", () => {
 });
 
 describe("コピーと移動の一覧", () => {
-  test("今の保存先のファイルを同じ相対パスへコピーし、一覧に足す。コピーしないものはコピーしない", async () => {
+  test("今の保存先のファイルを同じ相対パスへコピーし、一覧に足す。エンコード中の作業ファイル・切り抜きの作業フォルダ・Thumbs.db はコピーしない", async () => {
     chosen();
     put(current, "番組/1.mkv", "one");
     put(current, "番組/1.mkv.1.encoding", "work");
@@ -1080,8 +1080,8 @@ describe("最後の 1 周が思わぬ例外で失敗したとき (記録を消�
   });
 });
 
-describe("元の TS も置き場のものも無い録画", () => {
-  test("置くのを待つのをやめ、理由を録画に書く", async () => {
+describe("元の TS も保存先のものも無い録画", () => {
+  test("RAW_DIR に TS だけが無ければ、置くのを待つのをやめて削除済みにする (ファイルが戻れば照合が戻す)", async () => {
     chosen();
     const { placeRecorded } = await import("./recorder");
     row(1, {
@@ -1092,6 +1092,21 @@ describe("元の TS も置き場のものも無い録画", () => {
     expect(await placeRecorded(1)).toBe(false);
     const got = orm().select().from(recordings).get()!;
     expect(got.place_pending).toBe(false);
-    expect(got.error).toContain("元の TS");
+    expect(got.deleted_at).not.toBeNull();
+    expect(got.ts_path).toBeNull();
+  });
+
+  test("RAW_DIR が見えなければ待つ", async () => {
+    chosen();
+    const { placeRecorded } = await import("./recorder");
+    row(1, {
+      ts_path: join(root, `gone-raw${n}`, "a.m2ts"),
+      place_pending: true,
+      series: "見えない",
+    });
+    expect(await placeRecorded(1)).toBe(false);
+    const got = orm().select().from(recordings).get()!;
+    expect(got.place_pending).toBe(true);
+    expect(got.deleted_at).toBeNull();
   });
 });

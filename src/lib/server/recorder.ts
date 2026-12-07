@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, extname } from "node:path";
 
 import type { EitEvent } from "@danything/arib/eit";
@@ -24,6 +24,7 @@ import { now, orm } from "./db";
 import { aribServiceId, encodeInput, enqueue } from "./encoder";
 import { savePrograms } from "./epg";
 import { emit } from "./events";
+import { retireMissing } from "./files";
 import { fileSize, removeIfExists } from "./fsx";
 import { libraryCandidates, libraryPath, recordedPath } from "./library";
 import { refreshLineup } from "./lineup-follow";
@@ -1098,7 +1099,7 @@ function finish(recordingId: number, size: number): void {
 const placing = new Set<number>();
 /**
  * 置く処理を 1 本ずつ順に流すための Promise (最後に足した処理が終わると解決する)。名前を決めてから行を書くまでの間に、
- * 同じ名前の別の録画が同じ置き場のパス (と書きかけの `.denpa-move`) に書かないため。
+ * 同じ名前の別の録画が同じ保存先のパス (と書きかけの `.denpa-move`) に書かないため。
  * 1 本が止まると、あとの録画も置けなくなる。止まったままにならないよう、コピーの 1 回の読み書きは
  * `storage-copy.STALL_MS` で打ち切る
  */
@@ -1127,7 +1128,7 @@ export function placeRecorded(recordingId: number): Promise<boolean> {
 }
 
 /**
- * 置き場にもう置いてあるものを探す。落ちる前に途中まで置いていた録画で、2 本目を作らないため。
+ * 保存先にもう置いてあるものを探す。落ちる前に途中まで置いていた録画で、2 本目を作らないため。
  * 名前の候補 (`libraryCandidates`) にあり、大きさが元の TS と同じで、どの行も指していないものを返す。
  * 同じボリュームで rename したあと行を書く前に落ちると元の TS が無いので、そのときは録ったときに測った大きさ (`ts_size`) と比べる
  */
@@ -1154,6 +1155,19 @@ function placedBefore(recording: Recording, ts: string): string | null {
   return null;
 }
 
+/** 元の TS が無いか。RAW_DIR があって、TS だけが無い (ENOENT) ときだけ true。ほかの理由で読めなければ待つ */
+function tsMissing(ts: string): boolean {
+  try {
+    statSync(ts);
+    return false;
+  } catch (error) {
+    return (
+      (error as NodeJS.ErrnoException).code === "ENOENT" &&
+      existsSync(dirname(ts))
+    );
+  }
+}
+
 async function placeOne(recordingId: number): Promise<boolean> {
   const recording = recordingById(recordingId);
   if (
@@ -1174,20 +1188,21 @@ async function placeOne(recordingId: number): Promise<boolean> {
   const before = placedBefore(recording, ts);
   // 拡張子 (伝送の形式) はそのまま (`.m2ts`・`.mmts`)
   const dest = before ?? libraryPath(recording, extname(ts));
-  // 元の TS も置き場のものも無ければ、置き直しても同じなので待つのをやめ、理由を録画に書く
-  if (before === null && !existsSync(ts)) {
+  /*
+   * 元の TS も保存先のものも無ければ、置き直しても同じなので待つのをやめる。照合で見つからない録画と同じく削除済みにする
+   * (`files.retireMissing`。理由は MISSING で、ファイルが戻れば `restoreFound` が戻す)。
+   * RAW_DIR が見えないとき (ENOENT 以外で読めない) は待つ
+   */
+  if (before === null && tsMissing(ts)) {
     orm()
       .update(recordings)
-      .set({
-        place_pending: false,
-        error: `元の TS (${ts}) が見つからないため、保存先に置けませんでした`,
-        updated_at: now(),
-      })
+      .set({ place_pending: false, updated_at: now() })
       .where(eq(recordings.id, recording.id))
       .run();
+    retireMissing({ ...recording, place_pending: false });
     emit("recordings");
     console.warn(
-      `[recorder] 録画 ${recording.id} の元の TS (${ts}) が見つからないため、保存先に置くのをやめます`,
+      `[recorder] 録画 ${recording.id} の元の TS (${ts}) が見つからないため、保存先に置くのをやめて削除済みにしました`,
     );
     return false;
   }
