@@ -4239,6 +4239,7 @@ function httpWant(
  *   (位置の当て方は `chasePlan` のバイト比例)。録り終えて末尾まで読んだら閉じる
  * - `h264` / `av1` (段を下げたときは `hevc` も) … 画面の追っかけ (`openChase`) と同じ再エンコードを、WebSocket ではなく
  *   HTTP の fMP4 で流す。読み切ったら (`ended`) 閉じる
+ * - `audio` … 音声だけの fMP4 (`?audio=only`。画面の追っかけの `codec: "audio"` と同じ)。変換の枠を使わない
  *
  * シークは `at` を変えてリクエストし直す (画面の追っかけと同じく、位置ごとに立て直す)。
  * `audio` はエンコードする音声 (`AudioTrack.id`)。無いもの・省けば主音声で、放送そのままでは効かない。
@@ -4250,7 +4251,7 @@ function httpWant(
  */
 export function chaseStream(
   recordingId: number,
-  codec: LiveCodec | "raw",
+  codec: LiveCodec | "raw" | "audio",
   at: number,
   audio?: string,
   rung: Rung = 0,
@@ -4269,16 +4270,17 @@ export function chaseStream(
       recordingDone(rec.id),
     );
   }
-  // 4K の局の録画の H.265 は放送の HEVC を写す (`chaseForm`)。エンコードしないので枠を使わない。映像の無い録画は音声だけで、これも使わない
+  // 4K の局の録画の H.265 は放送の HEVC を写す (`chaseForm`)。エンコードしないので枠を使わない。音声だけと映像の無い録画も使わない
   const program = aribServiceId(source.rec.service_id);
   const broadcast = recordedBroadcast(source.path, program);
+  const playable: LiveCodec[] = codec === "audio" ? [] : [codec];
   const { copy } = chaseForm(
-    { codec, raw: false, rung, playable: [codec] },
+    { codec, raw: false, rung, playable },
     recordedTransport(source.path),
     broadcast,
   );
   const release =
-    copy || !recordedMedia(source.path, program).video
+    copy || codec === "audio" || !recordedMedia(source.path, program).video
       ? NO_SLOT
       : holdTranscode(codec, rung, broadcast !== "hevc");
   if (release === null) return "busy";
@@ -4295,7 +4297,7 @@ export function chaseStream(
         // 元の TS は上で直に流す (このストリームでは字幕を運ばない)
         raw: false,
         rung,
-        playable: [codec],
+        playable,
       },
       viewer,
       hold,
@@ -4771,6 +4773,7 @@ export const AUDIO_FORM = {
  *   `raw` で来るのは画面の WebSocket だけ (HTTP の `codec=raw` は元の録画を直に流す)
  * - 4K の局の録画の段を下げた `hevc` は、H.265 にエンコードしないので `playable` から選び直す (`liveRungCodec`)。
  *   HTTP は呼ぶ側が 4K の局の決め方で選んである (`viewing.askedFormat`)
+ * - 音声だけ (`audio`) は、どの録画でも音声だけの fMP4 (変換の枠を使わない)
  */
 export function chaseForm(
   asked: Pick<ChaseAsked, "codec" | "raw" | "rung" | "playable">,
@@ -4779,6 +4782,9 @@ export function chaseForm(
   /** GPU で出せるかの引き方 (`rungCodec`)。テストで差し替えるときだけ渡す */
   pick?: Parameters<typeof rungCodec>[2],
 ): { codec: StreamCodec; raw: boolean; rung: Rung; copy: boolean } {
+  // 音声だけは、どの録画でも映像を扱わない (ライブの音声だけと同じ `encodeArgs`)。段は音声のビットレートにだけ効く
+  if (asked.codec === "audio")
+    return { codec: "audio", raw: false, rung: asked.rung, copy: false };
   const lowered = asked.rung !== 0 && !asked.raw;
   if (broadcast === "mpeg2" && transport === "ts")
     return {
@@ -4927,7 +4933,8 @@ type ChaseAsked = {
   recordingId: number;
   at: number;
   audio: string | undefined;
-  codec: LiveCodec;
+  /** `audio` は音声だけ (回線に合わせて下げる最後の手。選局の `codec` と同じ) */
+  codec: StreamCodec;
   caption: number;
   language: number | undefined;
   /** 元の TS をリクエストされたか (`codec` は効かない) */
@@ -4971,14 +4978,15 @@ export function parseCommand(message: Record<string, unknown>): Asked | null {
       const at = Number(message["at"]);
       /*
        * 追っかけは段 0 では H.265 にエンコードしない (`#lib/live.ts` の `LiveCodec`)。段を下げるときは `playable` から選ぶ。
-       * 4K の局の録画の H.265 は放送の HEVC の詰め替えなので通す (MPEG-2 の局の録画では `chaseForm` が H.264 に読み替える)
+       * 4K の局の録画の H.265 は放送の HEVC の詰め替えなので通す (MPEG-2 の局の録画では `chaseForm` が H.264 に読み替える)。
+       * 音声だけは選局と同じに受ける
        */
       return {
         type: "chase",
         recordingId: Number(message["recordingId"]),
         at: Number.isFinite(at) ? Math.max(0, at) : 0,
         audio,
-        codec,
+        codec: asked === "audio" ? "audio" : codec,
         caption,
         language,
         raw: message["raw"] === true,
@@ -4997,7 +5005,6 @@ export function parseCommand(message: Record<string, unknown>): Asked | null {
         channel,
         serviceId: Number(message["serviceId"]),
         audio,
-        // 音声だけは選局のときだけ受ける (追っかけには無い)
         codec: asked === "audio" ? "audio" : codec,
         caption,
         language,
@@ -5070,12 +5077,15 @@ export function attend(connection: Connection): void {
       viewer.ready = false;
       // 止める指示を受けていたのは前の位置のぶん。新しい位置は送り始める (画面も止めた印を戻している)
       viewer.held = false;
-      // 段を下げるなら、コーデックはサーバが選ぶ (`rungCodec`。答えの `tuned` で知らせる)
+      // 段を下げるなら、コーデックはサーバが選ぶ (`rungCodec`。答えの `tuned` で知らせる)。音声だけは段で音声のビットレートだけを下げる
       const lowered = asked.rung !== 0 && !asked.raw;
       current = openChase(
         {
           ...asked,
-          codec: lowered ? rungCodec(asked.playable, true) : asked.codec,
+          codec:
+            lowered && asked.codec !== "audio"
+              ? rungCodec(asked.playable, true)
+              : asked.codec,
           rung: lowered ? asked.rung : 0,
         },
         viewer,
@@ -5401,7 +5411,12 @@ function openChase(
   if (!media.video && !media.audio) return refuseHeld(NO_MEDIA_CHASE);
   const { codec, raw, rung, copy } = media.video
     ? chaseForm(asked, transport, broadcast)
-    : { ...AUDIO_FORM, rung: 0 as Rung, copy: false };
+    : // 音声だけをリクエストされていれば段も残す (音声のビットレート。応答の `X-Denpa-Rung` と合わせる)
+      {
+        ...AUDIO_FORM,
+        rung: asked.codec === "audio" ? asked.rung : (0 as Rung),
+        copy: false,
+      };
   // 段を下げた追っかけも使う枠は 1 つ (下げないときと同じ)。コーデックは呼ぶ側 (`attend`・`chaseStream`) と `chaseForm` が選んである。音声だけは枠を使わない
   const release =
     raw || copy || codec === "audio"

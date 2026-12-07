@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { clipFrom, readClip } from "../fake/fmp4-clip";
+import { audioOnly, clipFrom, readClip } from "../fake/fmp4-clip";
 import {
   expect,
   FAKE_CAPTION,
@@ -268,6 +268,119 @@ test.describe("互換モードの観る画面", () => {
     await openSettings(page, "watch");
     await expect(page.getByTestId("watch-codec")).toContainText(
       "自動 (AV1 720p)",
+    );
+  });
+
+  /*
+   * **段 3 でも足りなければ、互換モードも音声だけにする** (`core-recording.svelte.ts` の `decideStep`)。データセーバーで
+   * 段 3 から開き、`<video>` と同じ `stream?codec=audio` で作り直す。音声だけは映像を外した作り置き (`fmp4-clip.ts` の `audioOnly`)
+   * を返し、canvas のプレイヤーは音だけを鳴らし続ける
+   */
+  test("段 3 でも足りなければ、互換モードでも音声だけにして鳴らし続ける", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    await setRecording(request, { codecs: [] });
+    const { id } = await recordOne(page, request);
+    const file = new Uint8Array(
+      readFileSync(new URL("../fake/live-av1.mp4", import.meta.url)),
+    );
+    const video = readClip(file);
+    const sound = readClip(
+      audioOnly(
+        new Uint8Array(
+          readFileSync(new URL("../fake/live-h264.mp4", import.meta.url)),
+        ),
+      ),
+    );
+    await page.addInitScript(() => {
+      localStorage.setItem("player-data-saver", "1");
+      const real = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+      VideoDecoder.isConfigSupported = (config) =>
+        config.codec.startsWith("avc1")
+          ? Promise.resolve({ supported: true, config })
+          : real(config);
+    });
+    await page.route(`**/api/recordings/${id}/playback`, (route) =>
+      route.fulfill({
+        json: {
+          duration: 1800,
+          axis: "encoded",
+          audios: [{ id: "0", label: "" }],
+          offers: [
+            {
+              codec: "av1",
+              way: "file",
+              source: "encoded",
+              codecs: "av01.0.08M.08,opus",
+            },
+            { codec: "h264", way: "stream", codecs: "avc1.640028,mp4a.40.2" },
+            { codec: "av1", way: "stream", codecs: "av01.0.08M.08,opus" },
+            { codec: "mpeg2", way: "raw" },
+          ],
+        },
+      }),
+    );
+    // 段を下げた変換は「捨てた」と返す具合の id を付ける。音声だけは足りている
+    await page.route(`**/api/recordings/${id}/stream?**`, (route) => {
+      const url = new URL(route.request().url());
+      const audio = url.searchParams.get("codec") === "audio";
+      const from = Number(url.searchParams.get("from") ?? 0);
+      return route.fulfill({
+        status: 200,
+        contentType: audio ? "audio/mp4" : "video/mp4",
+        headers: {
+          "X-Denpa-Codec": audio ? "audio" : "av1",
+          "X-Denpa-Rung": url.searchParams.get("rung") ?? "0",
+          "X-Denpa-Pace": audio ? "fine" : "thin",
+        },
+        body: Buffer.from(clipFrom(audio ? sound : video, from, 60)),
+      });
+    });
+    await page.route("**/api/playback/pace?**", (route) =>
+      route.fulfill({
+        json: {
+          backlog: 0,
+          dropped:
+            new URL(route.request().url()).searchParams.get("id") === "thin"
+              ? 3
+              : 0,
+          speed: null,
+        },
+      }),
+    );
+    await compatOn(page);
+    const asked = streamRequests(page);
+
+    await goto(page, `/watch/${id}`);
+    await expectDrawn(page, "fmp4");
+    expect(asked.some((url) => url.searchParams.get("rung") === "3")).toBe(
+      true,
+    );
+
+    await expect(page.getByTestId("watch-adapt")).toHaveText(
+      "回線が細いため、音声だけにしました",
+      { timeout: 60_000 },
+    );
+    const lowered = asked.find(
+      (url) => url.searchParams.get("codec") === "audio",
+    );
+    // いまの位置から作り直す (先頭からではない)
+    expect(Number(lowered?.searchParams.get("from"))).toBeGreaterThan(0);
+    const canvas = page.locator('[data-testid="live-raw"][data-input="fmp4"]');
+    const heard = async () =>
+      Number((await canvas.getAttribute("data-audio")) ?? 0);
+    await expect.poll(heard, { timeout: 15_000 }).toBeGreaterThan(50);
+    const before = await heard();
+    await expect.poll(heard, { timeout: 15_000 }).toBeGreaterThan(before + 50);
+    // 作り直したプレイヤーは映像を描かない
+    expect(Number((await canvas.getAttribute("data-shown")) ?? 0)).toBe(0);
+
+    await wakeControls(page, "watch-stage");
+    await openSettings(page, "watch");
+    await expect(page.getByTestId("watch-codec")).toContainText(
+      "自動 (音声だけ)",
     );
   });
 });

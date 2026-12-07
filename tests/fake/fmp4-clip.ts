@@ -3,8 +3,14 @@
  * `fmp4-out.ts`) と E2E (`40-watch-compat-long`) が使う。作り方は `fmp4-loop.ts` の先頭に。
  *
  * 2 秒ぶんの媒体 (moof + mdat) の時刻 (tfdt) に足して、好きな位置から好きな長さだけ並べる。
- * 先頭 (ftyp + moov) はそのまま。Bun にも Node にも依らない (E2E は Playwright の中で読む)
+ * 先頭 (ftyp + moov) はそのまま。Bun にも Node にも依らない (E2E は Playwright の中で読む)。
+ * 音声だけの作り置きは、映像のある作り置きから音声のトラックだけを組み直して作る (`audioOnly`)
  */
+
+import { ADTS_RATES } from "@danything/arib/pes";
+
+import { initSegment, mediaSegment } from "../../src/lib/mp4/fmp4";
+import { readFragment, readInit } from "../../src/lib/ts/fmp4";
 
 interface Box {
   type: string;
@@ -172,6 +178,61 @@ export function clipFrom(
     for (const fragment of clip.fragments)
       parts.push(shiftFragment(clip, fragment, from + round * clip.period));
   }
+  return join(parts);
+}
+
+/**
+ * **音声だけの fMP4** を、映像のある作り置き (`live-h264.mp4`) から組み直す。回線に合わせて下げる最後の手の音声だけ
+ * (`server/live.ts` の `encodeArgs` の `audio`・録画の `stream?codec=audio`) の代わり。音声のトラック (AAC) だけを
+ * 同じ時刻で書き直す (書くのは `mp4/fmp4.ts`。時刻の刻みは 90 kHz)。媒体は元の moof + mdat 1 つにつき 1 つ
+ */
+export function audioOnly(file: Uint8Array): Uint8Array {
+  const track = readInit(file).find((t) => t.kind === "audio");
+  if (track === undefined) throw new Error("音声のトラックがありません");
+  // AudioSpecificConfig: 種類 5 ビット・周波数の番号 4 ビット・チャンネル数 4 ビット
+  const asc = track.config;
+  const rate = ADTS_RATES[((asc[0]! & 0x07) << 1) | (asc[1]! >> 7)] ?? 48000;
+  const channels = (asc[1]! >> 3) & 0x0f;
+  const ticks = (value: number) =>
+    Math.round((value * 90_000) / track.timescale);
+  const parts: Uint8Array[] = [
+    initSegment([
+      {
+        kind: "audio",
+        id: 1,
+        sampleRate: rate,
+        channels,
+        audioSpecificConfig: asc,
+      },
+    ]),
+  ];
+  const top = boxes(file, 0, file.length);
+  let sequence = 1;
+  for (let i = 0; i < top.length; i++) {
+    const moof = top[i]!;
+    if (moof.type !== "moof") continue;
+    const mdat = top.slice(i + 1).find((b) => b.type === "mdat");
+    if (mdat === undefined) break;
+    const samples = readFragment(file.slice(moof.start, mdat.end), [track]);
+    if (samples.length === 0) continue;
+    parts.push(
+      mediaSegment(
+        sequence++,
+        1,
+        ticks(samples[0]!.dts),
+        samples.map((sample) => ({
+          data: sample.data,
+          duration: ticks(sample.duration),
+          offset: 0,
+          keyframe: true,
+        })),
+      ),
+    );
+  }
+  return join(parts);
+}
+
+function join(parts: readonly Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let at = 0;
   for (const part of parts) {

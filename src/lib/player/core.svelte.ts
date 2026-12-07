@@ -64,7 +64,6 @@ import {
   replacesWarning,
   RESTARTING_MOST,
   retryAfterMs,
-  rungFields,
   servedStep,
   stepFields,
   STUCK_LEAST,
@@ -125,7 +124,7 @@ import {
   canvasSupport,
   rawUnsupported,
 } from "#lib/raw/support.js";
-import { LOWEST_RUNG, type Pace } from "#lib/rungs.js";
+import { type Pace } from "#lib/rungs.js";
 import { KeyGate } from "#lib/ts/key-gate.js";
 import {
   type PickedMediaSource,
@@ -1133,11 +1132,6 @@ export function playbackCore(options: PlaybackCoreOptions) {
      */
     if (holdsDown(decision.reason, now, restartingAt, holdDownUntil, revert))
       return;
-    /*
-     * 追っかけには音声だけが無い。段 3 のまま流す。互換モードも同じ (映像の無い fMP4 を canvas に流す経路を
-     * 確かめていない)
-     */
-    if (step === "audio" && (chase !== null || compat)) return;
     standing = null;
     // 上げたなら、映り始めるまでを数える (`adapt` の `PROBE_START`)
     upAsk = decision.reason === "restored" ? { from: served, at: now } : null;
@@ -2401,12 +2395,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
    */
   function wantedCommand(): Command | null {
     if (chase !== null) {
-      // 追っかけには音声だけが無い (ライブで音声だけにしていたまま録画に譲ったとき)。段 3 にする
-      const want = askedNow();
-      const lowered = rungFields(
-        want === "audio" ? LOWEST_RUNG : want,
-        playable(),
-      );
+      // 段は選局と同じに足す (音声だけも `codec: "audio"`)。`codec` より後ろに置いて、音声だけなら上書きする
+      const lowered = stepFields(askedNow(), playable());
       return {
         type: "chase",
         recordingId: chase.recordingId,
@@ -2990,11 +2980,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
       if (broadcastHevc === undefined) checkBroadcastHevc();
     }
     const step = servedStep(notice);
-    // 追っかけで音声だけを選んでいたときは、実際には段 3 をリクエストしている (`wantedCommand`)
-    const want = askedNow();
-    const requested = chase !== null && want === "audio" ? LOWEST_RUNG : want;
     // 映像の無い局の音声だけは、混んでいて下げられなかったのではない
-    if (!videoless && stepOrder(step) < stepOrder(requested)) {
+    if (!videoless && stepOrder(step) < stepOrder(askedNow())) {
       // サーバが混んでいて下げられなかった (理由は続く `notice`)。段の切り替えとして数えられないので、20 秒は同じ段を返させない
       adapter.refused(Date.now());
       asked = step;
@@ -3004,6 +2991,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (notice.codec !== "audio") codec = notice.codec;
     if (!media) return;
     if (notice.raw) startRaw(video);
+    // 互換モードの音声だけは、描けるコーデックを確かめずに開く (映像をデコードしない)
+    else if (compat && notice.codec === "audio") openEngine(video, "fmp4");
     else if (compat) startCompat(video, codec);
     // 音声だけ (AAC) を受け取れない端末は無いが、受け取れなければ H.264 と同じく理由を出して止まる
     else
@@ -3013,10 +3002,10 @@ export function playbackCore(options: PlaybackCoreOptions) {
         notice.codec === "audio" ? "h264" : notice.codec,
       );
     /*
-     * **映像の無い局 (`videoless`) は、前の局のフレームをすぐ剥がす。** 次のコマが来ないので、待つと `HOLD_MOST` まで残る。
-     * canvas に描く経路は canvas に前の局のフレームが残っているので、それも隠す (次の局の 1 枚目で出し直す)
+     * **映像の無い局 (`videoless`) と音声だけに下げたときは、前のフレームをすぐ剥がす。** 次のコマが来ないので、待つと `HOLD_MOST` まで残る。
+     * canvas に描く経路 (互換モード) は canvas に前のフレームが残っているので、それも隠す (映像の 1 枚目で出し直す。`RawEngine.hide`)
      */
-    if (videoless) {
+    if (videoless || step === "audio") {
       thaw();
       if (canvas) engine?.hide();
     }

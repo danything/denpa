@@ -538,7 +538,7 @@
         {/if}
         {#if player.warning}
           <!-- 指定したとおりにできなかったときの断り書き (ライブと同じ。GPU でエンコードできずソフトウェアに切り替えた、など) -->
-          <StageNote>{player.warning}</StageNote>
+          <StageNote testid="chase-warning">{player.warning}</StageNote>
         {/if}
         <VolumeNote {volume} testid="chase-volume-note" />
       {/if}

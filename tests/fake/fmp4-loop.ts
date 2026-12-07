@@ -16,14 +16,16 @@
  * 先頭 (ftyp + moov) を 1 回だけ出してから、媒体 (moof + mdat) を**時刻 (tfdt) を 1 周ぶんずつ
  * 足して**繰り返す。速さは実時間 (本物のライブと同じく、先へは溜めない)。
  *
- *     bun tests/fake/fmp4-loop.ts <fMP4>
+ *     bun tests/fake/fmp4-loop.ts <fMP4> [audio]
+ *
+ * `audio` を付けると、映像を外して音声だけを流す (回線に合わせて下げる最後の手の音声だけ。`fmp4-clip.ts` の `audioOnly`)。
  *
  * 入口 (TS) は読んで捨てる。読まないとパイプが詰まって、送る側 (`server/live.ts`) が止まる
  */
 
 import { readFileSync } from "node:fs";
 
-import { readClip, shiftFragment } from "./fmp4-clip";
+import { audioOnly, readClip, shiftFragment } from "./fmp4-clip";
 
 /**
  * 入口の TS から最初の PCR (秒) を読む。読めるまでは null。`clock` のときだけ、本物の ffmpeg と同じく
@@ -117,15 +119,15 @@ let holdUntil = 0;
 const held: Uint8Array[] = [];
 
 const source = process.argv[2] ?? "";
-const clip = readClip(
-  new Uint8Array(
-    readFileSync(
-      rough.audioFirst === true
-        ? source.replace(/\.mp4$/, "-audio-first.mp4")
-        : source,
-    ),
+const file = new Uint8Array(
+  readFileSync(
+    rough.audioFirst === true
+      ? source.replace(/\.mp4$/, "-audio-first.mp4")
+      : source,
   ),
 );
+// 2 つ目の引数が `audio` なら、映像を外した音声だけを流す (`fmp4-clip.ts` の `audioOnly`)
+const clip = readClip(process.argv[3] === "audio" ? audioOnly(file) : file);
 
 const out = Bun.stdout.writer();
 out.write(clip.head);

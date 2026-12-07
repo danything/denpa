@@ -11,31 +11,23 @@ import { LAG_SPAN, type Step } from "./adapt";
 import { type LiveCodec, type Notice } from "./live";
 import { LOWEST_RUNG, type Rung } from "./rungs";
 
-/** 段を指示に足すもの (`ChaseCommand` に重ねる。追っかけには音声だけが無い) */
-interface RungFields {
+/** 段を選局と追っかけの指示に足すもの (`TuneCommand`・`ChaseCommand` に重ねる) */
+interface StepFields {
+  codec?: "audio";
   rung?: Rung;
   playable?: LiveCodec[];
   raw?: false;
 }
 
-/** 段を選局の指示に足すもの (`TuneCommand` に重ねる) */
-interface StepFields extends RungFields {
-  codec?: "audio";
-}
-
 /**
- * **段から、指示に足すものを組む。** 段 0 は何も足さない (形式はメニューの選択どおり)。段 1〜3 は `rung` と、端末が再生できる
- * コーデック (`playable`)。変換なので放送のまま (`raw`) は外す
+ * **段から、選局と追っかけの指示に足すものを組む。** 段 0 は何も足さない (形式はメニューの選択どおり)。段 1〜3 は `rung` と、
+ * 端末が再生できるコーデック (`playable`)。変換なので放送のまま (`raw`) は外す。
+ * 音声だけは `codec: "audio"` と、音声を 96k にする `rung: 3`
  */
-export function rungFields(rung: Rung, playable: LiveCodec[]): RungFields {
-  return rung === 0 ? {} : { rung, playable, raw: false };
-}
-
-/** 選局の指示に足すもの (`rungFields`)。音声だけは `codec: "audio"` と、音声を 96k にする `rung: 3` */
 export function stepFields(step: Step, playable: LiveCodec[]): StepFields {
   if (step === "audio")
     return { codec: "audio", rung: LOWEST_RUNG, raw: false };
-  return rungFields(step, playable);
+  return step === 0 ? {} : { rung: step, playable, raw: false };
 }
 
 /** `tuned` から、いま再生中の段を読む。音声だけなら `"audio"`、放送のままは 0 */

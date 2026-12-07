@@ -1,6 +1,6 @@
 import { rmSync, writeFileSync } from "node:fs";
 
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 
 import { MX } from "../fake/services";
 import {
@@ -239,6 +239,75 @@ test.describe("互換モード", () => {
       expect(lowered?.["playable"]).not.toContain("hevc");
     });
 
+    /*
+     * **段 3 でも足りなければ、互換モードも音声だけにする** (`adapt.ts` の `AUDIO_AFTER`)。データセーバーで段 3 から開き、
+     * 塊を捨てたと知らせ続ける。偽 ffmpeg は音声だけの引数に、映像を外した作り置きを流す (`fmp4-clip.ts` の `audioOnly`)。
+     * canvas のプレイヤーは映像の無い fMP4 で音だけを鳴らし続け、前のコマを隠す
+     */
+    test("段 3 でも足りなければ、互換モードでも音声だけにして鳴らし続ける", async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await captureSockets(page);
+      await page.addInitScript(() => {
+        localStorage.setItem("player-data-saver", "1");
+        const real = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+        VideoDecoder.isConfigSupported = (config) =>
+          config.codec.startsWith("avc1")
+            ? Promise.resolve({ supported: true, config })
+            : real(config);
+        const sent = window as unknown as { __sent: string[] };
+        sent.__sent = [];
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function (data) {
+          if (typeof data === "string") sent.__sent.push(data);
+          send.call(this, data);
+        };
+      });
+      await page.context().clearCookies();
+      await goto(page, "/live");
+      await page.getByTestId("drive-notice-accept").click();
+      await expectDrawn(page);
+
+      await expect(async () => {
+        await feedNotice(page, [
+          { type: "pace", backlog: 0, dropped: 3, speed: null },
+        ]);
+        await expect(page.getByTestId("live-warning")).toContainText(
+          "回線が細いため、音声だけにしました",
+          { timeout: 500 },
+        );
+      }).toPass({ timeout: 60_000, intervals: [100] });
+      const asked = (
+        await page.evaluate(
+          () => (window as unknown as { __sent: string[] }).__sent,
+        )
+      )
+        .map((text) => JSON.parse(text) as Record<string, unknown>)
+        .filter((command) => command["type"] === "tune")
+        .at(-1);
+      expect(asked).toMatchObject({ codec: "audio", rung: 3, raw: false });
+
+      // 音だけを鳴らし続ける (canvas は隠して、コマは増えない)
+      const canvas = page.locator(
+        '[data-testid="live-raw"][data-input="fmp4"]',
+      );
+      const count = async (name: "shown" | "audio") =>
+        Number((await canvas.getAttribute(`data-${name}`)) ?? 0);
+      await expect(canvas).toHaveCSS("visibility", "hidden", {
+        timeout: 15_000,
+      });
+      const heard = await count("audio");
+      await expect
+        .poll(() => count("audio"), { timeout: 15_000 })
+        .toBeGreaterThan(heard + 50);
+      await wakeControls(page, "live-frame");
+      await openSettings(page, "live");
+      await expect(page.getByTestId("live-codec")).toContainText(
+        "自動 (音声だけ)",
+      );
+    });
+
     test("⚙ で明示して切れば、テスラでも <video> で観る", async ({ page }) => {
       // 触らなくても入っているので、まず運転中の注意が出る
       await goto(page, "/live");
@@ -298,19 +367,18 @@ test.describe("互換モードの追っかけ", () => {
     unplug = null;
   });
 
-  test("追っかけも canvas に描き、速さは出さず、止めた所から再開する", async ({
-    page,
-    request,
-    stack,
-  }) => {
-    test.setTimeout(180_000);
-    /*
-     * **録っている最中に観る。** 追っかけは録っている最中だけで、録り終えた録画は観る画面へ送られる
-     * (25-chase と同じく、地上波のいまの番組 (偽番組は 30 分) を録る)。エンコードは失敗させておく
-     * (止めたあとエンコードできると元の TS が無くなり、リクエストし直しが断られる)
-     */
-    writeFileSync(stack.failFile, "1");
-    // 入れてあり、注意も見せたことにしておく (出し方はライブのテストが見る)
+  /**
+   * **録っている最中に観る。** 追っかけは録っている最中だけで、録り終えた録画は観る画面へ送られる
+   * (25-chase と同じく、地上波のいまの番組 (偽番組は 30 分) を録る)。エンコードは失敗させておく
+   * (止めたあとエンコードできると元の TS が無くなり、リクエストし直しが断られる)。
+   * 互換モードは入れてあり、注意も見せたことにしておく (出し方はライブのテストが見る)。録画の ID を返す
+   */
+  async function recordNow(
+    page: Page,
+    request: APIRequestContext,
+    failFile: string,
+  ): Promise<number> {
+    writeFileSync(failFile, "1");
     await page.addInitScript(() => {
       localStorage.setItem("canvas-video", "on");
       localStorage.setItem("canvas-drive-notice", "1");
@@ -337,6 +405,85 @@ test.describe("互換モードの追っかけ", () => {
       id = list.find((rec) => rec.recording)?.id ?? 0;
       expect(id).toBeGreaterThan(0);
     }).toPass({ timeout: 120_000, intervals: [500] });
+    return id;
+  }
+
+  /*
+   * **段 3 でも足りなければ、互換モードの追っかけも音声だけにする** (`player/core.svelte.ts` の `wantedCommand`)。
+   * 追っかけの指示もライブと同じ `codec: "audio"` で、再生していた位置から開き直す。データセーバーで段 3 から開き、
+   * 塊を捨てたと知らせ続ける。canvas のプレイヤーは映像の無い fMP4 で音だけを鳴らし続ける
+   */
+  test("追っかけも、段 3 でも足りなければ音声だけにして、観ていた位置から鳴らし続ける", async ({
+    page,
+    request,
+    stack,
+  }) => {
+    test.setTimeout(240_000);
+    await captureSockets(page);
+    // GPU が無ければ下げた先はソフトウェアの H.264 なので、段を動かすには H.264 を描ける端末のふりをする (ライブの互換モードのテストと同じ)
+    await page.addInitScript(() => {
+      localStorage.setItem("player-data-saver", "1");
+      const real = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+      VideoDecoder.isConfigSupported = (config) =>
+        config.codec.startsWith("avc1")
+          ? Promise.resolve({ supported: true, config })
+          : real(config);
+      const sent = window as unknown as { __sent: string[] };
+      sent.__sent = [];
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (typeof data === "string") sent.__sent.push(data);
+        send.call(this, data);
+      };
+    });
+    const id = await recordNow(page, request, stack.failFile);
+    await goto(page, `/chase/${id}`);
+    await expect(page.getByTestId("chase-title")).toBeVisible();
+    await expectDrawn(page, "chase");
+
+    await expect(async () => {
+      await feedNotice(page, [
+        { type: "pace", backlog: 0, dropped: 3, speed: null },
+      ]);
+      await expect(page.getByTestId("chase-warning")).toContainText(
+        "回線が細いため、音声だけにしました",
+        { timeout: 500 },
+      );
+    }).toPass({ timeout: 60_000, intervals: [100] });
+    const chases = (
+      await page.evaluate(
+        () => (window as unknown as { __sent: string[] }).__sent,
+      )
+    )
+      .map((text) => JSON.parse(text) as Record<string, unknown>)
+      .filter((command) => command["type"] === "chase");
+    const asked = chases.at(-1);
+    expect(asked).toMatchObject({ codec: "audio", rung: 3, raw: false });
+    // 先頭からではなく、観ていた位置から開き直す
+    expect(Number(asked?.["at"])).toBeGreaterThan(Number(chases[0]?.["at"]));
+
+    const canvas = page.locator('[data-testid="live-raw"][data-input="fmp4"]');
+    const heard = async () =>
+      Number((await canvas.getAttribute("data-audio")) ?? 0);
+    await expect(canvas).toHaveCSS("visibility", "hidden", {
+      timeout: 15_000,
+    });
+    const before = await heard();
+    await expect.poll(heard, { timeout: 15_000 }).toBeGreaterThan(before + 50);
+    await wakeControls(page, "chase");
+    await openSettings(page, "chase");
+    await expect(page.getByTestId("chase-codec")).toContainText(
+      "自動 (音声だけ)",
+    );
+  });
+
+  test("追っかけも canvas に描き、速さは出さず、止めた所から再開する", async ({
+    page,
+    request,
+    stack,
+  }) => {
+    test.setTimeout(180_000);
+    const id = await recordNow(page, request, stack.failFile);
 
     await goto(page, `/chase/${id}`);
     await expect(page.getByTestId("chase-title")).toBeVisible();

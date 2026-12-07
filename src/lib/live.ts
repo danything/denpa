@@ -413,8 +413,8 @@ type ChaseCommand = {
   at?: number;
   /** どの音声を出すか。`TuneCommand.audio` と同じ理屈 */
   audio?: string;
-  /** どのコーデックでエンコードするか。省くと `h264` */
-  codec?: LiveCodec;
+  /** どのコーデックでエンコードするか。省くと `h264`。`audio` は音声だけ (`TuneCommand.codec` と同じ) */
+  codec?: LiveCodec | "audio";
   /** 何本目の字幕か。省くと 1 本目 */
   caption?: number;
   /** 字幕の第何言語を出すか (1〜8)。省くと第 1 言語 */

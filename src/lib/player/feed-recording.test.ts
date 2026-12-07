@@ -77,13 +77,13 @@ describe("RecordingFeed のリクエスト先", () => {
     expect(feed.stepType("audio", plan)).toStartWith("audio/");
   });
 
-  test("canvas は段 0 なら選んだ形式、段を下げるなら MPEG-2 は H.264 の変換として描ける形式を添える", () => {
+  test("canvas は段 0 なら選んだ形式、段を下げるなら MPEG-2 は H.264 の変換として描ける形式を添え、音声だけは <video> と同じ audio", () => {
     const feed = new RecordingFeed(() => 1);
     expect(feed.canvasUrl(0, "mpeg2", 3, "0", ["h264"])).toBe(
       feed.streamUrl("mpeg2", 3, "0"),
     );
     expect(feed.canvasUrl("audio", "mpeg2", 3, "0", ["h264"])).toBe(
-      feed.streamUrl("mpeg2", 3, "0"),
+      feed.streamUrl("audio", 3, "0"),
     );
     expect(feed.canvasUrl(2, "mpeg2", 3, "0", ["h264", "av1"])).toBe(
       `${feed.streamUrl("h264", 3, "0")}&rung=2&playable=h264,av1`,

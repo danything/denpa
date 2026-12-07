@@ -250,6 +250,10 @@ export class Fmp4Video {
   private ceiling: number | null = null;
   /** 最後の刻みの時計 (µs)。`held` が使う */
   private clockAt: number | null = null;
+  /** 最後の刻みの時計 (90 kHz)。映像のトラックが無くても刻む (`audioOverflow`) */
+  private heardAt: number | null = null;
+  /** リクエストし直してから最初に届いた音の時刻 (90 kHz。`audioOverflow`) */
+  private audioFrom: number | null = null;
   private lastPts: number | null = null;
   /** もう届かない (`finish`)。デコーダに渡す前のチャンクをすべて渡したら、デコーダに残ったフレームを出させる */
   private ending = false;
@@ -322,10 +326,25 @@ export class Fmp4Video {
           data: sample.data,
         });
       } else {
+        if (this.audioOverflow(pts)) return;
         const frame = audioFrame(track, sample.data);
         if (frame !== null) this.host.audio.push(frame, pts);
       }
     }
+  }
+
+  /**
+   * **音声だけの追っかけで、鳴らしている位置より `FOLLOW_AHEAD_MOST` 先の音が届いたか。** 届いたら受け取るのをやめて `full` を返す。
+   * 音はデコードして鳴らす側 (`playout.ts`) へすぐ渡り、追っかけでは捨てないので、映像の圧縮のキュー (`pending`) が無いと
+   * 倍速で読む録画のぶんだけ溜まり続ける。鳴らし始める前は、リクエストし直してから最初に届いた音と比べる
+   */
+  private audioOverflow(pts: number): boolean {
+    if (!this.follow || this.video !== null) return false;
+    const from = this.heardAt ?? (this.audioFrom ??= pts);
+    if (pts - from <= FOLLOW_AHEAD_MOST) return false;
+    this.overflowed = true;
+    this.host.full();
+    return true;
   }
 
   /** 映像・音声の形式を受け取って開き直す (fMP4 の init。Matroska は Tracks から組む) */
@@ -463,6 +482,7 @@ export class Fmp4Video {
 
   /** 刻むたびに呼ぶ。番の近いものを渡し、番が来たコマを描く。`at` は時計 (90 kHz。止まっていれば null) */
   tick(at: number | null): void {
+    if (at !== null) this.heardAt = at;
     const decoder = this.decoder;
     if (decoder === null || decoder.state !== "configured") return;
 
@@ -606,6 +626,8 @@ export class Fmp4Video {
     this.floor = from === null ? null : micros(from);
     this.ceiling = null;
     this.clockAt = null;
+    this.heardAt = null;
+    this.audioFrom = null;
     this.pending.clear();
     this.overflowed = false;
     this.ending = false;
