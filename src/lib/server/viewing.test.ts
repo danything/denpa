@@ -35,20 +35,28 @@ const gpu3 = ["av1", "hevc", "h264"] as const;
 describe("観るときの決まり (画面の load と GET /api/playback/options)", () => {
   test("設定が無ければ、外の名前は外・家の中のアドレスは家の中。GPU が無ければその場でエンコードできるのは H.264 だけで、AV1 と H.265 を外させる", () => {
     expect(
-      viewingOptions(new URL("https://dp.example.com/live"), ["h264"]),
+      viewingOptions(
+        new URL("https://dp.example.com/live"),
+        ["h264"],
+        ["h264"],
+      ),
     ).toEqual({
       indoor: false,
       liveCodecs: ["h264"],
       hidden: ["av1", "hevc"],
       hevc: false,
+      uhdCodecs: ["h264"],
+      uhdHidden: ["av1", "hevc"],
     });
     expect(
-      viewingOptions(new URL("http://192.168.1.20:3000/"), ["h264"]),
+      viewingOptions(new URL("http://192.168.1.20:3000/"), ["h264"], ["h264"]),
     ).toEqual({
       indoor: true,
       liveCodecs: ["h264"],
       hidden: ["av1", "hevc"],
       hevc: false,
+      uhdCodecs: ["h264"],
+      uhdHidden: ["av1", "hevc"],
     });
   });
 
@@ -66,12 +74,18 @@ describe("観るときの決まり (画面の load と GET /api/playback/options
 
   test("GPU で H.265 と H.264 をエンコードできれば H.265 を出せて、テレビのアプリには AV1 と H.264 を外させる", () => {
     expect(
-      viewingOptions(new URL("https://dp.example.com/live"), ["hevc", "h264"]),
+      viewingOptions(
+        new URL("https://dp.example.com/live"),
+        ["hevc", "h264"],
+        ["h264"],
+      ),
     ).toEqual({
       indoor: false,
       liveCodecs: ["hevc", "h264"],
       hidden: ["av1", "h264"],
       hevc: true,
+      uhdCodecs: ["h264"],
+      uhdHidden: ["av1", "hevc"],
     });
   });
 
@@ -83,6 +97,16 @@ describe("観るときの決まり (画面の load と GET /api/playback/options
     ]);
     expect(options.hidden).toEqual(["hevc", "h264"]);
     expect(options.hevc).toBe(true);
+  });
+
+  test("4K の局の並びは別に渡す。GPU に載る AV1 があればテレビのアプリの 4K の局のメニューから H.265 と H.264 を外させる", () => {
+    const options = viewingOptions(
+      new URL("https://dp.example.com/live"),
+      ["av1", "hevc", "h264"],
+      ["av1", "h264"],
+    );
+    expect(options.uhdCodecs).toEqual(["av1", "h264"]);
+    expect(options.uhdHidden).toEqual(["hevc", "h264"]);
   });
 });
 

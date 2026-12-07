@@ -35,7 +35,12 @@ import type { Rung } from "../rungs";
 import { probeVideo } from "./cm";
 import { config } from "./config";
 import { now, orm } from "./db";
-import { conversionsInUse, type Held, holdUse, livesInUse } from "./device-use";
+import {
+  conversionsInUse,
+  type Held,
+  holdUse,
+  liveRssInUse,
+} from "./device-use";
 import {
   largestRss,
   recordRss,
@@ -69,6 +74,8 @@ import {
   dueTasks,
   type GateInput,
   type GateWait,
+  LADDER_ENCODERS,
+  LADDER_RUNGS,
   measureAbort,
   measureGate,
   type MeasureKind,
@@ -110,13 +117,9 @@ const TICK = 60_000;
 /** 測っている間に、止めるかを見直す間隔 (ms)。2 本目のコーデックが枠を取ったときのように、合図の無い変化を見つける */
 const WATCH = 2_000;
 
-/** 段ごとに測るライブのソフトウェアのコーデックと、ffmpeg のエンコーダの名前 */
-const LADDER_ENCODERS = { av1: "libsvtav1", hevc: "libx265" } as const;
 const LADDER_CODECS = Object.keys(
   LADDER_ENCODERS,
 ) as (keyof typeof LADDER_ENCODERS)[];
-/** 段ごとに測る段。測る順は `measure-read.dueTasks` が決める (軽い段から) */
-const LADDER_RUNGS: readonly Rung[] = [0, 1, 2, 3];
 
 /** 測るエンコーダ 1 つ */
 interface Candidate {
@@ -395,7 +398,7 @@ function gateInput(kind: MeasureKind, device: string | null): GateInput {
         half: usableMemory() / 2,
         transcode,
         measure: 0,
-        lives: livesInUse(),
+        lives: liveRssInUse(),
       }),
     },
   };

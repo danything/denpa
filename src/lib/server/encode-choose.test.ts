@@ -6,6 +6,7 @@ import {
   chooseRecord,
   DAY_SECONDS,
   encodeTime,
+  ladderLoads,
   liveSpeed,
   rankRecord,
   type RecordCandidate,
@@ -14,6 +15,7 @@ import {
   recordMeasure,
   recordNotes,
   recordTarget,
+  x264Unit,
 } from "./encode-choose";
 
 /**
@@ -578,5 +580,99 @@ describe("本番機と同じ形の機械", () => {
         manual: null,
       }),
     ).toEqual({ devices: [A310], slow: false });
+  });
+});
+
+/**
+ * **ライブのソフトウェアの AV1・H.265 を使える段と重さ** (`ladderLoads`)。速さの基準は 1.25 倍 (`SOFTWARE_LIVE_SPEED`)、
+ * 重さは x264 の段 0 の CPU 秒 (`x264Unit`) との比
+ */
+describe("ライブのソフトウェアの段", () => {
+  const GB = 1024 ** 3;
+  /** 段ごとの 2 か所の行。速さと CPU 秒だけ変える */
+  const rungRows = (
+    rung: number,
+    values: Partial<ChoiceRow & { unfit: boolean }> = {},
+  ) =>
+    POINTS.map((point) => ({
+      ...row(point, { speed: 1.5, cpu_seconds: 2, maxrss: GB }),
+      rung,
+      unfit: false,
+      ...values,
+    }));
+  const base = {
+    rungs: [0, 1, 2, 3],
+    points: POINTS,
+    parallel: 4,
+    unit: 1,
+    half: 8 * GB,
+    encoder: true,
+  };
+
+  test("全部の段が 1.25 倍以上なら、全部の段を CPU 秒の比の重さで使える", () => {
+    const rows = [0, 1, 2, 3].flatMap((r) => rungRows(r));
+    const loads = ladderLoads({ ...base, rows });
+    expect([...loads.keys()].sort()).toEqual([0, 1, 2, 3]);
+    expect(loads.get(0)).toEqual({ weight: 2, rss: GB });
+  });
+
+  test("1.25 倍に届かない段とそれより重い段は使わない", () => {
+    const rows = [
+      ...rungRows(0, { speed: 1.2 }),
+      ...rungRows(1, { speed: 1.24 }),
+      ...rungRows(2),
+      ...rungRows(3),
+    ];
+    expect([...ladderLoads({ ...base, rows }).keys()]).toEqual([3, 2]);
+  });
+
+  test("軽い段が間に合わない (unfit) なら、重い段に前の合格の行が残っていても使わない", () => {
+    const rows = [
+      ...rungRows(0),
+      ...rungRows(1),
+      ...rungRows(2, { unfit: true }),
+      ...rungRows(3),
+    ];
+    expect([...ladderLoads({ ...base, rows }).keys()]).toEqual([3]);
+  });
+
+  test("重さが並べられる本数を超える段と、maxrss がメモリの半分を超える段は使わない", () => {
+    const rows = [
+      ...rungRows(0, { cpu_seconds: 5 }),
+      ...rungRows(1),
+      ...rungRows(2),
+      ...rungRows(3),
+    ];
+    expect(ladderLoads({ ...base, rows }).has(0)).toBe(false);
+    expect(
+      ladderLoads({ ...base, rows: [...rungRows(3, { maxrss: 9 * GB })] }).size,
+    ).toBe(0);
+  });
+
+  test("測る前 (並べられる本数か x264 の段 0 が無い) と、ffmpeg にエンコーダが無ければどの段も使わない", () => {
+    const rows = [0, 1, 2, 3].flatMap((r) => rungRows(r));
+    expect(ladderLoads({ ...base, rows, parallel: null }).size).toBe(0);
+    expect(ladderLoads({ ...base, rows, unit: null }).size).toBe(0);
+    expect(ladderLoads({ ...base, rows, encoder: false }).size).toBe(0);
+    expect(ladderLoads({ ...base, rows, encoder: null }).size).toBe(0);
+  });
+
+  test("x264 の段 0 の CPU 秒は、失敗とほかと並んで測った行を除いた平均", () => {
+    const x264 = (values: Partial<ChoiceRow>, rung = 0) => ({
+      ...row(300, values),
+      encoder: "software",
+      codec: "h264",
+      rung,
+    });
+    expect(
+      x264Unit([
+        x264({ cpu_seconds: 1 }),
+        x264({ cpu_seconds: 3 }),
+        x264({ cpu_seconds: 9, busy: true }),
+        x264({ cpu_seconds: 9, error: "x" }),
+        x264({ cpu_seconds: 9 }, 2),
+      ]),
+    ).toBe(2);
+    expect(x264Unit([])).toBeNull();
   });
 });

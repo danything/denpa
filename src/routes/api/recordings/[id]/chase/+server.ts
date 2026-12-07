@@ -2,7 +2,7 @@ import { error } from "@sveltejs/kit";
 
 import { askedTrack } from "#lib/arib.js";
 import { parseId } from "#lib/id.js";
-import { chaseMedia, chaseStream } from "#lib/server/live.js";
+import { chaseMedia, chaseStream, parsePlayable } from "#lib/server/live.js";
 import { TLV_TYPE } from "#lib/server/tuner.js";
 import { askedFormat, liveAudioOnly } from "#lib/server/viewing.js";
 import {
@@ -18,7 +18,8 @@ import {
  *
  * `?codec=` は `h264` (既定) / `av1` / `raw` / `auto`。`h264` と `av1` は画面の追っかけと同じ再エンコードの
  * fMP4、`raw` はエンコードせずに元の TS (MPEG-2) をそのまま。`auto` は端末が再生できる形式 (`?playable=`) から
- * サーバが「自動」の順で選ぶ (H.265 は出さない。`viewing.askedFormat`)。選べなければ 406。どれも中身の形式を `X-Denpa-Codec` で返す。
+ * サーバが「自動」の順で選ぶ (H.265 は出さない。`viewing.askedFormat`)。選べなければ 406。どれも中身の形式を `X-Denpa-Codec` で返す
+ * (`av1` は、サーバがその場で出せないか CPU に残りが無ければ H.264 にして `h264` を返す。`live.liveCodec`)。
  * `?from=<秒>` で先頭からの位置を選ぶ (シークはリクエストし直す)。`?audio=<音声ID>` (一覧の `audios` の `id`) でエンコードする音声を選ぶ
  * (知らないものは主音声、`raw` では効かない)。`?rung=1〜3` で回線に合わせて画質を下げる (`#lib/rungs.ts`。コーデックは `?playable=` から
  * サーバが選ぶ)。伸びているファイルを追い読みし、録り終えて末尾まで読んだら閉じる
@@ -37,16 +38,17 @@ export function GET({ params, url }) {
   if (asked === null) error(406, NO_FORMAT);
   const { codec, rung } = asked;
   const from = Number(url.searchParams.get("from") ?? 0);
-  const stream = chaseStream(
+  const opened = chaseStream(
     id,
     codec,
     Number.isFinite(from) ? Math.max(0, from) : 0,
     askedTrack(url.searchParams.get("audio")),
     rung,
+    parsePlayable(url.searchParams.get("playable")),
   );
-  if (stream === null) error(404, "録画がないか、まだ何も録画されていません");
-  if (stream === "busy") error(503, BUSY);
-  return new Response(stream, {
+  if (opened === null) error(404, "録画がないか、まだ何も録画されていません");
+  if (opened === "busy") error(503, BUSY);
+  return new Response(opened.stream, {
     headers: {
       // 4K の局の録画の raw は 1 局に絞った TLV (ライブの 4K の局の `codec=raw` と同じ)
       "Content-Type":
@@ -58,7 +60,8 @@ export function GET({ params, url }) {
               ? TLV_TYPE
               : "video/mp2t",
       "Cache-Control": "no-store",
-      [CODEC_HEADER]: codec,
+      // CPU に残りが無いなどで AV1 を H.264 に替えたら、替えたほうを返す (`live.liveCodec`)
+      [CODEC_HEADER]: opened.codec,
       ...(codec === "raw" ? {} : { [RUNG_HEADER]: String(rung) }),
     },
   });

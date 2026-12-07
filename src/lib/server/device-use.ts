@@ -11,10 +11,13 @@
  * | エンコーダを測っている GPU の ffmpeg | `measure` | |
  * | 詰め替えるだけ (映像を写す)・元の TS をそのまま・音声だけ | 数えない (軽い) | |
  *
- * 動かす場所が途中で替わったら (GPU で起こせずにソフトウェアへ移った)、数えた場所も移す (`Held.move`。上限を超えてもよい)
+ * 動かす場所が途中で替わったら (GPU で起動できずにソフトウェアへ移った)、数えた場所も移す (`Held.move`。上限を超えてもよい)。
+ * CPU で動くソフトウェアの AV1・H.265 は、数えた時点と移した時点で、測った行から重さを書き込む (`live-load.usageLoad`)。
+ * 動いている間に測り直しても、動いているものの重さは変えない
  */
 
 import type { Usage, Use } from "./encode-room";
+import { usageLoad, type UseForm } from "./live-load";
 import {
   measureYield,
   noteConversionEnd,
@@ -30,7 +33,8 @@ export interface Held {
   readonly place: string;
   /** 数えているもの (`usesNow` の `except` で外して、抜けたときの残りを出す) */
   readonly usage: Readonly<Usage>;
-  move(place: string, codec?: string | null): void;
+  /** 場所を移す。コーデック・段・1080i か (`form`) を渡せば、それも替える。重さは移した場所とそれらで決め直す */
+  move(place: string, form?: UseForm): void;
   release(): void;
   /** 変換に譲る測定が終わるまで (`measure-signals.measureYield`)。GPU のエンコーダを開く前に待つ */
   settled: Promise<void>;
@@ -61,14 +65,22 @@ export function onFreed(listener: () => void): () => void {
 
 /**
  * **1 つ数える。** 断らない (断るかは呼ぶ側が `transcode.transcodeRoom` などで決める)。変換 (`live`・`transcode`) なら、
- * エンコーダを測る流れに伝え、GPU と空いている前提で測っているものを止めさせる (`measure-signals.ts`)
+ * エンコーダを測る流れに伝え、GPU と空いている前提で測っているものを止めさせる (`measure-signals.ts`)。
+ * `form` はコーデック・段・1080i の MPEG-2 を変換するか。重さと maxrss は、これと場所だけで決める (`live-load.usageLoad`)
  */
 export function holdUse(
   place: string,
   use: Use,
-  codec: string | null = null,
+  form: UseForm = { codec: null },
 ): Held {
-  const usage: Usage = { place, use, codec };
+  let shape = form;
+  const usage: Usage = {
+    place,
+    use,
+    codec: form.codec,
+    rung: form.rung ?? 0,
+    load: usageLoad(place, form),
+  };
   usages.add(usage);
   const conversion = isConversion(use);
   if (conversion) sendMeasureSignal("conversion-start");
@@ -78,11 +90,14 @@ export function holdUse(
       return usage.place;
     },
     usage,
-    move(next, nextCodec) {
+    move(next, nextForm) {
       if (!held) return;
       const was = usage.place;
       usage.place = next;
-      if (nextCodec !== undefined) usage.codec = nextCodec;
+      if (nextForm !== undefined) shape = nextForm;
+      usage.codec = shape.codec;
+      usage.rung = shape.rung ?? 0;
+      usage.load = usageLoad(next, shape);
       if (was === next) return;
       // 移った先の GPU を測っていれば止めさせ、移る前のデバイスの空きを待つものに伝える
       if (conversion) sendMeasureSignal("conversion-start");
@@ -121,11 +136,11 @@ export function recordsOn(place: string): number {
   return n;
 }
 
-/** 段 0 を変換しているライブの数 */
-export function livesInUse(): number {
-  let n = 0;
-  for (const u of usages) if (u.use === "live") n++;
-  return n;
+/** 段 0 を変換しているライブの、測った maxrss (`Usage.load`)。無いものは null (`encode-room.recordBudget`) */
+export function liveRssInUse(): (number | null)[] {
+  const out: (number | null)[] = [];
+  for (const u of usages) if (u.use === "live") out.push(u.load?.rss ?? null);
+  return out;
 }
 
 /** その場の変換・追っかけ・段を下げたライブの数 */

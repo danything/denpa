@@ -155,6 +155,7 @@ export function load(event) {
     kept,
     viewing.indoor,
     viewing.liveCodecs,
+    viewing.uhdCodecs,
   );
 
   /*
@@ -191,10 +192,12 @@ export function load(event) {
     choice: kept.choice,
     /** 開いた名前が家の中か (`#lib/host.ts` の `indoorHost`)。「自動」の形式を画面が決めるのに使う */
     indoor: viewing.indoor,
-    /** ライブで H.265 を出せるか (ライブのエンコーダが GPU のときだけ。`viewing.viewingOptions`) */
+    /** ライブで H.265 を出せるか (GPU に載るか、ソフトウェアで段 0 を流せるとき。`viewing.viewingOptions`) */
     hevc: viewing.hevc,
     /** その場でエンコードできるコーデック (`viewing.viewingOptions`)。コーデックのメニューに並べる 1 つを画面が選ぶ */
     liveCodecs: viewing.liveCodecs,
+    /** 4K の局でその場でエンコードできるコーデック (`viewing.viewingOptions`)。4K の局では `liveCodecs` の代わりに使う */
+    uhdCodecs: viewing.uhdCodecs,
     postalCode: current.postalCode,
     prefecture: current.prefecture,
     bmlNetwork: current.bmlNetwork,

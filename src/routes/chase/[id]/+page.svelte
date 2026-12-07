@@ -83,6 +83,7 @@
     confirm: drive.confirm,
     indoor: untrack(() => data.indoor),
     liveCodecs: untrack(() => data.liveCodecs),
+    uhdCodecs: untrack(() => data.uhdCodecs),
   });
   /** 映像と重ねもの (MediaStack が組む)。bind で受けるので開くまでは null */
   let video = $state<HTMLVideoElement | null>(null);

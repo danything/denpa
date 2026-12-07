@@ -67,7 +67,7 @@ test("測る前は 1 つの枠で 2 本 (GPU が無いとき)。返せばまた�
 });
 
 test("測る前は、ライブの変換を数えない", () => {
-  const live = holdUse("software", "live", "h264");
+  const live = holdUse("software", "live", { codec: "h264" });
   const a = holdTranscode("h264");
   const b = holdTranscode("h264");
   expect(b).not.toBeNull();
@@ -79,7 +79,7 @@ test("測る前は、ライブの変換を数えない", () => {
 test("測ったあとは、並べられる本数が 1 でも CPU に 2 本は残す。ライブが動いていても断らない", () => {
   measured(1);
   expect(perDevice()).toBe(true);
-  const live = holdUse("software", "live", "h264");
+  const live = holdUse("software", "live", { codec: "h264" });
   const a = holdTranscode("h264");
   const b = holdTranscode("h264");
   expect(a).not.toBeNull();
@@ -93,7 +93,7 @@ test("測ったあとは、並べられる本数が 1 でも CPU に 2 本は残
 
 test("測ったあとは、並べられる本数からライブのぶんを引いた残りまで取れる", () => {
   measured(5);
-  const live = holdUse("software", "live", "h264");
+  const live = holdUse("software", "live", { codec: "h264" });
   const held = [1, 2, 3, 4].map(() => holdTranscode("h264"));
   expect(held.every((h) => h !== null)).toBe(true);
   expect(holdTranscode("h264")).toBeNull();
@@ -118,7 +118,7 @@ test("CPU の AV1 は 2 本まで", () => {
 test("減ったら空きを待つものに伝える。場所を移しても伝える", async () => {
   let freed = 0;
   const off = onFreed(() => freed++);
-  const held = holdUse("/dev/dri/renderD128", "record", "h264");
+  const held = holdUse("/dev/dri/renderD128", "record", { codec: "h264" });
   held.move("software");
   await Promise.resolve();
   expect(freed).toBe(1);

@@ -299,7 +299,13 @@ describe("変換したライブの字幕と時計 (liveCaptions の codec)", () 
     const encoded = liveCaptions(SERVICE, 1, "h264");
     expect(encoded).not.toBeNull();
     expect(liveCaptions(SERVICE)).toBeNull();
-    expect(liveCaptions(SERVICE, 1, "av1")).toBeNull();
+    /*
+     * AV1・H.265 の目印のセッションが無ければ、同じ局・段の H.264 に繋ぐ。CPU に空きが無いなどで AV1・H.265 のリクエストを
+     * H.264 に替えたセッションは H.264 の目印で動いている (`live.liveCodec`)
+     */
+    const av1 = liveCaptions(SERVICE, 1, "av1");
+    expect(av1).not.toBeNull();
+    await av1?.cancel();
     // 映像が抜けたらセッションが終わり、こちらも閉じる (読み切れる)
     await media.cancel();
     await new Response(encoded!).arrayBuffer();

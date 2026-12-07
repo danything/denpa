@@ -39,6 +39,7 @@ function room(values: Partial<RoomInput> = {}): RoomInput {
     share: new Map([[GPU, 0.5]]),
     uses: [],
     gpuAny: true,
+    loads: new Map(),
     memory: { half: 16 * GB, held: 0, transcode: null },
     ...values,
   };
@@ -47,9 +48,13 @@ function room(values: Partial<RoomInput> = {}): RoomInput {
 describe("その場の変換の残り", () => {
   test("測る前は 1 つの枠。GPU があれば 4 本、無ければ 2 本。ライブと録画は数えない", () => {
     const uses = [use(CPU, "live"), use(GPU, "record"), use(CPU, "transcode")];
-    expect(transcodeRoom(room({ parallel: null, uses }), CPU, "h264")).toBe(3);
     expect(
-      transcodeRoom(room({ parallel: null, gpuAny: false, uses }), CPU, "h264"),
+      transcodeRoom(room({ parallel: null, uses }), CPU, { codec: "h264" }),
+    ).toBe(3);
+    expect(
+      transcodeRoom(room({ parallel: null, gpuAny: false, uses }), CPU, {
+        codec: "h264",
+      }),
     ).toBe(1);
   });
 
@@ -60,7 +65,7 @@ describe("その場の変換の残り", () => {
       use(GPU, "measure"),
       use(CPU, "transcode"),
     ];
-    expect(transcodeRoom(room({ uses }), GPU, "h264")).toBe(2);
+    expect(transcodeRoom(room({ uses }), GPU, { codec: "h264" })).toBe(2);
   });
 
   test("測ったあとの CPU は、ライブと GPU の変換が使う CPU も引く。録画は引かない", () => {
@@ -71,46 +76,129 @@ describe("その場の変換の残り", () => {
       use(CPU, "record"),
     ];
     // 6 − 1 − 0.5 × 2
-    expect(transcodeRoom(room({ uses }), CPU, "h264")).toBe(4);
+    expect(transcodeRoom(room({ uses }), CPU, { codec: "h264" })).toBe(4);
   });
 
   test("CPU には 2 本残す。下限からはライブを引かない", () => {
     const parallel = new Map([[CPU, 1]]);
     const live = [use(CPU, "live"), use(CPU, "live")];
-    expect(transcodeRoom(room({ parallel, uses: live }), CPU, "h264")).toBe(2);
+    expect(
+      transcodeRoom(room({ parallel, uses: live }), CPU, { codec: "h264" }),
+    ).toBe(2);
     const full = [...live, use(CPU, "transcode"), use(CPU, "transcode")];
-    expect(transcodeRoom(room({ parallel, uses: full }), CPU, "h264")).toBe(0);
+    expect(
+      transcodeRoom(room({ parallel, uses: full }), CPU, { codec: "h264" }),
+    ).toBe(0);
   });
 
   test("CPU の AV1 は 2 本まで", () => {
     const uses = [use(CPU, "transcode", "av1"), use(CPU, "transcode", "av1")];
-    expect(transcodeRoom(room({ uses }), CPU, "av1")).toBe(0);
-    expect(transcodeRoom(room({ uses }), CPU, "h264")).toBe(4);
+    expect(transcodeRoom(room({ uses }), CPU, { codec: "av1" })).toBe(0);
+    expect(transcodeRoom(room({ uses }), CPU, { codec: "h264" })).toBe(4);
   });
 
   test("メモリは全部の場所で 1 つ。CPU の下限より優先する", () => {
     const memory = { half: 8 * GB, held: 4 * GB, transcode: 1 * GB };
     const uses = [use(GPU, "live"), use(CPU, "transcode")];
     // (8 − 4) ÷ 1 = 4 本から、動いている変換 2 本を引く
-    expect(transcodeRoom(room({ memory, uses }), CPU, "h264")).toBe(2);
+    expect(transcodeRoom(room({ memory, uses }), CPU, { codec: "h264" })).toBe(
+      2,
+    );
     const tight = { half: 2 * GB, held: 1 * GB, transcode: 1 * GB };
     expect(
       transcodeRoom(
         room({ memory: tight, parallel: new Map([[CPU, 1]]) }),
         CPU,
-        "h264",
+        { codec: "h264" },
       ),
     ).toBe(1);
   });
 
   test("並べられる本数を測れなかった GPU は 4 本", () => {
     const parallel = new Map([[CPU, 6]]);
-    expect(transcodeRoom(room({ parallel }), GPU, "h264")).toBe(4);
+    expect(transcodeRoom(room({ parallel }), GPU, { codec: "h264" })).toBe(4);
   });
 
   test("画面の本数は、何も動いていないときの残りの和", () => {
     expect(transcodeTotal(room({ uses: [use(CPU, "transcode")] }))).toBe(11);
     expect(transcodeTotal(room({ parallel: null, gpuAny: false }))).toBe(2);
+  });
+});
+
+/**
+ * **ソフトウェアの AV1・H.265 の重さ** (`RoomInput.loads`・`Usage.load`)。x264 の段 0 の 1 本を 1 とし、測った CPU 秒の比で数える
+ */
+describe("ソフトウェアの AV1・H.265 の重さ", () => {
+  const svt = { weight: 2, rss: 2 * GB };
+  const loads = new Map([
+    ["av1:0", svt],
+    ["hevc:3", { weight: 0.5, rss: 1 * GB }],
+  ]);
+  const av1 = { codec: "av1", rung: 0, interlaced: true, use: "live" as const };
+
+  test("4 コアで並べられる本数 2 の機械は、重さ 2 の SVT-AV1 を 1 本。動いていれば 0", () => {
+    const parallel = new Map([[CPU, 2]]);
+    expect(transcodeRoom(room({ parallel, loads }), CPU, av1)).toBe(1);
+    const uses = [{ ...use(CPU, "live", "av1"), rung: 0, load: svt }];
+    expect(transcodeRoom(room({ parallel, loads, uses }), CPU, av1)).toBe(0);
+    // x264 は今までどおり下限の 2 本
+    expect(
+      transcodeRoom(room({ parallel, loads, uses }), CPU, { codec: "h264" }),
+    ).toBe(2);
+  });
+
+  test("32 コアで並べられる本数 8 の機械は、重さ 2 の SVT-AV1 を 4 本、重さ 0.5 の段 3 の x265 を 16 本", () => {
+    const parallel = new Map([[CPU, 8]]);
+    expect(transcodeRoom(room({ parallel, loads }), CPU, av1)).toBe(4);
+    expect(
+      transcodeRoom(room({ parallel, loads }), CPU, {
+        codec: "hevc",
+        rung: 3,
+        interlaced: true,
+      }),
+    ).toBe(16);
+  });
+
+  test("重さで数えるもの (段 0 のライブ・段を下げた H.265) には下限と CPU_AV1_MOST をかけない", () => {
+    const parallel = new Map([[CPU, 1]]);
+    expect(transcodeRoom(room({ parallel, loads }), CPU, av1)).toBe(0);
+    expect(
+      transcodeRoom(room({ parallel, loads }), CPU, {
+        codec: "hevc",
+        rung: 3,
+        interlaced: true,
+      }),
+    ).toBe(2);
+  });
+
+  test("4K の局 (interlaced が偽) と、測った重さの無い段 0 の AV1 の変換は今のとおり下限と CPU_AV1_MOST がかかる", () => {
+    const parallel = new Map([[CPU, 1]]);
+    const uhd = { codec: "av1", rung: 0, interlaced: false };
+    expect(transcodeRoom(room({ parallel, loads }), CPU, uhd)).toBe(2);
+    const two = [use(CPU, "transcode", "av1"), use(CPU, "transcode", "av1")];
+    expect(
+      transcodeRoom(room({ parallel: new Map([[CPU, 8]]), uses: two }), CPU, {
+        codec: "av1",
+      }),
+    ).toBe(0);
+  });
+
+  test("メモリは測った maxrss で数える。無いものは変換 1 本の値", () => {
+    const memory = { half: 8 * GB, held: 0, transcode: 1 * GB };
+    const uses = [
+      { ...use(CPU, "live", "av1"), load: { weight: 0, rss: 5 * GB } },
+    ];
+    const parallel = new Map([[CPU, 100]]);
+    // (8 − 5) ÷ 2 = 1 本
+    expect(
+      transcodeRoom(room({ parallel, loads, uses, memory }), CPU, av1),
+    ).toBe(1);
+    // (8 − 5) ÷ 1 = 3 本
+    expect(
+      transcodeRoom(room({ parallel, loads, uses, memory }), CPU, {
+        codec: "h264",
+      }),
+    ).toBe(3);
   });
 });
 
@@ -192,12 +280,26 @@ describe("録画のエンコードの上限", () => {
         half: 16 * GB,
         transcode: 1 * GB,
         measure: 2 * GB,
-        lives: 3,
+        lives: [null, null, null],
       }),
     ).toBe(9 * GB);
     expect(
-      recordBudget({ half: 16 * GB, transcode: null, measure: 0, lives: 3 }),
+      recordBudget({
+        half: 16 * GB,
+        transcode: null,
+        measure: 0,
+        lives: [null, null, null],
+      }),
     ).toBe(16 * GB);
+    // 測った maxrss のあるライブはその値で引く
+    expect(
+      recordBudget({
+        half: 16 * GB,
+        transcode: 1 * GB,
+        measure: 0,
+        lives: [3 * GB, null],
+      }),
+    ).toBe(10 * GB);
   });
 });
 
