@@ -403,8 +403,8 @@ export const actions = {
     const recording = recordingFromForm(await request.formData());
     if (recording === undefined)
       return fail(400, { message: "録画が見つかりません" });
-    if (!removeRecording(recording, "手動削除"))
-      return fail(409, { message: "録画中は消せません" });
+    const refused = removeRecording(recording, "手動削除");
+    if (refused !== null) return fail(409, { message: refused });
     return { success: true };
   },
 

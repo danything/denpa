@@ -1,0 +1,91 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/**
+ * 選んだ保存先 (`library.json`) と、繋がっているかの判定 (`reachable`)。
+ * DB の置き場を一時フォルダへ向け、その隣に `library.json` を書く
+ */
+const { config } = await import("./config");
+const root = mkdtempSync(join(tmpdir(), "denpa-storage-"));
+config.dbPath = join(root, "data", "denpa.db");
+mkdirSync(join(root, "data"));
+config.encodedDir = join(root, "library");
+mkdirSync(config.encodedDir);
+
+const { libraryFile, load, markerName, reachable, readLibrary } =
+  await import("./storage");
+
+const ID = "0123456789abcdef0123456789abcdef";
+const write = (value: unknown) =>
+  writeFileSync(libraryFile(), JSON.stringify(value));
+
+afterEach(() => {
+  rmSync(libraryFile(), { force: true });
+  rmSync(join(config.encodedDir, markerName(ID)), { force: true });
+  load("win32");
+});
+
+describe("library.json を読む", () => {
+  test("Windows・Mac・Android だけが読む", () => {
+    write({ path: config.encodedDir, id: ID });
+    for (const platform of ["win32", "darwin", "android"])
+      expect(readLibrary(platform)).toEqual({
+        path: config.encodedDir,
+        id: ID,
+      });
+    expect(readLibrary("linux")).toBeNull();
+  });
+
+  test("無いときと path の無いとき (最初の場所から移している途中) は、選んでいないのと同じ", () => {
+    expect(readLibrary("win32")).toBeNull();
+    write({ move: { to: "E:\\denpa", id: ID, state: "copying" } });
+    expect(readLibrary("win32")).toBeNull();
+  });
+
+  test("detach を持てる", () => {
+    write({ path: config.encodedDir, id: ID, detach: "D:\\denpa" });
+    expect(readLibrary("win32")?.detach).toBe("D:\\denpa");
+  });
+
+  test("壊れていれば例外にする (選んだ保存先を忘れて最初の場所に置き始めないため)", () => {
+    writeFileSync(libraryFile(), "{");
+    expect(() => readLibrary("win32")).toThrow();
+    write({ path: config.encodedDir, id: "短い" });
+    expect(() => readLibrary("win32")).toThrow();
+  });
+});
+
+describe("繋がっているか", () => {
+  test("選んでいなければ真 (今までどおり)", () => {
+    load("win32");
+    expect(reachable()).toBe(true);
+  });
+
+  test("自分の目印ファイルがあるときだけ真", () => {
+    write({ path: config.encodedDir, id: ID });
+    load("win32");
+    expect(reachable()).toBe(false);
+    writeFileSync(
+      join(config.encodedDir, markerName("ffffffffffffffffffffffffffffffff")),
+      "",
+    );
+    expect(reachable()).toBe(false);
+    writeFileSync(join(config.encodedDir, markerName(ID)), "");
+    expect(reachable()).toBe(true);
+  });
+
+  test("detach がある間は、目印ファイルがあっても偽", () => {
+    write({ path: config.encodedDir, id: ID, detach: "D:\\denpa" });
+    writeFileSync(join(config.encodedDir, markerName(ID)), "");
+    load("win32");
+    expect(reachable()).toBe(false);
+  });
+
+  test("起動のときに読んだものを使い、動いている間に書き換えても次の起動まで変わらない", () => {
+    load("win32");
+    write({ path: config.encodedDir, id: ID });
+    expect(reachable()).toBe(true);
+  });
+});

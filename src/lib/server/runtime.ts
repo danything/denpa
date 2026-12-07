@@ -38,6 +38,7 @@ import { forgetRawProbe } from "./scramble";
 import { enableRelearn, reloadHeads } from "./series-heads";
 import { prune as pruneSessions } from "./session";
 import { beginDraining } from "./shutdown";
+import { load as loadLibrary } from "./storage";
 import { testTiming } from "./test-timing";
 import { redeem } from "./tickets";
 import { pruneTransfer, swapAtBoot } from "./transfer";
@@ -114,6 +115,9 @@ export function start(): void {
     );
     throw error;
   }
+
+  // 選んだ保存先 (`library.json`) を読む。壊れていれば起動を止める (`storage.readLibrary`)。取り込みが書き換えるようにする予定なので、入れ替えたあとに読む
+  loadLibrary();
 
   /*
    * 前のバージョンの置き場の変数は読まない (docs/config.md「置き場を変えた」)。黙って既定に変わると

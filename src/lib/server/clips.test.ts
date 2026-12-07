@@ -57,6 +57,12 @@ const {
 } = await import("./clips");
 const { deleteRecordingFiles } = await import("./files");
 const { CLIP_BYTES_MOST, CLIP_PAGE } = await import("../clips");
+const {
+  libraryFile,
+  load: loadLibrary,
+  markerName,
+} = await import("./storage");
+const LIBRARY_ID = "0123456789abcdef0123456789abcdef";
 
 /** 行の画像の名前 */
 function fileOfId(id: number): string {
@@ -505,6 +511,29 @@ describe("置く・探す・消す", () => {
     expect(existsSync(clipPath(file))).toBe(false);
     expect(existsSync(clipPath(file, true))).toBe(false);
     expect(deleteClips([id])).toBe(0);
+  });
+
+  test("保存先を選んでいて繋がらない間は、消すのを断って画像を残す", async () => {
+    const id = await put("A");
+    const file = orm().select().from(clips).get()!.file;
+    const marker = join(config.encodedDir, markerName(LIBRARY_ID));
+    writeFileSync(
+      libraryFile(),
+      JSON.stringify({ path: config.encodedDir, id: LIBRARY_ID }),
+    );
+    try {
+      loadLibrary("win32");
+      expect(() => deleteClips([id])).toThrow(
+        `保存先 (${config.encodedDir}) に繋がらないため、切り抜きを削除できません`,
+      );
+      expect(existsSync(clipPath(file))).toBe(true);
+      writeFileSync(marker, "");
+      expect(deleteClips([id])).toBe(1);
+    } finally {
+      rmSync(libraryFile(), { force: true });
+      rmSync(marker, { force: true });
+      loadLibrary("win32");
+    }
   });
 
   test("録画を消しても切り抜きは残り、録画への行き先だけ外れる", async () => {

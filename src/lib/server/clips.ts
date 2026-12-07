@@ -49,6 +49,7 @@ import { rulerOf } from "./playback";
 import { tsHeadOf } from "./recording";
 import { clips, programs, recordings, services } from "./schema";
 import { searchQuery, searchWords } from "./search";
+import { reachable, unreachableReason } from "./storage";
 import { run } from "./stream";
 import { searchable } from "./title";
 
@@ -540,8 +541,9 @@ const ALIVE = sql<
 /** 作業ファイルを残しておく長さ。これより古いものは落ちて残ったもの */
 const WORK_KEEP = 60 * 60_000;
 
-/** 落ちて残った作業ファイル (変換の途中で止まったもの) を片付ける */
+/** 落ちて残った作業ファイル (変換の途中で止まったもの) を片付ける。保存先に繋がらない間は、同じ場所に付いた別のディスクのものを消さないよう飛ばす */
 function sweepWork(work: string): void {
+  if (!reachable()) return;
   let names: string[];
   try {
     names = readdirSync(work);
@@ -951,9 +953,14 @@ export function clipFacets(): ClipFacets {
   };
 }
 
-/** 消す。画像と行を。消せた数を返す (もう無いものは数えない) */
+/**
+ * 消す。画像と行を。消せた数を返す (もう無いものは数えない)。
+ * **保存先に繋がらない間は断る** (`storage.reachable`)。画像と `<ID>.src/` を消すので、同じ場所に付いた別のディスクのものを消さないため
+ */
 export function deleteClips(ids: number[]): number {
   if (ids.length === 0) return 0;
+  if (!reachable())
+    throw new ClipError(503, unreachableReason("切り抜きを削除できません"));
   const rows = orm()
     .select({ id: clips.id, file: clips.file })
     .from(clips)

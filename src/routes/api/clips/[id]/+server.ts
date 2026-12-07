@@ -37,7 +37,12 @@ export async function PATCH({ params, request }) {
 /** 1 枚消す。画像も一緒に。もう無ければ 404 */
 export function DELETE({ params }) {
   const clip = clipOr404(params.id);
-  deleteClips([clip.id]);
+  try {
+    deleteClips([clip.id]);
+  } catch (thrown) {
+    if (thrown instanceof ClipError) error(thrown.status, thrown.message);
+    throw thrown;
+  }
   emit("clips");
   return new Response(null, { status: 204 });
 }

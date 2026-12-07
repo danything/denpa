@@ -131,18 +131,33 @@
        * 逆向き (行の無いファイル) を見ていないことが画面から分からなかった。
        * 動画そのものには触らないので、その数だけは出しておく
        */
-      const { checked, removed, restored, unreachable, swept, strays, pruned } =
-        form.reconcile;
+      const {
+        checked,
+        removed,
+        emptied,
+        restored,
+        unreachable,
+        skipped,
+        swept,
+        strays,
+        pruned,
+      } = form.reconcile;
       /*
        * 保存先に 1 本も見つからない回は、削除済みにしない (files.reconcile)。
-       * 保存先に繋がっていないことを、件数の代わりに出す
+       * 保存先に繋がっていないことを、件数の代わりに出す。選んだ保存先 (`library.json`) に繋がらない回は何もしない
        */
-      const parts = [
-        `照合 ${checked} 件`,
-        unreachable
-          ? "保存先に録画が 1 本も見つからないため、削除済みにしていません。保存先に繋がっているか確かめてください"
-          : `ファイルが無いため削除済みにした ${removed} 件`,
-      ];
+      const parts = skipped
+        ? ["保存先に繋がらないため、照合していません"]
+        : [
+            `照合 ${checked} 件`,
+            unreachable
+              ? "保存先に録画が 1 本も見つからないため、削除済みにしていません。保存先に繋がっているか確かめてください"
+              : `ファイルが無いため削除済みにした ${removed} 件`,
+          ];
+      if (emptied > 0)
+        parts.push(
+          `エンコードしたファイルが無いため、元の TS だけで残した ${emptied} 件`,
+        );
       if (restored > 0)
         parts.push(`保存先で見つかった削除済みの録画を戻した ${restored} 件`);
       if (swept > 0) parts.push(`録画の無い付属ファイルを削除 ${swept} 件`);

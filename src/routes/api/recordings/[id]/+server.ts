@@ -45,7 +45,7 @@ export async function DELETE({ params }) {
   const recording = recordingOr404(params.id, true);
   if (recording.deleted_at !== null) return new Response(null, { status: 204 });
 
-  if (!removeRecording(recording, "端末から削除"))
-    error(409, "録画中は消せません");
+  const refused = removeRecording(recording, "端末から削除");
+  if (refused !== null) error(409, refused);
   return new Response(null, { status: 204 });
 }
