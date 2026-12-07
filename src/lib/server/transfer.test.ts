@@ -1037,4 +1037,88 @@ describe("コピーせずに使う保存先", () => {
     expect(transfer.status().swapBlocked).toContain("入れ替えませんでした");
     transfer.cancel();
   });
+
+  test("書き出した denpa の目印ファイルを消せなくても、残して起動を続ける", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-locked-${counter}`);
+    // 消せないもの (中身のあるフォルダ) にしておく
+    const old = join(root, storage.markerName(OLD_ID));
+    rmSync(old);
+    mkdirSync(old);
+    writeFileSync(join(old, "x"), "");
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expect(JSON.parse(readFileSync(libraryJson(where), "utf8"))).toEqual({
+      path: root,
+      id,
+    });
+    expect(existsSync(old)).toBe(true);
+    expect(existsSync(join(root, "シリーズ", "第2話.mkv.denpa-move"))).toBe(
+      false,
+    );
+    expect(existsSync(join(where.data, "transfer", "ready"))).toBe(false);
+  });
+
+  test("再起動の間に別のディスクが同じ場所に付いたら、目印ファイルを書かずに止める", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-replaced-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    // 同じドライブ文字に、空の denpa フォルダのある別のディスクが付いた
+    renameSync(root, `${root}.real`);
+    mkdirSync(root);
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    expect(orm().select().from(schema.rules).all()).toEqual([]);
+    expect(transfer.status().swapBlocked).toBe(
+      `選んだ保存先 (${root}) に、確かめたときのディスクが付いていません。そのディスクを繋いでから PC を再起動するか、「取消」を押してください`,
+    );
+    transfer.cancel();
+  });
+
+  test("書き出しに目印ファイルの id が無ければ、denpa フォルダが無いディスクには書かない", async () => {
+    const where = await prepared("absent");
+    const { root, volume } = hdd(`hdd-legacy-gone-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    rmSync(root, { recursive: true });
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(existsSync(root)).toBe(false);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  test("確かめたときに録画が 1 本も無かった場所なら、denpa フォルダを作って目印ファイルを書く", async () => {
+    const where = await prepared();
+    const root = join(work, `empty-${counter}`, "denpa");
+    mkdirSync(join(root, ".."), { recursive: true });
+    const volume: Volume = {
+      volume: "E:",
+      label: "空 (E:)",
+      fs: "NTFS",
+      free: 1024 ** 4,
+      total: 1024 ** 4,
+      root,
+      reason: null,
+    };
+    expect(
+      (await chooseTransferStorage({ volume: "E:" }, windows([volume]))).files
+        .stored,
+    ).toBe(0);
+    transfer.apply(true);
+    const id = readyId(where);
+
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expect(storage.markerIds(root)).toEqual([id]);
+    expect(JSON.parse(readFileSync(libraryJson(where), "utf8"))).toEqual({
+      path: root,
+      id,
+    });
+  });
 });

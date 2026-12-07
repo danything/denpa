@@ -27,6 +27,7 @@ import { freeBytes } from "./disk";
 import {
   isLibraryId,
   readLibraryFile,
+  syncDir,
   writeJsonFile,
   writeLibraryFile,
 } from "./library-file";
@@ -129,6 +130,8 @@ interface FileCheck {
   outside: number;
   /** 待っているエンコードのうち、元の TS が無いもの */
   jobsMissing: number;
+  /** `present` のうち、エンコードしたものが保存先 (選んだ場所か `ENCODED_DIR`) で見つかったもの */
+  stored: number;
   /** 無いものの先頭から (名前と DB にある場所) */
   list: { name: string; path: string }[];
 }
@@ -192,6 +195,11 @@ interface ReadyStorage {
    * 書き出しに欄が無かった (古いバージョンの書き出し) ときは無く、ほかの目印ファイルを消さない
    */
   previous?: string | null;
+  /**
+   * 取り込みを押したときに、選んだ場所で見つかったエンコードしたものの本数 (`FileCheck.stored`)。
+   * 起動の最初に目印ファイルを書く前に、同じディスクかを見るのに使う (`placeMarker`)
+   */
+  found?: number;
 }
 
 /** `ready/` の保存先を読む。無ければ null。**読めない中身は例外にする** (起動をやめる。`library.json` と同じ) */
@@ -204,6 +212,9 @@ function readReadyStorage(file: string): ReadyStorage | null {
   const value: ReadyStorage = { path: base.path, id: base.id };
   if ("previous" in raw)
     value.previous = isLibraryId(raw["previous"]) ? raw["previous"] : null;
+  const found = raw["found"];
+  if (typeof found === "number" && Number.isSafeInteger(found) && found >= 0)
+    value.found = found;
   return value;
 }
 
@@ -893,6 +904,7 @@ function inspect(): CheckResult {
       rawMissing: 0,
       outside: 0,
       jobsMissing: 0,
+      stored: 0,
       list: [],
     };
     const note = (name: string, path: string) => {
@@ -910,6 +922,7 @@ function inspect(): CheckResult {
           others.some((other) => existsSync(other.path))
         ) {
           files.present++;
+          if (!main.outside) files.stored++;
           continue;
         }
         if (main.outside) files.outside++;
@@ -1030,7 +1043,11 @@ export function apply(force: boolean): CheckResult {
   if (storage !== null) {
     const manifest =
       readJson<{ manifest: Manifest | null }>(prepared())?.manifest ?? null;
-    const value: ReadyStorage = { path: storage, id: newId() };
+    const value: ReadyStorage = {
+      path: storage,
+      id: newId(),
+      found: result.files.stored,
+    };
     if (manifest !== null && "libraryId" in manifest)
       value.previous = isLibraryId(manifest.libraryId)
         ? manifest.libraryId
@@ -1133,7 +1150,8 @@ export function restartSoon(): void {
  *
  * 1. 選んだ場所に目印ファイルを書く (既にあれば書かない)。**書けなければ例外にせず、DB も入れ替えずに起動を続ける。**
  *    HDD を抜いたときなどに当たる。`ready/` は残し、画面に理由と「取消」を出す (`status().swapBlocked`)。
- *    例外で起動を止めると、繰り返し再起動して画面から取消もできなくなるため
+ *    例外で起動を止めると、繰り返し再起動して画面から取消もできなくなるため。
+ *    確かめたときと違うディスクが付いているように見えるときも、書かずに同じく止める (`placeMarker`)
  * 2. `ready/storage.json` を `ready/storage-commit.json` に改名してから、DB を置く
  * 3. 書き出した denpa の目印ファイル (`Manifest.libraryId`) と、古い機械で止まった移動の残り (`.denpa-move`) を消す。
  *    選んだ場所に自分の目印ファイルがあるのを確かめてから消し、無ければ (2 のあとに落ちて HDD も外れていた) 省く
@@ -1166,13 +1184,13 @@ export function swapAtBoot(): "none" | "swapped" | "storage" {
   /*
    * 入れ替えを待つ間 (選んだ保存先に繋がらずに起動した間) に、この denpa で録画やルールができていれば入れ替えない。
    * 取り込めるのはまだ使っていない denpa だけで、入れ替えるとそれが消えるため。
-   * 見るのは今の DB を退ける前だけにする。退けたあとに開くと、空の DB と `-wal` を作り、置いた DB と組になってしまう
+   * 見るのは今の DB を退ける前だけにする (退けたあとは、今の DB はもう無い)
    */
   const at = readFileSync(join(dir, "stamp"), "utf8").trim() || "unknown";
   if (
     existsSync(config.dbPath) &&
     !existsSync(`${config.dbPath}.before-import-${at}`) &&
-    !isEmpty()
+    !emptyAtBoot(config.dbPath)
   ) {
     swapBlocked = NOT_EMPTY_SWAP;
     console.error(`[transfer] ${NOT_EMPTY_SWAP}`);
@@ -1180,16 +1198,19 @@ export function swapAtBoot(): "none" | "swapped" | "storage" {
   }
   const target = committed ?? readReadyStorage(readyStorage());
   if (target !== null) {
-    const reason = placeMarker(target);
-    if (reason !== null) {
-      swapBlocked = `選んだ保存先 (${target.path}) に繋がりません。繋いでから PC を再起動するか、「取消」を押してください`;
+    const refused = placeMarker(target);
+    if (refused !== null) {
+      swapBlocked = refused.message;
       console.error(
-        `[transfer] 選んだ保存先 (${target.path}) に目印ファイルを書けないため、取り込んだ DB に入れ替えませんでした: ${reason}`,
+        `[transfer] 選んだ保存先 (${target.path}) に目印ファイルを書かず、取り込んだ DB に入れ替えませんでした: ${refused.reason}`,
       );
       return "none";
     }
     // DB を置く前に印を付ける。これより後に落ちたら、次の起動は DB が無くても保存先を替える続きをする
-    if (committed === null) renameSync(readyStorage(), readyCommit());
+    if (committed === null) {
+      renameSync(readyStorage(), readyCommit());
+      syncDir(ready());
+    }
   }
   // 先にどこかが開いていても、古いファイルを開いたままにしない
   closeDatabase();
@@ -1216,33 +1237,103 @@ const NOT_EMPTY_SWAP =
   "入れ替えを待つ間に、この denpa で録画・ルール・手動予約・録画の履歴のどれかができたため、取り込んだ DB に入れ替えませんでした。「取消」を押してください";
 
 /**
- * 選んだ場所に目印ファイルを書く (`swapAtBoot` の 1)。作ってよいのは最後の 1 段 (`denpa`。UNC は入れたパスの最後の段) だけで、
- * 親が無ければ作らない (`storage.missingParent`)。書けなければ理由
+ * 起動の最初に、今の DB がまだ使っていない denpa のものかを見る (`isEmpty` と同じ 4 つ)。
+ * migrate も列の確かめもかけず、読み取り専用で開いて素の SQL で数える (`-wal` を作らない)。
+ * 表が無い (一度も起動していない) ものは 0 件と数える
  */
-function placeMarker(target: { path: string; id: string }): string | null {
+function emptyAtBoot(path: string): boolean {
+  const db = new Database(path, { readonly: true });
+  try {
+    const n = (sql: string) => {
+      try {
+        return (db.query(sql).get() as { n: number }).n;
+      } catch (thrown) {
+        if (/no such table/i.test((thrown as Error).message)) return 0;
+        throw thrown;
+      }
+    };
+    return (
+      n("SELECT count(*) AS n FROM recordings") === 0 &&
+      n("SELECT count(*) AS n FROM rules") === 0 &&
+      n("SELECT count(*) AS n FROM recorded_history") === 0 &&
+      n("SELECT count(*) AS n FROM reservations WHERE manual = 1") === 0
+    );
+  } finally {
+    db.close();
+  }
+}
+
+/** 再起動を促すときの機械の呼び方 */
+const machineName = () => (process.platform === "darwin" ? "Mac" : "PC");
+
+/**
+ * 選んだ場所に目印ファイルを書く (`swapAtBoot` の 1)。作ってよいのは最後の 1 段 (`denpa`。UNC は入れたパスの最後の段) だけで、
+ * 親が無ければ作らない (`storage.missingParent`)。
+ *
+ * **自分の目印ファイルがまだ無いときは、確かめたときと同じディスクに見えるときだけ書く。** 再起動の間に別のディスクが同じ場所に付くと、
+ * 空のディスクを保存先にしてしまうため。同じディスクとみなすのは次のどれか。
+ * - 書き出した denpa の目印ファイル (`previous`) がある
+ * - 書き出しに目印ファイルの `id` が無く (`previous` が null か無い)、`denpa` フォルダがある
+ * - 確かめたときに録画が 1 本も見つからなかった (`found` が 0)。このときだけフォルダを作る
+ *
+ * 書かなければ、画面に出す文と、ログに出す理由
+ */
+function placeMarker(
+  target: ReadyStorage,
+): { message: string; reason: string } | null {
+  const unreachable = (reason: string) => ({
+    message: `選んだ保存先 (${target.path}) に繋がりません。繋いでから ${machineName()} を再起動するか、「取消」を押してください`,
+    reason,
+  });
   const missing = missingParent(target.path);
-  if (missing !== null) return missing;
+  if (missing !== null) return unreachable(missing);
+  if (!hasMarker(target.path, target.id)) {
+    const same =
+      typeof target.previous === "string"
+        ? hasMarker(target.path, target.previous)
+        : existsSync(target.path);
+    if (!same && target.found !== 0)
+      return {
+        message: `選んだ保存先 (${target.path}) に、確かめたときのディスクが付いていません。そのディスクを繋いでから ${machineName()} を再起動するか、「取消」を押してください`,
+        reason:
+          typeof target.previous === "string"
+            ? `${markerName(target.previous)} がありません`
+            : `${target.path} がありません`,
+      };
+  }
   try {
     if (!existsSync(target.path)) mkdirSync(target.path);
     writeMarker(target.path, target.id);
   } catch (thrown) {
-    return (thrown as Error).message;
+    return unreachable((thrown as Error).message);
   }
   return hasMarker(target.path, target.id)
     ? null
-    : `${markerName(target.id)} を書けません`;
+    : unreachable(`${markerName(target.id)} を書けません`);
+}
+
+/** 消す。消せなければ (Windows で開いている・権限が無い) ログに出して残す。起動を止めないため */
+function removeOrWarn(path: string): void {
+  try {
+    rmSync(path, { force: true });
+  } catch (thrown) {
+    console.warn(
+      `[transfer] ${path} を消せないため残しました: ${(thrown as Error).message}`,
+    );
+  }
 }
 
 /**
  * 選んだ場所に保存先を替える (`swapAtBoot` の 3 と 4)。書き出した denpa の目印ファイルと `.denpa-move` を消すのは、
- * 自分の目印ファイルがあるとき (選んだ場所に繋がっているとき) だけ
+ * 自分の目印ファイルがあるとき (選んだ場所に繋がっているとき) だけ。消せないものは残して進む。
+ * `library.json` を書けないときだけ例外にする (書けないまま進むと、保存先を替えずに入れ替えた DB で動くため)
  */
 function finishStorage(target: ReadyStorage): void {
   if (hasMarker(target.path, target.id)) {
     // 消すのは書き出した denpa の目印ファイルだけ。同じ HDD を使っているほかの denpa のものは残す
     const previous = target.previous;
     if (typeof previous === "string" && previous !== target.id)
-      rmSync(join(target.path, markerName(previous)), { force: true });
+      removeOrWarn(join(target.path, markerName(previous)));
     removePartials(target.path);
   } else
     console.warn(
@@ -1275,8 +1366,7 @@ function removePartials(dir: string): void {
     const path = join(dir, entry.name);
     // Windows のジャンクションは isSymbolicLink に出ないことがあるので lstat でも見る
     if (entry.isDirectory() && !linked(path)) removePartials(path);
-    else if (entry.isFile() && entry.name.endsWith(PARTIAL))
-      rmSync(path, { force: true });
+    else if (entry.isFile() && entry.name.endsWith(PARTIAL)) removeOrWarn(path);
   }
 }
 

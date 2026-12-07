@@ -4,7 +4,6 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { access, lstat, readdir, stat } from "node:fs/promises";
@@ -24,6 +23,7 @@ import {
   hasMarker,
   MARKER_PREFIX,
   markerIds,
+  sameVolume,
 } from "./storage";
 import { parseUnc, uncRefusal } from "./storage-unc";
 import { freeAndTotal, isFat32, type Volume } from "./storage-volumes";
@@ -447,15 +447,6 @@ export async function checkPath(
     needsConfirm: false,
     marker: null,
   };
-}
-
-/** 2 つの場所が同じボリュームか (`st_dev`)。読めなければ違うとみなす */
-function sameVolume(a: string, b: string): boolean {
-  try {
-    return statSync(a).dev === statSync(b).dev;
-  } catch {
-    return false;
-  }
 }
 
 /** 「変更」の一覧の 1 行 (`GET /settings/recording/storage/volumes`) */

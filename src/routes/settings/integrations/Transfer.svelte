@@ -235,10 +235,20 @@
       const response = await fetch(
         resolve("settings/recording/storage/volumes"),
       );
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) {
+        // 断った理由は SvelteKit の `error` が返す JSON の `message` にある
+        const body = (await response.json().catch(() => null)) as {
+          message?: unknown;
+        } | null;
+        throw new Error(
+          typeof body?.message === "string"
+            ? body.message
+            : `HTTP ${response.status}`,
+        );
+      }
       volumes = (await response.json()) as VolumeView[];
     } catch (failure) {
-      storageError = (failure as Error).message;
+      storageError = `ボリュームの一覧を読めませんでした (${failure instanceof Error ? failure.message : String(failure)})`;
     } finally {
       storageBusy = null;
     }
