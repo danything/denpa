@@ -8,8 +8,10 @@ import {
   HEADROOM,
   type Limit,
   type LimitInput,
+  type LiveLoad,
   recordLimit,
 } from "./encode-room";
+import { SOFTWARE_LIVE_SPEED } from "./measure-read";
 
 /**
  * **画質の目標より、これだけ低い所が 1 か所でもあれば「画質の劣る候補」にする (dB)。** GPU の値を選んだときに 2 か所とも
@@ -129,6 +131,87 @@ export function liveSpeed(
     speeds.push(row.speed);
   }
   return speeds.length === 0 ? null : Math.min(...speeds);
+}
+
+/**
+ * **x264 の段 0 で測った、素材 1 秒に使う CPU 秒** (ソフトウェアの AV1・H.265 の重さの単位。`ladderLoads`)。失敗しておらず、ほかと
+ * 並ばずに測った行の平均 (`transcode.gpuShares` と同じ取り方)。無ければ null
+ */
+export function x264Unit(
+  rows: readonly (ChoiceRow & {
+    encoder: string;
+    codec: string;
+    rung: number;
+  })[],
+): number | null {
+  const values = rows
+    .filter(
+      (r) =>
+        r.encoder === HW_SOFTWARE &&
+        r.codec === "h264" &&
+        r.rung === 0 &&
+        r.error === null &&
+        !r.busy &&
+        r.cpu_seconds !== null,
+    )
+    .map((r) => r.cpu_seconds as number);
+  if (values.length === 0) return null;
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  return mean > 0 ? mean : null;
+}
+
+/**
+ * **ライブのソフトウェアの AV1・H.265 を使える段と、その重さ** (段 → 重さ)。使えない段は入らない。
+ * 段は、その段と、候補にあるそれより軽い段の全部で、素材の位置ごとの行が次を満たすときだけ使える。
+ *
+ * - 失敗・ほかと並んで測った・間に合わない (`unfit`) 行ではなく、速さが `SOFTWARE_LIVE_SPEED` (1.25) 以上
+ * - 1 本の重さ (行の CPU 秒の大きいほう ÷ x264 の段 0 の CPU 秒 `unit`) が並べられる本数 (`parallel`) 以下
+ * - 行の maxrss が使えるメモリの半分 (`half`) 以下
+ *
+ * 並べられる本数が無いか 1 未満、`unit` が無い、ffmpeg にそのエンコーダが無い (`encoder` が真でない) なら、どの段も使えない。
+ * 軽い段も見るのは、再測定の途中で、今回は間に合わなかった段より重い段に前の合格の行が残っていても使わないため
+ */
+export function ladderLoads(o: {
+  /** そのコーデックのソフトウェアのライブの行 */
+  rows: readonly (ChoiceRow & { rung: number; unfit: boolean })[];
+  /** 候補にある段 */
+  rungs: readonly number[];
+  points: readonly number[];
+  parallel: number | null;
+  unit: number | null;
+  half: number;
+  /** ffmpeg にそのエンコーダがあるか (`measure-store.hasEncoder`)。読めなければ null */
+  encoder: boolean | null;
+}): Map<number, LiveLoad> {
+  const loads = new Map<number, LiveLoad>();
+  const { parallel, unit } = o;
+  if (o.encoder !== true || parallel === null || parallel < 1 || unit === null)
+    return loads;
+  // 軽い段 (大きい番号) から見て、間に合わない段があればそれより重い段は使わない
+  for (const rung of [...o.rungs].sort((a, b) => b - a)) {
+    let cpu = 0;
+    let rss: number | null = null;
+    for (const point of o.points) {
+      const row = o.rows.find((r) => r.rung === rung && r.point === point);
+      if (
+        row === undefined ||
+        row.error !== null ||
+        row.busy ||
+        row.unfit ||
+        row.speed === null ||
+        row.speed < SOFTWARE_LIVE_SPEED ||
+        row.cpu_seconds === null
+      )
+        return loads;
+      cpu = Math.max(cpu, row.cpu_seconds);
+      if (row.maxrss !== null && row.maxrss !== undefined)
+        rss = Math.max(rss ?? 0, row.maxrss);
+    }
+    const weight = cpu / unit;
+    if (weight > parallel || (rss !== null && rss > o.half)) return loads;
+    loads.set(rung, { weight, rss });
+  }
+  return loads;
 }
 
 /**
@@ -578,11 +661,12 @@ interface LiveGpu {
 }
 
 /**
- * **ライブのエンコーダを選ぶ。** 返すのは使う GPU のデバイス (順に割り振る)。空ならソフトウェア (H.265 と AV1 はライブのメニューに出さない)。
+ * **ライブのエンコーダを選ぶ。** 返すのは使う GPU のデバイス (順に割り振る)。空ならソフトウェア (H.265 と AV1 は、測った結果で
+ * ソフトウェアが間に合う段だけ。`live.softwareFits`)。
  *
  * - 手で選んでいればそれ (`software` は GPU を使わない。H.265 は「使わない」)
  * - 自動は、実時間に間に合う GPU (速さが 1.0 以上か、測る前)。CPU を録画のエンコードとその場の変換に残すため GPU を先にする
- * - 間に合う GPU が無ければ、H.265 と AV1 は出さない。H.264 は x264 が間に合えば x264、x264 も間に合わなければ
+ * - 間に合う GPU が無ければ、H.265 と AV1 はソフトウェア。H.264 は x264 が間に合えば x264、x264 も間に合わなければ
  *   測った速さがいちばん速いもの (x264 の速さが無ければ今までの順の GPU) にして `slow` にする
  */
 export function chooseLive(o: {

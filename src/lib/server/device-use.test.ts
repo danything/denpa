@@ -15,7 +15,7 @@ const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 test("返すと数えたものが減り、空きを待つものを呼ぶ", async () => {
   let called = 0;
   const off = onFreed(() => called++);
-  const held = holdUse(GPU, "record", "av1");
+  const held = holdUse(GPU, "record", { codec: "av1" });
   expect(recordsOn(GPU)).toBe(1);
   held.release();
   expect(recordsOn(GPU)).toBe(0);
@@ -40,8 +40,8 @@ test("2 回返しても 1 回ぶんだけ減らす", async () => {
 test("場所を移すと、移る前のデバイスが空く", async () => {
   let called = 0;
   const off = onFreed(() => called++);
-  const held = holdUse(GPU, "record", "av1");
-  held.move("CPU", "av1");
+  const held = holdUse(GPU, "record", { codec: "av1" });
+  held.move("CPU", { codec: "av1" });
   expect(recordsOn(GPU)).toBe(0);
   expect(recordsOn("CPU")).toBe(1);
   await tick();

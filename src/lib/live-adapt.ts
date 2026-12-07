@@ -20,14 +20,19 @@ interface StepFields {
 }
 
 /**
- * **段から、選局と追っかけの指示に足すものを組む。** 段 0 は何も足さない (形式はメニューの選択どおり)。段 1〜3 は `rung` と、
- * 端末が再生できるコーデック (`playable`)。変換なので放送のまま (`raw`) は外す。
+ * **段から、選局と追っかけの指示に足すものを組む。** 段 0 は端末が再生できるコーデック (`all`) だけを足す (形式はメニューの選択どおり)。
+ * サーバはこれで、AV1・H.265 をソフトウェアで出すか H.264 にするかを決める (`server/live.ts` の `liveCodec`)。
+ * 段 1〜3 は `rung` と、段を下げて映らなかったものを外した並び (`playable`)。変換なので放送のまま (`raw`) は外す。
  * 音声だけは `codec: "audio"` と、音声を 96k にする `rung: 3`
  */
-export function stepFields(step: Step, playable: LiveCodec[]): StepFields {
+export function stepFields(
+  step: Step,
+  playable: LiveCodec[],
+  all: LiveCodec[] = playable,
+): StepFields {
   if (step === "audio")
     return { codec: "audio", rung: LOWEST_RUNG, raw: false };
-  return step === 0 ? {} : { rung: step, playable, raw: false };
+  return step === 0 ? { playable: all } : { rung: step, playable, raw: false };
 }
 
 /** `tuned` から、いま再生中の段を読む。音声だけなら `"audio"`、放送のままは 0 */

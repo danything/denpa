@@ -30,7 +30,7 @@ import {
 } from "../hw";
 import { config } from "./config";
 import { now, orm } from "./db";
-import { livesInUse } from "./device-use";
+import { liveRssInUse } from "./device-use";
 import { freeBytes } from "./disk";
 import {
   chooseLive,
@@ -358,7 +358,7 @@ function limitsNow(): RecordInput["limits"] {
       half: memoryHalf(),
       transcode: transcodeRss(),
       measure: largestRss(),
-      lives: livesInUse(),
+      lives: liveRssInUse(),
     }),
     rss: peak > 0 ? peak : null,
     jobsKnown: jobsKnown(),
@@ -406,7 +406,7 @@ function liveInput(
 
 /**
  * **ライブ・追っかけ・その場の変換で使ってよい GPU** (`live.findLiveHw`・`transcode.gpuReady`)。並びは見つかった順で、
- * 割り振りは呼ぶ側 (`liveTurn`)。空ならソフトウェア (H.265 と AV1 はメニューに出さない)
+ * 割り振りは呼ぶ側 (`liveTurn`)。空ならソフトウェア (AV1 と H.265 は、流せると測った段だけ。`live.softwareFits`)
  */
 export function liveDevices(
   codec: HwCodec,

@@ -49,9 +49,11 @@ import {
   parseCommand,
   parsePlayable,
   pinnedNotTuned,
+  playableOr,
   PmtAudioWatch,
   rawEnding,
   rawOpeningLine,
+  type RungChoice,
   rungCodec,
   rungPlan,
   rungSlot,
@@ -607,7 +609,8 @@ describe("音声だけのエンコード方式 (外から使う API の ?audio=o
     expect(AUDIO_FORM).toEqual({
       codec: "audio",
       raw: false,
-      downgraded: false,
+      downgraded: null,
+      software: false,
     });
   });
 });
@@ -1219,33 +1222,56 @@ describe("段を下げた映像の引数", () => {
  */
 describe("段を下げるときのコーデック", () => {
   const hw: LiveHw = { way: { device: "d", kind: "rkmpp" }, full: false };
-  /** GPU でエンコードできるコーデックだけ経路を返す */
+  /** GPU でエンコードできるコーデックだけ経路を返す (段 1 で選ぶ) */
   const gpu =
     (...codecs: string[]) =>
-    (codec: string) =>
+    (codec: string): LiveHw | null =>
       codecs.includes(codec) ? hw : null;
+  const on = (pick: NonNullable<RungChoice["pick"]>): RungChoice => ({
+    rung: 1,
+    pick,
+  });
 
   test("RK3588 (H.265 と H.264 だけ) は、H.265 を再生できれば H.265、できなければ H.264", () => {
-    const rk = gpu("hevc", "h264");
+    const rk = on(gpu("hevc", "h264"));
     expect(rungCodec(["av1", "hevc", "h264"], true, rk)).toBe("hevc");
     expect(rungCodec(["av1", "h264"], true, rk)).toBe("h264");
   });
 
   test("AV1 を GPU でエンコードできて再生できれば AV1", () => {
-    expect(rungCodec(["av1", "h264"], true, gpu("av1", "h264"))).toBe("av1");
+    expect(rungCodec(["av1", "h264"], true, on(gpu("av1", "h264")))).toBe(
+      "av1",
+    );
   });
 
   test("GPU が無ければソフトウェアの H.264 (再生できると送られていなくても)", () => {
-    expect(rungCodec(["av1", "hevc"], true, gpu())).toBe("h264");
+    expect(rungCodec(["av1", "hevc"], true, on(gpu()))).toBe("h264");
   });
 
-  test("再生できるコーデックの読み方。省けばリクエストされたものと H.264、ほかの値は捨てる", () => {
-    expect(parsePlayable(undefined, "av1")).toEqual(["av1", "h264"]);
-    expect(parsePlayable("", "h264")).toEqual(["h264"]);
-    expect(parsePlayable("hevc,x,h264,hevc", "av1")).toEqual(["hevc", "h264"]);
-    expect(parsePlayable(["av1", 3], "h264")).toEqual(["av1"]);
+  test("ソフトウェアで流せて残りがあれば (`software`)、GPU が無くても AV1・H.265 を選ぶ", () => {
+    const software =
+      (...codecs: string[]) =>
+      (codec: string) =>
+        codecs.includes(codec) ? ("software" as const) : null;
+    expect(rungCodec(["av1", "h264"], true, on(software("av1")))).toBe("av1");
+    expect(rungCodec(["hevc", "h264"], true, on(software("hevc")))).toBe(
+      "hevc",
+    );
+  });
+
+  test("再生できるコーデックの読み方。省けば null、ほかの値は捨てる", () => {
+    expect(parsePlayable(undefined)).toBeNull();
+    expect(parsePlayable("")).toBeNull();
+    expect(parsePlayable("hevc,x,h264,hevc")).toEqual(["hevc", "h264"]);
+    expect(parsePlayable(["av1", 3])).toEqual(["av1"]);
     // `?playable=av1, hevc` の空白は読み飛ばす (`viewing.parseFormats` と同じ)
-    expect(parsePlayable("av1, hevc", "h264")).toEqual(["av1", "hevc"]);
+    expect(parsePlayable("av1, hevc")).toEqual(["av1", "hevc"]);
+  });
+
+  test("送ってこなければ、段を下げるコーデックはリクエストされたものと H.264 から選ぶ (`playableOr`)", () => {
+    expect(playableOr(null, "av1")).toEqual(["av1", "h264"]);
+    expect(playableOr(null, "h264")).toEqual(["h264"]);
+    expect(playableOr(["hevc"], "av1")).toEqual(["hevc"]);
   });
 });
 
@@ -1309,12 +1335,12 @@ describe("段を下げたライブの枠", () => {
     );
   });
 
-  test("ソフトウェアでエンコードしてよいのは H.264 と段 0 の AV1 だけ", () => {
-    expect(softwareEncodes("h264", 0)).toBe(true);
-    expect(softwareEncodes("h264", 2)).toBe(true);
-    expect(softwareEncodes("av1", 0)).toBe(true);
-    expect(softwareEncodes("av1", 1)).toBe(false);
-    expect(softwareEncodes("hevc", 0)).toBe(false);
+  test("測っていなければ、ソフトウェアでエンコードしてよいのは H.264 と段 0 の AV1 だけ", () => {
+    expect(softwareEncodes("h264", 0, true)).toBe(true);
+    expect(softwareEncodes("h264", 2, true)).toBe(true);
+    expect(softwareEncodes("av1", 0, true)).toBe(true);
+    expect(softwareEncodes("av1", 1, true)).toBe(false);
+    expect(softwareEncodes("hevc", 0, true)).toBe(false);
   });
 
   test("共有の目印に段が入る。段 0 は段を足す前と同じ", () => {
@@ -1338,9 +1364,10 @@ describe("段の指示 (parseCommand)", () => {
     expect(
       parseCommand({ ...tune, rung: 2, playable: ["hevc", "h264"] }),
     ).toMatchObject({ rung: 2, playable: ["hevc", "h264"] });
+    // 送ってこなければ null (分からない。ソフトウェアの H.265 を選ばない)
     expect(parseCommand({ ...tune, codec: "av1" })).toMatchObject({
       rung: 0,
-      playable: ["av1", "h264"],
+      playable: null,
     });
     expect(parseCommand({ ...tune, rung: 5 })).toMatchObject({ rung: 0 });
     expect(parseCommand({ ...tune, rung: "1" })).toMatchObject({ rung: 1 });
@@ -1349,7 +1376,7 @@ describe("段の指示 (parseCommand)", () => {
   test("追っかけも同じ。H.265 はそのまま受ける (TS の録画の段 0 は `openChase` が H.264 にし、4K の局の録画は放送の HEVC の詰め替え)", () => {
     expect(
       parseCommand({ type: "chase", recordingId: 3, rung: 3 }),
-    ).toMatchObject({ rung: 3, playable: ["h264"] });
+    ).toMatchObject({ rung: 3, playable: null });
     expect(
       parseCommand({
         type: "chase",
@@ -1453,26 +1480,26 @@ describe("4K の局のライブ", () => {
   });
 
   test("放送のままは HEVC の詰め替え。GPU が無くても出せる。TS の局の H.265 は GPU が無ければ H.264", () => {
-    const noGpu = () => false;
+    const noGpu = { playable: null, gpu: () => false };
+    const kept = { raw: false, downgraded: null, software: false };
     expect(liveForm("hevc", "h264", true, noGpu)).toEqual({
+      ...kept,
       codec: "hevc",
-      raw: false,
-      downgraded: false,
     });
     expect(liveForm("hevc", "hevc", false, noGpu)).toEqual({
+      ...kept,
       codec: "hevc",
-      raw: false,
-      downgraded: false,
     });
+    // ソフトウェアで流せると測っていない
     expect(liveForm("mpeg2", "hevc", false, noGpu)).toEqual({
+      ...kept,
       codec: "h264",
-      raw: false,
-      downgraded: true,
+      downgraded: { from: "hevc", why: "unable" },
     });
     expect(liveForm("mpeg2", "h264", true, noGpu)).toEqual({
+      ...kept,
       codec: "h264",
       raw: true,
-      downgraded: false,
     });
   });
 
@@ -1480,27 +1507,42 @@ describe("4K の局のライブ", () => {
     const hw: LiveHw = { way: { device: "d", kind: "rkmpp" }, full: false };
     const rk = (codec: string) =>
       codec === "hevc" || codec === "h264" ? hw : null;
-    expect(liveRungCodec(["hevc", "h264"], "hevc", rk)).toBe("h264");
-    expect(liveRungCodec(["hevc", "h264"], "mpeg2", rk)).toBe("hevc");
+    expect(liveRungCodec(["hevc", "h264"], "hevc", { rung: 1, pick: rk })).toBe(
+      "h264",
+    );
+    expect(
+      liveRungCodec(["hevc", "h264"], "mpeg2", { rung: 1, pick: rk }),
+    ).toBe("hevc");
   });
 
   test("TS で送る 4K の局と PMT で分かったら、ライブの段を下げた H.265 だけを選び直す (hevcTsCodec)", () => {
     const hw: LiveHw = { way: { device: "d", kind: "vaapi" }, full: false };
-    const gpu = () => hw;
+    const gpu = { pick: () => hw };
+    const has = () => true;
     // 段を下げた H.265 は H.265 を外して、言った形式から選ぶ (AV1 が先)
-    expect(hevcTsCodec("hevc", 1, true, ["hevc", "av1", "h264"], gpu)).toBe(
-      "av1",
-    );
-    expect(hevcTsCodec("hevc", 2, true, ["hevc", "h264", "raw"], gpu)).toBe(
+    expect(
+      hevcTsCodec("hevc", 1, true, ["hevc", "av1", "h264"], gpu, has),
+    ).toBe("av1");
+    expect(hevcTsCodec("hevc", 2, true, ["hevc", "h264"], gpu, has)).toBe(
       "h264",
     );
     // 言っていなければ H.264
-    expect(hevcTsCodec("hevc", 1, true, null, gpu)).toBe("h264");
-    // 段 0 の H.265 は放送の HEVC を写すのでそのまま。ほかの形式もそのまま
-    expect(hevcTsCodec("hevc", 0, true, ["av1"], gpu)).toBe("hevc");
-    expect(hevcTsCodec("av1", 1, true, ["av1"], gpu)).toBe("av1");
+    expect(hevcTsCodec("hevc", 1, true, null, gpu, has)).toBe("h264");
+    // 段 0 の H.265 は放送の HEVC を写すのでそのまま。GPU に載る AV1 もそのまま
+    expect(hevcTsCodec("hevc", 0, true, ["av1"], gpu, has)).toBe("hevc");
+    expect(hevcTsCodec("av1", 1, true, ["av1"], gpu, has)).toBe("av1");
     // 追っかけは選局の答えを出さないので替えない
-    expect(hevcTsCodec("hevc", 1, false, ["av1"], gpu)).toBe("hevc");
+    expect(hevcTsCodec("hevc", 1, false, ["av1"], gpu, has)).toBe("hevc");
+  });
+
+  test("TS で送る 4K の局の段 0 の AV1 は、GPU に載らなければ H.264。H.264 を再生できない端末には AV1 のまま", () => {
+    const none = () => false;
+    expect(hevcTsCodec("av1", 0, true, ["av1", "h264"], {}, none)).toBe("h264");
+    expect(hevcTsCodec("av1", 0, true, null, {}, none)).toBe("h264");
+    expect(hevcTsCodec("av1", 0, true, ["av1"], {}, none)).toBe("av1");
+    expect(hevcTsCodec("av1", 0, true, ["av1", "h264"], {}, () => true)).toBe(
+      "av1",
+    );
   });
 
   test("追っかけは開く前に録画の放送のコーデックで形式を決める (chaseForm)", () => {

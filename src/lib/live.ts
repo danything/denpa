@@ -21,8 +21,8 @@ import type { Pace, Rung } from "./rungs";
 /**
  * エンコード方式 ([stream.md](../../docs/stream.md#エンコード))。`av1` は量を採るが、SVT-AV1 が溜め込むぶん放送の今から
  * 1 秒ほど離れる (`server/live.ts` の `videoArgs`)。`h264` は速さを採り、どの端末でも出る。
- * `hevc` (H.265) は**ライブのエンコーダが GPU のときだけ**出す (ソフトウェアの H.265 はまだライブに使わない。`#lib/hw.ts` の
- * `SOFTWARE_CODECS`)。出せるかはサーバが決めて画面に渡す (`server/viewing.ts` の `ViewingOptions.hevc`)。段 0 の追っかけでは出さない (段を下げると `rungCodec` が選ぶことがある)。
+ * `hevc` (H.265) は**GPU に載るか、ソフトウェアの x265 で流せると測ったときだけ**出す (`server/live.ts` の `liveHevc`。ソフトウェアの H.265 は
+ * AV1 を再生できない端末にだけ送る)。出せるかはサーバが決めて画面に渡す (`server/viewing.ts` の `ViewingOptions.hevc`)。段 0 の追っかけでは出さない (段を下げると `rungCodec` が選ぶことがある)。
  * **画面の既定は「自動」** (`#lib/live-choice.ts` の `autoCodec`)。指示で省かれたときの既定は `h264` のまま (テレビのアプリ)。
  * MPEG-2 (放送のまま) は「エンコードしない」なのでここに並べない (`TuneCommand.raw`)
  */

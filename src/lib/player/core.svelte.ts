@@ -260,7 +260,7 @@ export interface PlaybackOptions {
   /** 開いた名前が家の中か (サーバが決める。`server/viewing.ts`)。「自動」の形式を決めるのに使う */
   indoor?: boolean;
   /**
-   * ライブで H.265 を出せるか (ライブのエンコーダが GPU のときだけ。サーバが決める。`server/viewing.ts`)。
+   * ライブで H.265 を出せるか (GPU に載るか、ソフトウェアで段 0 を流せるとき。サーバが決める。`server/viewing.ts`)。
    * 追っかけは渡しても使わない (段 0 の追っかけは H.265 を出さない。段を下げた変換はサーバが `playable` から選ぶ)
    */
   hevc?: boolean;
@@ -269,6 +269,11 @@ export interface PlaybackOptions {
    * コーデックのメニューには、この先頭から端末で再生できるものを 1 つだけ並べる (`menuCodec`)。省くと H.264 だけ
    */
   liveCodecs?: readonly LiveCodec[];
+  /**
+   * 4K の局でその場でエンコードできるコーデック (サーバが決める。`server/viewing.ts` の `uhdCodecs`)。4K の局では `liveCodecs` の代わりに
+   * 使う (`encodable`)。4K の局はソフトウェアの AV1 を使わないので、`liveCodecs` と違うことがある。省くと H.264 だけ
+   */
+  uhdCodecs?: readonly LiveCodec[];
 }
 
 export interface PlaybackCoreOptions extends PlaybackOptions {
@@ -1166,9 +1171,16 @@ export function playbackCore(options: PlaybackCoreOptions) {
    * 互換モードは canvas に描けるもの (`canvasCan`。H.265 は描かない)
    */
   function playable(): LiveCodec[] {
+    return playableAll().filter((id) => !rungOff.has(id));
+  }
+
+  /**
+   * 段 0 の指示に付ける再生できるコーデック (`live-adapt.ts` の `stepFields`)。段を下げて映らなかったもの (`rungOff`) は外さない。
+   * 段 0 ではサーバがこれで、AV1・H.265 をソフトウェアで出すか H.264 にするかを決める
+   */
+  function playableAll(): LiveCodec[] {
     return LIVE_CODECS.map((c) => c.id).filter(
       (id) =>
-        !rungOff.has(id) &&
         !(id === "av1" && av1GaveUp) &&
         !(id === "hevc" && hevcGaveUp) &&
         (compat ? !compatGaveUp && canvasCan(id) : mseCan(id)),
@@ -2097,16 +2109,24 @@ export function playbackCore(options: PlaybackCoreOptions) {
   }
 
   /**
-   * **コーデックのメニューに並べる、エンコードするもの (1 つだけ)。** サーバがその場でエンコードできる並び (`options.liveCodecs`) の
+   * **サーバがその場でエンコードできる並び。** 4K の局 (`broadcastKind` が `hevc`) は `options.uhdCodecs`、ほかは `options.liveCodecs`。
+   * TS で送る 4K の局は、答え (`tuned`) で HEVC と分かってから 4K の局の並びに替わる
+   */
+  function encodable(): readonly LiveCodec[] {
+    return broadcastKind() === "hevc"
+      ? (options.uhdCodecs ?? ["h264"])
+      : (options.liveCodecs ?? ["h264"]);
+  }
+
+  /**
+   * **コーデックのメニューに並べる、エンコードするもの (1 つだけ)。** サーバがその場でエンコードできる並び (`encodable`) の
    * 先頭から、この端末で再生できるもの (`#lib/live-choice.ts` の `shownCodec`)。再生できるかは MSE で受け取れるか (互換モードなら描けるか) で見て、
    * 途中で打ち切ったか (`av1GaveUp` など) は見ない (見るとメニューが開いている間に入れ替わる)。
    * H.265 は追っかけ・互換モード・4K の局 (放送のままが HEVC の詰め替え) では出さないので並びから外す
    */
   function menuCodec(): LiveCodec | null {
     const noHevc = compat || chase !== null || broadcastKind() === "hevc";
-    const codecs = (options.liveCodecs ?? ["h264"]).filter(
-      (id) => !(noHevc && id === "hevc"),
-    );
+    const codecs = encodable().filter((id) => !(noHevc && id === "hevc"));
     return shownCodec(codecs, (id) => (compat ? canvasCan(id) : mseCan(id)));
   }
 
@@ -2121,8 +2141,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
    * **選んでいるものから、リクエストする形式を決める。** 自動なら `autoCodec`。選んだものは使えればそのまま、
    * 使えなければ外と同じ順 (AV1 → H.265 → H.264、互換モードは AV1 → H.264 → MPEG-2) で代わりを探す。何も使えなければ null。
    * 使えるかは、MPEG-2 はデコードできて打ち切っていないか、AV1・H.265・H.264 は受け取れて (互換モードなら描けて) 打ち切っていないか。
-   * H.265 はそのうえで、ライブのエンコーダが GPU のときだけ (`options.hevc`)。互換モードと TS の局の追っかけでは使わない。
-   * 自動で選ぶ形式のうち、エンコードするものは、サーバがその場でエンコードできるもの (`options.liveCodecs`) を先に選び、どれも使えなければほかのものも選ぶ。
+   * H.265 はそのうえで、サーバがその場で出せるときだけ (`options.hevc`)。互換モードと TS の局の追っかけでは使わない。
+   * 自動で選ぶ形式のうち、エンコードするものは、サーバがその場でエンコードできるもの (`encodable`) を先に選び、どれも使えなければほかのものも選ぶ。
    * ライブと追っかけで決め方は同じ (使えない形式を外すだけ)。
    * **4K の局は、放送のままが HEVC の詰め替え** (`BroadcastCodec`)。MPEG-2 の場所に HEVC が入り (`autoOrder`)、H.265 は
    * 放送の HEVC を再生できるか (`hevcCan`) で決める
@@ -2140,7 +2160,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
         ? !compatGaveUp && compatSupport?.h264 === true
         : mseCan("h264"),
       compat,
-      live: options.liveCodecs ?? ["h264"],
+      live: encodable(),
       broadcast: kind,
     };
     const chosen = inUse();
@@ -2396,7 +2416,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
   function wantedCommand(): Command | null {
     if (chase !== null) {
       // 段は選局と同じに足す (音声だけも `codec: "audio"`)。`codec` より後ろに置いて、音声だけなら上書きする
-      const lowered = stepFields(askedNow(), playable());
+      const lowered = stepFields(askedNow(), playable(), playableAll());
       return {
         type: "chase",
         recordingId: chase.recordingId,
@@ -2419,7 +2439,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
         raw: wantsRaw(),
         ...(tuner === null ? {} : { tuner }),
         // 段を下げるなら段と再生できるコーデック (コーデックはサーバが選ぶ)。放送のままは外す
-        ...stepFields(askedNow(), playable()),
+        ...stepFields(askedNow(), playable(), playableAll()),
       };
     }
     return null;

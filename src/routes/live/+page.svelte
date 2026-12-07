@@ -131,6 +131,7 @@
     indoor: untrack(() => data.indoor),
     hevc: untrack(() => data.hevc),
     liveCodecs: untrack(() => data.liveCodecs),
+    uhdCodecs: untrack(() => data.uhdCodecs),
     // 最初の 1 回に繋ぐチケット。ページと一緒に受け取る (`+page.server.ts`)
     ticket: untrack(() => data.ticket),
   });

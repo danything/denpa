@@ -5,7 +5,7 @@ import { askedTrack } from "#lib/arib.js";
 import { parseId } from "#lib/id.js";
 import { broadcastCodec } from "#lib/live-choice.js";
 import { orm } from "#lib/server/db.js";
-import { liveServed, liveStream } from "#lib/server/live.js";
+import { liveServed, liveShared, liveStream } from "#lib/server/live.js";
 import { services } from "#lib/server/schema.js";
 import { TLV_TYPE } from "#lib/server/tuner.js";
 import {
@@ -25,8 +25,8 @@ import { undecodableReason } from "#lib/types.js";
  * **ライブを HTTP で流す** (画面の外のもの向けの API。docs/api.md)。
  *
  * 画面と同じエンコード方式の fragmented MP4 を流し続ける。既定は H.264 / AAC (Cast・テレビ・
- * いちばん広く再生できる)。`?codec=av1` で AV1 / Opus、`?codec=hevc` で H.265 / AAC (ライブのエンコーダが GPU のときだけ。
- * 出せなければ H.264)、`?codec=raw` でエンコードせずに 1 局に絞っただけの、変換しない TS (MPEG-2。テレビのアプリ向け)。
+ * いちばん広く再生できる)。`?codec=av1` で AV1 / Opus、`?codec=hevc` で H.265 / AAC (GPU に載るか、ソフトウェアの x265 で流せて
+ * `?playable=` に AV1 が無いときだけ。出せない・CPU に空きが無いときは H.264。替えたら `X-Denpa-Codec` が `h264` になる)、`?codec=raw` でエンコードせずに 1 局に絞っただけの、変換しない TS (MPEG-2。テレビのアプリ向け)。
  * 4K の局 (`services.transport` が `tlv`) は、`?codec=hevc` が放送の HEVC と AAC をエンコードせずに詰め替えた fMP4 (GPU は要らない)、
  * `?codec=raw` が 1 局に絞った TLV (`application/x-arib-tlv`)。`?codec=auto` は `raw` を候補にしない (`viewing.autoFormat`)。
  * TS で送る 4K の局の `?codec=raw` は、`?playable=` を付けたときだけ PMT を読んでから HEVC の詰め替えかエンコードに替える (`live.liveServed`)。
@@ -56,22 +56,21 @@ export async function GET({ params, url, request }) {
   if (row === undefined) error(404, "局がありません");
   if (!row.decodable) error(409, undecodableReason(row.type, row.transport));
   const { transport } = row;
+  const audio = askedTrack(url.searchParams.get("audio"));
+  const stated = url.searchParams.has("playable");
+  // 段を下げるとき、同じ段のセッションがもう動いていれば共有するので、残りが無くてもそのコーデックを選ぶ (`live.liveShared`)
   const asked =
     liveAudioOnly(url) ??
-    askedFormat(url, "live", {}, broadcastCodec(transport));
+    askedFormat(url, "live", {}, broadcastCodec(transport), (c, r) =>
+      liveShared(serviceId, c, audio, r, stated),
+    );
   if (asked === null) error(406, NO_FORMAT);
   const { codec, rung } = asked;
   // 再生できると言った形式。TS で送る 4K の局の放送のままを、HEVC の詰め替えにするかエンコードするかに使う (`live.servedFormat`)
-  const playable = url.searchParams.has("playable")
+  const playable = stated
     ? parseFormats(url.searchParams.get("playable"))
     : null;
-  const stream = liveStream(
-    serviceId,
-    codec,
-    askedTrack(url.searchParams.get("audio")),
-    rung,
-    playable,
-  );
+  const stream = liveStream(serviceId, codec, audio, rung, playable);
   if (stream === null) error(404, "局がありません");
   if (stream === "busy") error(503, BUSY);
   // 実際に流す形式。TS で送る 4K の局の放送のままは、PMT を読んでから替わる (`live.liveServed`)

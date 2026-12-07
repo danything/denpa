@@ -20,11 +20,15 @@ import {
 import {
   CPU,
   type Limit,
+  type LiveLoad,
+  type RoomForm,
   type RoomInput,
   transcodeRoom as roomOf,
   transcodeTotal,
 } from "./encode-room";
 import { type HwDevice, hwEncode, liveHw } from "./hwenc";
+import { liveLoads, parallelCounts } from "./live-load";
+import { LADDER_ENCODERS } from "./measure-read";
 import { measuredRows } from "./measure-store";
 
 /**
@@ -38,21 +42,16 @@ export function gpuReady(devices: HwDevice[] = hwEncode().devices): boolean {
   );
 }
 
-/**
- * **並べられる本数** (場所ごと。失敗していない行のうち小さいもの)。CPU の値が無ければ null (まだ測っていない)。
- * 枠を取るたびに表を読む (表に書いた値がすぐ効く)
- */
-export function parallelCounts(): Map<string, number> | null {
-  const counts = new Map<string, number>();
-  for (const row of measuredRows("parallel")) {
-    if (row.error !== null || row.parallel === null) continue;
-    const before = counts.get(row.encoder);
-    counts.set(
-      row.encoder,
-      before === undefined ? row.parallel : Math.min(before, row.parallel),
-    );
-  }
-  return counts.has(CPU) ? counts : null;
+/** 並べられる本数 (`live-load.parallelCounts`) */
+export { parallelCounts };
+
+/** ソフトウェアの AV1・H.265 の、使える段ごとの重さ (`RoomInput.loads`。`<コーデック>:<段>`) */
+function ladderLoadsNow(): Map<string, LiveLoad> {
+  const loads = new Map<string, LiveLoad>();
+  for (const codec of Object.keys(LADDER_ENCODERS))
+    for (const [rung, load] of liveLoads(codec))
+      loads.set(`${codec}:${rung}`, load);
+  return loads;
 }
 
 /**
@@ -87,6 +86,7 @@ function roomInput(except: readonly Held[] = []): RoomInput {
     share: parallel === null ? new Map() : gpuShares(),
     uses: usesNow(except),
     gpuAny: parallel === null ? gpuReady() : false,
+    loads: parallel === null ? new Map() : ladderLoadsNow(),
     memory: {
       half: memoryHalf(),
       held: recordRss() + measuringRss(),
@@ -95,13 +95,16 @@ function roomInput(except: readonly Held[] = []): RoomInput {
   };
 }
 
-/** **その場所で、あと何本変換を始められるか** (`encode-room.transcodeRoom`)。`place` は CPU (`software`) か GPU のデバイスの path */
+/**
+ * **その場所で、あと何本始められるか** (`encode-room.transcodeRoom`)。`place` は CPU (`software`) か GPU のデバイスの path。
+ * `form` は起こすもののコーデック・段・1080i の MPEG-2 を変換するか・使い方 (段 0 のライブか、枠を取る変換か)
+ */
 export function transcodeRoom(
   place: string,
-  codec: string,
+  form: RoomForm,
   except: readonly Held[] = [],
 ): number {
-  return roomOf(roomInput(except), place, codec);
+  return roomOf(roomInput(except), place, form);
 }
 
 /** 並べられる本数を測ったか。測る前は 1 つの枠で数え、ライブと録画は数えない */

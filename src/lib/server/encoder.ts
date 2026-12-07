@@ -71,7 +71,7 @@ import {
   conversionsInUse,
   type Held,
   holdUse,
-  livesInUse,
+  liveRssInUse,
   onFreed,
   recordsOn,
 } from "./device-use";
@@ -856,7 +856,7 @@ async function waitWay(
         return {
           codec,
           way: found.way,
-          held: holdUse(placeOfWay(found.way), "record", codec),
+          held: holdUse(placeOfWay(found.way), "record", { codec }),
         };
       await new Promise<void>((resolve) => {
         const done = () => {
@@ -3171,7 +3171,7 @@ function recordMemory(): number {
     half: memoryHalf(),
     transcode: transcodeRss() ?? 0,
     measure: measuringRss(),
-    lives: livesInUse(),
+    lives: liveRssInUse(),
   });
 }
 
@@ -3292,7 +3292,7 @@ export function pump(): void {
         : {
             codec: plan.codec,
             way,
-            held: holdUse(placeOfWay(way), "record", plan.codec),
+            held: holdUse(placeOfWay(way), "record", { codec: plan.codec }),
           };
     if (plan?.uhd === true) runningUhd.add(jobId);
     if (next.kind === "cm") runningCm.add(jobId);

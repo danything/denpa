@@ -35,6 +35,15 @@ export const CPU = HW_SOFTWARE;
  */
 export type Use = "live" | "transcode" | "record" | "measure";
 
+/**
+ * ライブのソフトウェアの AV1・H.265 の 1 本の重さ (x264 の段 0 の 1 本を 1 とする) と maxrss (バイト。分からなければ null)。
+ * 測った行から取る (`encode-choose.ladderLoads`)
+ */
+export interface LiveLoad {
+  weight: number;
+  rss: number | null;
+}
+
 /** 動いているもの 1 つ */
 export interface Usage {
   /** `CPU` か GPU のデバイスの path */
@@ -42,6 +51,25 @@ export interface Usage {
   use: Use;
   /** 変換のコーデック (CPU の AV1 を数えるのに使う)。録画と測るものは null */
   codec: string | null;
+  /** 段 (`#lib/rungs.ts`)。省けば 0 */
+  rung?: number;
+  /**
+   * 測った行から取った重さと maxrss (`live-load.usageLoad`)。CPU で 1080i の MPEG-2 を変換するソフトウェアの AV1・H.265 で、
+   * その段が使えるものだけ。数えた時点 (`device-use.holdUse`・`Held.move`) で決め、動いている間は変えない。
+   * 無ければ CPU は 1 本、GPU は `share`、メモリは変換 1 本の値 (`RoomInput.memory.transcode`) で数える
+   */
+  load?: LiveLoad | null;
+}
+
+/** 起こすもの (`transcodeRoom`) */
+export interface RoomForm {
+  codec: string;
+  /** 段 (`#lib/rungs.ts`)。省けば 0 */
+  rung?: number;
+  /** 1080i の MPEG-2 を変換するか。省けば偽 */
+  interlaced?: boolean;
+  /** 段 0 のライブか、枠を取る変換か。省けば `transcode` */
+  use?: "live" | "transcode";
 }
 
 /** その場の変換の残りを出す材料 */
@@ -57,6 +85,11 @@ export interface RoomInput {
   uses: readonly Usage[];
   /** 測る前の枠を決める、ライブで GPU を使えるか */
   gpuAny: boolean;
+  /**
+   * ソフトウェアの AV1・H.265 の、使える段ごとの重さ (`<コーデック>:<段>`。`live-load.liveLoads`)。1080i の MPEG-2 を
+   * CPU で変換するものを起こすときに引く。無いものは 1 本で数える
+   */
+  loads: ReadonlyMap<string, LiveLoad>;
   /**
    * メモリ。`half` は使えるメモリの半分、`held` は動いている録画のエンコードと測る ffmpeg の maxrss の和、
    * `transcode` は変換 1 本の maxrss (分からなければ null。メモリでは絞らない)。単位はバイト
@@ -78,8 +111,39 @@ function countOn(
   return uses.filter((u) => u.place === place && match(u)).length;
 }
 
+/** 浮動小数の割り算で 1.9999… になったものを 2 にして切り捨てる */
+const floorOf = (value: number) => Math.floor(value + 1e-9);
+
+/** 動いているもの 1 つが使う CPU (x264 の段 0 の 1 本を 1 とする)。CPU は測った重さか 1 本、GPU は `share` */
+function cpuOf(input: RoomInput, u: Usage): number {
+  if (!isConversion(u)) return 0;
+  if (u.place === CPU) return u.load?.weight ?? 1;
+  return input.share.get(u.place) ?? 0;
+}
+
+/** 起こすものの、測った重さと maxrss (`RoomInput.loads`)。CPU で 1080i の MPEG-2 を変換するソフトウェアの AV1・H.265 だけ */
+function loadOf(
+  input: RoomInput,
+  place: string,
+  form: RoomForm,
+): LiveLoad | null {
+  if (place !== CPU || form.interlaced !== true) return null;
+  return input.loads.get(`${form.codec}:${form.rung ?? 0}`) ?? null;
+}
+
+/**
+ * **今の下限 2 本と `CPU_AV1_MOST` をかけるか。** 枠を取る変換 (`transcode`) のうち、前からソフトウェアで変換してよいもの
+ * (H.264 と段 0 の AV1) だけ。段 1〜3 の AV1 と H.265、段 0 のライブは、残りが重さ以上のときだけ起こす
+ */
+function floored(form: RoomForm): boolean {
+  return (
+    (form.use ?? "transcode") === "transcode" &&
+    (form.codec === "h264" || (form.codec === "av1" && (form.rung ?? 0) === 0))
+  );
+}
+
 /** 測ったあとの、その場所の残り (メモリを見る前) */
-function placeRoom(input: RoomInput, place: string, codec: string): number {
+function placeRoom(input: RoomInput, place: string, form: RoomForm): number {
   const parallel = input.parallel as ReadonlyMap<string, number>;
   const { uses } = input;
   if (place !== CPU) {
@@ -88,17 +152,15 @@ function placeRoom(input: RoomInput, place: string, codec: string): number {
     return most - countOn(uses, place, () => true);
   }
   const most = parallel.get(CPU) ?? TRANSCODE_DEFAULT.cpu;
-  let used = countOn(uses, CPU, isConversion);
-  for (const u of uses)
-    if (u.place !== CPU && isConversion(u))
-      used += input.share.get(u.place) ?? 0;
+  let used = 0;
+  for (const u of uses) used += cpuOf(input, u);
+  const weight = loadOf(input, place, form)?.weight ?? 1;
+  let room = floorOf((most - used) / weight);
+  if (!floored(form)) return room;
   // 下限の 2 本からはライブを引かない (今の数え方と同じ)。x264 の段 0 が 1 本でも間に合わない機械で、追っかけと変換が全部閉じないため
   const transcodes = countOn(uses, CPU, (u) => u.use === "transcode");
-  let room = Math.max(
-    Math.floor(most - used),
-    TRANSCODE_DEFAULT.cpu - transcodes,
-  );
-  if (codec === "av1")
+  room = Math.max(room, TRANSCODE_DEFAULT.cpu - transcodes);
+  if (form.codec === "av1")
     room = Math.min(
       room,
       CPU_AV1_MOST -
@@ -108,45 +170,48 @@ function placeRoom(input: RoomInput, place: string, codec: string): number {
 }
 
 /**
- * **その場所で、あと何本変換を始められるか。** 0 以下なら始めない (負になりうる)。
+ * **その場所で、あと何本始められるか。** 0 以下なら始めない (負になりうる)。
  *
  * - 測る前 (`parallel` が null) は今までの 1 つの枠。GPU が無ければ 2 本、あれば 4 本から、その場の変換・追っかけ・段を下げたライブの本数を引く
  * - 測ったあとの GPU は、並べられる本数から、そのデバイスで動いているもの全部 (ライブ・変換・録画・測っているもの) を引く
  * - 測ったあとの CPU は、並べられる本数から CPU の変換とライブ、GPU の変換が使う CPU (`share`) を引く。録画は nice 19 で譲るので引かない。
- *   今の既定の 2 本を下限にし (下限からはライブを引かない)、AV1 は 2 本まで
- * - メモリは全部の場所で 1 つ。半分から録画と測るもののぶんを引き、変換 1 本ぶんで割った本数から、動いている変換を全部引く。
- *   CPU の下限より優先する (超えて OOM になると、録っている途中の録画も切れるため)
+ *   CPU で動くものは x264 の段 0 の 1 本を 1 とし、ソフトウェアの AV1・H.265 は測った重さで数える (`Usage.load`)。
+ *   残りを起こすものの重さで割って切り捨てる。H.264 と段 0 の AV1 の変換には今の既定の 2 本を下限にし (下限からはライブを引かない)、
+ *   AV1 は 2 本まで (`floored`)
+ * - メモリは全部の場所で 1 つ。半分から録画と測るもののぶんと、動いている変換のぶん (測った maxrss か変換 1 本の値) を引き、
+ *   起こすもののぶんで割る。CPU の下限より優先する (超えて OOM になると、録っている途中の録画も切れるため)
  */
 export function transcodeRoom(
   input: RoomInput,
   place: string,
-  codec: string,
+  form: RoomForm,
 ): number {
   if (input.parallel === null)
     return (
       (input.gpuAny ? TRANSCODE_DEFAULT.gpu : TRANSCODE_DEFAULT.cpu) -
       input.uses.filter((u) => u.use === "transcode").length
     );
-  const room = placeRoom(input, place, codec);
+  const room = placeRoom(input, place, form);
   const { transcode, half, held } = input.memory;
-  if (transcode === null || !(transcode > 0)) return room;
-  const memory =
-    Math.floor((half - held) / transcode) -
-    input.uses.filter(isConversion).length;
-  return Math.min(room, memory);
+  const one = loadOf(input, place, form)?.rss ?? transcode;
+  if (one === null || !(one > 0)) return room;
+  let used = 0;
+  for (const u of input.uses)
+    if (isConversion(u)) used += u.load?.rss ?? transcode ?? 0;
+  return Math.min(room, floorOf((half - held - used) / one));
 }
 
 /**
- * **画面に出す、その場の変換の本数。** 何も動いていないときに、全部の場所で始められる本数の和。
+ * **画面に出す、その場の変換の本数。** 何も動いていないときに、全部の場所で始められる本数の和 (H.264 で数える)。
  * 測る前は今の 1 つの枠の本数
  */
 export function transcodeTotal(input: RoomInput): number {
   const idle: RoomInput = { ...input, uses: [] };
-  if (input.parallel === null) return transcodeRoom(idle, CPU, "h264");
+  const h264: RoomForm = { codec: "h264" };
+  if (input.parallel === null) return transcodeRoom(idle, CPU, h264);
   const places = new Set([CPU, ...input.parallel.keys()]);
   let sum = 0;
-  for (const place of places)
-    sum += Math.max(0, placeRoom(idle, place, "h264"));
+  for (const place of places) sum += Math.max(0, placeRoom(idle, place, h264));
   const { transcode, half, held } = input.memory;
   if (transcode !== null && transcode > 0)
     sum = Math.min(sum, Math.max(0, Math.floor((half - held) / transcode)));
@@ -232,16 +297,19 @@ export function recordLimit(o: LimitInput): Limit {
 
 /**
  * **録画のエンコードに使ってよいメモリ** (バイト)。使えるメモリの半分から、その場の変換の下限 2 本ぶん、測る ffmpeg 1 本ぶん、
- * 動いている段 0 を変換しているライブのぶんを先に引いた残り
+ * 動いている段 0 を変換しているライブのぶんを先に引いた残り。ライブは測った maxrss (`Usage.load`) があればそれ、無ければ変換 1 本の値
  */
 export function recordBudget(o: {
   half: number;
   transcode: number | null;
   measure: number;
-  lives: number;
+  /** 動いている段 0 のライブの、測った maxrss (無ければ null。`device-use.liveRssInUse`) */
+  lives: readonly (number | null)[];
 }): number {
   const one = o.transcode ?? 0;
-  return o.half - TRANSCODE_DEFAULT.cpu * one - o.measure - o.lives * one;
+  let lives = 0;
+  for (const rss of o.lives) lives += rss ?? one;
+  return o.half - TRANSCODE_DEFAULT.cpu * one - o.measure - lives;
 }
 
 /** 録画のエンコードを始める方式を選ぶ材料 (`pickStart`)。`W` は方式 (GPU のデバイスを持つ)。`undefined` はソフトウェア */

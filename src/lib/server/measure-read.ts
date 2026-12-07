@@ -5,6 +5,8 @@
 
 import { createHash } from "node:crypto";
 
+import type { Rung } from "../rungs";
+
 /** `-benchmark` の値。時間は秒、maxrss はバイト */
 interface Benchmark {
   utime: number;
@@ -328,6 +330,15 @@ export function parallelNext(o: {
  * そのぶんの余裕を見る。測るときは、最初の出力から素材の長さ ÷ これを過ぎたら止めて間に合わないとする (`encode-measure.ts`)
  */
 export const SOFTWARE_LIVE_SPEED = 1.25;
+
+/** 段ごとに測るライブのソフトウェアのコーデックと、ffmpeg のエンコーダの名前 */
+export const LADDER_ENCODERS = { av1: "libsvtav1", hevc: "libx265" } as const;
+
+/** 段ごとに測るライブのソフトウェアのコーデック */
+export type LadderCodec = keyof typeof LADDER_ENCODERS;
+
+/** 段ごとに測る段。測る順は `dueTasks` が決める (軽い段から) */
+export const LADDER_RUNGS: readonly Rung[] = [0, 1, 2, 3];
 
 /** 測るエンコーダのうち、行を引くのに使うもの */
 export interface DueCandidate {
