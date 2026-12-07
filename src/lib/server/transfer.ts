@@ -1368,7 +1368,7 @@ function placeMarker(
                 : `${probe} が無いか、大きさが ${target.probeSize} バイトではありません`,
           ]
             .filter((part) => part !== null)
-            .join("・") || "確かめたときに見つかった録画の記録がありません",
+            .join("・") || "確かめたときに大きさを読めた録画がありません",
       };
   }
   try {
@@ -1415,7 +1415,7 @@ function finishStorage(target: ReadyStorage): void {
       removePartials(target.path);
     else
       console.warn(
-        `[transfer] ${target.path} はほかの denpa も使っているかもしれないため、止まった移動の残り (*${PARTIAL}) を残しました`,
+        `[transfer] ${previous === undefined ? "書き出しに古い機械の id が無い" : "ほかの denpa の目印ファイルがある"}ため、${target.path} にある止まった移動の残り (*${PARTIAL}) を残しました`,
       );
   } else
     console.warn(
