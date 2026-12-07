@@ -123,7 +123,7 @@ denpa)
         -c:a aac -b:a 256k -ac 2 -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof live.mp4
     # AV1 を再生できない端末に送るライブの H.265 の引数 (libx265。GPU の H.265 と同じく hev1 で書かせる)
     ff -i in.ts -vf bwdif=mode=send_frame,format=yuv420p -c:v libx265 -preset ultrafast -tune zerolatency \
-        -x265-params open-gop=0:log-level=warning -tag:v hev1 -g 60 -c:a aac -b:a 256k -ac 2 \
+        -x265-params open-gop=0:repeat-headers=1:log-level=warning -tag:v hev1 -g 60 -c:a aac -b:a 256k -ac 2 \
         -f mp4 -movflags frag_keyframe+empty_moov+default_base_moof live-hevc.mp4
     # 4K の局のライブ (live.ts の uhdVideoArgs)。10 ビットの映像を縮めて、HLG を SDR に直す (HLG_TO_SDR)
     ff -f lavfi -i testsrc2=size=640x360:rate=60000/1001:duration=1 \
