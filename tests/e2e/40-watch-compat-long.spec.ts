@@ -371,9 +371,12 @@ test.describe("互換モードの観る画面", () => {
     const canvas = page.locator('[data-testid="live-raw"][data-input="fmp4"]');
     const heard = async () =>
       Number((await canvas.getAttribute("data-audio")) ?? 0);
+    // 届いた 60 秒ぶんの音はすぐデコードし終える (数はそこで止まる) ので、鳴らし続けていることは位置の進みで見る
     await expect.poll(heard, { timeout: 15_000 }).toBeGreaterThan(50);
-    const before = await heard();
-    await expect.poll(heard, { timeout: 15_000 }).toBeGreaterThan(before + 50);
+    const at = await where(page);
+    await expect
+      .poll(() => where(page), { timeout: 15_000 })
+      .toBeGreaterThan(at + 3);
     // 作り直したプレイヤーは映像を描かない
     expect(Number((await canvas.getAttribute("data-shown")) ?? 0)).toBe(0);
 
