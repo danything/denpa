@@ -1,6 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { config } from "./config";
@@ -158,6 +165,34 @@ export function writeMarker(dir: string, id: string): void {
     spawnSync("attrib", ["+h", path], { windowsHide: true });
 }
 
+/** 2 つの場所が同じボリュームか (`st_dev`)。読めなければ違うとみなす */
+export function sameVolume(a: string, b: string): boolean {
+  try {
+    return statSync(a).dev === statSync(b).dev;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 保存先のフォルダを作ってよいか。作ってよいのは最後の 1 段だけで、親 (ボリューム・Android のアプリだけの置き場・UNC の共有の下) が
+ * 無ければ作らない。Mac では `/Volumes/<名前>` の `st_dev` が `/Volumes` と違うこと (外れている HDD の名前で起動ディスクに残った
+ * 普通のフォルダでないこと) も見る。作れなければ理由
+ */
+export function missingParent(
+  to: string,
+  platform: string = process.platform,
+): string | null {
+  const parent = dirname(to);
+  if (!existsSync(parent)) return `${parent} がありません`;
+  if (platform === "darwin" && to.startsWith("/Volumes/")) {
+    const volume = join("/Volumes", to.split("/")[2] ?? "");
+    if (sameVolume(volume, "/Volumes"))
+      return `${volume} にディスクが付いていません`;
+  }
+  return null;
+}
+
 /**
  * 起動の最初に、移した保存先と前の保存先を突き合わせ直している間 (`storage-move.finalPass`)。
  * この間は `reachable()` を偽に固定し、ページと `/api/*` に 503 を返す (`hooks.server.ts`)
@@ -257,4 +292,28 @@ export function ensureDir(dir: string): void {
     throw new Error(`${dir} は保存先 (${config.encodedDir}) の外です`);
   if (!reachable()) throw new StorageUnreachable();
   mkdirSync(dir, { recursive: true });
+}
+
+/** 本体が Windows の SYSTEM で動いているか (SYSTEM のユーザー名は `SYSTEM`、環境によって `<PC の名前>$`) */
+function runningAsSystem(): boolean {
+  if (process.platform !== "win32") return false;
+  const name = userInfo().username.toUpperCase();
+  return name === "SYSTEM" || name.endsWith("$");
+}
+
+/**
+ * 保存先に書き込めなかったときの理由 (`storage-check.writeRefusal` と、取り込んだあとの起動で最初に呼ぶ `transfer.placeMarker`)。
+ * SYSTEM で動いていてネットワークの共有に書けないときと、Mac のプライバシー保護で書けないときは、直し方を返す
+ */
+export function writeFailure(
+  dir: string,
+  unc: boolean,
+  thrown: unknown,
+): string {
+  const code = (thrown as NodeJS.ErrnoException).code ?? "";
+  if (unc && runningAsSystem())
+    return "本体が SYSTEM で動いているため、ネットワークの共有に書き込めません。-User を付けて install.ps1 を実行し直し、本体をユーザーで動かしてください";
+  if (process.platform === "darwin" && code === "EPERM")
+    return "macOS のプライバシー保護のため、このディスクに書き込めません。システム設定の「プライバシーとセキュリティ」の「フルディスクアクセス」に /Library/Application Support/denpa/server/bun を足してください";
+  return `${dir} に書き込めません (${(thrown as Error).message})`;
 }

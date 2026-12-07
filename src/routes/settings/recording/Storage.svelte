@@ -12,6 +12,7 @@
     storageAlert,
     storageBytes,
     storageProgress,
+    volumeFacts,
   } from "#lib/storage-text.js";
 
   /**
@@ -147,24 +148,6 @@
     } finally {
       busy = null;
     }
-  }
-
-  /** 一覧の行の 2 段目 (「exFAT・空き 3.6 TB・denpa の録画があります」)。選べないものは理由 */
-  function facts(volume: VolumeView): string {
-    const parts: string[] = [];
-    if (volume.fs !== "") parts.push(volume.fs);
-    parts.push(`空き ${storageBytes(volume.free)}`);
-    if (volume.reason !== null) parts.push(volume.reason);
-    else if (volume.library === "ours") parts.push("この denpa の保存先です");
-    else if (volume.library === "unmarked")
-      parts.push("denpa の録画があります");
-    else if (volume.library === "moving") parts.push("止まった移動の先です");
-    else if (volume.library === "other") parts.push("別の denpa の保存先です");
-    if (volume.count !== null && volume.count.total > 0)
-      parts.push(
-        `${volume.count.total} 本中 ${volume.count.found} 本が見つかりました`,
-      );
-    return parts.join("・");
   }
 
   const selected = (volume: string) =>
@@ -355,7 +338,7 @@
               data-testid="storage-volume"
             >
               <span class="volume-label">{volume.label}</span>
-              <span class="small muted">{facts(volume)}</span>
+              <span class="small muted">{volumeFacts(volume)}</span>
             </button>
           {/each}
         </div>

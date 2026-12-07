@@ -5,6 +5,7 @@ import {
   storageBytes,
   storageEta,
   storageProgress,
+  volumeFacts,
 } from "./storage-text";
 
 const TB = 1024 ** 4;
@@ -33,5 +34,41 @@ describe("保存先の文言", () => {
     expect(storageAlert("foreign", "E:\\denpa")).toBe(
       "E:\\denpa はこの denpa の保存先ではありません。保存先のディスクを繋いでください",
     );
+  });
+});
+
+describe("ボリュームの一覧の 2 段目", () => {
+  const row = {
+    fs: "exFAT",
+    free: 3.6 * TB,
+    reason: null,
+    library: null,
+    count: null,
+  } as const;
+
+  test("この denpa にとって何かと、見つかった本数を並べる", () => {
+    expect(volumeFacts(row)).toBe("exFAT・空き 3.6 TB");
+    expect(volumeFacts({ ...row, library: "unmarked" })).toBe(
+      "exFAT・空き 3.6 TB・denpa の録画があります",
+    );
+    expect(volumeFacts({ ...row, library: "other" })).toBe(
+      "exFAT・空き 3.6 TB・別の denpa の保存先です",
+    );
+    expect(
+      volumeFacts({ ...row, library: "ours", count: { found: 3, total: 4 } }),
+    ).toBe(
+      "exFAT・空き 3.6 TB・この denpa の保存先です・4 本中 3 本が見つかりました",
+    );
+  });
+
+  test("選べないものは、何かの代わりに理由を出す", () => {
+    expect(
+      volumeFacts({
+        ...row,
+        fs: "",
+        reason: "読み取り専用です",
+        library: "other",
+      }),
+    ).toBe("空き 3.6 TB・読み取り専用です");
   });
 });

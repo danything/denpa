@@ -37,8 +37,10 @@ import {
   isUnc,
   MARKER_PREFIX,
   markerName,
+  missingParent,
   newId,
   reachable,
+  sameVolume,
   saveFile,
   setSwitching,
   writeMarker,
@@ -354,37 +356,9 @@ export const PREVIOUS_UNREACHABLE = "前の保存先に繋がりません";
 const fat32Message = () =>
   `FAT32 のディスクには 4 GB を超える録画を置けないため、使えません。${process.platform === "darwin" ? "exFAT か APFS" : "exFAT か NTFS"} でフォーマットしてから選んでください`;
 
-/** 2 つの場所が同じボリュームか (`st_dev`)。読めなければ違うとみなす */
-function sameVolume(a: string, b: string): boolean {
-  try {
-    return statSync(a).dev === statSync(b).dev;
-  } catch {
-    return false;
-  }
-}
-
 /** 再起動して切り替えている途中の断り */
 export const RESTARTING_MESSAGE =
   "保存先を切り替えるため再起動しています。しばらく待ってから開き直してください";
-
-/**
- * 保存先のフォルダを作ってよいか。作ってよいのは最後の 1 段だけで、親 (ボリューム・Android のアプリだけの置き場・UNC の共有の下) が
- * 無ければ作らない。Mac では `/Volumes/<名前>` の `st_dev` が `/Volumes` と違うこと (外れている HDD の名前で起動ディスクに残った
- * 普通のフォルダでないこと) も見る。作れなければ理由
- */
-export function missingParent(
-  to: string,
-  platform: string = process.platform,
-): string | null {
-  const parent = dirname(to);
-  if (!existsSync(parent)) return `${parent} がありません`;
-  if (platform === "darwin" && to.startsWith("/Volumes/")) {
-    const volume = join("/Volumes", to.split("/")[2] ?? "");
-    if (sameVolume(volume, "/Volumes"))
-      return `${volume} にディスクが付いていません`;
-  }
-  return null;
-}
 
 interface Pass {
   from: string;

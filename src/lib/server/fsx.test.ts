@@ -27,3 +27,7 @@ test("名前の先頭が置き場と同じだけの隣のフォルダには触�
 test("大きさを読めないファイルは null", () => {
   expect(fileSize("/no/such/file.ts")).toBeNull();
 });
+
+test("フォルダの大きさは null", () => {
+  expect(fileSize(root)).toBeNull();
+});

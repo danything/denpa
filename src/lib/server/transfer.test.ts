@@ -7,12 +7,16 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { count, sql } from "drizzle-orm";
+
+import type { Volume } from "./storage-volumes";
 
 /**
  * denpa を別の機械へ移す (`transfer.ts`)。
@@ -253,6 +257,8 @@ describe("書き出す", () => {
       recordings: 1,
       logos: 1,
     });
+    // 保存先を選べない OS (この Linux) の書き出しなので、目印ファイルの id は無い
+    expect(manifest.libraryId).toBeNull();
 
     exportedDb = Buffer.concat(files["denpa.db"]!);
     const path = join(work, "exported.db");
@@ -407,7 +413,7 @@ describe("取り込む", () => {
       transfer.beginUpload({ name: "b", size: 10, lastModified: 1 }),
     ).toThrow("再起動を待っています");
 
-    expect(transfer.swapAtBoot()).toBe(true);
+    expect(transfer.swapAtBoot()).toBe("swapped");
     expect(orm().select().from(schema.rules).all()[0]?.name).toBe("移すルール");
     // 字幕のインデックスも引ける
     expect(
@@ -436,7 +442,7 @@ describe("取り込む", () => {
     expect(aside.some((n) => n.startsWith("logos.before-import-"))).toBe(true);
     expect(existsSync(join(fresh.data, "transfer", "ready"))).toBe(false);
     // 2 度目の起動では何もしない
-    expect(transfer.swapAtBoot()).toBe(false);
+    expect(transfer.swapAtBoot()).toBe("none");
   });
 
   test("入れ替えの途中で止まっても、次の起動で続きから入れ替わる", async () => {
@@ -464,7 +470,7 @@ describe("取り込む", () => {
       join(fresh.data, "logos"),
     );
 
-    expect(transfer.swapAtBoot()).toBe(true);
+    expect(transfer.swapAtBoot()).toBe("swapped");
     expect(orm().select().from(schema.rules).all()[0]?.name).toBe("移すルール");
     // 新しいロゴを退け直さない。前のロゴは退けた先に残る
     expect(readFileSync(join(fresh.data, "logos", "1024.png"), "utf8")).toBe(
@@ -572,5 +578,875 @@ describe("取り込む", () => {
     await expect(transfer.check()).rejects.toThrow("まだ送り終えていません");
     expect(() => transfer.apply(false)).toThrow("先に確かめてください");
     transfer.cancel();
+  });
+});
+
+/**
+ * 古い機械の HDD を挿して、録画をコピーせずに保存先に選ぶ (`transfer-storage.ts`・`swapAtBoot`)。
+ * Windows として選ばせ、ボリュームの一覧は偽物を渡す
+ */
+const { chooseTransferStorage } = await import("./transfer-storage");
+const storage = await import("./storage");
+const { closeDatabase } = await import("./db");
+
+describe("コピーせずに使う保存先", () => {
+  /** 古い機械の目印ファイルの `id` */
+  const OLD_ID = "a".repeat(32);
+  /** 同じ HDD を使っている、ほかの denpa の目印ファイルの `id` (消さない) */
+  const OTHER_ID = "c".repeat(32);
+  /** 再起動を促す文での機械の呼び方 */
+  const pc = process.platform === "darwin" ? "Mac" : "PC";
+
+  /**
+   * 古い機械から外した HDD。ボリュームの直下の `denpa` に録画と、古い機械の目印ファイルと、止まった移動の残りがある。
+   * `shared` なら、同じフォルダを使っているほかの denpa の目印ファイルもある
+   */
+  function hdd(name: string, shared = false): { root: string; volume: Volume } {
+    const root = join(work, name, "denpa");
+    mkdirSync(join(root, "シリーズ"), { recursive: true });
+    writeFileSync(join(root, "シリーズ", "第1話.mkv"), "video");
+    writeFileSync(join(root, storage.markerName(OLD_ID)), "");
+    if (shared) writeFileSync(join(root, storage.markerName(OTHER_ID)), "");
+    writeFileSync(join(root, "シリーズ", "第1話.mkv.denpa-move"), "half");
+    // 取り込む録画のものでない残り。消さない
+    writeFileSync(join(root, "ほか.mkv.denpa-move"), "other");
+    return {
+      root,
+      volume: {
+        volume: "E:",
+        label: "録画用 (E:)",
+        fs: "NTFS",
+        free: 1024 ** 4,
+        total: 2 * 1024 ** 4,
+        root,
+        reason: null,
+      },
+    };
+  }
+
+  const windows = (volumes: Volume[]) => ({
+    platform: "win32",
+    volumes: async () => volumes,
+  });
+
+  /**
+   * 新しい機械に送って確かめ終えたところ。書き出しの控えの `libraryId` は古い機械の `id` にする。
+   * `absent` なら欄の無い古いバージョンの書き出し
+   */
+  async function prepared(
+    libraryId: string | null | "absent" = OLD_ID,
+  ): Promise<ReturnType<typeof machine>> {
+    const fresh = machine(`storage-${counter}`);
+    use(fresh);
+    const manifest: Record<string, unknown> = { version: "dev", exportedAt: 1 };
+    if (libraryId !== "absent") manifest["libraryId"] = libraryId;
+    await upload(
+      await pack({
+        "denpa-export.json": JSON.stringify(manifest),
+        "denpa.db": new Uint8Array(exportedDb),
+      }),
+    );
+    await transfer.check();
+    return fresh;
+  }
+
+  const markers = (root: string) => storage.markerIds(root).sort();
+
+  const libraryJson = (where: ReturnType<typeof machine>) =>
+    join(where.data, "library.json");
+  const readyId = (where: ReturnType<typeof machine>) =>
+    (
+      JSON.parse(
+        readFileSync(
+          join(where.data, "transfer", "ready", "storage.json"),
+          "utf8",
+        ),
+      ) as { id: string }
+    ).id;
+
+  /** 入れ替えを終えた形。どこで落ちてからやり直しても、ここに着く */
+  function expectSwitched(
+    where: ReturnType<typeof machine>,
+    root: string,
+    id: string,
+  ): void {
+    expect(JSON.parse(readFileSync(libraryJson(where), "utf8"))).toEqual({
+      path: root,
+      id,
+    });
+    expect(markers(root)).toEqual([id]);
+    expect(existsSync(join(root, "シリーズ", "第1話.mkv.denpa-move"))).toBe(
+      false,
+    );
+    expect(existsSync(join(root, "シリーズ", "第1話.mkv"))).toBe(true);
+    expect(existsSync(join(root, "ほか.mkv.denpa-move"))).toBe(true);
+    expect(existsSync(join(where.data, "transfer", "ready"))).toBe(false);
+    expect(orm().select().from(schema.rules).all()[0]?.name).toBe("移すルール");
+  }
+
+  test("選べるのは、確かめ終えたまだ使っていない denpa だけ。Windows・Mac のほかは選べない", async () => {
+    use(machine(`storage-none-${counter}`));
+    expect(transfer.storageRefusal("win32")?.message).toBe(
+      "先に送って確かめてください",
+    );
+    expect(transfer.storageRefusal("linux")?.status).toBe(404);
+    expect(transfer.storageRefusal("android")?.status).toBe(404);
+
+    const where = await prepared();
+    expect(transfer.storageRefusal("win32")).toBeNull();
+    expect(transfer.storageRefusal("darwin")).toBeNull();
+    // 確かめたあとに使い始めた (ルールを作った)
+    orm()
+      .insert(schema.rules)
+      .values({ name: "新しいルール", keyword: "x", created_at: now })
+      .run();
+    const { root, volume } = hdd(`hdd-used-${counter}`);
+    await expect(
+      chooseTransferStorage({ volume: "E:" }, windows([volume])),
+    ).rejects.toThrow("まだ使っていない denpa だけ");
+    expect(existsSync(join(where.data, "transfer", "storage.json"))).toBe(
+      false,
+    );
+    expect(markers(root)).toEqual([OLD_ID]);
+    transfer.cancel();
+  });
+
+  test("選んでも library.json は書かず、選んだ場所で録画を探す。最初の場所を選ぶと戻る", async () => {
+    const where = await prepared();
+    expect((await transfer.check()).blocked).toBe(true);
+    const { root, volume } = hdd(`hdd-${counter}`);
+
+    // 古い機械の目印ファイルと録画のある `denpa` フォルダでも選べる (「空でない」「別の id」は当てない)
+    const chosen = await chooseTransferStorage(
+      { volume: "E:" },
+      windows([volume]),
+    );
+    expect(chosen.storage).toBe(root);
+    expect(chosen.blocked).toBe(false);
+    expect(chosen.files.present).toBe(1);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    // 選んだ場所は再確認しても使う
+    expect((await transfer.check()).storage).toBe(root);
+
+    const back = await chooseTransferStorage(
+      { volume: "default" },
+      windows([volume]),
+    );
+    expect(back.storage).toBeNull();
+    expect(back.blocked).toBe(true);
+    transfer.cancel();
+  });
+
+  test("RAW_DIR・DB の置き場と重なる場所、書けない場所、選べないボリュームは断る", async () => {
+    const where = await prepared();
+    const volume = (root: string, reason: string | null = null): Volume => ({
+      volume: "F:",
+      label: "F:",
+      fs: "NTFS",
+      free: 0,
+      total: 0,
+      root,
+      reason,
+    });
+    await expect(
+      chooseTransferStorage({ volume: "F:" }, windows([volume(where.raw)])),
+    ).rejects.toThrow(`${where.raw} と重なる場所には置けません`);
+    await expect(
+      chooseTransferStorage(
+        { volume: "F:" },
+        windows([volume(join(where.data, "denpa"))]),
+      ),
+    ).rejects.toThrow("と重なる場所には置けません");
+    await expect(
+      chooseTransferStorage(
+        { volume: "F:" },
+        windows([volume(join(work, "x"), "FAT32 のため使えません")]),
+      ),
+    ).rejects.toThrow("FAT32 のため使えません");
+    await expect(
+      chooseTransferStorage(
+        { volume: "F:" },
+        {
+          ...windows([volume(join(work, `w-${counter}`))]),
+          writable: () => "書けません",
+        },
+      ),
+    ).rejects.toThrow("書けません");
+    await expect(
+      chooseTransferStorage({ volume: "Z:" }, windows([])),
+    ).rejects.toThrow("選んだボリュームが見つかりません");
+    expect(existsSync(join(where.data, "transfer", "storage.json"))).toBe(
+      false,
+    );
+    transfer.cancel();
+  });
+
+  test("Windows では NAS の共有も選べる。家の外のアドレスと形式の違うものは断る", async () => {
+    await prepared();
+    const nas = {
+      platform: "win32",
+      resolve: async () => ["192.168.1.20"],
+      writable: () => null,
+    };
+    const chosen = await chooseTransferStorage(
+      { unc: "\\\\nas\\share\\denpa" },
+      nas,
+    );
+    expect(chosen.storage).toBe("\\\\nas\\share\\denpa");
+    await expect(
+      chooseTransferStorage(
+        { unc: "\\\\nas\\share\\denpa" },
+        { ...nas, resolve: async () => ["203.0.113.5"] },
+      ),
+    ).rejects.toThrow("LAN の中");
+    await expect(
+      chooseTransferStorage({ unc: "\\\\nas\\c$" }, nas),
+    ).rejects.toThrow("管理共有");
+    await expect(
+      chooseTransferStorage({ unc: "\\\\nas\\share\\..\\x" }, nas),
+    ).rejects.toThrow("の形式で入れてください");
+    await expect(
+      chooseTransferStorage(
+        { unc: "\\\\nas\\share\\denpa" },
+        { ...nas, platform: "darwin" },
+      ),
+    ).rejects.toThrow("Windows だけ");
+    await expect(
+      chooseTransferStorage({ unc: "  " }, nas),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: "ネットワークの共有のパスを入れてください",
+    });
+    transfer.cancel();
+  });
+
+  test("設定の「録画」で移している途中か片付けの途中なら断る。取り込みでも確かめ直す", async () => {
+    const where = await prepared();
+    const { volume } = hdd(`hdd-busy-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    writeFileSync(
+      libraryJson(where),
+      JSON.stringify({
+        move: {
+          to: join(work, "elsewhere"),
+          id: "b".repeat(32),
+          state: "stopped",
+          reason: null,
+        },
+      }),
+    );
+    await expect(
+      chooseTransferStorage({ volume: "E:" }, windows([volume])),
+    ).rejects.toThrow(transfer.LIBRARY_BUSY_MESSAGE);
+    writeFileSync(
+      libraryJson(where),
+      JSON.stringify({
+        path: join(work, "elsewhere"),
+        id: "b".repeat(32),
+        cleanup: { from: join(work, "before"), fromId: null, stage: "delete" },
+      }),
+    );
+    expect(transfer.storageRefusal("darwin")?.message).toBe(
+      transfer.LIBRARY_BUSY_MESSAGE,
+    );
+    rmSync(libraryJson(where));
+    transfer.cancel();
+  });
+
+  test("今の ENCODED_DIR の中か外側は選べない。ENCODED_DIR そのものは選べる", async () => {
+    const where = await prepared();
+    const at = (root: string): Volume => ({
+      volume: "E:",
+      label: "録画用 (E:)",
+      fs: "NTFS",
+      free: 1024 ** 4,
+      total: 1024 ** 4,
+      root,
+      reason: null,
+    });
+    const inside = join(config.encodedDir, "denpa");
+    mkdirSync(inside, { recursive: true });
+    await expect(
+      chooseTransferStorage({ volume: "E:" }, windows([at(inside)])),
+    ).rejects.toThrow(`${config.encodedDir} と重なる場所には置けません`);
+    await expect(
+      chooseTransferStorage({ volume: "E:" }, windows([at(where.data)])),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(
+      (
+        await chooseTransferStorage(
+          { volume: "E:" },
+          windows([at(config.encodedDir)]),
+        )
+      ).storage,
+    ).toBe(config.encodedDir);
+    transfer.cancel();
+  });
+
+  test("選んだ場所を見ている間は、取消・取り込み・再確認・ほかの保存先の選択を断る", async () => {
+    const where = await prepared();
+    const { root } = hdd(`hdd-looking-${counter}`);
+    const pending = transfer.chooseStorage(root, "win32");
+    const busy = { status: 409, message: "確かめている最中です" };
+    const thrown = (run: () => unknown) => {
+      try {
+        run();
+      } catch (error) {
+        return error;
+      }
+      return null;
+    };
+    expect(thrown(() => transfer.cancel())).toMatchObject(busy);
+    expect(thrown(() => transfer.apply(false))).toMatchObject(busy);
+    await expect(transfer.check()).rejects.toMatchObject(busy);
+    await expect(transfer.chooseStorage(root, "win32")).rejects.toMatchObject(
+      busy,
+    );
+    expect((await pending).storage).toBe(root);
+    expect(existsSync(join(where.data, "transfer", "storage.json"))).toBe(true);
+    transfer.cancel();
+  });
+
+  test("設定の「録画」で保存先を選んであれば、ここでは選べない", async () => {
+    const where = await prepared();
+    const { volume } = hdd(`hdd-chosen-${counter}`);
+    writeFileSync(
+      libraryJson(where),
+      JSON.stringify({ path: join(work, "elsewhere"), id: "b".repeat(32) }),
+    );
+    await expect(
+      chooseTransferStorage({ volume: "E:" }, windows([volume])),
+    ).rejects.toThrow(transfer.LIBRARY_CHOSEN_MESSAGE);
+    expect(transfer.status().storageChoosable).toBe(false);
+    rmSync(libraryJson(where));
+    transfer.cancel();
+  });
+
+  test("目印ファイルはあるが、書き出した denpa のものも取り込む録画も無いフォルダは、ほかの denpa のものとして断る", async () => {
+    const where = await prepared();
+    const root = join(work, `in-use-${counter}`, "denpa");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, storage.markerName(OTHER_ID)), "");
+    const volume: Volume = {
+      volume: "E:",
+      label: "ほかの denpa (E:)",
+      fs: "NTFS",
+      free: 1024 ** 4,
+      total: 1024 ** 4,
+      root,
+      reason: null,
+    };
+    await expect(
+      chooseTransferStorage({ volume: "E:" }, windows([volume])),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(existsSync(join(where.data, "transfer", "storage.json"))).toBe(
+      false,
+    );
+    // 書き出した denpa の目印ファイルもあれば選べる
+    writeFileSync(join(root, storage.markerName(OLD_ID)), "");
+    expect(
+      (await chooseTransferStorage({ volume: "E:" }, windows([volume])))
+        .storage,
+    ).toBe(root);
+    transfer.cancel();
+  });
+
+  test("取消と、送ったまま 1 日たったときの片付けで、選んだ場所も消える", async () => {
+    const where = await prepared();
+    const { volume } = hdd(`hdd-cancel-${counter}`);
+    const choice = join(where.data, "transfer", "storage.json");
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    expect(existsSync(choice)).toBe(true);
+    transfer.cancel();
+    expect(existsSync(choice)).toBe(false);
+
+    await upload(exported);
+    await transfer.check();
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    const old = (Date.now() - 2 * 24 * 60 * 60_000) / 1000;
+    utimesSync(join(where.data, "transfer", "upload.part"), old, old);
+    transfer.pruneTransfer();
+    expect(existsSync(choice)).toBe(false);
+  });
+
+  test("取り込むと、次の起動で目印ファイル → DB → 書き出した denpa の目印ファイルを消す → library.json の順に替え、保存先も替えたと返す", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-swap-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    // 取り込みでは library.json に触らない。DB より先に選んだ場所を置く
+    expect(existsSync(libraryJson(where))).toBe(false);
+    const id = readyId(where);
+    expect(markers(root)).toEqual([OLD_ID]);
+
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expectSwitched(where, root, id);
+    // 次の起動では何もしない
+    expect(transfer.swapAtBoot()).toBe("none");
+  });
+
+  /**
+   * `ready/denpa.db` を置いたところまで進める (`swapAtBoot` の 2 と 3 を外から真似る)。
+   * DB を置く直前に `storage.json` を `storage-commit.json` に改名するのも同じにする
+   */
+  function placeDb(where: ReturnType<typeof machine>): void {
+    const ready = join(where.data, "transfer", "ready");
+    renameSync(join(ready, "storage.json"), join(ready, "storage-commit.json"));
+    closeDatabase();
+    for (const suffix of ["", "-wal", "-shm"])
+      rmSync(`${config.dbPath}${suffix}`, { force: true });
+    renameSync(join(ready, "denpa.db"), config.dbPath);
+  }
+
+  /** どこで落ちたか・何をして落ちたことにするか・次の起動でどうなるか */
+  const crashes: [
+    string,
+    (where: ReturnType<typeof machine>, root: string, id: string) => void,
+    "switched" | "discarded",
+  ][] = [
+    [
+      // apply が ready/storage.json を書き、DB を置く前に落ちた。取り込みは決まっていないので捨てる
+      "取り込みで選んだ場所を置き、DB を置く前",
+      (where) =>
+        rmSync(join(where.data, "transfer", "ready", "denpa.db"), {
+          force: true,
+        }),
+      "discarded",
+    ],
+    [
+      "目印ファイルを書いたところ",
+      (_, root, id) => storage.writeMarker(root, id),
+      "switched",
+    ],
+    [
+      "DB を置いたところ",
+      (where, root, id) => {
+        storage.writeMarker(root, id);
+        placeDb(where);
+      },
+      "switched",
+    ],
+    [
+      "書き出した denpa の目印ファイルを消したところ",
+      (where, root, id) => {
+        storage.writeMarker(root, id);
+        placeDb(where);
+        rmSync(join(root, storage.markerName(OLD_ID)));
+        rmSync(join(root, "シリーズ", "第1話.mkv.denpa-move"));
+      },
+      "switched",
+    ],
+    [
+      "library.json を書いたところ",
+      (where, root, id) => {
+        storage.writeMarker(root, id);
+        placeDb(where);
+        rmSync(join(root, storage.markerName(OLD_ID)));
+        rmSync(join(root, "シリーズ", "第1話.mkv.denpa-move"));
+        writeFileSync(libraryJson(where), JSON.stringify({ path: root, id }));
+      },
+      "switched",
+    ],
+  ];
+  for (const [label, crash, outcome] of crashes)
+    test(`${label}で落ちても、次の起動で同じ id のまま決まった形になる`, async () => {
+      const where = await prepared();
+      const { root, volume } = hdd(`hdd-crash-${counter}`);
+      await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+      transfer.apply(false);
+      const id = readyId(where);
+      crash(where, root, id);
+      if (outcome === "switched") {
+        expect(transfer.swapAtBoot()).toBe("storage");
+        expectSwitched(where, root, id);
+      } else {
+        // 目印ファイルの無いまま library.json を書かない
+        expect(transfer.swapAtBoot()).toBe("none");
+        expect(existsSync(libraryJson(where))).toBe(false);
+        expect(existsSync(join(where.data, "transfer", "ready"))).toBe(false);
+        expect(markers(root)).toEqual([OLD_ID]);
+      }
+      expect(transfer.swapAtBoot()).toBe("none");
+    });
+
+  test("書き出しに古い機械の id が無ければ (前のバージョンの書き出し)、HDD の目印ファイルも止まった移動の残りも消さない", async () => {
+    const where = await prepared("absent");
+    const { root, volume } = hdd(`hdd-legacy-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expect(markers(root)).toEqual([OLD_ID, id].sort());
+    // 古い機械の目印ファイルか分からないので、ほかの denpa のものとみなす
+    expect(existsSync(join(root, "シリーズ", "第1話.mkv.denpa-move"))).toBe(
+      true,
+    );
+  });
+
+  test("同じフォルダをほかの denpa も使っていれば、その目印ファイルと止まった移動の残りは消さない", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-shared-${counter}`, true);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expect(markers(root)).toEqual([id, OTHER_ID].sort());
+    expect(existsSync(join(root, "シリーズ", "第1話.mkv.denpa-move"))).toBe(
+      true,
+    );
+  });
+
+  test("目印ファイルの無い denpa フォルダを選んでも、確かめた録画があれば保存先にする", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-unmarked-${counter}`);
+    rmSync(join(root, storage.markerName(OLD_ID)));
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expectSwitched(where, root, id);
+  });
+
+  test("目印ファイルを書いて DB を退ける途中で落ち、次の起動で HDD が外れていても、入れ替えを終える", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-aside-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    storage.writeMarker(root, id);
+    const ready = join(where.data, "transfer", "ready");
+    renameSync(join(ready, "storage.json"), join(ready, "storage-commit.json"));
+    const at = readFileSync(join(ready, "stamp"), "utf8").trim();
+    closeDatabase();
+    renameSync(config.dbPath, `${config.dbPath}.before-import-${at}`);
+    renameSync(root, `${root}.away`);
+
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expect(JSON.parse(readFileSync(libraryJson(where), "utf8"))).toEqual({
+      path: root,
+      id,
+    });
+    expect(orm().select().from(schema.rules).all()[0]?.name).toBe("移すルール");
+    expect(existsSync(ready)).toBe(false);
+    expect(markers(`${root}.away`)).toEqual([OLD_ID, id].sort());
+  });
+
+  test("DB を置いたあとに落ち、HDD も外れていたら、library.json だけを書いてほかの目印ファイルは残す", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-gone-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    storage.writeMarker(root, id);
+    placeDb(where);
+    renameSync(root, `${root}.away`);
+
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expect(JSON.parse(readFileSync(libraryJson(where), "utf8"))).toEqual({
+      path: root,
+      id,
+    });
+    expect(existsSync(join(where.data, "transfer", "ready"))).toBe(false);
+    expect(markers(`${root}.away`)).toEqual([OLD_ID, id].sort());
+  });
+
+  test("選んだ場所に目印ファイルを書けなければ、DB を入れ替えずに起動を続け、取消を出す", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-unplugged-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    // HDD を抜いた (ボリュームごと無い)
+    renameSync(
+      join(root, ".."),
+      join(root, "..", "..", `unplugged-${counter}`),
+    );
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(orm().select().from(schema.rules).all()).toEqual([]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    const status = transfer.status();
+    expect(status.ready).toBe(true);
+    expect(status.swapBlocked).toBe(
+      `選んだ保存先 (${root}) に繋がりません。繋いでから ${pc} を再起動するか、「取消」を押してください`,
+    );
+
+    transfer.cancel();
+    expect(transfer.status().ready).toBe(false);
+    expect(transfer.status().swapBlocked).toBeNull();
+  });
+
+  test("入れ替えを待つ間にこの denpa でルールを作ったら、入れ替えずに理由を出す", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-used-later-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    orm()
+      .insert(schema.rules)
+      .values({ name: "待つ間に作ったルール", keyword: "x", created_at: now })
+      .run();
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(orm().select().from(schema.rules).all()[0]?.name).toBe(
+      "待つ間に作ったルール",
+    );
+    expect(existsSync(libraryJson(where))).toBe(false);
+    expect(markers(root)).toEqual([OLD_ID]);
+    expect(transfer.status().swapBlocked).toContain("入れ替えませんでした");
+    transfer.cancel();
+  });
+
+  test("書き出した denpa の目印ファイルを消せなくても、残して起動を続ける", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-locked-${counter}`);
+    // 消せないもの (中身のあるフォルダ) にしておく
+    const old = join(root, storage.markerName(OLD_ID));
+    rmSync(old);
+    mkdirSync(old);
+    writeFileSync(join(old, "x"), "");
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expect(JSON.parse(readFileSync(libraryJson(where), "utf8"))).toEqual({
+      path: root,
+      id,
+    });
+    expect(existsSync(old)).toBe(true);
+    expect(existsSync(join(root, "シリーズ", "第1話.mkv.denpa-move"))).toBe(
+      false,
+    );
+    expect(existsSync(join(where.data, "transfer", "ready"))).toBe(false);
+  });
+
+  test("再起動の間に別のディスクが同じ場所に付いたら、目印ファイルを書かずに止める", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-replaced-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    // 同じドライブ文字に、空の denpa フォルダのある別のディスクが付いた
+    renameSync(root, `${root}.real`);
+    mkdirSync(root);
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    expect(orm().select().from(schema.rules).all()).toEqual([]);
+    expect(transfer.status().swapBlocked).toBe(
+      `選んだ保存先 (${root}) に、確かめたときのディスクが付いていません。そのディスクを繋いでから ${pc} を再起動するか、「取消」を押してください`,
+    );
+    transfer.cancel();
+  });
+
+  test("書き出しに目印ファイルの id が無ければ、denpa フォルダも確かめた録画も無いディスクには書かない", async () => {
+    const where = await prepared("absent");
+    const { root, volume } = hdd(`hdd-legacy-gone-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    rmSync(root, { recursive: true });
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(existsSync(root)).toBe(false);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  test("書き出しに目印ファイルの id が無ければ、空の denpa フォルダだけがある別のディスクには書かない", async () => {
+    const where = await prepared("absent");
+    const { root, volume } = hdd(`hdd-legacy-empty-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    renameSync(root, `${root}.real`);
+    mkdirSync(root);
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  test("確かめた録画と同じ名前でも大きさが違うファイルなら、別のディスクとみなして書かない", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-same-name-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    // 古い機械の目印ファイルは無く、同じ名前で中身の違う録画だけがある
+    rmSync(join(root, storage.markerName(OLD_ID)));
+    writeFileSync(join(root, "シリーズ", "第1話.mkv"), "another video");
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  test("確かめた録画の場所が選んだ場所の外を指していれば、外に同じ大きさのファイルがあっても書かない", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-probe-outside-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    rmSync(join(root, storage.markerName(OLD_ID)));
+    const file = join(where.data, "transfer", "ready", "storage.json");
+    const ready = JSON.parse(readFileSync(file, "utf8")) as {
+      probe: string;
+      probeSize: number;
+    };
+    writeFileSync(file, JSON.stringify({ ...ready, probe: "../x.mkv" }));
+    writeFileSync(join(root, "..", "x.mkv"), "v".repeat(ready.probeSize));
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  test("書き出した denpa に目印ファイルが無かった (id が null) ときは、ほかの目印ファイルが無ければ止まった移動の残りを消す", async () => {
+    const where = await prepared(null);
+    const { root, volume } = hdd(`hdd-no-library-${counter}`);
+    rmSync(join(root, storage.markerName(OLD_ID)));
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expectSwitched(where, root, id);
+  });
+
+  test("古い機械で保存先を選んでおらず、確かめたときに録画が 1 本も無かった場所なら、denpa フォルダを作って目印ファイルを書く", async () => {
+    const where = await prepared(null);
+    const root = join(work, `empty-${counter}`, "denpa");
+    mkdirSync(join(root, ".."), { recursive: true });
+    const volume: Volume = {
+      volume: "E:",
+      label: "空 (E:)",
+      fs: "NTFS",
+      free: 1024 ** 4,
+      total: 1024 ** 4,
+      root,
+      reason: null,
+    };
+    expect(
+      (await chooseTransferStorage({ volume: "E:" }, windows([volume]))).files
+        .stored,
+    ).toBe(0);
+    transfer.apply(true);
+    const id = readyId(where);
+
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expect(storage.markerIds(root)).toEqual([id]);
+    expect(JSON.parse(readFileSync(libraryJson(where), "utf8"))).toEqual({
+      path: root,
+      id,
+    });
+  });
+
+  test("古い機械で保存先を選んでおらず録画が 1 本も無くても、再起動の間にほかの denpa の目印ファイルが付いていれば書かない", async () => {
+    const where = await prepared(null);
+    const root = join(work, `empty-other-${counter}`, "denpa");
+    mkdirSync(root, { recursive: true });
+    const volume: Volume = {
+      volume: "E:",
+      label: "空 (E:)",
+      fs: "NTFS",
+      free: 1024 ** 4,
+      total: 1024 ** 4,
+      root,
+      reason: null,
+    };
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(true);
+    // 再起動の間に、同じ場所へほかの denpa の保存先が付いた
+    writeFileSync(join(root, storage.markerName(OTHER_ID)), "");
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([OTHER_ID]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  test("古い機械で保存先を選んでいたなら、録画が 1 本も無くても古い機械の目印ファイルが無い場所には書かない", async () => {
+    const where = await prepared();
+    const root = join(work, `empty-marked-${counter}`, "denpa");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, storage.markerName(OLD_ID)), "");
+    const volume: Volume = {
+      volume: "E:",
+      label: "空 (E:)",
+      fs: "NTFS",
+      free: 1024 ** 4,
+      total: 1024 ** 4,
+      root,
+      reason: null,
+    };
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(true);
+    // 再起動の間に、同じ場所へ空のフォルダだけがある別のディスクが付いた
+    rmSync(join(root, storage.markerName(OLD_ID)));
+
+    expect(transfer.swapAtBoot()).toBe("none");
+    expect(storage.markerIds(root)).toEqual([]);
+    expect(existsSync(libraryJson(where))).toBe(false);
+    transfer.cancel();
+  });
+
+  /** 退けた今の DB (`*.before-import-<時刻>`) */
+  const asideDb = () =>
+    readdirSync(dirname(config.dbPath))
+      .filter((name) =>
+        name.startsWith(`${basename(config.dbPath)}.before-import-`),
+      )
+      .map((name) => join(dirname(config.dbPath), name));
+
+  test("今の DB を読めなければ、ログに出して入れ替え、今の DB は退けて残す", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-broken-db-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    closeDatabase();
+    for (const suffix of ["-wal", "-shm"])
+      rmSync(`${config.dbPath}${suffix}`, { force: true });
+    const broken = "これは DB ではありません".repeat(100);
+    writeFileSync(config.dbPath, broken);
+
+    expect(transfer.swapAtBoot()).toBe("storage");
+    expectSwitched(where, root, id);
+    expect(asideDb().map((path) => readFileSync(path, "utf8"))).toEqual([
+      broken,
+    ]);
+  });
+
+  test("今の DB をほかの接続がロックしていても、止まらずに入れ替える", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-locked-db-${counter}`);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const id = readyId(where);
+    closeDatabase();
+    const holder = new Database(config.dbPath);
+    holder.run("BEGIN EXCLUSIVE");
+    try {
+      expect(transfer.swapAtBoot()).toBe("storage");
+    } finally {
+      holder.run("ROLLBACK");
+      holder.close();
+    }
+    expectSwitched(where, root, id);
+    expect(asideDb()).toHaveLength(1);
+  });
+
+  test("取消で、起動の最初に書いた新しい目印ファイルだけを消す", async () => {
+    const where = await prepared();
+    const { root, volume } = hdd(`hdd-cancel-marker-${counter}`, true);
+    await chooseTransferStorage({ volume: "E:" }, windows([volume]));
+    transfer.apply(false);
+    const ready = join(where.data, "transfer", "ready");
+    const { id } = JSON.parse(
+      readFileSync(join(ready, "storage.json"), "utf8"),
+    ) as { id: string };
+    // 目印ファイルを書いたところで落ちた
+    storage.writeMarker(root, id);
+
+    transfer.cancel();
+    expect(markers(root)).toEqual([OLD_ID, OTHER_ID].sort());
   });
 });

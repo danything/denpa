@@ -132,6 +132,11 @@ export function readLibraryFile(file: string): LibraryFile | null {
  * Windows ではフォルダを開いて fsync できないので、フォルダの fsync は省く
  */
 export function writeLibraryFile(file: string, value: LibraryFile): void {
+  writeJsonFile(file, value);
+}
+
+/** JSON を `writeLibraryFile` と同じ書き方 (隣に書いて fsync してから rename) で書く */
+export function writeJsonFile(file: string, value: unknown): void {
   const temporary = `${file}.writing`;
   const fd = openSync(temporary, "w");
   try {

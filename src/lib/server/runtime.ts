@@ -113,16 +113,20 @@ export function start(): void {
    * **取り込んだ DB に入れ替える** (設定の「連携」の「denpa を別の機械へ移す」。transfer.ts)。
    * DB とロゴに触る前にやる。取り込みはプロセスを終えて、ここで入れ替わる。
    * **入れ替えられなければ起動を止める。** 入れ替えかけのまま動くより、起動し直してやり直すほうがよい
-   * (何度やっても同じ結果になる作り)
+   * (何度やっても同じ結果になる作り)。
+   * **保存先も替えたら、ほかを何も始めずにその場で終える。** `config.encodedDir` はこの起動の初めに前の値で決まっているので、
+   * 待つとその間に照合・エンコード・置く処理が、入れ替えた DB と前の保存先の組で走る (録画が 1 本だけの DB では照合がそれを削除済みにする)
    */
+  let swapped: ReturnType<typeof swapAtBoot>;
   try {
-    swapAtBoot();
+    swapped = swapAtBoot();
   } catch (error) {
     console.error(
       `[transfer] 取り込んだ DB に入れ替えられませんでした: ${error}`,
     );
     throw error;
   }
+  if (swapped === "storage") process.exit(0);
 
   /*
    * 前のバージョンの置き場の変数は読まない (docs/config.md「置き場を変えた」)。黙って既定に変わると

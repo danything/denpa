@@ -7,7 +7,9 @@
   import JobProgress from "#lib/components/JobProgress.svelte";
   import Lead from "#lib/components/Lead.svelte";
   import { byteScale, dateTime } from "#lib/format.js";
+  import type { VolumeView } from "#lib/server/storage-check.js";
   import type { CheckResult } from "#lib/server/transfer.js";
+  import { volumeFacts } from "#lib/storage-text.js";
 
   import type { PageData } from "./$types";
 
@@ -215,6 +217,69 @@
   const bytes = $derived(byteScale(total));
 
   /**
+   * **録画をコピーせずに使う保存先** (古い機械から挿し替えた HDD。Windows は NAS の共有も)。選んだ場所は
+   * 取り込むまで `transfer/storage.json` にだけ持ち、サーバが確かめ直した結果 (`CheckResult`) が返る。
+   * 一覧は設定の「録画」にある「保存先」と同じもの (`GET /settings/recording/storage/volumes`)
+   */
+  let volumes = $state<VolumeView[] | null>(null);
+  let storageBusy = $state<"list" | "choose" | null>(null);
+  let storageError = $state<string | null>(null);
+  let unc = $state("");
+
+  async function loadVolumes(): Promise<void> {
+    storageError = null;
+    storageBusy = "list";
+    try {
+      const response = await fetch(
+        resolve("settings/recording/storage/volumes"),
+      );
+      if (!response.ok) {
+        // 断った理由は SvelteKit の `error` が返す JSON の `message` にある
+        const body = (await response.json().catch(() => null)) as {
+          message?: unknown;
+        } | null;
+        throw new Error(
+          typeof body?.message === "string"
+            ? body.message
+            : `HTTP ${response.status}`,
+        );
+      }
+      volumes = (await response.json()) as VolumeView[];
+    } catch (failure) {
+      storageError = `ボリュームの一覧を読めませんでした (${failure instanceof Error ? failure.message : String(failure)})`;
+    } finally {
+      storageBusy = null;
+    }
+  }
+
+  async function chooseStorage(
+    target: { volume: string } | { unc: string },
+  ): Promise<void> {
+    storageError = null;
+    storageBusy = "choose";
+    forcing.fire();
+    try {
+      result = await call<CheckResult>("storage", {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(target),
+      });
+    } catch (failure) {
+      storageError = (failure as Error).message;
+    } finally {
+      storageBusy = null;
+    }
+  }
+
+  /**
+   * 選んでいるボリューム (`aria-pressed`)。サーバが返した選んだ場所 (`result.storage`) と行の場所で決めるので、
+   * 開き直しても同じ行が押された見た目になる。保存先を選んでいなければ「最初の場所」、共有を選んだらどの行でもない
+   */
+  const pressed = (volume: VolumeView) =>
+    result?.storage == null
+      ? volume.volume === "default"
+      : volume.root === result.storage;
+
+  /**
    * 取消は戻せない (送ったもの・確かめたもの・取り込む用意を捨てる) ので 2 回押させる (`arming`。削除と同じ)。
    * 2 回目は「取消を確定」(docs/writing.md)
    */
@@ -267,6 +332,12 @@
           <strong>録画のファイルは入りません。</strong
           >録画のフォルダは、フォルダの形を変えずに新しい機械へ写してください。取り込む前に写し終えておくと、置き場に無い録画を数えて止まらずに済みます。
         </p>
+        {#if status.storageChoosable}
+          <p>
+            録画が外付けの HDD にあり、ボリュームの直下にある <code>denpa</code>
+            フォルダに入っているなら、コピーせずに済みます。HDD を新しい機械に挿し、確かめた結果の下で保存先に選んでください。
+          </p>
+        {/if}
         <p>
           ログインの控え・ペアリングの途中・ニコニコとの連携は入りません
           (移したらログインと連携をし直します)。テレビのアプリはペアリングし直さずに使えます。
@@ -325,6 +396,13 @@
         にはもう録画・ルール・手動予約・録画の履歴のどれかがあるので、取り込めません。取り込めるのは、まだ使っていない
         denpa だけです
       </p>
+    {:else if status.swapBlocked !== null && phase !== "restarting"}
+      <div class="notice error" data-testid="transfer-swap-blocked">
+        {status.swapBlocked}
+      </div>
+      <div class="cluster">
+        {@render cancelButton(false)}
+      </div>
     {:else if status.ready || phase === "restarting"}
       <div class="notice info" data-testid="transfer-restarting">
         {#if phase === "restarting" && !restartLate}
@@ -384,7 +462,9 @@
             </span>
           {/if}
           {#if status.upload !== null || result !== null || phase === "sending"}
-            {@render cancelButton(phase === "applying")}
+            {@render cancelButton(
+              phase === "applying" || storageBusy === "choose",
+            )}
           {/if}
         </div>
         {#if resumable && status.prepared}
@@ -454,9 +534,119 @@
             {/if}
           </div>
 
+          {#if status.storageChoosable && (result.blocked || result.storage !== null)}
+            <div class="storage" data-testid="transfer-storage">
+              {#if result.storage !== null}
+                <p class="small" data-testid="transfer-storage-path">
+                  保存先: <span class="mono">{result.storage}</span
+                  >。録画をコピーせずにそのまま使います
+                </p>
+              {:else}
+                <p class="small muted">
+                  録画の入った HDD
+                  を挿していれば、保存先に選ぶと録画をコピーせずに使えます
+                </p>
+              {/if}
+              {#if volumes === null}
+                <div class="cluster">
+                  <button
+                    type="button"
+                    class="small secondary outline"
+                    disabled={busy || storageBusy !== null}
+                    onclick={() => void loadVolumes()}
+                    data-testid="transfer-storage-open"
+                  >
+                    {storageBusy === "list"
+                      ? "読み込んでいます…"
+                      : "保存先を選ぶ"}
+                  </button>
+                </div>
+              {:else}
+                <div
+                  class="side-list volumes"
+                  role="group"
+                  aria-label="ボリューム"
+                  data-testid="transfer-volumes"
+                >
+                  {#each volumes as volume (volume.volume)}
+                    <button
+                      type="button"
+                      class="side-item volume"
+                      aria-pressed={pressed(volume)}
+                      disabled={!volume.usable || busy || storageBusy !== null}
+                      onclick={() =>
+                        void chooseStorage({ volume: volume.volume })}
+                      data-testid="transfer-volume"
+                    >
+                      <span class="volume-label">{volume.label}</span>
+                      <span class="small muted">{volumeFacts(volume)}</span>
+                    </button>
+                  {/each}
+                </div>
+                <div class="cluster reload">
+                  <button
+                    type="button"
+                    class="small secondary outline"
+                    disabled={busy || storageBusy !== null}
+                    onclick={() => void loadVolumes()}
+                    data-testid="transfer-volumes-reload"
+                  >
+                    {storageBusy === "list"
+                      ? "読み込んでいます…"
+                      : "再読み込み"}
+                  </button>
+                </div>
+                {#if status.storageWindows}
+                  <form
+                    class="unc"
+                    onsubmit={(event) => {
+                      event.preventDefault();
+                      void chooseStorage({ unc: unc.trim() });
+                    }}
+                  >
+                    <label class="field">
+                      <span class="field-label">ネットワークの共有</span>
+                      <input
+                        bind:value={unc}
+                        name="unc"
+                        autocomplete="off"
+                        spellcheck="false"
+                        class="mono"
+                        placeholder="\\nas\share\denpa"
+                        data-testid="transfer-unc"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      class="small secondary outline"
+                      disabled={unc.trim() === "" ||
+                        busy ||
+                        storageBusy !== null}
+                      data-testid="transfer-unc-check">確認</button
+                    >
+                  </form>
+                {/if}
+              {/if}
+              {#if storageBusy === "choose"}
+                <p class="small muted">確かめています…</p>
+              {/if}
+              {#if storageError !== null}
+                <p
+                  class="notice error small"
+                  role="alert"
+                  data-testid="transfer-storage-error"
+                >
+                  {storageError}
+                </p>
+              {/if}
+            </div>
+          {/if}
+
           {#if result.blocked}
             <div class="notice warning" data-testid="transfer-blocked">
-              置き場に無い録画があります。録画のフォルダを写してから「再確認」を押してください。このまま取り込むと、無いものは起動のすぐあとに削除済みになります
+              置き場に無い録画があります。録画のフォルダを写してから「再確認」を押してください{status.storageChoosable
+                ? "。録画の入った HDD があれば、上で保存先に選べます"
+                : ""}。このまま取り込むと、無いものは起動のすぐあとに削除済みになります
             </div>
             {#if result.files.list.length > 0}
               <details class="log">
@@ -478,7 +668,7 @@
               <button
                 type="button"
                 class="small"
-                disabled={busy}
+                disabled={busy || storageBusy !== null}
                 onclick={recheck}
                 data-testid="transfer-recheck">再確認</button
               >
@@ -486,7 +676,7 @@
                 <button
                   type="button"
                   class="small danger"
-                  disabled={busy}
+                  disabled={busy || storageBusy !== null}
                   onclick={() => {
                     forcing.fire();
                     void apply(true);
@@ -497,7 +687,7 @@
                 <button
                   type="button"
                   class="small outline danger"
-                  disabled={busy}
+                  disabled={busy || storageBusy !== null}
                   onclick={() => forcing.arm(0)}
                   data-testid="transfer-force">このまま取り込む</button
                 >
@@ -508,7 +698,7 @@
               <button
                 type="button"
                 class="small"
-                disabled={busy}
+                disabled={busy || storageBusy !== null}
                 onclick={() => apply(false)}
                 data-testid="transfer-apply"
               >
@@ -529,5 +719,48 @@
 <style>
   h3 {
     margin: var(--dp-space-4) 0 var(--dp-space-1);
+  }
+  .storage {
+    margin-top: var(--dp-space-3);
+  }
+  .storage p {
+    overflow-wrap: anywhere;
+  }
+  /* ボリュームは 1 行 1 件。設定の「録画」にある「保存先」(Storage.svelte) と同じ形 */
+  .volumes {
+    margin-top: var(--dp-space-2);
+  }
+  .volume {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0;
+    padding-block: var(--dp-space-2);
+  }
+  .reload {
+    margin-top: var(--dp-space-2);
+  }
+  .volume:disabled {
+    opacity: 1;
+    cursor: default;
+  }
+  .volume:disabled .volume-label {
+    color: var(--dp-muted);
+  }
+  .volume-label {
+    font-size: var(--dp-text-base);
+  }
+  .unc {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--dp-space-2);
+    margin-top: var(--dp-space-3);
+  }
+  .unc .field {
+    flex: 1;
+    margin: 0;
+  }
+  .unc button {
+    margin: 0;
   }
 </style>

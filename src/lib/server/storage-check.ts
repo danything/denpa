@@ -4,11 +4,9 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { access, lstat, readdir, stat } from "node:fs/promises";
-import { userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 import { and, isNotNull, isNull } from "drizzle-orm";
@@ -24,6 +22,8 @@ import {
   hasMarker,
   MARKER_PREFIX,
   markerIds,
+  sameVolume,
+  writeFailure,
 } from "./storage";
 import { parseUnc, uncRefusal } from "./storage-unc";
 import { freeAndTotal, isFat32, type Volume } from "./storage-volumes";
@@ -219,13 +219,6 @@ export async function survey(
   return { bytes, links };
 }
 
-/** 本体が Windows の SYSTEM で動いているか (SYSTEM のユーザー名は `SYSTEM`、環境によって `<PC の名前>$`) */
-function runningAsSystem(): boolean {
-  if (process.platform !== "win32") return false;
-  const name = userInfo().username.toUpperCase();
-  return name === "SYSTEM" || name.endsWith("$");
-}
-
 /**
  * 書き込めるかを、仮のファイルを書いて消して確かめる。`denpa` フォルダが無ければその親に書く。書ければ null、書けなければ理由
  */
@@ -237,12 +230,7 @@ export function writeRefusal(dir: string, unc: boolean): string | null {
     rmSync(probe, { force: true });
     return null;
   } catch (thrown) {
-    const code = (thrown as NodeJS.ErrnoException).code ?? "";
-    if (unc && runningAsSystem())
-      return "本体が SYSTEM で動いているため、ネットワークの共有に書き込めません。-User を付けて install.ps1 を実行し直し、本体をユーザーで動かしてください";
-    if (process.platform === "darwin" && code === "EPERM")
-      return "macOS のプライバシー保護のため、このディスクに書き込めません。システム設定の「プライバシーとセキュリティ」の「フルディスクアクセス」に /Library/Application Support/denpa/server/bun を足してください";
-    return `${dir} に書き込めません (${(thrown as Error).message})`;
+    return writeFailure(dir, unc, thrown);
   }
 }
 
@@ -449,20 +437,13 @@ export async function checkPath(
   };
 }
 
-/** 2 つの場所が同じボリュームか (`st_dev`)。読めなければ違うとみなす */
-function sameVolume(a: string, b: string): boolean {
-  try {
-    return statSync(a).dev === statSync(b).dev;
-  } catch {
-    return false;
-  }
-}
-
 /** 「変更」の一覧の 1 行 (`GET /settings/recording/storage/volumes`) */
 export interface VolumeView {
   /** 選ぶときに送り返す値。最初の場所は `default` */
   volume: string;
   label: string;
+  /** 保存先にしたときの場所 (ボリュームの直下の `denpa`。最初の場所は `ENCODED_DIR` の最初の値) */
+  root: string;
   fs: string;
   free: number;
   total: number;
@@ -499,6 +480,7 @@ export async function volumeViews(
     return {
       volume,
       label,
+      root,
       fs,
       ...space,
       library,
