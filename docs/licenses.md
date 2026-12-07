@@ -212,7 +212,7 @@ ASICEN 系の機材の子プロセス (`asicen\denpa-asicen.exe`。GPL-2.0-only 
 | Bun (`bun.exe`。公式のリリースの `bun-windows-x64-baseline.zip`)                                      | denpa 本体を動かす                                                                                              | <https://github.com/oven-sh/bun> | MIT (中の JavaScriptCore は LGPL-2.1)。`licenses/bun-LICENSE.md`                    |
 | FFmpeg (`ffmpeg/`。MSYS2 の UCRT64 で組み、libav* は静的リンク。ffprobe は読む部品だけで別に組む)     | 上のイメージの ffmpeg と同じ                                                                                    | <https://ffmpeg.org>             | イメージと同じく `--enable-gpl --enable-version3` で GPL-3.0+                       |
 | SVT-AV1・Opus (ソースから組み、libavcodec に静的リンク)                                               | イメージと同じ                                                                                                  | 上の表のとおり                   | 上の表のとおり                                                                      |
-| x264・x265・dav1d・zimg・zlib (MSYS2 のパッケージの DLL)                                              | H.264・H.265 のエンコード・AV1 のデコード・4K の局の HLG を SDR に直す (`zscale`)・PNG                                 | <https://packages.msys2.org>     | GPL-2.0+・BSD-2-Clause・WTFPL・zlib                                                 |
+| x264・x265・dav1d・zimg・zlib (MSYS2 のパッケージの DLL)                                              | H.264・H.265 のエンコード・AV1 のデコード・4K の局の HLG を SDR に直す (`zscale`)・PNG                          | <https://packages.msys2.org>     | GPL-2.0+・BSD-2-Clause・WTFPL・zlib                                                 |
 | libvpl (DLL)・nv-codec-headers・AMF のヘッダ (MSYS2 のパッケージ。あとの 2 つは組むときのヘッダだけ)  | GPU でエンコードする (Intel の QSV・NVIDIA の NVENC・AMD の AMF)。ドライバのライブラリは GPU のドライバが入れる | <https://packages.msys2.org>     | MIT。`ffmpeg/licenses/` に文書                                                      |
 | MinGW-w64 のランタイム (winpthreads・GCC の C++ の標準ライブラリなど。ffmpeg と zimg が読む DLL だけ) | スレッド・C++ の標準ライブラリなど                                                                              | <https://packages.msys2.org>     | パッケージのライセンスのとおり (MIT 系。GCC のものは GCC Runtime Library Exception) |
 
@@ -221,7 +221,7 @@ zip に入れる DLL は、組むときに ffmpeg.exe・ffprobe.exe の取り込
 CI は zip を作る前に、DLL が上の表のもの (x264・x265・dav1d・zimg・zlib・libvpl・MinGW-w64 のランタイム) だけかを確かめます
 (.github/workflows/windows-server.yml)。SVT-AV1 と Opus の DLL が入っていれば止まります。MSYS2 から写した DLL は、
 そのパッケージのライセンスの文書を `ffmpeg/licenses/<パッケージ>/` に、パッケージとバージョンを `ffmpeg/licenses/msys2-packages.txt` に書きます。
-パッケージに文書が無い x264 と zimg は、x264 には FFmpeg のソースにある GPLv2 の文を、zimg には上流の同じバージョンのタグの `COPYING` を置きます。
+パッケージに文書が無い x264・x265 と zimg は、x264 と x265 には FFmpeg のソースにある GPLv2 の文を、zimg には上流の同じバージョンのタグの `COPYING` を置きます。
 ソースは、自分で組むもの (FFmpeg・SVT-AV1・Opus) は Dockerfile の `ffmpeg` 段と同じバージョンの上流の tarball、MSYS2 のパッケージは
 [msys2/MINGW-packages](https://github.com/msys2/MINGW-packages) の同じバージョンのものです。GPU のエンコーダ (NVENC・QSV・AMF) のヘッダとライブラリも MSYS2 のパッケージです。
 

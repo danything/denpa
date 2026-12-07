@@ -269,8 +269,8 @@ for file in "${from_msys[@]}"; do
     name=${name%-git}
     mapfile -t texts < <(find /ucrt64/share/licenses -type f -ipath "*/${name}*/*" 2>/dev/null || true)
   fi
-  # x264 は MSYS2 のパッケージに文書が入っていない。ライセンスは GPL-2.0-or-later だけなので、FFmpeg のソースにある GPLv2 の文を置く
-  if [ "${#texts[@]}" -eq 0 ] && [ "${name:-}" = x264 ]; then texts=("$work/ffmpeg/COPYING.GPLv2"); fi
+  # x264 と x265 は MSYS2 のパッケージに文書が入っていない。どちらも GPL-2.0-or-later なので、FFmpeg のソースにある GPLv2 の文を置く
+  if [ "${#texts[@]}" -eq 0 ] && { [ "${name:-}" = x264 ] || [ "${name:-}" = x265 ]; }; then texts=("$work/ffmpeg/COPYING.GPLv2"); fi
   # zimg も MSYS2 のパッケージに文書が入っていない。上流の同じバージョンのタグ (release-<バージョン>) から COPYING (WTFPL) を取る
   if [ "${#texts[@]}" -eq 0 ] && [ "${name:-}" = zimg ]; then
     version=$(pacman -Q "$pkg" | awk '{ print $2 }')
