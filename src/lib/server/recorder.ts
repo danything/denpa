@@ -346,7 +346,7 @@ function skipDuplicate(recording: Recording, reason: string): void {
 }
 
 /**
- * 録らないと決めた録画の、元の TS と録画の行を消す (`skipDuplicate`・`moveReservation`)。
+ * 録らないと決めた録画の、元の TS と録画の行を消す (`skipDuplicate`。`moveReservation` は予約の書き換えと同じトランザクションで消す)。
  * 録画中に作るほかの行は無い (エンコードのジョブ・CM 検出の材料・字幕のインデックスは録り終えてから作る)
  */
 function discardRecording(recording: Recording): void {
@@ -407,6 +407,7 @@ function judgeRetime(
     onAir: watch.onAir,
     otherOnAir: watch.otherOnAir,
     following: watch.following,
+    followingUndecided: watch.followingUndecided,
     scheduled: watch.scheduled,
     moved: held.retimed_at !== null,
     now: Date.now(),
@@ -455,38 +456,45 @@ async function moveReservation(
    * 番組表の行は、予約を移せなくても新しい時刻にする。p/f と番組表がそろって言っている放送の時刻で、
    * 録画の行 (ここまで録ったもの) の時刻とは別のもの
    */
-  if (recording.program_id !== null) {
-    orm()
-      .update(programs)
-      .set({ start_at: to.startAt, end_at: to.endAt, updated_at: at })
-      .where(eq(programs.id, recording.program_id))
-      .run();
-  }
-  const moved =
-    recording.reservation_id === null
-      ? undefined
-      : orm()
-          .update(reservations)
-          .set({
-            start_at: to.startAt,
-            end_at: to.endAt,
-            started_at: null,
-            record_from: null,
-            record_to: null,
-            conflict_reason: null,
-            retimed_at: at,
-            updated_at: at,
-          })
-          .where(
-            and(
-              eq(reservations.id, recording.reservation_id),
-              eq(reservations.state, "scheduled"),
-              eq(reservations.started_at, to.startedAt),
-              isNull(reservations.retimed_at),
-            ),
-          )
-          .returning({ id: reservations.id })
-          .get();
+  const row = recordingById(recording.id) ?? recording;
+  /*
+   * 予約の書き換えと録画の行の削除は 1 つのトランザクションで行う。途中で落ちても、録画の行が無いのに予約が
+   * 録り始めたままのもの (もう録り始めない) や、予約を移したのに録画中の行が残るものを作らない。ファイルは書き終えてから消す
+   */
+  const moved = orm().transaction((tx) => {
+    if (recording.program_id !== null) {
+      tx.update(programs)
+        .set({ start_at: to.startAt, end_at: to.endAt, updated_at: at })
+        .where(eq(programs.id, recording.program_id))
+        .run();
+    }
+    if (recording.reservation_id === null) return undefined;
+    const done = tx
+      .update(reservations)
+      .set({
+        start_at: to.startAt,
+        end_at: to.endAt,
+        started_at: null,
+        record_from: null,
+        record_to: null,
+        conflict_reason: null,
+        retimed_at: at,
+        updated_at: at,
+      })
+      .where(
+        and(
+          eq(reservations.id, recording.reservation_id),
+          eq(reservations.state, "scheduled"),
+          eq(reservations.started_at, to.startedAt),
+          isNull(reservations.retimed_at),
+        ),
+      )
+      .returning({ id: reservations.id })
+      .get();
+    if (done !== undefined)
+      tx.delete(recordings).where(eq(recordings.id, recording.id)).run();
+    return done;
+  });
   emit("programs");
   if (moved === undefined) {
     console.warn(
@@ -494,8 +502,7 @@ async function moveReservation(
     );
     return false;
   }
-  const row = recordingById(recording.id) ?? recording;
-  discardRecording(row);
+  removeIfExists(row.ts_path);
   emit("recordings");
   /*
    * 新しい時刻でチューナーを割り振り直す。scheduler は recorder を読むので、ここで読む。
@@ -838,6 +845,8 @@ async function pump(
 
         // 取り直したら PCR が飛ぶので、そこまでに測れていなければ測るのをやめる (エンコードのときに測る)
         if (written > 0) measure = null;
+        // 切れる前の p/f では判定しない。新しいストリームで受け取り直す
+        watch?.forgetPf();
 
         try {
           for await (const chunk of chunks(stream)) {

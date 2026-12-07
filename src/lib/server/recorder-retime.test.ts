@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { concatBytes } from "@danything/arib/bytes";
+import { withCrc } from "@danything/arib/psi";
 import {
   eitSection,
   packetize,
@@ -55,6 +56,8 @@ interface Broadcast {
   following?: SynthEvent;
   /** 番組表 (schedule) に載せる番組 */
   scheduled?: SynthEvent;
+  /** p/f の「次」の開始を未定 (全ビット 1) で送る */
+  undecided?: boolean;
 }
 let broadcast: Broadcast = {};
 let transport: "ts" | "tlv" = "ts";
@@ -126,6 +129,17 @@ const HOUR = 60 * MINUTE;
 let service = BS;
 const programOf = (id: number) => id * 100000 + EVENT;
 
+/**
+ * 節の最初の番組の開始を未定 (全ビット 1) にする。偽の放送の組み立て (`eitSection`) は未定の時刻を書けないので、
+ * 組んだ節の start_time (event_id の後ろの 5 バイト) を書き換えて CRC を付け直す
+ */
+function undecide(section: Uint8Array, apply: boolean): Uint8Array {
+  if (!apply) return section;
+  const body = [...section.subarray(0, section.length - 4)];
+  for (let i = 16; i < 21; i++) body[i] = 0xff;
+  return withCrc(body);
+}
+
 /** TS の EIT。p/f の 2 節と番組表の 1 節 */
 function tsChunk(b: Broadcast): Uint8Array {
   const sid = BS % 100000;
@@ -136,17 +150,20 @@ function tsChunk(b: Broadcast): Uint8Array {
   ) =>
     packetize(
       0x0012,
-      eitSection({
-        tableId,
-        serviceId: sid,
-        transportStreamId: 1,
-        originalNetworkId: 4,
-        sectionNumber,
-        lastSectionNumber: tableId === 0x4e ? 1 : 0,
-        segmentLastSectionNumber: tableId === 0x4e ? 1 : 0,
-        lastTableId: tableId,
-        events: event === undefined ? [] : [event],
-      }),
+      undecide(
+        eitSection({
+          tableId,
+          serviceId: sid,
+          transportStreamId: 1,
+          originalNetworkId: 4,
+          sectionNumber,
+          lastSectionNumber: tableId === 0x4e ? 1 : 0,
+          segmentLastSectionNumber: tableId === 0x4e ? 1 : 0,
+          lastTableId: tableId,
+          events: event === undefined ? [] : [event],
+        }),
+        tableId === 0x4e && sectionNumber === 1 && b.undecided === true,
+      ),
     );
   const parts: Uint8Array[] = [];
   if (b.present !== undefined) {
@@ -381,6 +398,92 @@ describe("録画中に放送時刻が後ろへ動いたとき", () => {
     expect(settled.end_at).toBe(start + HOUR + 30 * MINUTE);
     expect(settled.started_at).toBeNull();
     expect(settled.state).toBe("scheduled");
+
+    // ほかの TS から古い番組表 (もう終わった元の時刻) が届いても、移した予約は戻さない
+    const setProgram = (startAt: number, endAt: number) =>
+      orm()
+        .update(programs)
+        .set({ start_at: startAt, end_at: endAt })
+        .where(eq(programs.id, programOf(service)))
+        .run();
+    setProgram(start - 2 * HOUR, start - HOUR);
+    settle();
+    expect(reservationOf(held.id).start_at).toBe(start + HOUR);
+    // まだ終わっていない時刻への書き換えには、ふつうに追従する
+    setProgram(start + 2 * HOUR, start + 2 * HOUR + 30 * MINUTE);
+    settle();
+    expect(reservationOf(held.id).start_at).toBe(start + 2 * HOUR);
+  });
+
+  test("時間帯を絞ったルールの予約は、移した先が時間帯の外でも当て直しで引っ込めない", async () => {
+    // 元の開始の 1 分だけを時間帯にする (日本時間の 0:00 からの分)
+    const minute = Math.floor(start / MINUTE + 9 * 60) % 1440;
+    orm()
+      .insert(rules)
+      .values({
+        id: 1,
+        name: NAME,
+        keyword: NAME,
+        search_fields: "name",
+        enabled: true,
+        priority: 1,
+        time_from: minute,
+        time_to: (minute + 1) % 1440,
+        created_at: now(),
+      })
+      .run();
+    // 引っ込める猶予 (1 時間) の外へ動かす
+    broadcast = {
+      present: sports(),
+      following: filler(),
+      scheduled: target(2 * HOUR),
+    };
+    const held = reservation({ ruleId: 1 });
+    const rec = await startRecording(held);
+    await until(() => recordingOf(rec.id) === undefined);
+    expect(reservationOf(held.id).start_at).toBe(start + 2 * HOUR);
+    settle();
+    const after = orm()
+      .select()
+      .from(reservations)
+      .where(eq(reservations.id, held.id))
+      .get();
+    expect(after).toBeDefined();
+    expect(after!.start_at).toBe(start + 2 * HOUR);
+    expect(after!.rule_id).toBe(1);
+  });
+
+  test("判定のあと移すまでに予約を取り消せば、移さずに録画をふつうに終える", async () => {
+    broadcast = {
+      present: sports(),
+      following: filler(),
+      scheduled: target(HOUR),
+    };
+    const held = reservation();
+    // 移すと決めたログを出した瞬間に、人が取り消す (`reservations.cancel` は録画を止めてから取り消しを書く)
+    const log = console.log;
+    console.log = (...args: unknown[]) => {
+      if (String(args[0]).includes("予約を移します"))
+        orm()
+          .update(reservations)
+          .set({ state: "canceled", canceled_by: "user" })
+          .where(eq(reservations.id, held.id))
+          .run();
+      log(...args);
+    };
+    try {
+      const rec = await startRecording(held);
+      await until(() => recordingOf(rec.id)?.state !== "recording");
+      // 録画の行は消さない。PAT・PMT が無いので 1 バイトも書いていない (ふつうの終わり方の失敗)
+      expect(recordingOf(rec.id)!.state).toBe("failed");
+      const after = reservationOf(held.id);
+      expect(after.state).toBe("canceled");
+      expect(after.start_at).toBe(start);
+      expect(after.started_at).not.toBeNull();
+      expect(after.retimed_at).toBeNull();
+    } finally {
+      console.log = log;
+    }
   });
 
   test("p/f の「次」と番組表がそろって後ろへ動いていれば移す", async () => {
@@ -574,6 +677,18 @@ describe("録画中に放送時刻が後ろへ動いたとき", () => {
         present: sports(),
         following: target(10 * MINUTE),
         scheduled: target(10 * MINUTE),
+      };
+      const held = reservation();
+      const rec = await startRecording(held);
+      await unchanged(held, rec.id);
+    });
+
+    test("p/f の「次」に録る番組が未定の時刻で載っている (番組表だけ後ろへ動いている)", async () => {
+      broadcast = {
+        present: sports(),
+        following: target(0),
+        scheduled: target(HOUR),
+        undecided: true,
       };
       const held = reservation();
       const rec = await startRecording(held);

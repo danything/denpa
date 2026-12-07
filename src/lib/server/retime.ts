@@ -58,6 +58,7 @@ export type RetimeAction =
  * - 判定するのは、その局の p/f の「いま」を受け取っていて、それが録る番組と別の番組のときだけ。p/f を流さない局と、
  *   録る番組を「いま」で一度でも見たもの (始まったもの。延長は `extendIfLonger` が追う) は判定しない
  * - 新しい時刻は p/f の「次」、無ければ番組表から取る。p/f のほうが放送に近い (`PresentFollowing` の説明)
+ * - p/f の「次」に録る番組が開始か尺の未定で載っていれば判定しない (延長が続く中継の後ろ)。番組表の時刻だけでは動かさない
  * - 新しい開始が録画を止める時刻 (`until`) より前なら何もしない。止める前に「いま」に来て、延長の追従が効く
  * - 移すのは、番組表の時刻が新しい時刻と一致し、新しい開始までに `RETIME_LEAD` の余裕があり、その予約をまだ移していないときだけ。
  *   番組表が食い違う・まだ届いていないときは、止める時刻の `SETTLE_BEFORE` 前まで番組表が追いつくのを待つ
@@ -72,6 +73,8 @@ export function retimeAction(input: {
   otherOnAir: boolean;
   /** p/f の「次」で読んだ録る番組。開始と尺が決まっているものだけ */
   following: Timed | undefined;
+  /** p/f の「次」に録る番組が載っていて、開始か尺が未定か */
+  followingUndecided: boolean;
   /** 番組表 (schedule) で読んだ録る番組 */
   scheduled: Timed | undefined;
   /** その予約をもう移したか (`reservations.retimed_at`) */
@@ -79,7 +82,7 @@ export function retimeAction(input: {
   now: number;
   startMargin: number;
 }): RetimeAction {
-  if (input.onAir || !input.otherOnAir) return null;
+  if (input.onAir || !input.otherOnAir || input.followingUndecided) return null;
   const seen = input.following ?? input.scheduled;
   if (seen === undefined || seen.startAt < input.until) return null;
   const startAt = seen.startAt;
@@ -159,6 +162,26 @@ export class RetimeWatch {
       this.present !== undefined &&
       this.present !== null &&
       this.present.eventId !== this.eventId
+    );
+  }
+
+  /**
+   * 選局し直したら p/f の控えを捨てる。切れていた間に「いま」と「次」が変わっているかもしれないので、
+   * 新しいストリームで受け取り直すまで判定しない (`otherOnAir` が false になる)。番組表と「いま」で見たことは残す
+   */
+  forgetPf(): void {
+    this.present = undefined;
+    this.next = undefined;
+  }
+
+  /** p/f の「次」に録る番組が載っていて、開始か尺が未定か */
+  get followingUndecided(): boolean {
+    const next = this.next;
+    return (
+      next !== undefined &&
+      next !== null &&
+      next.eventId === this.eventId &&
+      (Number.isNaN(next.startAt) || Number.isNaN(next.duration))
     );
   }
 

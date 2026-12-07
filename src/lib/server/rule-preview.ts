@@ -143,6 +143,8 @@ interface Pending {
   program_id: number;
   /** ルールが人の決定から引き取った予約の、引き取る前の形 (`reservations.claimed_from`) */
   claimed_from: "canceled" | "manual" | null;
+  /** 録っている間に放送時刻が動いて移した時刻 (`reservations.retimed_at`)。移した予約は引っ込めない */
+  retimed_at: number | null;
   name: string;
   service_id: number;
   service_name: string;
@@ -220,6 +222,7 @@ async function countPreview(
       program_id: reservations.program_id,
       name: reservations.name,
       claimed_from: reservations.claimed_from,
+      retimed_at: reservations.retimed_at,
       service_id: reservations.service_id,
       start_at: reservations.start_at,
       end_at: reservations.end_at,

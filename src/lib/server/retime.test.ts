@@ -20,6 +20,7 @@ const base = {
   onAir: false,
   otherOnAir: true,
   following: undefined,
+  followingUndecided: false,
   scheduled: undefined,
   moved: false,
   now: NOW,
@@ -123,6 +124,17 @@ describe("retimeAction", () => {
       }),
     ).toMatchObject({ kind: "extend" });
   });
+
+  test("p/f の「次」に録る番組が未定の時刻で載っていれば、番組表が後ろへ動いていても何もしない", () => {
+    const input = {
+      ...base,
+      followingUndecided: true,
+      scheduled: timed(NOW + 60 * MINUTE),
+    };
+    expect(retimeAction(input)).toBeNull();
+    // 止める時刻が近づいても延ばさない (番組表の時刻のまま録る)
+    expect(retimeAction({ ...input, now: UNTIL - 1 })).toBeNull();
+  });
 });
 
 describe("RetimeWatch", () => {
@@ -183,6 +195,25 @@ describe("RetimeWatch", () => {
     const watch = new RetimeWatch(SID, EVENT);
     watch.note(section(0x4e, 1, [event(EVENT, null)]));
     expect(watch.following).toBeUndefined();
+    expect(watch.followingUndecided).toBe(true);
+    watch.note(section(0x4e, 1, [event(EVENT, NOW, null)]));
+    expect(watch.followingUndecided).toBe(true);
+    watch.note(section(0x4e, 1, [event(EVENT, NOW)]));
+    expect(watch.followingUndecided).toBe(false);
+    // ほかの番組の未定は数えない
+    watch.note(section(0x4e, 1, [event(200, null)]));
+    expect(watch.followingUndecided).toBe(false);
+  });
+
+  test("選局し直したら p/f の控えを捨てる (番組表は残す)", () => {
+    const watch = new RetimeWatch(SID, EVENT);
+    watch.note(section(0x4e, 0, [event(100, NOW - MINUTE)]));
+    watch.note(section(0x4e, 1, [event(EVENT, NOW + 60 * MINUTE)]));
+    watch.note(section(0x50, 0, [event(EVENT, NOW + 60 * MINUTE)]));
+    watch.forgetPf();
+    expect(watch.otherOnAir).toBe(false);
+    expect(watch.following).toBeUndefined();
+    expect(watch.scheduled).toEqual(timed(NOW + 60 * MINUTE));
   });
 
   test("ほかの局のセクションと、番組の無い「いま」は数えない", () => {
