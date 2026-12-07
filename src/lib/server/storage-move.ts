@@ -25,7 +25,7 @@ import { emit } from "./events";
 import { retireMissing } from "./files";
 import type { LibraryCleanup, LibraryFile, LibraryMove } from "./library-file";
 import { status as migrateStatus } from "./migrate";
-import { activeRecordingIds } from "./recorder";
+import { activeRecordingIds, placingRecordings } from "./recorder";
 import { captionIndex, encodeJobs, recordings, reservations } from "./schema";
 import { settings } from "./settings";
 import {
@@ -161,10 +161,16 @@ export function skipped(rel: string): boolean {
 /** フォルダが読めなかった。その周を失敗にする */
 class Unreadable extends Error {}
 
+/** RAW_DIR か DB のフォルダ (`collect` で飛ばす) */
+function ownDir(path: string): boolean {
+  return (
+    samePath(path, config.rawDir) || samePath(path, dirname(config.dbPath))
+  );
+}
 /**
  * 保存先の下のファイルを、相対パス (`/` 区切り) で集める。リンクはたどらない。コピーしないもの (`skipped`) は除く。
  * **読めないフォルダは例外にする** (`files.walk` は空として返すので使わない)。読めなかったフォルダの中身を「元から消えた」と読んで、
- * 新しい保存先から消さないため
+ * 新しい保存先から消さないため。保存先の下にある RAW_DIR と DB のフォルダは、録画の置き場ではないので飛ばす
  */
 export function collect(root: string, under = ""): string[] {
   const out: string[] = [];
@@ -180,7 +186,7 @@ export function collect(root: string, under = ""): string[] {
     const rel = under === "" ? entry.name : `${under}/${entry.name}`;
     const type = kindOf(entry, join(root, rel));
     if (type === "directory") {
-      if (rel === "clips/.work") continue;
+      if (rel === "clips/.work" || ownDir(join(root, rel))) continue;
       out.push(...collect(root, rel));
     } else if (type === "file" && !skipped(rel)) out.push(rel);
   }
@@ -299,6 +305,8 @@ let restarting = false;
 
 /** 追いつく周の間隔 (ms)。切り替えを何日も待つ間、ディスクを回し続けないため */
 export const CATCH_UP_EVERY = 5 * 60_000;
+/** 切り替える直前に追いつく周を省く、最後に周を終えてからの長さ (ms) */
+const FRESH_PASS = 30_000;
 
 /** 周を止める理由 (画面に出す) */
 class MoveStop extends Error {}
@@ -564,7 +572,7 @@ function clock(at: number): string {
 
 /**
  * 切り替えを待っているもの。無ければ null。
- * 録画中と 10 分以内に始まる録画・動いているエンコード (CM 検出・スクランブルの復号も)・ライブ視聴と追っかけ・切り抜きを撮っている途中・
+ * 録画中と 10 分以内に始まる録画・保存先に置いている途中の録画・動いているエンコード (CM 検出・スクランブルの復号も)・ライブ視聴と追っかけ・切り抜きを撮っている途中・
  * EPGStation と EDCB からの引き継ぎ・録画ファイルの取り込み・別の機械へ移す書き出しと取り込み
  */
 export function waitingFor(at: number = Date.now()): string | null {
@@ -580,7 +588,8 @@ export function waitingFor(at: number = Date.now()): string | null {
       ),
     )
     .all();
-  if (activeRecordingIds().length > 0 || soon.length > 0) labels.push("録画");
+  if (activeRecordingIds().length > 0 || placingRecordings() || soon.length > 0)
+    labels.push("録画");
   const encoding = orm()
     .select({ id: encodeJobs.id })
     .from(encodeJobs)
@@ -614,7 +623,11 @@ async function maybeSwitch(): Promise<void> {
   const move = file?.move;
   if (move === undefined || move.state !== "copying" || file?.cleanup) return;
   if (!readList().firstDone || waitingFor() !== null) return;
-  const done = await startPass();
+  // 30 秒以内に周を終えていれば (`moveTick` が回した直後)、追いつく周を省く
+  const done =
+    Date.now() - lastPass < FRESH_PASS && running === null
+      ? true
+      : await startPass();
   // 周を最後まで終えていて、その間に中断・移さずに切り替える・ほかの切り替えが入っていないときだけ書く
   if (!done || abort.stopped || restarting || pending !== null) return;
   const after = currentFile();
@@ -713,6 +726,30 @@ function clearPartials(move: LibraryMove): void {
 }
 
 /**
+ * 移す先に写したものを消す (中断・止まった移動とは別の場所へ移さずに切り替えたとき)。移す先に `move.id` の目印ファイルが
+ * あるときだけ、移動の一覧にあるもの (「前からあった」ものを除く) と書きかけ・目印ファイルを消す。一覧は消さない (呼ぶ側が消す)
+ */
+function discardMoved(move: LibraryMove): void {
+  if (!hasMarker(move.to, move.id)) return;
+  for (const entry of readList().entries.values()) {
+    if (entry.pre === true) continue;
+    rmSync(join(move.to, entry.rel), { force: true });
+  }
+  for (const path of partials(move.to)) rmSync(path, { force: true });
+  rmSync(join(move.to, markerName(move.id)), { force: true });
+  const empty = pruneEmpty(move.to);
+  // 作った保存先のフォルダも消す。最初の場所はフォルダだけ残す
+  if (empty && !toFirst(move.to)) {
+    try {
+      for (const name of readdirSync(move.to)) rmSync(join(move.to, name));
+      rmdirSync(move.to);
+    } catch {
+      // 消せなければ残す
+    }
+  }
+}
+
+/**
  * 移している途中か止まった移動の「中断」。コピーを止め、新しい保存先に `move.id` の目印ファイルがあるのを確かめてから、
  * 移動の一覧にあるもの (「前からあった」ものを除く) と書きかけ・目印ファイルを消し、一覧も消して、選ぶ前に戻す。
  * 新しい保存先が外れているか目印ファイルが無ければ、何も消さずに一覧だけを捨てる
@@ -731,24 +768,7 @@ export async function cancelMove(): Promise<string | null> {
   if (file?.cleanup !== undefined) return cleanupMessage(file.cleanup.from);
   const move = file?.move;
   if (file === null || move === undefined) return NO_MOVE;
-  if (hasMarker(move.to, move.id)) {
-    for (const entry of readList().entries.values()) {
-      if (entry.pre === true) continue;
-      rmSync(join(move.to, entry.rel), { force: true });
-    }
-    for (const path of partials(move.to)) rmSync(path, { force: true });
-    rmSync(join(move.to, markerName(move.id)), { force: true });
-    const empty = pruneEmpty(move.to);
-    // 作った保存先のフォルダも消す。最初の場所はフォルダだけ残す
-    if (empty && !toFirst(move.to)) {
-      try {
-        for (const name of readdirSync(move.to)) rmSync(join(move.to, name));
-        rmdirSync(move.to);
-      } catch {
-        // 消せなければ残す
-      }
-    }
-  }
+  discardMoved(move);
   removeList();
   const { move: _, ...rest } = file;
   saveFile(rest.path === undefined && rest.cleanup === undefined ? null : rest);
@@ -851,7 +871,8 @@ async function tryPending(): Promise<void> {
           for (const { rel: entry } of readList().entries.values())
             rmSync(`${join(move.to, entry)}${PARTIAL}`, { force: true });
           rmSync(join(move.to, markerName(move.id)), { force: true });
-        }
+        } else if (move !== undefined) discardMoved(move);
+        // 一覧は library.json を書けたあとに消す
         removeList();
       };
     } else {
@@ -1091,6 +1112,32 @@ export function relativizeRows(base: string): number {
   return changed;
 }
 
+/** 行の書き換え 1 つ。控えの列を直す (主を繰り上げるなら `library` も) か、`files.retireMissing` に渡す */
+type Rewrite =
+  | {
+      kind: "sidecars";
+      id: number;
+      library?: string;
+      hevc: string | null;
+      alt: string | null;
+    }
+  | { kind: "retire"; id: number };
+
+/**
+ * ファイルがあるか。無い (ENOENT・ENOTDIR) ときだけ false。**ほかの理由 (権限・読み取りの失敗) で読めなければ例外にする。**
+ * 読めないファイルを「無い」と読んで、行を削除済みにしないため
+ */
+function foundInPass(path: string): boolean {
+  try {
+    statSync(path);
+    return true;
+  } catch (thrown) {
+    const code = (thrown as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return false;
+    throw new Error(`${path} を読めません (${(thrown as Error).message})`);
+  }
+}
+
 /**
  * **移さずに切り替えたあと (`detach` がある間) の行の書き換え。** 起動の最初と、繋がった 5 分ごとの確認で照合より先に呼ぶ。
  * 新しい保存先に自分の目印ファイルがあるときだけ書き換える (`detach` がある間は `reachable()` が偽なので、目印ファイルを直に見る)。
@@ -1098,6 +1145,9 @@ export function relativizeRows(base: string): number {
  * まず `detach` の下を指す絶対パスの行を相対パスに直す。そのうえで、保存先からの相対パスを持つ行のうち、ファイルが新しい保存先に無いものを直す。
  * 主が無くても H.265・H.264 が見つかれば繰り上げ、見つからない控えの列は空にする。どれも無い録画は `files.retireMissing` に渡す
  * (元の TS を残した録画は列を空にして残し、ほかは削除済み)。**ファイルは消さない**
+ *
+ * 全部の行の判定を作ってから書く。ファイルを読めない (権限など) ときは何も書かずに `detach` を残し、5 分後の確認でやり直す。
+ * 書く直前に目印ファイルをもう一度確かめる
  *
  * @returns 書き換えたか
  */
@@ -1123,53 +1173,70 @@ export function rewriteDetached(): boolean {
     .from(recordings)
     .where(isNull(recordings.deleted_at))
     .all();
-  const here = (value: string | null) =>
-    value !== null &&
-    !posix.isAbsolute(value) &&
-    !win32.isAbsolute(value) &&
-    existsSync(join(config.encodedDir, value));
-  const relativeMissing = (value: string | null) =>
-    value !== null &&
-    !posix.isAbsolute(value) &&
-    !win32.isAbsolute(value) &&
-    !existsSync(join(config.encodedDir, value));
+  const relative = (value: string | null): value is string =>
+    value !== null && !posix.isAbsolute(value) && !win32.isAbsolute(value);
+  // 先に全部の行の判定を作る。1 つでも読めなければ何も書かない
+  const plans: Rewrite[] = [];
+  try {
+    const here = (value: string | null) =>
+      relative(value) && foundInPass(join(config.encodedDir, value));
+    const missing = (value: string | null) =>
+      relative(value) && !foundInPass(join(config.encodedDir, value));
+    for (const row of rows) {
+      const hevc = missing(row.hevc_path) ? null : row.hevc_path;
+      const alt = missing(row.alt_path) ? null : row.alt_path;
+      if (!missing(row.library_path)) {
+        if (hevc !== row.hevc_path || alt !== row.alt_path)
+          plans.push({ kind: "sidecars", id: row.id, hevc, alt });
+        continue;
+      }
+      // 繰り上げるのは新しい保存先で見つかったものだけ。H.265 → H.264 の順
+      const next = here(hevc) ? hevc : here(alt) ? alt : null;
+      if (next !== null)
+        plans.push({
+          kind: "sidecars",
+          id: row.id,
+          library: next,
+          hevc: next === hevc ? null : hevc,
+          alt: next === alt ? null : alt,
+        });
+      else plans.push({ kind: "retire", id: row.id });
+    }
+  } catch (thrown) {
+    console.warn(
+      `[storage] 新しい保存先を読めないため、行の書き換えを見送ります。5 分後にもう一度確かめます: ${(thrown as Error).message}`,
+    );
+    return false;
+  }
+  // 判定を作っている間に外れていれば書かない
+  if (!hasMarker(config.encodedDir, library.id)) {
+    console.warn(
+      `[storage] 新しい保存先 (${config.encodedDir}) に繋がらないため、行の書き換えを見送ります`,
+    );
+    return false;
+  }
   let retired = 0;
   let emptied = 0;
-  for (const row of rows) {
-    const hevc = relativeMissing(row.hevc_path) ? null : row.hevc_path;
-    const alt = relativeMissing(row.alt_path) ? null : row.alt_path;
-    if (!relativeMissing(row.library_path)) {
-      if (hevc !== row.hevc_path || alt !== row.alt_path)
-        orm()
-          .update(recordings)
-          .set({
-            hevc_path: sql`${hevc}`,
-            alt_path: sql`${alt}`,
-            updated_at: now(),
-          })
-          .where(eq(recordings.id, row.id))
-          .run();
-      continue;
-    }
-    // 繰り上げるのは新しい保存先で見つかったものだけ。H.265 → H.264 の順
-    const next = here(hevc) ? hevc : here(alt) ? alt : null;
-    if (next !== null) {
+  for (const plan of plans) {
+    if (plan.kind === "sidecars") {
       orm()
         .update(recordings)
         .set({
-          library_path: sql`${next}`,
-          hevc_path: sql`${next === hevc ? null : hevc}`,
-          alt_path: sql`${next === alt ? null : alt}`,
+          ...(plan.library === undefined
+            ? {}
+            : { library_path: sql`${plan.library}` }),
+          hevc_path: sql`${plan.hevc}`,
+          alt_path: sql`${plan.alt}`,
           updated_at: now(),
         })
-        .where(eq(recordings.id, row.id))
+        .where(eq(recordings.id, plan.id))
         .run();
       continue;
     }
     const recording = orm()
       .select()
       .from(recordings)
-      .where(eq(recordings.id, row.id))
+      .where(eq(recordings.id, plan.id))
       .get() as Recording | undefined;
     if (recording === undefined) continue;
     if (retireMissing(recording)) retired++;
@@ -1215,17 +1282,62 @@ export async function finalPass(): Promise<boolean> {
   console.log(
     `[storage] 前の保存先 (${cleanup.from}) と突き合わせ直しています`,
   );
-  // 思わぬ例外 (library.json を書けないなど) でも、503 を返したまま残らないように再起動する
+  /*
+   * 思わぬ例外でも、503 を返したまま残らないようにする。1 度目は `cleanup.failed` を書いて再起動する。
+   * 同じ cleanup で 2 度目なら、再起動を繰り返さないよう「確定しない」と同じく前の保存先に戻す
+   */
   try {
     return await confirmOrRevert(file, library.id, cleanup);
   } catch (thrown) {
+    const reason = `切り替えられませんでした (${(thrown as Error).message})`;
+    if (cleanup.failed !== true) {
+      console.error(
+        `[storage] 保存先の切り替えの途中で失敗しました。再起動します: ${reason}`,
+      );
+      try {
+        saveFile({
+          ...(currentFile() ?? file),
+          cleanup: { ...cleanup, failed: true },
+        });
+      } catch (error) {
+        console.error(`[storage] library.json を書けませんでした: ${error}`);
+      }
+      restarting = true;
+      restart();
+      return false;
+    }
+    setSwitching(false);
     console.error(
-      `[storage] 保存先の切り替えの途中で失敗しました。再起動します: ${thrown}`,
+      `[storage] 保存先の切り替えに 2 度続けて失敗したため、前の保存先に戻します: ${reason}`,
     );
-    restarting = true;
-    restart();
+    try {
+      revert(file, library.id, cleanup, reason);
+    } catch (error) {
+      console.error(`[storage] 前の保存先に戻せませんでした: ${error}`);
+    }
     return false;
   }
+}
+
+/** 切り替えを確定しない。`path` と `id` を前の保存先に戻し、`move` を `stopped` にして再起動する */
+function revert(
+  file: LibraryFile,
+  libraryId: string,
+  cleanup: LibraryCleanup,
+  reason: string,
+): void {
+  const move: LibraryMove = {
+    ...(file.move ?? { to: config.encodedDir, id: libraryId }),
+    state: "stopped",
+    reason,
+  };
+  saveFile(
+    cleanup.fromId === null
+      ? { move }
+      : { path: cleanup.from, id: cleanup.fromId, move },
+  );
+  restarting = true;
+  restart();
 }
 
 /** `finalPass` の中身。突き合わせ直して確定するか、前の保存先に戻して再起動する */
@@ -1256,22 +1368,12 @@ async function confirmOrRevert(
     console.warn(
       `[storage] 保存先の切り替えを確定しません: ${reason}。前の保存先に戻して再起動します`,
     );
-    const move: LibraryMove = {
-      ...(file.move ?? { to: config.encodedDir, id: library.id }),
-      state: "stopped",
-      reason,
-    };
-    saveFile(
-      cleanup.fromId === null
-        ? { move }
-        : { path: cleanup.from, id: cleanup.fromId, move },
-    );
-    restarting = true;
-    restart();
+    revert(file, library.id, cleanup, reason);
     return false;
   }
   const { move: _, ...rest } = file;
-  saveFile({ ...rest, cleanup: { ...cleanup, stage: "delete" } });
+  const { failed: __, ...kept } = cleanup;
+  saveFile({ ...rest, cleanup: { ...kept, stage: "delete" } });
   setSwitching(false);
   console.log(`[storage] 保存先を ${config.encodedDir} に切り替えました`);
   return true;

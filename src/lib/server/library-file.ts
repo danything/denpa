@@ -32,6 +32,8 @@ export interface LibraryCleanup {
   /** 前の保存先の目印ファイルの `id`。最初の場所なら null */
   fromId: string | null;
   stage: "sync" | "delete";
+  /** 最後の 1 周 (`stage: sync`) が思わぬ例外で 1 度失敗した。2 度目は前の保存先へ戻す (`storage-move.finalPass`) */
+  failed?: true;
 }
 
 /** `library.json` の中身。`path` の無いものは、最初の場所から初めて移している途中 */
@@ -113,7 +115,12 @@ export function readLibraryFile(file: string): LibraryFile | null {
     };
   }
   if (cleanup !== undefined) {
-    const c = cleanup as { from?: unknown; fromId?: unknown; stage?: unknown };
+    const c = cleanup as {
+      from?: unknown;
+      fromId?: unknown;
+      stage?: unknown;
+      failed?: unknown;
+    };
     if (
       typeof c.from !== "string" ||
       !absolute(c.from) ||
@@ -122,6 +129,7 @@ export function readLibraryFile(file: string): LibraryFile | null {
     )
       throw bad("cleanup");
     out.cleanup = { from: c.from, fromId: c.fromId, stage: c.stage };
+    if (c.failed === true) out.cleanup.failed = true;
   }
   if (typeof detach === "string") out.detach = detach;
   return out;

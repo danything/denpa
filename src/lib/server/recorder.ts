@@ -5,7 +5,7 @@ import { dirname, extname } from "node:path";
 import type { EitEvent } from "@danything/arib/eit";
 import { MmtServiceFilter } from "@danything/arib/mmt-service-filter";
 import { ServiceFilter } from "@danything/arib/service-filter";
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import { RECORDED_EXT } from "#lib/source.js";
 import { TsHead } from "#lib/ts/ts-head.js";
@@ -25,7 +25,7 @@ import { aribServiceId, encodeInput, enqueue } from "./encoder";
 import { savePrograms } from "./epg";
 import { emit } from "./events";
 import { fileSize, removeIfExists } from "./fsx";
-import { libraryPath, recordedPath } from "./library";
+import { libraryCandidates, libraryPath, recordedPath } from "./library";
 import { refreshLineup } from "./lineup-follow";
 import { sidecarPaths, writeThumbnail } from "./metadata";
 import { PfEvent } from "./pf-event";
@@ -1087,21 +1087,70 @@ function finish(recordingId: number, size: number): void {
     .set({ place_pending: true, updated_at: now() })
     .where(eq(recordings.id, recording.id))
     .run();
-  void placeRecorded(recording.id);
+  placeRecorded(recording.id).catch((error: unknown) =>
+    console.warn(
+      `[recorder] 録画 ${recording.id} を保存先に置けませんでした: ${String(error)}`,
+    ),
+  );
 }
 
-/** 置いている途中の録画。5 分ごとの確認が同じ録画を 2 回置かないため */
+/** 置いている途中と、置くのを待っている録画。5 分ごとの確認が同じ録画を 2 回置かないため */
 const placing = new Set<number>();
+/**
+ * 置く処理を 1 本ずつ流す鎖。名前を決めてから行を書くまでの間に、同じ名前の別の録画が同じ置き場のパス
+ * (と書きかけの `.denpa-move`) に書かないため
+ */
+let placeChain: Promise<unknown> = Promise.resolve();
+
+/** 置いている途中か、置くのを待っている録画があるか (保存先の切り替えを待たせる。`storage-move.waitingFor`) */
+export function placingRecordings(): boolean {
+  return placing.size > 0;
+}
 
 /**
  * **エンコードしない録画と映像の無い録画を保存先に置く** (`place_pending` が立っているもの)。
  * フォルダは `storage.ensureDir` で作り、ボリュームが違えば非同期でコピーする (`storage-copy.placeFile`)。
- * 保存先に繋がらなければ置かずに待つ (印は立てたまま)
+ * 保存先に繋がらなければ置かずに待つ (印は立てたまま)。置く処理は 1 本ずつ流す (`placeChain`)
  *
  * @returns 置けたら true
  */
-export async function placeRecorded(recordingId: number): Promise<boolean> {
-  if (placing.has(recordingId)) return false;
+export function placeRecorded(recordingId: number): Promise<boolean> {
+  if (placing.has(recordingId)) return Promise.resolve(false);
+  placing.add(recordingId);
+  const run = placeChain
+    .then(() => placeOne(recordingId))
+    .finally(() => placing.delete(recordingId));
+  placeChain = run.catch(() => undefined);
+  return run;
+}
+
+/**
+ * 置き場にもう置いてあるものを探す。落ちる前に途中まで置いていた録画で、2 本目を作らないため。
+ * 名前の候補 (`libraryCandidates`) にあり、大きさが元の TS と同じで、どの行も指していないものを返す
+ */
+function placedBefore(recording: Recording, ts: string): string | null {
+  const size = fileSize(ts);
+  if (size === null) return null;
+  for (const candidate of libraryCandidates(recording, extname(ts))) {
+    if (fileSize(candidate) !== size) continue;
+    const owner = orm()
+      .select({ id: recordings.id })
+      .from(recordings)
+      .where(
+        or(
+          eq(recordings.library_path, candidate),
+          eq(recordings.ts_path, candidate),
+          eq(recordings.hevc_path, candidate),
+          eq(recordings.alt_path, candidate),
+        ),
+      )
+      .get();
+    if (owner === undefined) return candidate;
+  }
+  return null;
+}
+
+async function placeOne(recordingId: number): Promise<boolean> {
   const recording = recordingById(recordingId);
   if (
     recording === undefined ||
@@ -1116,80 +1165,81 @@ export async function placeRecorded(recordingId: number): Promise<boolean> {
     );
     return false;
   }
-  placing.add(recordingId);
+  const ts = recording.ts_path;
+  const program = aribServiceId(recording.service_id);
+  const { video } = recordedMedia(ts, program);
+  const before = placedBefore(recording, ts);
+  // 拡張子 (伝送の形式) はそのまま (`.m2ts`・`.mmts`)
+  const dest = before ?? libraryPath(recording, extname(ts));
   try {
-    const program = aribServiceId(recording.service_id);
-    const { video } = recordedMedia(recording.ts_path, program);
-    // 拡張子 (伝送の形式) はそのまま (`.m2ts`・`.mmts`)
-    const dest = libraryPath(recording, extname(recording.ts_path));
-    try {
-      await placeFile(recording.ts_path, dest);
-    } catch (error) {
-      if (error instanceof StorageUnreachable) {
-        console.log(
-          `[recorder] 保存先に繋がらないため、録画 ${recording.id} を置くのを待ちます`,
-        );
-        return false;
-      }
-      console.warn(
-        `[recorder] 録画 ${recording.id} を保存先に置けませんでした。5 分後にもう一度置きます: ${String(error)}`,
-      );
-      return false;
-    }
-    /*
-     * 保存先に置いた時点で「視聴可能」になる。**置いている間に消された録画には書かない** (`deleted_at`)。書くと、消した行に
-     * 保存先のパスが入り、どの片付けも消さないファイルが残る。そのときは置いたファイルを消す
-     */
-    const placed = orm()
-      .update(recordings)
-      .set({
-        library_path: dest,
-        ts_path: null,
-        place_pending: false,
-        updated_at: now(),
-      })
-      .where(
-        and(eq(recordings.id, recording.id), isNull(recordings.deleted_at)),
-      )
-      .returning({ id: recordings.id })
-      .get();
-    if (placed === undefined) {
-      removeIfExists(dest);
+    if (before === null) await placeFile(ts, dest);
+    else {
       console.log(
-        `[recorder] 置いている間に録画 ${recording.id} が消されたため、置いたファイルを消しました`,
+        `[recorder] 録画 ${recording.id} は ${dest} に置いてあったので、それを使います`,
+      );
+      removeIfExists(ts);
+    }
+  } catch (error) {
+    if (error instanceof StorageUnreachable) {
+      console.log(
+        `[recorder] 保存先に繋がらないため、録画 ${recording.id} を置くのを待ちます`,
       );
       return false;
     }
-    /*
-     * 4K の局の録画 (TLV) は ffmpeg が読めないので、サムネイルを作らない (エンコードすれば、詰め替えた MP4 から作る。`encoder.ts`)。
-     * TS で送る 4K の局の録画は、縮めて SDR に直して取る (`encoder.encodeInput` の `uhd`)。映像の無い録画には作るものが無い
-     */
-    const kind = encodeInput(dest, program);
-    if (!video) {
-      /*
-       * 映像の無い録画のデータ放送は、エンコードするときと同じくサイドカーに取り出す (`recorded-bml.ts`)。観る画面の物差しは元の TS なので
-       * 先頭で捨てた長さは 0。付け足しなので、失敗しても録画は失敗にしない
-       */
-      void saveRecordedBml(dest, sidecarPaths(dest).dataBroadcast, recording, 0)
-        .then(() => emit("recordings"))
-        .catch((error: unknown) =>
-          console.warn(
-            `[recorder] 録画 ${recording.id} のデータ放送を取り出せませんでした: ${String(error)}`,
-          ),
-        );
-    } else if (!kind.tlv)
-      void writeThumbnail(
-        dest,
-        // 録れた長さ (測れていなければ予定の尺)。途中で切れた録画で、位置が尺を超えないように
-        (recording.duration_ms || recording.end_at - recording.start_at) / 1000,
-        undefined,
-        kind.uhd,
-      );
-    emit("recordings");
-    return true;
-  } finally {
-    placing.delete(recordingId);
+    console.warn(
+      `[recorder] 録画 ${recording.id} を保存先に置けませんでした。5 分後にもう一度置きます: ${String(error)}`,
+    );
+    return false;
   }
+  /*
+   * 保存先に置いた時点で「視聴可能」になる。**置いている間に消された録画には書かない** (`deleted_at`)。書くと、消した行に
+   * 保存先のパスが入り、どの片付けも消さないファイルが残る。そのときは置いたファイルを消す
+   */
+  const placed = orm()
+    .update(recordings)
+    .set({
+      library_path: dest,
+      ts_path: null,
+      place_pending: false,
+      updated_at: now(),
+    })
+    .where(and(eq(recordings.id, recording.id), isNull(recordings.deleted_at)))
+    .returning({ id: recordings.id })
+    .get();
+  if (placed === undefined) {
+    removeIfExists(dest);
+    console.log(
+      `[recorder] 置いている間に録画 ${recording.id} が消されたため、置いたファイルを消しました`,
+    );
+    return false;
+  }
+  /*
+   * 4K の局の録画 (TLV) は ffmpeg が読めないので、サムネイルを作らない (エンコードすれば、詰め替えた MP4 から作る。`encoder.ts`)。
+   * TS で送る 4K の局の録画は、縮めて SDR に直して取る (`encoder.encodeInput` の `uhd`)。映像の無い録画には作るものが無い
+   */
+  const kind = encodeInput(dest, program);
+  if (!video) {
+    /*
+     * 映像の無い録画のデータ放送は、エンコードするときと同じくサイドカーに取り出す (`recorded-bml.ts`)。観る画面の物差しは元の TS なので
+     * 先頭で捨てた長さは 0。付け足しなので、失敗しても録画は失敗にしない
+     */
+    void saveRecordedBml(dest, sidecarPaths(dest).dataBroadcast, recording, 0)
+      .then(() => emit("recordings"))
+      .catch((error: unknown) =>
+        console.warn(
+          `[recorder] 録画 ${recording.id} のデータ放送を取り出せませんでした: ${String(error)}`,
+        ),
+      );
+  } else if (!kind.tlv)
+    void writeThumbnail(
+      dest,
+      // 録れた長さ (測れていなければ予定の尺)。途中で切れた録画で、位置が尺を超えないように
+      (recording.duration_ms || recording.end_at - recording.start_at) / 1000,
+      undefined,
+      kind.uhd,
+    );
+  emit("recordings");
+  return true;
 }
 
 /** 置くのを待っている録画を置き直す (5 分ごと。`runtime.ts`)。保存先に繋がらなければ何もしない */

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -6,11 +6,14 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+
+import { eq } from "drizzle-orm";
 
 /**
  * 保存先を移す処理 (`storage-move.ts`)。DB・今の保存先・新しい保存先を一時フォルダへ向け、`library.json` を書いて
@@ -771,5 +774,210 @@ describe("切り抜き", () => {
       expect(thrown.status).toBe(503);
       expect(thrown.message).toContain("切り抜きを重ね直せません");
     });
+  });
+});
+
+describe("保存先に置く (同じ名前・消された録画・落ちたあと)", () => {
+  /** 同じ番組名と開始時刻の、置くのを待っている録画 */
+  function waiting(id: number, body: string): string {
+    const ts = put(config.rawDir, `same${n}-${id}.m2ts`, body);
+    row(id, {
+      ts_path: ts,
+      place_pending: true,
+      series: "同じ名前",
+      start_at: 1_700_000_000_000,
+    });
+    return ts;
+  }
+
+  test("同じ名前の 2 本を同時に置いても、1 本ずつ置いて別の名前にする", async () => {
+    chosen();
+    const { placeRecorded } = await import("./recorder");
+    // 大きさも同じにして、落ちたあとの置き直し (`placedBefore`) が相手のファイルを使わないことも確かめる
+    waiting(1, "aaa");
+    waiting(2, "bbb");
+    const [a, b] = await Promise.all([placeRecorded(1), placeRecorded(2)]);
+    expect([a, b]).toEqual([true, true]);
+    const rows = orm().select().from(recordings).all();
+    const paths = rows.map((r) => r.library_path!);
+    expect(new Set(paths).size).toBe(2);
+    expect(
+      rows.map((r) => readFileSync(r.library_path!, "utf8")).sort(),
+    ).toEqual(["aaa", "bbb"]);
+  });
+
+  test("置いている間に録画が消されたら、行に書かずに置いたファイルを消す", async () => {
+    chosen();
+    const copy = await import("./storage-copy");
+    const { placeRecorded } = await import("./recorder");
+    const real = copy.placeFile;
+    const spy = spyOn(copy, "placeFile").mockImplementationOnce(
+      async (from, to) => {
+        orm()
+          .update(recordings)
+          .set({ deleted_at: 1 })
+          .where(eq(recordings.id, 1))
+          .run();
+        await real(from, to);
+      },
+    );
+    waiting(1, "aaa");
+    try {
+      expect(await placeRecorded(1)).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+    const got = orm().select().from(recordings).get()!;
+    expect(got.library_path).toBeNull();
+    expect(
+      collectFiles(current).filter((rel) => rel.endsWith(".m2ts")),
+    ).toEqual([]);
+  });
+
+  test("落ちる前に置いてあった同じ大きさのものは、2 本目を作らずに使う", async () => {
+    chosen();
+    const { placeRecorded } = await import("./recorder");
+    const { libraryCandidates } = await import("./library");
+    const ts = waiting(1, "aaa");
+    const recording = orm().select().from(recordings).get()!;
+    const [bare] = libraryCandidates(recording, ".m2ts");
+    put(dirname(bare!), basename(bare!), "aaa");
+    expect(await placeRecorded(1)).toBe(true);
+    expect(orm().select().from(recordings).get()!.library_path).toBe(bare!);
+    expect(existsSync(ts)).toBe(false);
+    expect(
+      collectFiles(current).filter((rel) => rel.endsWith(".m2ts")),
+    ).toHaveLength(1);
+  });
+});
+
+/** 目印ファイルを除いた、置き場のファイル */
+function collectFiles(dir: string): string[] {
+  return move.collect(dir);
+}
+
+describe("移さずに切り替えたあとの行の書き換え (読めないとき)", () => {
+  test("読めないパス (リンクの輪) があれば、行を変えずに detach を残す", () => {
+    writeFileSync(join(current, markerName(ID)), "");
+    saveFile({ path: current, id: ID, detach: join(root, `gone${n}`) });
+    load("win32");
+    // 自分を指すリンク。その下を stat すると ELOOP になる
+    symlinkSync(join(current, "loop"), join(current, "loop"));
+    row(1, { library_path: join(current, "loop", "a.mkv") });
+    row(2, { library_path: join(current, "lost.mkv") });
+    expect(move.rewriteDetached()).toBe(false);
+    for (const got of orm().select().from(recordings).all())
+      expect(got.deleted_at).toBeNull();
+    expect(currentFile()?.detach).toBeDefined();
+  });
+
+  test("選び直す (relink) と確定したら、行を書き換えてから detach を消す", async () => {
+    saveFile({ path: current, id: OLD });
+    load("win32");
+    unblock();
+    mkdirSync(next);
+    writeFileSync(join(next, markerName(OLD)), "");
+    put(next, "a.mkv");
+    row(1, { library_path: join(current, "a.mkv") });
+    row(2, { library_path: join(current, "b.mkv") });
+    config.defaultEncodedDir = next;
+    await move.confirmPending(
+      { ...okMove(next), kind: "relink", needsConfirm: true },
+      { kind: "default" },
+    );
+    expect(restarts).toBe(1);
+    expect(currentFile()).toMatchObject({
+      path: next,
+      id: OLD,
+      detach: current,
+    });
+    config.encodedDir = next;
+    load("win32");
+    expect(move.rewriteDetached()).toBe(true);
+    const rows = new Map(
+      orm()
+        .select()
+        .from(recordings)
+        .all()
+        .map((r) => [r.id, r]),
+    );
+    expect(rows.get(1)?.library_path).toBe(join(next, "a.mkv"));
+    expect(rows.get(2)?.deleted_at).not.toBeNull();
+    expect(currentFile()?.detach).toBeUndefined();
+  });
+});
+
+describe("最後の 1 周 (続き)", () => {
+  test("前の保存先が最初の場所 (fromId が null) で繋がらなければ、library.json の path を消して最初の場所に戻す", async () => {
+    mkdirSync(next);
+    writeFileSync(join(next, markerName(ID)), "");
+    saveFile({
+      path: next,
+      id: ID,
+      move: { to: next, id: ID, state: "copying", reason: null },
+      cleanup: {
+        from: join(root, `first-gone${n}`),
+        fromId: null,
+        stage: "sync",
+      },
+    });
+    config.encodedDir = next;
+    load("win32");
+    expect(await move.finalPass()).toBe(false);
+    const file = currentFile()!;
+    expect(file.path).toBeUndefined();
+    expect(file.cleanup).toBeUndefined();
+    expect(file.move?.state).toBe("stopped");
+    expect(restarts).toBe(1);
+  });
+
+  test("元から消えたものを新しい保存先から消す", async () => {
+    await switched();
+    rmSync(join(current, "番組/a.mkv"));
+    expect(await move.finalPass()).toBe(true);
+    expect(existsSync(join(next, "番組/a.mkv"))).toBe(false);
+  });
+});
+
+describe("移している途中に、別の場所へ移さずに切り替える", () => {
+  test("library.json を書けたら、移す先に写したものと目印ファイルを消し、一覧を消す", async () => {
+    chosen();
+    put(current, "a.mkv", "aaa");
+    await startAndSettle(next);
+    expect(existsSync(join(next, "a.mkv"))).toBe(true);
+    const other = join(root, `other${n}`);
+    // 移さずに切り替えられるのは、今の保存先に繋がらないときだけ
+    rmSync(join(current, markerName(OLD)));
+    unblock();
+    config.defaultEncodedDir = other;
+    await move.confirmPending(
+      { ...okMove(other), kind: "detach", needsConfirm: true },
+      { kind: "default" },
+    );
+    expect(restarts).toBe(1);
+    expect(currentFile()?.path).toBe(other);
+    expect(currentFile()?.move).toBeUndefined();
+    expect(existsSync(join(next, "a.mkv"))).toBe(false);
+    expect(existsSync(move.listFile())).toBe(false);
+    // 元の保存先のものは消さない
+    expect(existsSync(join(current, "a.mkv"))).toBe(true);
+  });
+});
+
+describe("移動の一覧の鍵", () => {
+  test("Windows では大文字と小文字だけが違う名前を同じファイルとして引く", () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      writeFileSync(
+        move.listFile(),
+        `${JSON.stringify({ rel: "番組/A.mkv", size: 1, mtime: 1 })}\n${JSON.stringify({ rel: "番組/a.mkv", gone: true })}\n`,
+      );
+      expect(move.readList().entries.size).toBe(0);
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+    // ほかの OS では別のファイル
+    expect(move.readList().entries.size).toBe(1);
   });
 });
