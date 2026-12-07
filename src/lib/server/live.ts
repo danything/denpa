@@ -2483,7 +2483,10 @@ class Session {
              * 端末が再生できる形式を送っていなければ (画面の WebSocket・`?playable=` の無い HTTP)、どの端末でも再生できる H.264
              */
             const was = this.codec;
-            // 先回りしただけのセッションが残っていれば、GPU の残りに数えない (`idleWarmUses`)。HTTP のライブも通るが、先回りしたものは `WARM_WAIT` (8 秒) で終わるので、ずれるのはその間だけ
+            /*
+             * 先回りしただけのセッションが残っていれば、GPU の残りに数えない (`idleWarmUses`)。
+             * HTTP のライブも通るが、先回りしたものは `WARM_WAIT` (8 秒) で終わるので、ずれるのはその間だけ
+             */
             this.codec = hevcTsCodec(
               this.codec,
               this.rung,
