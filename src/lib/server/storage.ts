@@ -1,6 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { config } from "./config";
@@ -156,6 +162,34 @@ export function writeMarker(dir: string, id: string): void {
   writeFileSync(path, "denpa の保存先の印です。消さないでください\n");
   if (process.platform === "win32")
     spawnSync("attrib", ["+h", path], { windowsHide: true });
+}
+
+/** 2 つの場所が同じボリュームか (`st_dev`)。読めなければ違うとみなす */
+export function sameVolume(a: string, b: string): boolean {
+  try {
+    return statSync(a).dev === statSync(b).dev;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 保存先のフォルダを作ってよいか。作ってよいのは最後の 1 段だけで、親 (ボリューム・Android のアプリだけの置き場・UNC の共有の下) が
+ * 無ければ作らない。Mac では `/Volumes/<名前>` の `st_dev` が `/Volumes` と違うこと (外れている HDD の名前で起動ディスクに残った
+ * 普通のフォルダでないこと) も見る。作れなければ理由
+ */
+export function missingParent(
+  to: string,
+  platform: string = process.platform,
+): string | null {
+  const parent = dirname(to);
+  if (!existsSync(parent)) return `${parent} がありません`;
+  if (platform === "darwin" && to.startsWith("/Volumes/")) {
+    const volume = join("/Volumes", to.split("/")[2] ?? "");
+    if (sameVolume(volume, "/Volumes"))
+      return `${volume} にディスクが付いていません`;
+  }
+  return null;
 }
 
 /**

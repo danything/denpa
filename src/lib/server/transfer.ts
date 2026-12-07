@@ -3,7 +3,9 @@ import {
   appendFileSync,
   closeSync,
   copyFileSync,
+  type Dirent,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -22,6 +24,7 @@ import { pad, size as formatSize } from "../format";
 import { config } from "./config";
 import { bootstrap, closeDatabase, MIGRATIONS, orm } from "./db";
 import { freeBytes } from "./disk";
+import { readLibraryFile, writeLibraryFile } from "./library-file";
 import {
   encodeJobs,
   recordedHistory,
@@ -29,6 +32,17 @@ import {
   reservations,
   rules,
 } from "./schema";
+import {
+  hasMarker,
+  libraryFile,
+  markerIds,
+  markerName,
+  missingParent,
+  newId,
+  readFile as readLibrarySetting,
+  writeMarker,
+} from "./storage";
+import { PARTIAL } from "./storage-copy";
 import { readTar, type TarSource, writeTar } from "./tar";
 
 /**
@@ -36,6 +50,7 @@ import { readTar, type TarSource, writeTar } from "./tar";
  *
  * 書き出すのは DB の写しとロゴの置き場 (`logos/`。局ロゴ・CM 検出のために覚えたロゴ・衛星の中継の控え) だけ。
  * **録画のファイルは入れない。** 録画はユーザーがフォルダごと写す (denpa は録画をファイルとして持ち出す機能を持たない)。
+ * Windows・Mac では、古い機械の HDD を挿して保存先に選べば、写さずにそのまま使える (`chooseStorage`。`library.json` を書くのは `swapAtBoot`)。
  *
  * 取り込めるのは、まだ使っていない denpa だけ。送られたファイルを検証し、写しに drizzle の migrate を当て、
  * 録画のファイルが置き場にあるかを数えてから、次の起動の最初で入れ替える (`swapAtBoot`)。
@@ -114,6 +129,8 @@ export interface CheckResult {
   files: FileCheck;
   /** 無いものがあるか。あれば「取り込み」は 2 回押しにする */
   blocked: boolean;
+  /** 録画を探した保存先。コピーせずに使う場所を選んでいなければ null (この機械の `ENCODED_DIR` で探した) */
+  storage: string | null;
 }
 
 interface TransferStatus {
@@ -128,6 +145,12 @@ interface TransferStatus {
   nextReservation: number | null;
   /** 録画中か、エンコードを待っている・している録画の数 (`busyRecordings`)。0 でなければ書き出しの上に件数を出す (書き出しは止めない) */
   working: number;
+  /** コピーせずに使う保存先を選べる denpa か (Windows・Mac で、設定の「録画」で保存先を移している途中でない) */
+  storageChoosable: boolean;
+  /** ネットワークの共有 (UNC) も選べるか (Windows) */
+  storageUnc: boolean;
+  /** 起動の最初に、選んだ保存先に目印ファイルを書けず、DB を入れ替えなかった理由。画面に「取消」と一緒に出す */
+  storageBlocked: string | null;
 }
 
 const root = () => join(config.dataDir, "transfer");
@@ -136,6 +159,23 @@ const uploadPart = () => join(root(), "upload.part");
 const staging = () => join(root(), "staging");
 const prepared = () => join(root(), "staging.json");
 const ready = () => join(root(), "ready");
+/** 別の機械へ移す画面で選んだ、コピーせずに使う保存先 (`{ path }`)。取り込むまでは `library.json` に書かない */
+const storageChoice = () => join(root(), "storage.json");
+/** 取り込むと決めた保存先 (`{ path, id }`)。`ready/denpa.db` より先に置く */
+const readyStorage = () => join(ready(), "storage.json");
+
+/**
+ * コピーせずに使う保存先を、この画面で選べる OS か。**Windows・Mac だけ** (ボリュームの直下の `denpa` を探す)。
+ * Android はアプリだけの置き場の下になるので、この流れは作らない (手で写す)
+ */
+export function storageSelectable(
+  platform: string = process.platform,
+): boolean {
+  return platform === "win32" || platform === "darwin";
+}
+
+/** 起動の最初に選んだ保存先へ目印ファイルを書けず、DB を入れ替えなかった理由 (`swapAtBoot`) */
+let storageBlocked: string | null = null;
 
 let exporting = false;
 /** 開いて確かめている最中。2 つ同時に開かない */
@@ -213,6 +253,9 @@ export function status(): TransferStatus {
     ready: existsSync(join(ready(), DB_ENTRY)),
     nextReservation: next?.start_at ?? null,
     working: busyRecordings(),
+    storageChoosable: storageSelectable() && libraryBusy() === null,
+    storageUnc: process.platform === "win32",
+    storageBlocked: existsSync(join(ready(), DB_ENTRY)) ? storageBlocked : null,
   };
 }
 
@@ -462,9 +505,9 @@ function received(): number {
   }
 }
 
-/** 送られたものと、確かめるために開いたものを消す (入れ替えを待っている `ready` は残す) */
+/** 送られたもの・確かめるために開いたもの・選んだ保存先を消す (入れ替えを待っている `ready` は残す) */
 function clearUpload(): void {
-  for (const path of [uploadMeta(), uploadPart(), prepared()])
+  for (const path of [uploadMeta(), uploadPart(), prepared(), storageChoice()])
     rmSync(path, { force: true });
   rmSync(staging(), { recursive: true, force: true });
 }
@@ -770,8 +813,19 @@ function locate(raw: string, base: string): { path: string; outside: boolean } {
   };
 }
 
-/** 写しの件数と、録画のファイルが置き場にあるか */
+/** 選んだ保存先 (`storage.json`)。選んでいなければ null */
+function chosenStorage(): string | null {
+  const value = readJson<{ path?: unknown }>(storageChoice())?.path;
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/**
+ * 写しの件数と、録画のファイルが置き場にあるか。コピーせずに使う保存先を選んでいれば (`storage.json`)、
+ * エンコードしたものはそこで探す。選んでいなければこの機械の `ENCODED_DIR` で探す
+ */
 function inspect(): CheckResult {
+  const storage = chosenStorage();
+  const encodedDir = storage ?? config.encodedDir;
   const manifest =
     readJson<{ manifest: Manifest | null }>(prepared())?.manifest ?? null;
   const db = new Database(join(staging(), DB_ENTRY), { readonly: true });
@@ -802,10 +856,10 @@ function inspect(): CheckResult {
     };
     for (const row of rows) {
       if (row.library_path !== null) {
-        const main = locate(row.library_path, config.encodedDir);
+        const main = locate(row.library_path, encodedDir);
         // 主が無くても、もう一方 (H.265・H.264) があれば観られる (照合で繰り上がる。`files.reconcile`)
         const others = [row.hevc_path, row.alt_path].flatMap((path) =>
-          path === null ? [] : [locate(path, config.encodedDir)],
+          path === null ? [] : [locate(path, encodedDir)],
         );
         if (
           existsSync(main.path) ||
@@ -854,6 +908,7 @@ function inspect(): CheckResult {
       blocked:
         files.missing + files.rawMissing + files.outside + files.jobsMissing >
         0,
+      storage,
     };
   } finally {
     db.close();
@@ -913,11 +968,23 @@ export function apply(force: boolean): CheckResult {
       "置き場に無い録画があります。録画のフォルダを写してからもう一度確かめてください",
     );
 
+  const storage = chosenStorage();
+  if (storage !== null) {
+    const refused = libraryBusy();
+    if (refused !== null) throw new TransferError(409, refused);
+  }
+
   rmSync(ready(), { recursive: true, force: true });
   mkdirSync(ready(), { recursive: true });
   writeFileSync(join(ready(), "stamp"), stamp(Date.now(), true));
   if (existsSync(join(staging(), LOGOS)))
     renameSync(join(staging(), LOGOS), join(ready(), LOGOS));
+  /*
+   * 選んだ保存先は、新しい `id` を決めて DB より先に置く。DB を置く rename が「入れ替えを待っている」印なので、
+   * その時点で選んだ場所も揃っているようにする。`library.json` には触らない (書くのは入れ替える起動の `swapAtBoot`)
+   */
+  if (storage !== null)
+    writeLibraryFile(readyStorage(), { path: storage, id: newId() });
   // DB を最後に置く。`ready/denpa.db` があることが「入れ替えを待っている」印
   renameSync(join(staging(), DB_ENTRY), join(ready(), DB_ENTRY));
   clearUpload();
@@ -927,10 +994,68 @@ export function apply(force: boolean): CheckResult {
   return result;
 }
 
-/** 取消。送ったもの・開いたもの・入れ替えを待っているものを消す */
+/** 取消。送ったもの・開いたもの・選んだ保存先・入れ替えを待っているものを消す */
 export function cancel(): void {
   if (working) throw new TransferError(409, "確かめている最中です");
+  storageBlocked = null;
   clearImport();
+}
+
+// ---- コピーせずに使う保存先を選ぶ ----
+
+export const LIBRARY_BUSY_MESSAGE =
+  "設定の「録画」で保存先を移している途中か、前の保存先を片付けている途中です。終わってから選んでください";
+
+/**
+ * `library.json` に移動 (`move`) か片付け (`cleanup`) があれば断る理由。取り込みで `library.json` を書き直すと、
+ * 移動と片付けの記録が消え、コピーしたものや前の保存先のものが残ったままになるため
+ */
+function libraryBusy(platform: string = process.platform): string | null {
+  const file = readLibrarySetting(platform);
+  return file?.move !== undefined || file?.cleanup !== undefined
+    ? LIBRARY_BUSY_MESSAGE
+    : null;
+}
+
+/**
+ * 別の機械へ移す画面から保存先を選べるか。選べなければ断る理由と状態コード。
+ * **選べるのは、取り込みを確かめ終えた (`prepared()` がある) まだ使っていない denpa だけ**
+ */
+export function storageRefusal(
+  platform: string = process.platform,
+): TransferError | null {
+  if (!storageSelectable(platform))
+    return new TransferError(404, "この denpa では保存先を選べません");
+  if (working) return new TransferError(409, "確かめている最中です");
+  if (existsSync(join(ready(), DB_ENTRY)))
+    return new TransferError(
+      409,
+      "取り込みはもう決まっていて、再起動を待っています",
+    );
+  if (!existsSync(prepared()))
+    return new TransferError(409, "先に送って確かめてください");
+  if (!isEmpty())
+    return new TransferError(
+      409,
+      "この denpa には録画・ルール・手動予約・録画の履歴のどれかがあります。取り込めるのは、まだ使っていない denpa だけです",
+    );
+  const busyLibrary = libraryBusy(platform);
+  return busyLibrary === null ? null : new TransferError(409, busyLibrary);
+}
+
+/**
+ * 選んだ保存先を `storage.json` に書き (null なら消して `ENCODED_DIR` に戻す)、確かめ直す。
+ * 場所を確かめるのは呼ぶ側 (`transfer-storage.ts`)。ここでは選べる状態かだけを見直す
+ */
+export function chooseStorage(
+  path: string | null,
+  platform: string = process.platform,
+): CheckResult {
+  const refused = storageRefusal(platform);
+  if (refused !== null) throw refused;
+  if (path === null) rmSync(storageChoice(), { force: true });
+  else writeFileSync(storageChoice(), JSON.stringify({ path }));
+  return inspect();
 }
 
 /**
@@ -950,15 +1075,51 @@ export function restartSoon(): void {
  * `logos/` を `*.before-import-<時刻>` に退け、`ready/` のものを置く。
  *
  * 途中で止まっても、もう一度起動すれば同じ結果になる。退けた先が既にあれば退け直さず、
- * DB を最後に置く (`ready/denpa.db` が残っている間は、まだ終わっていない)
+ * DB を最後に置く (`ready/denpa.db` が残っている間は、まだ終わっていない)。
+ *
+ * **コピーせずに使う保存先を選んでいれば (`ready/storage.json`)、保存先も替える。** 順は次のとおりで、どこで落ちても同じ `id` でやり直せる。
+ *
+ * 1. 選んだ場所に目印ファイルを書く (既にあれば書かない)。**書けなければ例外にせず、DB も入れ替えずに起動を続ける。**
+ *    HDD を抜いたときなどに当たる。`ready/` は残し、画面に理由と「取消」を出す (`status().storageBlocked`)。
+ *    例外で起動を止めると、繰り返し再起動して画面から取消もできなくなるため
+ * 2. DB を置く
+ * 3. HDD にあるほかの `id` の目印ファイルと、古い機械で止まった移動の残り (`.denpa-move`) を消す。
+ *    選んだ場所に自分の目印ファイルがあるのを確かめてから消し、無ければ (2 のあとに落ちて HDD も外れていた) 省く
+ * 4. `library.json` を `{ path, id }` だけで書き直し、最後に `ready/` を消す
+ *
+ * 2 のあとで落ちると、`ready/` には `denpa.db` が無く `storage.json` が残る。次の起動では DB はもう入れ替わっているので、
+ * 選んだ場所に繋がらなくても 3 と 4 をやり直す (保存先は「繋がりません」の扱いになる)。
+ *
+ * 返すのは、`none` (何もしなかった・選んだ場所に書けず入れ替えなかった)・`swapped` (DB を入れ替えた)・
+ * `storage` (保存先も替えた)。`storage` のときは、`config.encodedDir` がこの起動の初めに前の値で決まっているので、
+ * 呼ぶ側 (`runtime.start`) はほかを何も始めずにプロセスを終える
  */
-export function swapAtBoot(): boolean {
+export function swapAtBoot(): "none" | "swapped" | "storage" {
+  storageBlocked = null;
   const dir = ready();
   const db = join(dir, DB_ENTRY);
+  const chosen = existsSync(readyStorage())
+    ? readLibraryFile(readyStorage())
+    : null;
+  const target =
+    chosen?.path !== undefined && chosen.id !== undefined
+      ? { path: chosen.path, id: chosen.id }
+      : null;
   if (!existsSync(db)) {
-    // 置き終えて消す前に止まった跡
+    // 置き終えて消す前に止まった跡。保存先を選んでいれば、DB はもう入れ替わっているので 3 と 4 をやり直す
+    if (target !== null) finishStorage(target);
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-    return false;
+    return target === null ? "none" : "storage";
+  }
+  if (target !== null) {
+    const reason = placeMarker(target);
+    if (reason !== null) {
+      storageBlocked = `選んだ保存先 (${target.path}) に繋がりません。HDD を繋いで再起動するか、「取消」を押してください`;
+      console.error(
+        `[transfer] 選んだ保存先 (${target.path}) に目印ファイルを書けないため、取り込んだ DB に入れ替えませんでした: ${reason}`,
+      );
+      return "none";
+    }
   }
   const at = readFileSync(join(dir, "stamp"), "utf8").trim() || "unknown";
   // 先にどこかが開いていても、古いファイルを開いたままにしない
@@ -974,11 +1135,76 @@ export function swapAtBoot(): boolean {
     renameSync(join(dir, LOGOS), logos);
   mkdirSync(dirname(config.dbPath), { recursive: true });
   renameSync(db, config.dbPath);
-  rmSync(dir, { recursive: true, force: true });
   console.log(
     `[transfer] 取り込んだ DB とロゴに入れ替えました (前のものは *.before-import-${at})`,
   );
-  return true;
+  if (target !== null) finishStorage(target);
+  rmSync(dir, { recursive: true, force: true });
+  return target === null ? "swapped" : "storage";
+}
+
+/**
+ * 選んだ場所に目印ファイルを書く (`swapAtBoot` の 1)。作ってよいのは最後の 1 段 (`denpa`。UNC は入れたパスの最後の段) だけで、
+ * 親が無ければ作らない (`storage.missingParent`)。書けなければ理由
+ */
+function placeMarker(target: { path: string; id: string }): string | null {
+  const missing = missingParent(target.path);
+  if (missing !== null) return missing;
+  try {
+    if (!existsSync(target.path)) mkdirSync(target.path);
+    writeMarker(target.path, target.id);
+  } catch (thrown) {
+    return (thrown as Error).message;
+  }
+  return hasMarker(target.path, target.id)
+    ? null
+    : `${markerName(target.id)} を書けません`;
+}
+
+/**
+ * 選んだ場所に保存先を替える (`swapAtBoot` の 3 と 4)。ほかの `id` の目印ファイルと `.denpa-move` を消すのは、
+ * 自分の目印ファイルがあるとき (選んだ場所に繋がっているとき) だけ
+ */
+function finishStorage(target: { path: string; id: string }): void {
+  if (hasMarker(target.path, target.id)) {
+    for (const id of markerIds(target.path))
+      if (id !== target.id)
+        rmSync(join(target.path, markerName(id)), { force: true });
+    removePartials(target.path);
+  } else
+    console.warn(
+      `[transfer] 選んだ保存先 (${target.path}) に繋がらないため、ほかの denpa の目印ファイルを残しました`,
+    );
+  writeLibraryFile(libraryFile(), { path: target.path, id: target.id });
+  console.log(
+    `[transfer] 保存先を ${target.path} にしました。再起動して切り替えます`,
+  );
+}
+
+/** リンクかジャンクションか。読めなければリンクとみなして、たどらない */
+function linked(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return true;
+  }
+}
+
+/** 古い機械で止まった移動の残り (`<名前>.denpa-move`) を消す。リンクはたどらず、読めないフォルダは飛ばす */
+function removePartials(dir: string): void {
+  let list: Dirent[];
+  try {
+    list = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of list) {
+    const path = join(dir, entry.name);
+    // Windows のジャンクションは isSymbolicLink に出ないことがあるので lstat でも見る
+    if (entry.isDirectory() && !linked(path)) removePartials(path);
+    else if (entry.isFile() && entry.name.endsWith(PARTIAL))
+      rmSync(path, { force: true });
+  }
 }
 
 /** 送りかけのまま 1 日たったものと、止まって残った書き出しの写しを消す (`runtime.ts` の片付けの周期) */

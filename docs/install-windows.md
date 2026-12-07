@@ -257,9 +257,11 @@ SYSTEM は SMB の共有にこの PC のコンピューターのアカウント�
 
 ## 別の機械へ移す
 
-**別の機械 (Linux の Docker Compose や Kubernetes) へ移すとき**は、設定の「連携」の「denpa を別の機械へ移す」で書き出します。
+**別の機械 (新しい PC・Mac・Linux の Docker Compose や Kubernetes) へ移すとき**は、設定の「連携」の「denpa を別の機械へ移す」で書き出します。
 ファイルはブラウザでダウンロードされます。録画のフォルダ (`~/Videos/denpa/library`・`~/Videos/denpa/recorded`) は自分で写します
 ([migrate.md](migrate.md#別の機械へ移す))。
+録画が外付けの HDD (ドライブの直下の `denpa`) にあり、新しい機械も Windows か Mac なら、HDD を新しい機械に挿し、
+取り込む前に保存先に選べば写さずに済みます ([migrate.md](migrate.md#hdd-を挿して保存先に選ぶ))。
 
 ## コード署名
 
