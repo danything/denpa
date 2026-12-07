@@ -47,6 +47,7 @@ import {
   missingParent,
   newId,
   readFile as readLibrarySetting,
+  writeFailure,
   writeMarker,
 } from "./storage";
 import { PARTIAL } from "./storage-copy";
@@ -164,10 +165,10 @@ interface TransferStatus {
   nextReservation: number | null;
   /** 録画中か、エンコードを待っている・している録画の数 (`busyRecordings`)。0 でなければ書き出しの上に件数を出す (書き出しは止めない) */
   working: number;
-  /** コピーせずに使う保存先を選べる denpa か (Windows・Mac で、設定の「録画」で保存先を移している途中でない) */
+  /** コピーせずに使う保存先を選べる denpa か (Windows・Mac で、設定の「録画」で保存先を選んでいない・移している途中でない) */
   storageChoosable: boolean;
-  /** ネットワークの共有 (UNC) も選べるか (Windows) */
-  storageUnc: boolean;
+  /** Windows か。ネットワークの共有 (UNC) も選べる */
+  storageWindows: boolean;
   /**
    * 起動の最初に入れ替えなかった理由 (選んだ保存先に目印ファイルを書けなかった・入れ替えを待つ間に録画やルールができた)。
    * 画面に「取消」と一緒に出す
@@ -327,8 +328,9 @@ export function status(): TransferStatus {
     ready: existsSync(join(ready(), DB_ENTRY)),
     nextReservation: next?.start_at ?? null,
     working: busyRecordings(),
-    storageChoosable: storageSelectable() && libraryBusy() === null,
-    storageUnc: process.platform === "win32",
+    storageChoosable:
+      storageSelectable() && (libraryBusy() ?? libraryChosen()) === null,
+    storageWindows: process.platform === "win32",
     swapBlocked: existsSync(join(ready(), DB_ENTRY)) ? swapBlocked : null,
   };
 }
@@ -902,8 +904,7 @@ function chosenStorage(): string | null {
  * 写しの件数と、録画のファイルが置き場にあるか。コピーせずに使う保存先を選んでいれば (`storage.json`)、
  * エンコードしたものはそこで探す。選んでいなければこの機械の `ENCODED_DIR` で探す
  */
-function inspect(): CheckResult {
-  const storage = chosenStorage();
+function inspect(storage: string | null = chosenStorage()): CheckResult {
   const encodedDir = storage ?? config.encodedDir;
   const manifest =
     readJson<{ manifest: Manifest | null }>(prepared())?.manifest ?? null;
@@ -1115,6 +1116,19 @@ export function cancel(): void {
 export const LIBRARY_BUSY_MESSAGE =
   "設定の「録画」で保存先を移している途中か、前の保存先を片付けている途中です。終わってから選んでください";
 
+export const LIBRARY_CHOSEN_MESSAGE =
+  "設定の「録画」で保存先を選んであるため、ここでは選べません。選んである保存先のまま取り込んでください";
+
+/**
+ * `library.json` に保存先 (`path`) があれば断る理由。この画面の「最初の場所」は `ENCODED_DIR` で、
+ * 設定の「録画」で選んだ保存先と探す場所がずれるため
+ */
+function libraryChosen(platform: string = process.platform): string | null {
+  return readLibrarySetting(platform)?.path !== undefined
+    ? LIBRARY_CHOSEN_MESSAGE
+    : null;
+}
+
 /**
  * `library.json` に移動 (`move`) か片付け (`cleanup`) があれば断る理由。取り込みで `library.json` を書き直すと、
  * 移動と片付けの記録が消え、コピーしたものや前の保存先のものが残ったままになるため
@@ -1148,13 +1162,13 @@ export function storageRefusal(
       409,
       "この denpa には録画・ルール・手動予約・録画の履歴のどれかがあります。取り込めるのは、まだ使っていない denpa だけです",
     );
-  const busyLibrary = libraryBusy(platform);
+  const busyLibrary = libraryBusy(platform) ?? libraryChosen(platform);
   return busyLibrary === null ? null : new TransferError(409, busyLibrary);
 }
 
 /**
  * 選んだ保存先を `storage.json` に書き (null なら消して `ENCODED_DIR` に戻す)、確かめ直す。
- * 場所を確かめるのは呼ぶ側 (`transfer-storage.ts`)。ここでは選べる状態かだけを見直す
+ * 場所を確かめるのは呼ぶ側 (`transfer-storage.ts`)。ここでは選べる状態かと、ほかの denpa が今使っているフォルダでないかを見る
  */
 export function chooseStorage(
   path: string | null,
@@ -1162,9 +1176,27 @@ export function chooseStorage(
 ): CheckResult {
   const refused = storageRefusal(platform);
   if (refused !== null) throw refused;
-  if (path === null) rmSync(storageChoice(), { force: true });
-  else writeFileSync(storageChoice(), JSON.stringify({ path }));
-  return inspect();
+  if (path === null) {
+    rmSync(storageChoice(), { force: true });
+    return inspect();
+  }
+  const result = inspect(path);
+  const inUse = inUseRefusal(path, result);
+  if (inUse !== null) throw new TransferError(409, inUse);
+  writeFileSync(storageChoice(), JSON.stringify({ path }));
+  return result;
+}
+
+/**
+ * ほかの denpa が今使っているフォルダなら断る理由。目印ファイルがあるのに書き出した denpa (`Manifest.libraryId`) のものが無く、
+ * 取り込む録画も 1 本も見つからないとき。選ぶと、ほかの denpa の保存先に録画を置き始めるため
+ */
+function inUseRefusal(path: string, result: CheckResult): string | null {
+  const ids = markerIds(path);
+  if (ids.length === 0 || result.files.stored > 0) return null;
+  const previous = result.manifest?.libraryId;
+  if (typeof previous === "string" && ids.includes(previous)) return null;
+  return `${path} はほかの denpa の保存先で、書き出した denpa の目印ファイルも取り込む録画もありません。古い機械から外した HDD を選んでください`;
 }
 
 /**
@@ -1376,6 +1408,13 @@ function placeMarker(
     if (!existsSync(target.path)) mkdirSync(target.path);
     writeMarker(target.path, target.id);
   } catch (thrown) {
+    const code = (thrown as NodeJS.ErrnoException).code;
+    // 繋がっていても書けない (権限・Mac のプライバシー保護・SYSTEM で動いている) ときは、選ぶときと同じ直し方を出す
+    if (code === "EPERM" || code === "EACCES")
+      return {
+        message: `${writeFailure(target.path, target.path.startsWith("\\\\"), thrown)}。直してから ${machineName()} を再起動するか、「取消」を押してください`,
+        reason: (thrown as Error).message,
+      };
     return unreachable((thrown as Error).message);
   }
   return hasMarker(target.path, target.id)

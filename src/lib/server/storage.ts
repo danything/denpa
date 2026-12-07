@@ -7,6 +7,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { config } from "./config";
@@ -291,4 +292,28 @@ export function ensureDir(dir: string): void {
     throw new Error(`${dir} は保存先 (${config.encodedDir}) の外です`);
   if (!reachable()) throw new StorageUnreachable();
   mkdirSync(dir, { recursive: true });
+}
+
+/** 本体が Windows の SYSTEM で動いているか (SYSTEM のユーザー名は `SYSTEM`、環境によって `<PC の名前>$`) */
+function runningAsSystem(): boolean {
+  if (process.platform !== "win32") return false;
+  const name = userInfo().username.toUpperCase();
+  return name === "SYSTEM" || name.endsWith("$");
+}
+
+/**
+ * 保存先に書き込めなかったときの理由 (`storage-check.writeRefusal` と、取り込みの起動の最初の `transfer.placeMarker`)。
+ * SYSTEM で動いていてネットワークの共有に書けないときと、Mac のプライバシー保護で書けないときは、直し方を返す
+ */
+export function writeFailure(
+  dir: string,
+  unc: boolean,
+  thrown: unknown,
+): string {
+  const code = (thrown as NodeJS.ErrnoException).code ?? "";
+  if (unc && runningAsSystem())
+    return "本体が SYSTEM で動いているため、ネットワークの共有に書き込めません。-User を付けて install.ps1 を実行し直し、本体をユーザーで動かしてください";
+  if (process.platform === "darwin" && code === "EPERM")
+    return "macOS のプライバシー保護のため、このディスクに書き込めません。システム設定の「プライバシーとセキュリティ」の「フルディスクアクセス」に /Library/Application Support/denpa/server/bun を足してください";
+  return `${dir} に書き込めません (${(thrown as Error).message})`;
 }

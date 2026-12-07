@@ -18,7 +18,8 @@ import {
  * 当てる確認は、UNC の形式と宛先 (`storage-unc.ts`)、一覧で選べないボリューム (FAT32・読み取り専用) でないこと、
  * `RAW_DIR`・DB の置き場と重ならないこと、書き込めること。
  * **設定の「録画」から選ぶときの「空でない」「別の `id`」「半分以上」は当てない。**この流れは録画の入った `denpa` フォルダと、
- * 古い機械の目印ファイルを受け入れる前提のため。録画がそろっているかは、確かめ直した結果 (`transfer.inspect`) で決める
+ * 古い機械の目印ファイルを受け入れる前提のため。録画がそろっているかは、確かめ直した結果 (`transfer.inspect`) で決める。
+ * ただし、ほかの denpa が今使っているフォルダ (目印ファイルはあるが、書き出した denpa のものも取り込む録画も無い) は断る (`transfer.chooseStorage`)
  */
 
 /** 選ぶ場所。`volume` は一覧 (`GET /settings/recording/storage/volumes`) の値で、`default` は選ぶ前 (この機械の `ENCODED_DIR`) に戻す */
@@ -46,10 +47,12 @@ export async function chooseTransferStorage(
   const refused = storageRefusal(platform);
   if (refused !== null) throw refused;
 
-  const text = typeof choice.unc === "string" ? choice.unc.trim() : "";
   let to: string;
   let unc = false;
-  if (text !== "") {
+  if (typeof choice.unc === "string") {
+    const text = choice.unc.trim();
+    if (text === "")
+      throw new TransferError(400, "ネットワークの共有のパスを入れてください");
     if (platform !== "win32")
       throw new TransferError(
         400,

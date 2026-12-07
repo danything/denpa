@@ -7,7 +7,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { access, lstat, readdir, stat } from "node:fs/promises";
-import { userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 import { and, isNotNull, isNull } from "drizzle-orm";
@@ -24,6 +23,7 @@ import {
   MARKER_PREFIX,
   markerIds,
   sameVolume,
+  writeFailure,
 } from "./storage";
 import { parseUnc, uncRefusal } from "./storage-unc";
 import { freeAndTotal, isFat32, type Volume } from "./storage-volumes";
@@ -219,13 +219,6 @@ export async function survey(
   return { bytes, links };
 }
 
-/** 本体が Windows の SYSTEM で動いているか (SYSTEM のユーザー名は `SYSTEM`、環境によって `<PC の名前>$`) */
-function runningAsSystem(): boolean {
-  if (process.platform !== "win32") return false;
-  const name = userInfo().username.toUpperCase();
-  return name === "SYSTEM" || name.endsWith("$");
-}
-
 /**
  * 書き込めるかを、仮のファイルを書いて消して確かめる。`denpa` フォルダが無ければその親に書く。書ければ null、書けなければ理由
  */
@@ -237,12 +230,7 @@ export function writeRefusal(dir: string, unc: boolean): string | null {
     rmSync(probe, { force: true });
     return null;
   } catch (thrown) {
-    const code = (thrown as NodeJS.ErrnoException).code ?? "";
-    if (unc && runningAsSystem())
-      return "本体が SYSTEM で動いているため、ネットワークの共有に書き込めません。-User を付けて install.ps1 を実行し直し、本体をユーザーで動かしてください";
-    if (process.platform === "darwin" && code === "EPERM")
-      return "macOS のプライバシー保護のため、このディスクに書き込めません。システム設定の「プライバシーとセキュリティ」の「フルディスクアクセス」に /Library/Application Support/denpa/server/bun を足してください";
-    return `${dir} に書き込めません (${(thrown as Error).message})`;
+    return writeFailure(dir, unc, thrown);
   }
 }
 

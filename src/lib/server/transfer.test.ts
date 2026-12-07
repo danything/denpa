@@ -808,6 +808,12 @@ describe("コピーせずに使う保存先", () => {
         { ...nas, platform: "darwin" },
       ),
     ).rejects.toThrow("Windows だけ");
+    await expect(
+      chooseTransferStorage({ unc: "  " }, nas),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: "ネットワークの共有のパスを入れてください",
+    });
     transfer.cancel();
   });
 
@@ -841,6 +847,50 @@ describe("コピーせずに使う保存先", () => {
       transfer.LIBRARY_BUSY_MESSAGE,
     );
     rmSync(libraryJson(where));
+    transfer.cancel();
+  });
+
+  test("設定の「録画」で保存先を選んであれば、ここでは選べない", async () => {
+    const where = await prepared();
+    const { volume } = hdd(`hdd-chosen-${counter}`);
+    writeFileSync(
+      libraryJson(where),
+      JSON.stringify({ path: join(work, "elsewhere"), id: "b".repeat(32) }),
+    );
+    await expect(
+      chooseTransferStorage({ volume: "E:" }, windows([volume])),
+    ).rejects.toThrow(transfer.LIBRARY_CHOSEN_MESSAGE);
+    expect(transfer.status().storageChoosable).toBe(false);
+    rmSync(libraryJson(where));
+    transfer.cancel();
+  });
+
+  test("目印ファイルはあるが、書き出した denpa のものも取り込む録画も無いフォルダは、ほかの denpa のものとして断る", async () => {
+    const where = await prepared();
+    const root = join(work, `in-use-${counter}`, "denpa");
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, storage.markerName(OTHER_ID)), "");
+    const volume: Volume = {
+      volume: "E:",
+      label: "ほかの denpa (E:)",
+      fs: "NTFS",
+      free: 1024 ** 4,
+      total: 1024 ** 4,
+      root,
+      reason: null,
+    };
+    await expect(
+      chooseTransferStorage({ volume: "E:" }, windows([volume])),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(existsSync(join(where.data, "transfer", "storage.json"))).toBe(
+      false,
+    );
+    // 書き出した denpa の目印ファイルもあれば選べる
+    writeFileSync(join(root, storage.markerName(OLD_ID)), "");
+    expect(
+      (await chooseTransferStorage({ volume: "E:" }, windows([volume])))
+        .storage,
+    ).toBe(root);
     transfer.cancel();
   });
 

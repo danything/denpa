@@ -9,7 +9,7 @@
   import { byteScale, dateTime } from "#lib/format.js";
   import type { VolumeView } from "#lib/server/storage-check.js";
   import type { CheckResult } from "#lib/server/transfer.js";
-  import { storageBytes } from "#lib/storage-text.js";
+  import { volumeFacts } from "#lib/storage-text.js";
 
   import type { PageData } from "./$types";
 
@@ -271,22 +271,6 @@
     } finally {
       storageBusy = null;
     }
-  }
-
-  /** 一覧の行の 2 段目 (「exFAT・空き 3.6 TB・denpa の録画があります」)。選べないものは理由 */
-  function facts(volume: VolumeView): string {
-    const parts: string[] = [];
-    if (volume.fs !== "") parts.push(volume.fs);
-    parts.push(`空き ${storageBytes(volume.free)}`);
-    if (volume.reason !== null) parts.push(volume.reason);
-    else if (
-      volume.volume !== "default" &&
-      (volume.library === "other" ||
-        volume.library === "ours" ||
-        volume.library === "moving")
-    )
-      parts.push("denpa の録画があります");
-    return parts.join("・");
   }
 
   /** 選んでいるボリューム。保存先を選んでいなければ「最初の場所」 */
@@ -593,7 +577,7 @@
                       data-testid="transfer-volume"
                     >
                       <span class="volume-label">{volume.label}</span>
-                      <span class="small muted">{facts(volume)}</span>
+                      <span class="small muted">{volumeFacts(volume)}</span>
                     </button>
                   {/each}
                 </div>
@@ -610,7 +594,7 @@
                       : "再読み込み"}
                   </button>
                 </div>
-                {#if status.storageUnc}
+                {#if status.storageWindows}
                   <form
                     class="unc"
                     onsubmit={(event) => {
