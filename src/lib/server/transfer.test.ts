@@ -986,7 +986,7 @@ describe("コピーせずに使う保存先", () => {
   });
 
   /**
-   * `ready/denpa.db` を置いたところまで進める (`swapAtBoot` の 2 を外から真似る)。
+   * `ready/denpa.db` を置いたところまで進める (`swapAtBoot` の 2 と 3 を外から真似る)。
    * DB を置く直前に `storage.json` を `storage-commit.json` に改名するのも同じにする
    */
   function placeDb(where: ReturnType<typeof machine>): void {

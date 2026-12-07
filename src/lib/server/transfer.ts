@@ -1320,13 +1320,14 @@ export function restartSoon(): void {
  *    HDD を抜いたときなどに当たる。`ready/` は残し、画面に理由と「取消」を出す (`status().swapBlocked`)。
  *    例外で起動を止めると、繰り返し再起動して画面から取消もできなくなるため。
  *    確かめたときと違うディスクが付いているように見えるときも、書かずに同じく止める (`placeMarker`)
- * 2. `ready/storage.json` を `ready/storage-commit.json` に改名してから、DB を置く
- * 3. 書き出した denpa の目印ファイル (`Manifest.libraryId`) と、古い機械で止まった移動の残り (`.denpa-move`) を消す。
+ * 2. `ready/storage.json` を `ready/storage-commit.json` に改名する
+ * 3. DB を置く
+ * 4. 書き出した denpa の目印ファイル (`Manifest.libraryId`) と、古い機械で止まった移動の残り (`.denpa-move`) を消す。
  *    選んだ場所に自分の目印ファイルがあるのを確かめてから消し、無ければ (2 のあとに落ちて HDD も外れていた) 省く
- * 4. `library.json` を `{ path, id }` だけで書き直し、最後に `ready/` を消す
+ * 5. `library.json` を `{ path, id }` だけで書き直し、最後に `ready/` を消す
  *
  * 2 の改名のあとで落ちると、`storage-commit.json` が残る。1 は済んでいる (目印ファイルを書けたと確かめてから改名する) ので、
- * 次の起動では選んだ場所に繋がらなくても止めず、DB を置き終えていなければ置いて、3 と 4 をやり直す
+ * 次の起動では選んだ場所に繋がらなくても止めず、DB を置き終えていなければ置いて、4 と 5 をやり直す
  * (保存先は「繋がりません」の扱いになる)。
  * `denpa.db` が無く `storage.json` だけが残っているのは、`apply` が DB を置く前に落ちた跡なので、`library.json` を書かずに捨てる。
  *
@@ -1343,7 +1344,7 @@ export function swapAtBoot(): "none" | "swapped" | "storage" {
   const committed = readReadyStorage(readyCommit());
   if (!existsSync(db)) {
     /*
-     * 置き終えて消す前に止まった跡。DB を置く直前に `storage-commit.json` にしてあれば、DB はもう入れ替わっているので 3 と 4 をやり直す。
+     * 置き終えて消す前に止まった跡。DB を置く直前に `storage-commit.json` にしてあれば、DB はもう入れ替わっているので 4 と 5 をやり直す。
      * `storage.json` のままなら、`apply` が DB を置く前に落ちた跡なので捨てる (取消と同じ)
      */
     if (committed !== null) finishStorage(committed);
@@ -1556,7 +1557,7 @@ function removeOrWarn(path: string): void {
 }
 
 /**
- * 選んだ場所に保存先を替える (`swapAtBoot` の 3 と 4)。書き出した denpa の目印ファイルと `.denpa-move` を消すのは、
+ * 選んだ場所に保存先を替える (`swapAtBoot` の 4 と 5)。書き出した denpa の目印ファイルと `.denpa-move` を消すのは、
  * 自分の目印ファイルがあるとき (選んだ場所に繋がっているとき) だけ。自分と書き出した denpa のほかに目印ファイルがあれば、
  * `.denpa-move` は消さない (ほかの denpa が移している途中かもしれないため)。消せないものは残して進む。
  * `library.json` を書けないときだけ例外にする (書けないまま進むと、保存先を替えずに入れ替えた DB で動くため)
