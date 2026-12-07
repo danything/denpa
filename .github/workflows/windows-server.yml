@@ -96,6 +96,7 @@ jobs:
             mingw-w64-ucrt-x86_64-nasm
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-libx264
+            mingw-w64-ucrt-x86_64-x265
             mingw-w64-ucrt-x86_64-dav1d
             mingw-w64-ucrt-x86_64-zimg
             mingw-w64-ucrt-x86_64-zlib
@@ -210,7 +211,7 @@ jobs:
       - name: Check ffmpeg DLLs
         run: |
           set -euo pipefail
-          want="libdav1d libgcc_s_seh libstdc++ libvpl libwinpthread libx264 libz libzimg"
+          want="libdav1d libgcc_s_seh libstdc++ libvpl libwinpthread libx264 libx265 libz libzimg"
           base() { tr 'A-Z' 'a-z' | sed -E 's/(-[0-9]+)?\.dll$//'; }
           have=$(cd ffmpeg && ls *.dll | base | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')
           echo "ffmpeg/ の DLL: $have"
