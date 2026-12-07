@@ -456,6 +456,7 @@
           <!-- コーデックは選び直すと再生していた位置から再エンコード (ライブと同じ) -->
           <StageTail
             prefix="chase"
+            dataSaver={{ on: player.dataSaver, toggle: player.toggleDataSaver }}
             {volume}
             fold={[
               muteRow(SOUND_OFF, player.silenced, player.toggleMute),

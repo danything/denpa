@@ -8,7 +8,9 @@ import {
   leaveFullscreen,
   liveWithoutMpeg2,
   oneRowTroubles,
+  openSettings,
   overlayTroubles,
+  pickCodec,
   syncEpg,
   test,
   wakeControls,
@@ -420,13 +422,13 @@ test.describe("ライブ視聴", () => {
   });
 
   /*
-   * **バックグラウンド再生は既定で切。** 裏に回すと止め、戻ると再開する。OS が勝手に小窓に
+   * **バックグラウンド再生は既定でオフ。** 裏に回すと止め、戻ると再開する。OS が勝手に小窓に
    * しないよう `disablePictureInPicture` も立てておく (全画面からホームへ戻っただけで小窓が
-   * 出て鳴り続けていた)。入れれば裏でも止めず、端末ごとに覚える (`background.svelte.ts`)。
+   * 出て鳴り続けていた)。オンにすれば裏でも止めず、端末ごとに覚える (`background.svelte.ts`)。
    *
    * 裏に回るのはページの外の出来事なので、`visibilityState` を差し替えて通知だけ送る
    */
-  test("バックグラウンド再生は既定で切。裏に回すと止まり、入れると止まらない", async ({
+  test("バックグラウンド再生は既定でオフ。裏に回すと止まり、オンにすると止まらない", async ({
     page,
   }) => {
     await goto(page, "/live");
@@ -466,7 +468,7 @@ test.describe("ライブ視聴", () => {
     await expect(play).toHaveAttribute("aria-label", "一時停止");
     await turn("visible");
 
-    // 端末ごとに覚える。開き直しても入のまま
+    // 端末ごとに覚える。開き直してもオンのまま
     await goto(page, "/live");
     await page.getByTestId("live-channel").first().click();
     await expect(page.getByTestId("live-title")).toBeVisible();
@@ -474,6 +476,75 @@ test.describe("ライブ視聴", () => {
     await expect(page.getByTestId("live-background")).toHaveAttribute(
       "aria-checked",
       "true",
+    );
+  });
+
+  /*
+   * **データセーバー** (`components/player/data-saver.ts`)。⚙ のバックグラウンド再生の次に並び、オンにすると段 3 (360p) で
+   * リクエストし直し、開き直しても段 3 から始める。「自動」以外のコーデックを選ぶとオフになる
+   */
+  test("データセーバーをオンにすると段 3 で流し、手でコーデックを選ぶとオフになる", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const scope = window as unknown as { __tunes: string[] };
+      scope.__tunes = [];
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (data) {
+        if (typeof data === "string" && data.includes('"type":"tune"'))
+          scope.__tunes.push(data);
+        return send.call(this, data);
+      };
+    });
+    /** 送った選局の要求の段。段を下げていなければ null */
+    const rungs = () =>
+      page.evaluate(() =>
+        (window as unknown as { __tunes: string[] }).__tunes.map(
+          (text) => (JSON.parse(text) as { rung?: number }).rung ?? null,
+        ),
+      );
+    const open = async () => {
+      await goto(page, "/live");
+      await page.getByTestId("live-channel").first().click();
+      await expect(page.getByTestId("live-title")).toBeVisible();
+      await wakeControls(page, "live-frame");
+    };
+    await open();
+    await expect.poll(async () => (await rungs()).length).toBeGreaterThan(0);
+    expect((await rungs())[0]).toBeNull();
+
+    await openSettings(page, "live");
+    const ids = await page
+      .getByTestId("live-settings-menu")
+      .locator("[data-testid]")
+      .evaluateAll((items) =>
+        items.map((item) => (item as HTMLElement).dataset["testid"]),
+      );
+    const at = ids.indexOf("live-data-saver");
+    expect(at).toBeGreaterThan(0);
+    expect(ids[at - 1]).toBe("live-background");
+    expect(ids[at + 1]).toBe("live-compat");
+    const saver = page.getByTestId("live-data-saver");
+    await expect(saver).toHaveAttribute("aria-checked", "false");
+    await saver.click();
+    await expect(saver).toHaveAttribute("aria-checked", "true");
+    await expect(saver).toContainText("(360p まで)");
+    // 切り替えたその場で段 3 をリクエストし直し、コーデックの行に高さが出る
+    await expect.poll(async () => (await rungs()).at(-1)).toBe(3);
+    await expect(page.getByTestId("live-codec")).toContainText("360p");
+    await page.keyboard.press("Escape");
+
+    // 端末ごとに覚える。開き直すと最初の選局から段 3
+    await open();
+    await expect.poll(async () => (await rungs())[0]).toBe(3);
+
+    // 手でコーデックを選ぶとオフになり、元の画質でリクエストし直す
+    await pickCodec(page, "live", "h264");
+    await expect.poll(async () => (await rungs()).at(-1)).toBeNull();
+    await openSettings(page, "live");
+    await expect(page.getByTestId("live-data-saver")).toHaveAttribute(
+      "aria-checked",
+      "false",
     );
   });
 

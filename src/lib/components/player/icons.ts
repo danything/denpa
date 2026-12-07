@@ -37,6 +37,8 @@ export { default as SPEED } from "~icons/lucide/gauge";
 export { default as BACKGROUND } from "~icons/lucide/headphones";
 /** 中身を読む。丸に i */
 export { default as INFO } from "~icons/lucide/info";
+/** データセーバー (再生の設定の行。360p より上げない。`data-saver.ts`)。葉 */
+export { default as SAVER } from "~icons/lucide/leaf";
 /** 全画面にする / 戻す */
 export { default as EXPAND } from "~icons/lucide/maximize";
 /** 実況のコメント (再生の設定の行) */

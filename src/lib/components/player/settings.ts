@@ -17,7 +17,7 @@ import type { IconShape } from "./icons";
  *
  * - 選ぶもの (`SettingChoice`) … 行にいまの値を出し、押すと選択肢の並びに入る (字幕・音声・コーデック)
  * - 切り替え (`SettingToggle`) … 行を押すとその場でオン/オフ (CM スキップ・データ放送・実況・
- *   アンビエントモード・バックグラウンド再生・互換モード。並べるのは `StageTail`)
+ *   アンビエントモード・バックグラウンド再生・データセーバー・互換モード。並べるのは `StageTail`)
  *
  * 何を覚えるか (端末ごと) は各画面と `ambient.svelte.ts`・`background.svelte.ts` が持つ。ここは並べ方だけ
  */

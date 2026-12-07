@@ -38,6 +38,11 @@ import {
 } from "#lib/adapt.js";
 import { type CanvasPlayer, canvasPlayer } from "#lib/canvas-player.js";
 import { canvasVideo, driveNoticeSeen } from "#lib/canvas-video.js";
+import {
+  DATA_SAVER_KEY,
+  saverTop,
+  storedDataSaver,
+} from "#lib/components/player/data-saver.js";
 import { eachFrame } from "#lib/components/player/frames.js";
 import { fitRect } from "#lib/components/player/paint.js";
 import { grabbedFrame, videoFrame } from "#lib/components/player/snapshot.js";
@@ -72,7 +77,7 @@ import {
   remuxPlayer,
   type StreamHeard,
 } from "#lib/remux-player.js";
-import { busyNote, type Pace } from "#lib/rungs.js";
+import { busyNote, LOWEST_RUNG, type Pace } from "#lib/rungs.js";
 import type { Cue } from "#lib/ts/captions.js";
 import type { PlacedMessage } from "#lib/ts/data-timeline.js";
 import { pickMediaSource } from "#lib/ts/media-source.js";
@@ -203,6 +208,13 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   /** 人が選んだコーデック (`auto` は端末に合わせる)。端末ごとに覚える (デコードできるものが端末で違う) */
   let choice = $state<CodecChoice | "mpeg2">("auto");
   const CODEC_KEY = "watch-codec";
+  /**
+   * データセーバー (`components/player/data-saver.ts`)。オンの間は覚えている選択を読まずに「自動」として扱い (`choiceNow`)、
+   * 段 3 から始めて段 3 より上げない (`startPlan`・`adapt.ts` の「上限」)。**組むときに読む** (開いた直後に観かたを決めるので)
+   */
+  let dataSaver = $state(storedDataSaver(stored(DATA_SAVER_KEY)));
+  /** 段を替えている最中 (`switching`・`stepFrom`) にデータセーバーを切り替えた。替え終えたら合わせ直す (`applySaver`) */
+  let saverPending = false;
   /** サーバが混んでいて、その場の変換を断られた (`remux-player.ts` の `busy`) */
   let busy = $state(false);
   /** その場で流しているときのプレイヤー (`remux-player.ts`) */
@@ -312,9 +324,87 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
         return;
       }
     }
-    const codec = got === null ? null : pickCanvas(got, canvasAbility, choice);
-    if (codec === null) canvasProblem = "再生できる形式がありません";
-    else canvasCodec = codec;
+    const codec =
+      got === null ? null : pickCanvas(got, canvasAbility, choiceNow());
+    if (codec === null) {
+      canvasProblem = "再生できる形式がありません";
+      return;
+    }
+    canvasStartStep();
+    canvasCodec = codec;
+  }
+
+  /** いま「自動」として扱うか。データセーバーがオンなら、覚えている選択は読まない */
+  function choiceNow(): CodecChoice | "mpeg2" {
+    return dataSaver ? "auto" : choice;
+  }
+
+  /**
+   * 段を動かせるか。映像の無い録画と、段を下げた変換を受け取れない (互換モードは H.264 を描けない) 端末では動かさない。
+   * 段を下げた先は、GPU でエンコードできるものが無ければソフトウェアの H.264 (`server/live.ts` の `rungCodec`)
+   */
+  function canStep(): boolean {
+    if (info?.video === false) return false;
+    if (compat) return canvasPlayable().includes("h264");
+    // MPEG-2 を描いているなら、下げた先は `<video>` の H.264 (`canvasSample` と同じ)
+    return canvasCodec !== null
+      ? playable().includes("h264")
+      : playable().length > 0;
+  }
+
+  /** データセーバーがオンで、段を動かせるか。オンでも動かせない端末では上限を掛けない */
+  function capped(): boolean {
+    return dataSaver && canStep();
+  }
+
+  /**
+   * **開いたとき・選び直したときに、何をどの段から観るか** (`<video>` で観るとき)。データセーバーがオンなら段 3 から始める。
+   * ファイルの直再生・MPEG-2 は段を下げたその場の変換に移し、戻す先 (`fileZero`) に元の観かたを残す。その場で流すものは
+   * 同じものを段 3 でリクエストし、混んでいて断られたら段 0 に戻せるよう、同じ中身の別のオブジェクトを戻す先にする
+   * (同じものを入れ直しても、プレイヤーを作り直す `$effect` が動かない)。端末に保存したものは呼ぶ側で外す
+   */
+  function startPlan(fresh: Picked | null): {
+    picked: Picked | null;
+    step: Step;
+    zero: Picked | null;
+  } {
+    const plain = { picked: fresh, step: 0 as Step, zero: null };
+    if (fresh === null || info === null || !capped()) return plain;
+    if (fresh.way === "stream")
+      return { picked: fresh, step: LOWEST_RUNG, zero: { ...fresh } };
+    const stream = streamForAudio(
+      info,
+      ability(),
+      fresh.way === "raw" ? "h264" : fresh.codec,
+    );
+    if (stream === null) return plain;
+    return { picked: stream, step: LOWEST_RUNG, zero: fresh };
+  }
+
+  /** `startPlan` で決めたものを観る */
+  function startFrom(
+    plan: ReturnType<typeof startPlan>,
+    position?: number,
+  ): void {
+    step = plan.step;
+    stepCodec = null;
+    fileZero = plan.zero;
+    const zero = plan.zero;
+    // 段 0 のファイルのビットレートを読んでおく (`moveStep` で下げるときと同じ)
+    if (zero?.way === "file" && info !== null)
+      void recordingFeed.readBaseKbps(zero.source, info.duration);
+    replay(plan.picked, position);
+  }
+
+  /**
+   * 互換モードで描きはじめる段 (`startPlan` の canvas 版)。データセーバーがオンなら段 3 から。混んでいて断られたら段 0 で
+   * 作り直す (`stepFrom`。`canvasBusy`)。端末に保存したものは段を動かさない。`stopCanvas` のあとに呼ぶ (`stepFrom` を消すので)
+   */
+  function canvasStartStep(): void {
+    const low = capped() && localMkv === null;
+    step = low ? LOWEST_RUNG : 0;
+    stepCodec = null;
+    stepFrom = low ? 0 : null;
   }
 
   /** canvas に描くプレイヤーを作って流しはじめる。**続きの位置からリクエストする** (選び直し・切り替えならその位置) */
@@ -382,6 +472,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
           stepCodec = heard.codec;
           paceId = heard.pace;
           stepFrom = null;
+          // 作り直している間にデータセーバーを切り替えていた。このプレイヤーの呼び出しの外で合わせ直す
+          if (saverPending) queueMicrotask(applySaver);
         },
         duration,
         // 端末に保存した録画の Blob は読むのが速すぎる。観ている位置の少し先までしか読まない (`canvas-player.ts` の `room`)
@@ -405,6 +497,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
           if (state !== "failed") return;
           // 読めない中身・繋ぎ直しを使い切った。理由を出して止まる (`<video>` には戻らない)
           stopCanvas();
+          saverPending = false;
           canvasProblem = "録画を読み込めませんでした";
         },
         gaveUp: canvasFallBack,
@@ -525,6 +618,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     const position = mediaTime();
     const wasLocal = localMkv !== null;
     stopCanvas();
+    saverPending = false;
     if (slow !== undefined)
       console.warn(`[watch] ${failed ?? ""} を打ち切りました: ${slow}`);
     // 描けなくなったのは端末のデコードの都合 (`raw/budget.ts`)。回線の段とは混ぜず、段 0 から決め直す
@@ -537,7 +631,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       // 互換モードで端末に保存したものをやめた。サーバから流すものを、開いたときと同じ決め方で選ぶ
       next =
         info !== null && canvasAbility !== null
-          ? pickCanvas(info, canvasAbility, choice, canvasGaveUp)
+          ? pickCanvas(info, canvasAbility, choiceNow(), canvasGaveUp)
           : null;
     } else {
       // 端末に保存したものを描いていた (`<video>` が読めなかったあと。`recover`)。MPEG-2 は外さない
@@ -562,7 +656,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
           ? reason
           : `${reason}。${codecLabel(fresh.codec)} に切り替えました`,
       );
-      replay(fresh, position);
+      startFrom(startPlan(fresh), position);
       // 替える先が無い。断り書きが消えたあとも黒いままにせず、観られないことを幕に出す (開いたときの `picked === null` と同じ)
       if (fresh === null)
         giveUp(
@@ -576,6 +670,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     }
     note(wasLocal ? reason : `${reason}。${codecLabel(next)} に切り替えました`);
     recordingClock.switchAt = position;
+    canvasStartStep();
     canvasCodec = next;
   }
 
@@ -711,7 +806,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
        */
       picked =
         got !== null
-          ? pickOffer(got, ability(), choice, options.indoor())
+          ? pickOffer(got, ability(), choiceNow(), options.indoor())
           : rec.library_path?.endsWith(".mkv") === true ||
               localCopy?.video !== undefined
             ? { way: "file", codec: "av1", source: "encoded" }
@@ -723,9 +818,18 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       if (
         localCopy?.video !== undefined &&
         picked?.way === "file" &&
-        (choice === "auto" || got === null)
+        (choiceNow() === "auto" || got === null)
       ) {
         localSrc = URL.createObjectURL(localCopy.video);
+      } else if (got !== null) {
+        // データセーバーがオンなら段 3 から (`startPlan`)。端末のコピーは通信しないので下げない
+        const start = startPlan(picked);
+        picked = start.picked;
+        step = start.step;
+        fileZero = start.zero;
+        const zero = start.zero;
+        if (zero?.way === "file")
+          void recordingFeed.readBaseKbps(zero.source, got.duration);
       }
       // 元の TS は互換モードと同じく canvas に描く (`startCanvas`)
       if (picked?.way === "raw") canvasCodec = "mpeg2";
@@ -1150,6 +1254,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       return await shiftStep(info, plan, next);
     } finally {
       switching = false;
+      if (saverPending) queueMicrotask(applySaver);
     }
   }
 
@@ -1273,7 +1378,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       return null;
     return {
       current: step,
-      manual: choice !== "auto",
+      manual: choiceNow() !== "auto",
+      // データセーバーの上限 (`adapt.ts` の「上限」)
+      ...saverTop(capped()),
       throughput: remux?.throughput() ?? null,
       ahead: aheadOf(rangesOf(target.buffered), target.currentTime),
       waiting:
@@ -1325,7 +1432,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       return null;
     return {
       current: step,
-      manual: choice !== "auto",
+      manual: choiceNow() !== "auto",
+      ...saverTop(capped()),
       throughput: player.throughput(),
       ahead: player.lead,
       waiting: canvasStuck,
@@ -1363,23 +1471,81 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   function chooseCodec(next: CodecChoice | "mpeg2"): void {
     choice = next;
     remind(CODEC_KEY, next);
+    // データセーバーは「自動」の上限。手で選んだらオフにする (2 つの行が食い違わないように)
+    if (next !== "auto" && dataSaver) keepDataSaver(false);
     options.stir();
+    // 選んだものは打ち切っていても試す (互換モードの `chooseCanvas` と同じ)
+    if (next === "mpeg2") rawGaveUp = false;
+    reselect(next);
+  }
+
+  /**
+   * **選んでいるものから観かたを決め直す** (`chooseCodec`・`applySaver`)。観られる方式か段が変わるなら、いまの位置から観直す。
+   * 選び直したら段 0 から (下げた段は「自動」が回線を見て決め直す)。データセーバーがオンなら段 3 から (`startPlan`)
+   */
+  function reselect(next: CodecChoice | "mpeg2"): void {
+    saverPending = false;
     if (info === null) return;
     if (compat) {
       chooseCanvas(next);
       return;
     }
-    // 選んだものは打ち切っていても試す (互換モードの `chooseCanvas` と同じ)
-    if (next === "mpeg2") rawGaveUp = false;
     const fresh = pickOffer(info, ability(), next, options.indoor());
-    if (JSON.stringify(fresh) === JSON.stringify(picked) && !busy && step === 0)
+    // 端末のコピーで観ているファイルのままなら、通信しないので下げない (開いたときと同じ)
+    const start =
+      localSrc !== null && fresh?.way === "file" && next === "auto"
+        ? { picked: fresh, step: 0 as Step, zero: null }
+        : startPlan(fresh);
+    if (
+      JSON.stringify(start.picked) === JSON.stringify(picked) &&
+      !busy &&
+      step === start.step
+    )
       return;
     warning.clear();
-    // 選び直したら段 0 から (下げた段は「自動」が回線を見て決め直す)
-    step = 0;
-    stepCodec = null;
-    fileZero = null;
-    replay(fresh);
+    startFrom(start);
+  }
+
+  /** データセーバーを切り替えて、端末に覚える (`data-saver.ts`) */
+  function keepDataSaver(on: boolean): void {
+    dataSaver = on;
+    remind(DATA_SAVER_KEY, on ? "1" : "0");
+  }
+
+  /** **データセーバーを切り替える** (⚙ の「データセーバー」)。いまの観かたを合わせる (`applySaver`) */
+  function toggleDataSaver(): void {
+    keepDataSaver(!dataSaver);
+    applySaver();
+  }
+
+  /**
+   * **いまの観かたをデータセーバーに合わせる。** 断り書きは出さない (人が切り替えたことで、コーデックの行の値で分かる)。
+   * 段を替えている最中 (`switching`・`stepFrom`) なら、替え終えてから合わせる (`saverPending`)。
+   *
+   * - 「自動」以外を覚えている: 選び直しと同じく決め直す (オンなら「自動」の段 3、オフなら覚えているもの。覚え直さない)
+   * - 「自動」でオンにした: 段 0〜2 なら段 3 へ下げる。段 3 と音声だけはそのまま
+   * - 「自動」でオフにした: 段 1〜3 なら段 0 へ戻す (足りなければ回線で下げ直す)。音声だけはそのまま、回線で戻すのに任せる
+   *
+   * 端末に保存したものを観ているときは何もしない。「自動」のままなら、映像の無い録画と段を動かせない端末でも何もしない
+   */
+  function applySaver(): void {
+    if (info === null || !localChecked || broken) return;
+    if (switching || stepFrom !== null) {
+      saverPending = true;
+      return;
+    }
+    saverPending = false;
+    if (localSrc !== null || localMkv !== null) return;
+    if (choice !== "auto") {
+      reselect(choiceNow());
+      return;
+    }
+    if (!canStep()) return;
+    if (dataSaver) {
+      if (step !== "audio" && step < LOWEST_RUNG) void moveStep(LOWEST_RUNG);
+      return;
+    }
+    if (step !== "audio" && step !== 0) void moveStep(0);
   }
 
   /**
@@ -1422,10 +1588,18 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       next,
       next === "auto" ? canvasGaveUp : [],
     );
-    if (fresh === canvasCodec && !busy && canvasProblem === null && step === 0)
+    // 描きはじめる段 (`canvasStartStep`)
+    const first = capped() && localMkv === null ? LOWEST_RUNG : 0;
+    if (
+      fresh === canvasCodec &&
+      !busy &&
+      canvasProblem === null &&
+      step === first
+    )
       return;
     const position = mediaTime();
     stopCanvas();
+    saverPending = false;
     busy = false;
     canvasProblem = null;
     warning.clear();
@@ -1434,10 +1608,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       return;
     }
     canvasGaveUp = canvasGaveUp.filter((codec) => codec !== fresh);
-    // 選び直したら段 0 から (`chooseCodec` と同じ)
-    step = 0;
-    stepCodec = null;
-    stepFrom = null;
+    // 選び直したら段 0 から (`chooseCodec` と同じ)。データセーバーがオンなら段 3 から
+    canvasStartStep();
     recordingClock.switchAt = position;
     canvasCodec = fresh;
   }
@@ -1990,7 +2162,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
         `ファイルのままでは再生できないため、${codecLabel(fresh.codec)} に切り替えました`,
       );
       stopVideo();
-      replay(fresh, position);
+      saverPending = false;
+      // 端末のコピーを読めなかったときも、ここからはサーバから流すので、データセーバーがオンなら段 3 から
+      startFrom(startPlan(fresh), position);
       return;
     }
     if (localSrc !== null) {
@@ -2626,11 +2800,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       return codecMenu;
     },
     get choice() {
-      return choice;
+      return choiceNow();
     },
     /** 「自動」の行に添えるいまの形式と高さ (「自動 (H.264 540p)」) */
     get autoLabel() {
-      return choice === "auto" ? autoLabel(step, stepCodec) : "自動";
+      return choiceNow() === "auto" ? autoLabel(step, stepCodec) : "自動";
     },
     get audios() {
       return audios;
@@ -2696,6 +2870,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     clearCaptions,
     setData,
     toggleReceiveData,
+    /** データセーバーがオンか (端末ごと。`data-saver.ts`) */
+    get dataSaver() {
+      return dataSaver;
+    },
+    toggleDataSaver,
     listenData,
     progress,
     /** canvas のプレイヤーで描いているか (作り直しの都度替わる中身。`drawing` と違って `$state` ではない) */
