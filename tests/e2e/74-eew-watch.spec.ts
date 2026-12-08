@@ -1,5 +1,5 @@
 import { NHK } from "../fake/services";
-import { gotoListening, issueEew, sendEew } from "./eew";
+import { gotoListening, issueEew, removeEew, sendEew } from "./eew";
 import { expect, recordOne, test } from "./helpers";
 
 /**
@@ -7,6 +7,10 @@ import { expect, recordOne, test } from "./helpers";
  * 文を出してライブの NHK総合へ移り、移った先でも文を出したまま。「元に戻す」で録画へ戻る
  */
 test.describe("緊急地震速報 (観る画面)", () => {
+  test.afterEach(async ({ page }) => {
+    await removeEew(page);
+  });
+
   test("録画を観ているときはライブの NHK総合へ移り、「元に戻す」で録画へ戻る", async ({
     page,
     request,
