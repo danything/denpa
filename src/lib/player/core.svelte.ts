@@ -2712,7 +2712,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
           !rungOff.has(codec)
         ) {
           /*
-           * 段を下げた変換で GPU のエンコードが失敗し、サーバがソフトウェアに切り替えなかった (`live.softwareFor`)。段を下げている間はそのコーデックを
+           * 段を下げた変換で GPU のエンコードが失敗し、サーバがソフトウェアに切り替えなかった (`live.softwareFor`・`Session.softwareRoom`)。段を下げている間はそのコーデックを
            * `playable` から外し、同じ段をリクエストし直す (サーバが次のコーデックを選ぶ)
            */
           rungOff.add(codec);
