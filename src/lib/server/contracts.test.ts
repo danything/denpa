@@ -184,7 +184,7 @@ describe("confirmCardContract", () => {
 });
 
 describe("checkContracts", () => {
-  test("カード未認識時は例外を投げる", async () => {
+  test("カード未認識時は例外を送出する", async () => {
     const server = serveFakeAgent(async (req) => {
       const url = new URL(req.url);
       if (url.pathname === "/denpa/card") {
@@ -692,6 +692,29 @@ describe("ダイアログに出す契約の状態", () => {
       [1, "unverified"],
     ]);
   });
+
+  test("復号できない局 (SKY など) は、有料の番組があっても一覧に出さない", () => {
+    for (const [id, type, decodable] of [
+      [1, "CS", true],
+      [2, "SKY", false],
+    ] as const)
+      orm()
+        .insert(services)
+        .values({
+          id,
+          service_id: id,
+          network_id: 7,
+          name: `${type}${id}`,
+          type,
+          decodable,
+          updated_at: Date.now(),
+        })
+        .run();
+    airing(1);
+    airing(2);
+    const rows = getContractRows("0000111122223333");
+    expect(rows.map((row) => row.serviceId)).toEqual([1]);
+  });
 });
 
 describe("確かめていない局の復号をまとめて確かめる (testDecodeUnverified)", () => {
@@ -934,7 +957,7 @@ describe("checkContracts エッジケース・異常系", () => {
     }
   });
 
-  test("エージェントが 500 エラーを返した際に未契約に上書きせず例外を投げる", async () => {
+  test("エージェントが 500 エラーを返した際に未契約に上書きせず例外を送出する", async () => {
     const server = serveFakeAgent(async (req) => {
       const url = new URL(req.url);
       if (url.pathname === "/denpa/card") {

@@ -27,6 +27,7 @@ import {
   freshDecode,
 } from "./contract-status";
 import { orm } from "./db";
+import { typeRank } from "./epg";
 import { cardContracts, programs, services } from "./schema";
 import {
   cardStatus,
@@ -148,7 +149,7 @@ export async function checkContracts(): Promise<ContractRow[]> {
     );
   }
 
-  // 有料番組を持つ局 (局の表にあるものだけ) と、その局の新しい番組の契約確認情報 (無ければ null)
+  // 有料番組を持つ局 (局の表にあり、復号できるものだけ。`services.decodable`) と、その局の新しい番組の契約確認情報 (無ければ null)
   const serviceVerifications = new Map<number, string | null>();
   for (const prog of orm()
     .select({
@@ -157,7 +158,7 @@ export async function checkContracts(): Promise<ContractRow[]> {
     })
     .from(programs)
     .innerJoin(services, eq(services.id, programs.service_id))
-    .where(eq(programs.is_free, false))
+    .where(and(eq(programs.is_free, false), eq(services.decodable, true)))
     .orderBy(desc(programs.start_at))
     .all()) {
     if (!serviceVerifications.get(prog.serviceId))
@@ -326,7 +327,7 @@ export function getContractRows(
     })
     .from(programs)
     .innerJoin(services, eq(services.id, programs.service_id))
-    .where(eq(programs.is_free, false))
+    .where(and(eq(programs.is_free, false), eq(services.decodable, true)))
     .all()
     .filter((service) => !known.has(service.serviceId));
   for (const service of missing)
@@ -341,7 +342,7 @@ export function getContractRows(
       checkedAt: null,
     });
   rows.sort((a, b) => {
-    if (a.type !== b.type) return a.type < b.type ? -1 : 1;
+    if (a.type !== b.type) return typeRank(a.type) - typeRank(b.type);
     return a.arib - b.arib;
   });
   return rows.map((entry) => {

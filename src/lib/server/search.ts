@@ -17,6 +17,7 @@ import type { ReservationState, Rule } from "../types";
 import { pendingCaptionIndex } from "./caption-index";
 import { captionHits, captionMatch, captionTerms } from "./caption-key";
 import { now, orm } from "./db";
+import { shownServices } from "./epg";
 import { tsHeadOf } from "./recording";
 import { ANY_PAID, compile, haystack, matchesCompiled } from "./rules";
 import {
@@ -233,8 +234,8 @@ export function searchPrograms(q: string, options: SearchOptions) {
   const compiled = compile(rule);
   const where = and(
     gt(programs.end_at, now()),
-    // 世帯で隠した局 (`services.hidden`) の番組は出さない。番組表とライブにも出ていない
-    eq(services.hidden, false),
+    // 番組表とライブに出す局 (`epg.shownServices`) の番組だけ。隠した局と、いまの一覧から外れた局は出さない
+    shownServices(),
     narrow(words, [programs.name, programs.description]),
   );
   const page = (offset: number, size: number) =>
@@ -463,7 +464,7 @@ export function searchRules(q: string, options: SearchOptions) {
 }
 
 /** 録画の字幕で当たった 1 か所 (`searchCaptions`) */
-export interface CaptionHit {
+interface CaptionHit {
   /** 番組の始めからの秒 (観る画面の `?at=` と同じ。切り抜きの「この場面から観る」と同じ物差し) */
   at: number;
   /** 字幕の 1 枚の文字 (`caption-words.captionWords`。行の間に空白) */

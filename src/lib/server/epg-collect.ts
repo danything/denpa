@@ -27,7 +27,7 @@ import {
   readChannels,
   savePrograms,
   settle,
-  syncServices,
+  syncServicesOnly,
   widenServices,
 } from "./epg";
 import { emit } from "./events";
@@ -990,7 +990,7 @@ async function run(): Promise<number> {
   const read = await readChannels().catch(() => []);
   if (read.length === 0) return 0;
   // 局の一覧はここでも取り込んでおく。スキャンの直後に呼ばれることがある
-  syncServices(read);
+  syncServicesOnly(read);
   const { channels: all, placesOf, homeOf } = byTransportStream(read);
   if (all.length === 0) return 0;
   forgetGround(all);

@@ -42,9 +42,6 @@ export function gpuReady(devices: HwDevice[] = hwEncode().devices): boolean {
   );
 }
 
-/** 並べられる本数 (`live-load.parallelCounts`) */
-export { parallelCounts };
-
 /** ソフトウェアの AV1・H.265 の、使える段ごとの重さ (`RoomInput.loads`。`<コーデック>:<段>`) */
 function ladderLoadsNow(): Map<string, LiveLoad> {
   const loads = new Map<string, LiveLoad>();

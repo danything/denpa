@@ -136,6 +136,7 @@ import {
   libraryFamily,
   libraryPath,
 } from "./library";
+import { parallelCounts } from "./live-load";
 import { cutMaterial, wantsMaterial } from "./measure-material";
 import { parseBenchmark, parseMaxrss, parseVmHwm } from "./measure-read";
 import { sendMeasureSignal } from "./measure-signals";
@@ -157,7 +158,6 @@ import { settings } from "./settings";
 import { ensureDir, reachable, StorageUnreachable } from "./storage";
 import { chunks, lines, lowerPriority, run, sideOutput } from "./stream";
 import { displayTitle } from "./title";
-import { parallelCounts } from "./transcode";
 import { tsProbe } from "./ts-probe";
 import { HLG_PARAMS, HLG_TO_SDR, UHD_HEIGHT } from "./uhd";
 import { saveVideoLoss } from "./video-loss";
@@ -1671,7 +1671,7 @@ function fail(
 
 /**
  * ジョブの途中で失敗したときに呼ぶ (`runJob`・`runCmJob`・`detectCm`)。**保存先に繋がらなければ失敗にしない。**
- * 作業ファイルを片付けてから (`cleanup`) `StorageUnreachable` を投げ、`pump` がジョブを待ち行列に戻す (`requeueForStorage`)。
+ * 作業ファイルを片付けてから (`cleanup`) `StorageUnreachable` を送出し、`pump` がジョブを待ち行列に戻す (`requeueForStorage`)。
  * 保存先が外れて読めない・書けないことで落ちたジョブを、繋がったあとにやり直せるようにするため
  */
 function failOrRequeue(
@@ -2585,12 +2585,12 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     cleanup();
     return finishCanceled(jobId, null);
   }
-  /** 失敗の理由。1 本だけ選んでいたらそのまま、いくつも選んでいたらコーデックの名前を添える */
+  /** 失敗の理由。1 本だけ選んでいたらそのまま (ffmpeg が何も出さなかったら null)、いくつも選んでいたらコーデックの名前を添える */
   const failureText = (): string | null =>
     failures.length === 0
       ? null
       : codecs.length === 1
-        ? failures[0]!.reason
+        ? failures[0]!.reason || null
         : failures
             .map(({ codec, reason }) => `${CODEC_LABEL[codec]}: ${reason}`)
             .join("\n");

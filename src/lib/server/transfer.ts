@@ -40,6 +40,7 @@ import {
 } from "./schema";
 import {
   hasMarker,
+  isUnc,
   libraryFile,
   markerIds,
   markerName,
@@ -242,9 +243,7 @@ function readReadyStorage(file: string): ReadyStorage | null {
  * コピーせずに使う保存先を、この画面で選べる OS か。**Windows・Mac だけ** (ボリュームの直下の `denpa` を探す)。
  * Android はアプリだけの置き場の下になるので、この流れは作らない (手で写す)
  */
-export function storageSelectable(
-  platform: string = process.platform,
-): boolean {
+function storageSelectable(platform: string = process.platform): boolean {
   return platform === "win32" || platform === "darwin";
 }
 
@@ -290,12 +289,11 @@ function isEmpty(): boolean {
   );
 }
 
+const NOT_EMPTY =
+  "この denpa には録画・ルール・手動予約・録画の履歴のどれかがあります。取り込めるのは、まだ使っていない denpa だけです";
+
 function assertEmpty(): void {
-  if (!isEmpty())
-    throw new TransferError(
-      409,
-      "この denpa には録画・ルール・手動予約・録画の履歴のどれかがあります。取り込めるのは、まだ使っていない denpa だけです",
-    );
+  if (!isEmpty()) throw new TransferError(409, NOT_EMPTY);
 }
 
 function readJson<T>(path: string): T | null {
@@ -362,7 +360,7 @@ function busyRecordings(): number {
  * 一貫した写しを取る (録画やエンコードの書き込みは止めない。bun:sqlite は backup API を出していない)。
  * 写しからログインの控え (`sessions`)・ペアリングの途中 (`device_codes`)・アプリの WebView の Cookie (`app_cookies`。アプリが取り直す)・ニコニコとの連携 (`niconico_link`。
  * トークンを開く鍵は DB の隣のファイルで写しに入らないうえ、移した先では連携し直す)・番組ランキングへの参加 (`ranking_link`・`ranking_sent`・`ranking_watched`。
- * 前の機械が動き続けると、同じトークンで 2 台が送り合って票を取り消し合う。移した先ではオンにし直す。参加していたら決めた印 (設定の `rankingDecided`) も消し、移した先の検索に参加の案内を出す。観た控えは移した先では送らず、前の機械が送る)・
+ * 前の機械が動き続けると、同じトークンで 2 台が送り合って票を取り消し合う。移した先ではオンにし直す。参加していたら決めた印 (設定の `rankingDecided`) も消し、移した先の検索に参加の案内を出す。観た控えは移した先では送らず、前の機械が送る)・実況のコメントの中継のトークン (`jikkyo_link`。2 台が同じトークンと書いた人の ID を使わないように。移した先で取り直す)・
  * つないだエージェント (`agents`。組んだ相手は `tls/denpa.key` に結び付いていて、移した先では組み直す) と、エージェントごとのチャンネルの写し (`agent_channels`)・
  * 受信の記録 (`channel_reception`)・機材の異常 (`agent_faults`。どちらも移した先ではエージェントの行の ID が変わる) を消し、`secure_delete` と
  * `VACUUM` で消した行の中身もファイルに残さない。
@@ -391,6 +389,7 @@ copy.exec("DELETE FROM settings WHERE key = 'rankingDecided' AND EXISTS (SELECT 
 copy.exec("DELETE FROM ranking_link");
 copy.exec("DELETE FROM ranking_sent");
 copy.exec("DELETE FROM ranking_watched");
+copy.exec("DELETE FROM jikkyo_link");
 copy.exec("DELETE FROM agents");
 copy.exec("DELETE FROM agent_channels");
 copy.exec("DELETE FROM channel_reception");
@@ -1045,9 +1044,6 @@ function inspect(
 /** `inspectAsync` が同時に見るファイルの数 */
 const LOOK_PARALLEL = 8;
 
-/** NAS の共有 (`\\host\share`) か */
-const isUnc = (path: string) => path.startsWith("\\\\");
-
 /**
  * `inspect` と同じものを、ファイルを非同期に見て返す。選んだ場所が NAS の共有 (UNC) だと 1 つずつ同期で見ると
  * その間サーバが止まるため。1 回目に見るファイルを集め、まとめて見てから、2 回目に結果を引いて数える
@@ -1243,11 +1239,7 @@ function stateRefusal(platform: string): TransferError | null {
     );
   if (!existsSync(prepared()))
     return new TransferError(409, "先に送って確かめてください");
-  if (!isEmpty())
-    return new TransferError(
-      409,
-      "この denpa には録画・ルール・手動予約・録画の履歴のどれかがあります。取り込めるのは、まだ使っていない denpa だけです",
-    );
+  if (!isEmpty()) return new TransferError(409, NOT_EMPTY);
   const busyLibrary = libraryBusy(platform) ?? libraryChosen(platform);
   return busyLibrary === null ? null : new TransferError(409, busyLibrary);
 }
