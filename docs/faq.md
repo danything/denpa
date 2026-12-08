@@ -99,7 +99,7 @@ Android TV と Fire TV は、専用のアプリ [denpa-tv](https://github.com/da
 ### 録画はどこに置かれますか
 
 Linux ではコンテナの `/media` の下 (Compose ではボリューム) で、元の TS は `raw`、エンコードしたものは `encoded` に分けて置きます。
-Mac は `~/Movies/denpa/library`、Windows は `~/Videos/denpa/library` に出来上がった録画が並びます。
+Mac は `~/Movies/denpa/library`、Windows は `~/Videos/denpa/library`、Android はアプリの置き場の `files/denpa/media/encoded` に出来上がった録画が並びます。
 Windows・Mac・Android は、設定の「録画」の「保存先」で外付けのディスク (Windows は NAS も、Android は SD カード) に変えられます。
 Docker・Helm で別のディスクに移すときは、コンテナの中の場所は変えずにマウントを付け替えます。
 [config.md](config.md)・[library.md](library.md#置き場を別のディスクに移す)。
