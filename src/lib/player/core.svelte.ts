@@ -445,7 +445,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
   let awaiting = false;
   /** 詰まっているか。`<video>` は `waiting` から `playing` まで、canvas は詰まった次の刻みまで (`adapt`) */
   let stuck = false;
-  /** 段を下げた変換で GPU のエンコードが失敗し、サーバがソフトウェアに切り替えなかった AV1・H.265。段を下げるときの `playable` から外す */
+  /** 段を下げた変換で GPU のエンコードが失敗したコーデック (AV1・H.265 はソフトウェアに切り替えない)。段を下げるときの `playable` から外す */
   const rungOff = new Set<LiveCodec>();
   /** `encode`・`pinned` の断り書きと、最後に出した時刻。その状態が `ADAPT_HOLD` のあいだ来なければ消す */
   let standing: { text: string; at: number } | null = null;
@@ -2712,7 +2712,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
           !rungOff.has(codec)
         ) {
           /*
-           * 段を下げた変換で GPU のエンコードが失敗し、サーバがソフトウェアに切り替えなかった (`live.softwareFor`・`Session.softwareRoom`)。段を下げている間はそのコーデックを
+           * 段を下げた変換で GPU のエンコードが失敗した (AV1・H.265 はソフトウェアに切り替えない)。段を下げている間はそのコーデックを
            * `playable` から外し、同じ段をリクエストし直す (サーバが次のコーデックを選ぶ)
            */
           rungOff.add(codec);
