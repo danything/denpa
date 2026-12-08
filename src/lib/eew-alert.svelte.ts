@@ -8,7 +8,14 @@
 import { goto } from "$app/navigation";
 import { resolve } from "$app/paths";
 
-import { type Alerts, type Back, readNotice, shownAlerts, step } from "./eew";
+import {
+  type Alerts,
+  type Back,
+  type Held,
+  readNotice,
+  shownAlerts,
+  step,
+} from "./eew";
 import { playAlert } from "./sound";
 
 const KEY = "denpa-eew";
@@ -18,7 +25,18 @@ function load(): Alerts {
   try {
     const raw = sessionStorage.getItem(KEY);
     const value: unknown = raw === null ? null : JSON.parse(raw);
-    return typeof value === "object" && value !== null ? (value as Alerts) : {};
+    if (typeof value !== "object" || value === null) return {};
+    // 形の違う項目 (前のバージョンが置いたものなど) は捨てる
+    return Object.fromEntries(
+      Object.entries(value).filter(
+        ([, held]: [string, unknown]) =>
+          typeof held === "object" &&
+          held !== null &&
+          typeof (held as Held).received === "number" &&
+          ((held as Held).state === "warning" ||
+            (held as Held).state === "cancelled"),
+      ),
+    ) as Alerts;
   } catch {
     return {};
   }
@@ -36,6 +54,8 @@ function save(next: Alerts): void {
 let alerts = $state<Alerts>(load());
 /** 自動で消す時刻を跨ぐための時計 (出している間だけ進める。`shown`) */
 let clock = $state(Date.now());
+/** 音を鳴らし終えるのを待って、まだ切り替えていない `tag`。その間は「元に戻す」を出さない */
+let waiting = $state<string[]>([]);
 
 /** 出している文 (閉じていない・10 分たっていない)。受けた順 */
 export function eewShown() {
@@ -50,7 +70,11 @@ export function eewActive(): boolean {
 /** 「元に戻す」を出す `tag` (この画面で切り替え、まだ戻していないもののうち新しいもの) */
 export function eewUndoable(): string | null {
   const found = eewShown().findLast(
-    ([, held]) => held.tuned && !held.settled && held.back !== null,
+    ([tag, held]) =>
+      held.tuned &&
+      !held.settled &&
+      held.back !== null &&
+      !waiting.includes(tag),
   );
   return found?.[0] ?? null;
 }
@@ -79,8 +103,8 @@ export interface EewScreen {
   here: () => Back | null;
   /** 局を切り替える。ライブの画面は選局し、追っかけ・観る画面はライブへ移る */
   tune: (serviceId: number) => void;
-  /** ライブの局へ戻す。ライブの画面だけが選局で戻せる (ほかの画面は `live?service=` へ移る) */
-  backTo?: (serviceId: number) => boolean;
+  /** ライブの局へ戻す。ライブの画面は選局で戻す (同じページへの `goto` では局が替わらない)。無ければ `live?service=` へ移る */
+  backTo?: (serviceId: number) => void;
 }
 
 /**
@@ -89,11 +113,22 @@ export interface EewScreen {
  * 閉じるので、音を途中で切らないよう待つ (長くても 1.5 秒)
  */
 export function eewScreen(screen: EewScreen) {
+  /** 画面を離れたら、待っている切り替えをしない */
+  let alive = true;
   $effect(() => {
+    // ほかの画面にいる間に 10 分たったものを出さないよう、開いたときに時計を合わせる
+    const now = Date.now();
+    clock = now;
     // 出している間だけ時計を進め、10 分たったものを消す
-    if (shownAlerts(alerts, Date.now()).length === 0) return;
-    const timer = setInterval(() => (clock = Date.now()), 15_000);
+    if (shownAlerts(alerts, now).length === 0) return;
+    const timer = setInterval(() => {
+      clock = Date.now();
+      if (shownAlerts(alerts, clock).length === 0) clearInterval(timer);
+    }, 15_000);
     return () => clearInterval(timer);
+  });
+  $effect(() => () => {
+    alive = false;
   });
 
   function receive(payload: unknown): void {
@@ -117,7 +152,15 @@ export function eewScreen(screen: EewScreen) {
       ? playAlert(document.hidden)
       : Promise.resolve(false);
     const target = result.tune;
-    if (target !== null) void sounding.then(() => screen.tune(target));
+    if (target === null) return;
+    const tag = notice.tag;
+    waiting = [...waiting, tag];
+    void sounding.then(() => {
+      waiting = waiting.filter((t) => t !== tag);
+      // 鳴っている間に「元に戻す」「警報を閉じる」を押したか、画面を離れていれば切り替えない
+      if (!alive || alerts[tag]?.settled !== false) return;
+      screen.tune(target);
+    });
   }
 
   /** 「元に戻す」。前の局・前の録画の位置へ戻る */
@@ -130,7 +173,10 @@ export function eewScreen(screen: EewScreen) {
       void goto(resolve(back.path));
       return;
     }
-    if (screen.backTo?.(back.service) === true) return;
+    if (screen.backTo !== undefined) {
+      screen.backTo(back.service);
+      return;
+    }
     void goto(resolve(`live?service=${back.service}`));
   }
 

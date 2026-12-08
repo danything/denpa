@@ -4,6 +4,7 @@ import { MX, NHK } from "../fake/services";
 import {
   alertTones,
   audioRunning,
+  gotoListening,
   hookAlertSound,
   issueEew,
   sendEew,
@@ -34,7 +35,7 @@ test.describe("緊急地震速報 (ライブ)", () => {
   }) => {
     const path = await issueEew(page);
     await hookAlertSound(page);
-    await goto(page, `/live?service=${MX.id}`);
+    await gotoListening(page, `/live?service=${MX.id}`);
     await expect(page.locator(current)).toHaveAttribute(
       "data-service",
       String(MX.id),
@@ -43,10 +44,12 @@ test.describe("緊急地震速報 (ライブ)", () => {
     await page.keyboard.press("Shift");
     await expect.poll(() => audioRunning(page)).toBe(true);
 
-    await sendEew(request, path, { tag: "live-1", body: "強い揺れに警戒" });
+    await sendEew(request, path, { tag: "live-1", body: "千葉県北西部で地震" });
     const note = noteOf(page, "live-1");
     await expect(note).toContainText("緊急地震速報 (警報) 強い揺れに警戒");
-    await expect(note).toContainText("強い揺れに警戒");
+    await expect(note.getByTestId("eew-body")).toContainText(
+      "千葉県北西部で地震",
+    );
     await expect(page.locator(current)).toHaveAttribute(
       "data-service",
       String(NHK.id),
@@ -103,7 +106,7 @@ test.describe("緊急地震速報 (ライブ)", () => {
   }) => {
     const path = await issueEew(page);
     await hookAlertSound(page);
-    await goto(page, `/live?service=${MX.id}`);
+    await gotoListening(page, `/live?service=${MX.id}`);
     await expect(page.locator(current)).toHaveAttribute(
       "data-service",
       String(MX.id),

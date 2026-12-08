@@ -1,6 +1,6 @@
 import { NHK } from "../fake/services";
-import { issueEew, sendEew } from "./eew";
-import { expect, goto, recordOne, test } from "./helpers";
+import { gotoListening, issueEew, sendEew } from "./eew";
+import { expect, recordOne, test } from "./helpers";
 
 /**
  * **緊急地震速報 (警報) を受けた観る画面** (`eew-alert.svelte.ts`・docs/watch.md の「緊急地震速報」)。
@@ -13,7 +13,7 @@ test.describe("緊急地震速報 (観る画面)", () => {
   }) => {
     const { id } = await recordOne(page, request);
     const path = await issueEew(page);
-    await goto(page, `/watch/${id}`);
+    await gotoListening(page, `/watch/${id}`);
     await expect(page.getByTestId("watch-side")).toBeAttached();
 
     await sendEew(request, path, { tag: "watch-1", body: "録画から移る" });

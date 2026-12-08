@@ -85,7 +85,7 @@ interface Through {
 export class Outlet {
   /** ここへ繋ぐ。音量 (`level`) を掛ける */
   readonly input: GainNode;
-  /** 緊急地震速報の音の入口 (`alert`)。音量を掛けずにリミッタへ繋ぐ (`input` は音量 0 で gain が 0 になる) */
+  /** 緊急地震速報の音の入力 (`alert`)。音量を掛けずにリミッタへ繋ぐ (`input` は音量 0 で gain が 0 になる) */
   private readonly alertInput: GainNode;
   /** リミッタが足す大きさを打ち消す (`limiterTrim`)。鳴らす先を差し替えるのはここの後ろ */
   private readonly tail: GainNode;

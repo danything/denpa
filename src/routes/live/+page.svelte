@@ -314,14 +314,15 @@
     const found = channels.find((c) => c.id === serviceId);
     return found !== undefined && select(found);
   }
+  function openService(serviceId: number): void {
+    if (!tuneService(serviceId))
+      location.assign(resolve(`live?service=${serviceId}`));
+  }
   const eew = eewScreen({
     watching: () => player.tuned?.serviceId ?? null,
     here: () => (current === undefined ? null : { service: current.id }),
-    tune: (serviceId) => {
-      if (!tuneService(serviceId))
-        location.assign(resolve(`live?service=${serviceId}`));
-    },
-    backTo: tuneService,
+    tune: openService,
+    backTo: openService,
   });
 
   /**

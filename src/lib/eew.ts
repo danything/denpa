@@ -101,7 +101,7 @@ export function prune(alerts: Alerts, now: number): Alerts {
 
 /**
  * **通知を受けて、持つものと、鳴らすか・切り替えるかを決める。** 切り替えるときは、その `tag` を切り替え済みにしておく
- * (戻る先 `back` は呼ぶ側が入れる。いま観ているものを知っているのは画面)
+ * (戻る先 `back` は呼ぶ側が入れる。いま観ているものは画面から引く)
  */
 export function step(alerts: Alerts, notice: EewNotice, scene: Scene): Step {
   const kept = prune(alerts, scene.now);
@@ -128,7 +128,14 @@ export function step(alerts: Alerts, notice: EewNotice, scene: Scene): Step {
   if (notice.replay) {
     // 閉じた `tag` は出さない。持っている文は、手元が警報で届いたのが取消のときだけ替える
     if (held?.closed) return none();
-    if (held === undefined) return none(put({ ...fresh, reason: null }));
+    if (held === undefined) {
+      // 消す時刻は発表から数える (サーバも受けてから 10 分持つので、受けた時刻から数えると最長 20 分出る)
+      const announced = Date.parse(notice.at);
+      const received = Number.isFinite(announced)
+        ? Math.min(announced, scene.now)
+        : scene.now;
+      return none(put({ ...fresh, reason: null, received }));
+    }
     if (held.state === "warning" && notice.state === "cancelled")
       return none(put({ ...held, state: "cancelled", body: notice.body }));
     return none();

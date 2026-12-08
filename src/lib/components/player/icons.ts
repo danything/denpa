@@ -13,7 +13,7 @@ export type IconShape = Component<SvelteHTMLElements["svg"]>;
 export { default as DATA } from "~icons/denpa/data";
 /** 音声を選ぶ (主・副・二か国語) */
 export { default as AUDIO } from "~icons/lucide/audio-lines";
-/** 緊急地震速報の「警報を閉じる」。閉じた鈴 */
+/** 緊急地震速報の「警報を閉じる」。音を消したベル */
 export { default as BELL_OFF } from "~icons/lucide/bell-off";
 /** 切り抜き (いまの 1 コマをサーバに保存する) */
 export { default as CAMERA } from "~icons/lucide/camera";

@@ -3,7 +3,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, goto } from "./helpers";
 
 /**
- * 緊急地震速報のスペック (`73-eew`・`74-eew-*`) で使う道具。URL を発行し、sonae と同じ形の本文を送る
+ * 緊急地震速報のスペック (`73-eew`・`74-eew-*`) で使う道具。URL を発行し、sonae と同じ形式の本文を送る
  */
 
 /** 設定の「連携」で URL を発行し、パス (`/api/eew/<秘密>`) を返す。発行してあれば消してから */
@@ -100,4 +100,16 @@ export function audioRunning(page: Page): Promise<boolean> {
       (context) => context.state === "running",
     ),
   );
+}
+
+/**
+ * `url` を開き、`api/events` に繋がるまで待つ。繋がる前に送った警報は、繋がったときに `replay` (切り替えない) で届くため。
+ * 開く前に待ち始める (ハイドレーションのあとに `$effect` が繋ぐ)
+ */
+export async function gotoListening(page: Page, url: string): Promise<void> {
+  const listening = page.waitForResponse((res) =>
+    new URL(res.url()).pathname.endsWith("/api/events"),
+  );
+  await goto(page, url);
+  await listening;
 }
