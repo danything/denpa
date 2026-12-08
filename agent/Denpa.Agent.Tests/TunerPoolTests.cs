@@ -244,7 +244,10 @@ public class TunerPoolTests
             await Assert.That(a.Closed).IsTrue();
             await Assert.That(a.ClosedWhileBusy).IsEqualTo(0);
             await Assert.That(a.UsedAfterClose).IsEqualTo(0);
-            await Assert.That(await Drain(sink, cancel)).IsEqualTo("チューナーの設定が変わりました");
+            var reason = await Drain(sink, cancel);
+            await Assert.That(reason).IsEqualTo("チューナーの設定が変わりました");
+            // 送る前にこれで終えたら 409 で返す (Program.cs)
+            await Assert.That(TunerPool.Withdrawn(reason!)).IsTrue();
         }
         finally
         {
