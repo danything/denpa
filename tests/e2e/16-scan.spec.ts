@@ -6,7 +6,7 @@ import { expect, goto, syncEpg, test } from "./helpers";
  *
  * **総当たりを回すのは denpa。** 選局はエージェントにリクエストするが、NIT と SDT を
  * 読み取って局名を取るのはこちらで、見つけた顔ぶれをエージェントに預ける。
- * ここは 13〜62ch を本当に 1 つずつ開いていて、偽の放送にあるのは T16 と T21 だけ。
+ * ここは 13〜62ch を本当に 1 つずつ開いていて、偽の放送にあるのは T16・T21・T27 だけ。
  * チューナーの台数と種別の設定は `16-scan-tuners`。
  */
 test.describe("設定のチューナーとチャンネル", () => {
@@ -44,7 +44,7 @@ test.describe("設定のチューナーとチャンネル", () => {
     // 総当たりなので、どこまで進んだかを割合で出せる (地上波は 13〜62ch)
     await expect(card.getByTestId("scan-count")).toContainText("50 / 50");
     // 受信できた分だけ数える。信号が無かった分は数に入らない
-    await expect(card.getByTestId("scan-found")).toContainText("2");
+    await expect(card.getByTestId("scan-found")).toContainText("3");
     await expect(card.getByTestId("scan-log")).toContainText("2 局");
   });
 

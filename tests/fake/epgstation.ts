@@ -52,8 +52,8 @@ const DEFAULT_MODE: FakeMode = {
 
 /** denpa の偽の放送にある局 (TOKYO MX。`tests/fake/services.ts`) */
 export const KNOWN_CHANNEL = 3239123608;
-/** denpa の知らない局。名前は `/channels` から写す */
-const UNKNOWN_CHANNEL = 3273601024;
+/** denpa の知らない局 (偽の放送に無い ONID 32737・SID 1032)。名前は `/channels` から写す */
+const UNKNOWN_CHANNEL = 3273701032;
 
 const START = Date.UTC(2026, 8, 1, 12, 0, 0);
 const MINUTE = 60_000;
@@ -462,13 +462,13 @@ export function startFakeEpgstation(
           },
           {
             id: UNKNOWN_CHANNEL,
-            serviceId: 1024,
-            networkId: 32736,
+            serviceId: 1032,
+            networkId: 32737,
             name: "どこかのテレビ",
             halfWidthName: "どこかのテレビ",
             hasLogoData: false,
             channelType: "GR",
-            channel: "27",
+            channel: "28",
           },
         ]);
       }

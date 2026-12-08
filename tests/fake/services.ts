@@ -142,6 +142,23 @@ const TEST_SERVICES: FakeService[] = [
     noPrograms: true,
   },
   /*
+   * 関東の NHK総合 (service_id 1024)。緊急地震速報で切り替える先 (`server/eew.ts` の `nhkServices`。実況の対応表で jk1 に当たる)。
+   * ほかのテストが数える番組の本数を変えないよう番組は載せない (本チャンネルなので、番組が無くてもライブに出る)。
+   * リモコン番号は本物の 1 ではなく 12 にして、ライブの一覧の先頭を MX のままにする (一覧の先頭を開くテストが多い)
+   */
+  {
+    id: 3273601024,
+    serviceId: 1024,
+    networkId: 0x7fe0,
+    name: "ＮＨＫ総合１・東京",
+    type: "GR",
+    channel: "T27",
+    slotMs: 30 * 60_000,
+    serviceType: 1,
+    noPrograms: true,
+    remoteKey: 12,
+  },
+  /*
    * ケーブル (ISDB-C。種別 CATV) の局。**既定のチャンネルには入れない** (偽エージェントの `saved`)。
    * 受けられる機材 (`it930x:`) で CATV を選び、スキャンしたときだけ入る (`65-catv.spec.ts`)。搬送波は 5 つ。
    * - QC20 … BS の再送信 (ネットワーク ID 4)。TSMF ではない搬送波
@@ -253,6 +270,10 @@ export const MX = TEST_SERVICES[0]!;
 export const FUJI = TEST_SERVICES[1]!;
 export const BS11 = TEST_SERVICES[3]!;
 export const BS_NO_LOGO = TEST_SERVICES[4]!;
+/** 関東の NHK総合 (緊急地震速報で切り替える先) */
+export const NHK = TEST_SERVICES.find(
+  (s) => s.serviceId === 1024 && s.type === "GR",
+)!;
 export const SKY_TEST = TEST_SERVICES.find((s) => s.type === "SKY")!;
 const catv = (channel: string) =>
   TEST_SERVICES.find((s) => s.type === "CATV" && s.channel === channel)!;

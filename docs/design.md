@@ -141,7 +141,7 @@
 - **ブラウザが描く部品もテーマに合わせる** (`color-scheme`)
   - 例: プルダウンの一覧・スクロールバー・日付の選び方が、暗いテーマで白く出ない
 - **映像の上はテーマで変えない** (舞台はいつも黒い)
-  - 例: 舞台の地 `--dp-video` (黒)・字 `--dp-on-video`・少し控えた字 `--dp-on-video-soft`・控えた字 `--dp-on-video-muted`・指を乗せた地 `--dp-on-video-hover`・オン `--dp-on-video-on` (空色)・戻せないものの 2 回目と「今」 `--dp-on-video-danger` (赤)・
+  - 例: 舞台の地 `--dp-video` (黒)・字 `--dp-on-video`・少し控えた字 `--dp-on-video-soft`・控えた字 `--dp-on-video-muted`・指を乗せた地 `--dp-on-video-hover`・オン `--dp-on-video-on` (空色)・戻せないものの 2 回目と「今」と緊急地震速報の文 `--dp-on-video-danger` (赤)・
     焦点の線 `--dp-video-focus`・暗い面の元の色 `--dp-video-panel`・メニューの面 `--dp-video-menu`・その影 `--dp-video-shadow`・アイコンと字の小さな影 `--dp-on-video-ink`・つまみの入れたぶん `--dp-video-fill`・覆い `--dp-video-veil` (濃いほうは `--dp-video-veil-strong`)・再生位置のバーの CM の所 `--dp-video-cm` (観たところは `--dp-video-cm-played`)
   - 例: 焦点の線は主の色 (azure-550 `#0172ad`) を固定で書く。黒い舞台の上で 4.0:1、白い映像の上で 5.2:1。暗いテーマの主の色 (`#01aaff`) は白い映像の上で 2.6:1 しかない
   - 例: テーブルトップの下の段 (3 章) は黒い地。右の列はテーマにかかわらず暗いテーマの色で描く (`data-theme="dark"`)。敷く反射の明るさはアンビエントの光と同じ上限で、上の控えた字も 4.5:1 を保つ
