@@ -43,7 +43,8 @@ test.describe("緊急地震速報の URL", () => {
     });
     expect(bad.status()).toBe(400);
 
-    await goto(page, "/settings/integrations#eew");
+    // ハッシュだけ違う URL へは読み直さないので、ハッシュ無しで開き直す
+    await goto(page, "/settings/integrations");
     await expect(section.getByTestId("eew-received")).not.toContainText(
       "まだ受けていません",
     );
