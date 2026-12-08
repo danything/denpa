@@ -445,7 +445,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
   let awaiting = false;
   /** 詰まっているか。`<video>` は `waiting` から `playing` まで、canvas は詰まった次の刻みまで (`adapt`) */
   let stuck = false;
-  /** 段を下げた変換で GPU のエンコードが失敗し、サーバがソフトウェアに切り替えなかったコーデック (AV1・H.265)。段を下げるときの `playable` から外す */
+  /** 段を下げた変換を GPU で出せず、サーバがソフトウェアでも出さなかったコーデック (AV1・H.265)。段を下げるときの `playable` から外す */
   const rungOff = new Set<LiveCodec>();
   /** `encode`・`pinned` の断り書きと、最後に出した時刻。その状態が `ADAPT_HOLD` のあいだ来なければ消す */
   let standing: { text: string; at: number } | null = null;
@@ -2039,7 +2039,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
 
   /**
    * 段を動かせるか (段を下げた変換を受け取れるか)。受け取れるコーデックが無い (MSE の無い端末・互換モードを打ち切った)、
-   * 互換モードで H.264 を描けない、ときは動かせない。段を下げた先は、GPU でもソフトウェアでも AV1 をその段で
+   * 互換モードで H.264 を描けないときは動かせない。段を下げた先は、GPU でもソフトウェアでも AV1 をその段で
    * 出せなければ H.264 になる (`server/live.ts` の `rungCodec`)
    */
   function canStep(): boolean {
@@ -2712,7 +2712,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
           !rungOff.has(codec)
         ) {
           /*
-           * 段を下げた変換で GPU のエンコードが失敗し、サーバがソフトウェアに切り替えなかった (AV1・H.265)。段を下げている間はそのコーデックを
+           * 段を下げた変換を GPU で出せず、サーバがソフトウェアでも出さなかった (AV1・H.265)。段を下げている間はそのコーデックを
            * `playable` から外し、同じ段をリクエストし直す (サーバが次のコーデックを選ぶ)
            */
           rungOff.add(codec);

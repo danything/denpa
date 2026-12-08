@@ -1521,7 +1521,7 @@ export function uhdRealtime(
 }
 
 /**
- * **GPU でエンコードできるかだけを見る** (段を下げるときのコーデック選び `rungCodec`・観る画面の `playback.missingStart`)。
+ * **GPU でエンコードできるかだけを見る** (`liveCodec`・遅れたときに軽くするかの判定 `lighten`・観る画面の `playback.missingStart` など)。
  * `pickLiveHw` と同じ決め方だが、順番 (`liveTurn`) は進めない。見るたびに進めると、実際に起こすエンコードの GPU の振り分けがずれる
  */
 export function liveHwAvailable(
