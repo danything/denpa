@@ -175,7 +175,7 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
 ファイルはブラウザでダウンロードされます。録画のフォルダ (`~/Movies/denpa/library`・`~/Movies/denpa/recorded`) は自分で写します
 ([migrate.md](migrate.md#別の機械へ移す))。
 録画が外付けの HDD (ボリュームの直下の `denpa`) にあり、新しい機械も Mac か Windows なら、HDD を新しい機械に挿し、
-取り込む前に保存先に選べば写さずに済みます ([migrate.md](migrate.md#hdd-を挿して保存先に選ぶ))。Windows と行き来するなら HDD は exFAT にします
+取り込む前に保存先に選べば写さずに済みます ([migrate.md](migrate.md#hdd-を挿して保存先に選ぶ))。Windows と行き来するなら HDD は exFAT にします。
 
 ## Linux と違うところ
 

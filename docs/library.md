@@ -91,9 +91,9 @@ Windows だけは、家の LAN の中の NAS の共有を `\\<NAS>\<共有>\…`
   確かめたあとで名前の向き先を変えられることは防ぎきれません ([auth.md](auth.md#残る危険))
 - Mac は外付けのディスクに書くのにフルディスクアクセスが要ることがあります (推定)。書けなければ、確かめた結果に足し方が出ます。Mac の NAS は選べません
 
-Mac と Windows の最初の置き場は、インストーラが決めるフォルダ (`~/Movies/denpa/library`・`~/Videos/denpa/library`) です。
-`denpa.env` に `ENCODED_DIR` を書いても効きません ([install-mac.md](install-mac.md#環境変数を足す-denpaenv)・[install-windows.md](install-windows.md#環境変数を足す-denpaenv))。
-ここが最初の場所で、設定の一覧では「この PC (最初の場所)」の行です。選ぶと最初の場所に戻し、`library.json` を消します。
+最初の置き場は、Mac と Windows はインストーラが決めるフォルダ (`~/Movies/denpa/library`・`~/Videos/denpa/library`)、Android はアプリの置き場の `files/denpa/media/encoded` です。
+`denpa.env` に `ENCODED_DIR` を書いても効きません ([install-mac.md](install-mac.md#環境変数を足す-denpaenv)・[install-windows.md](install-windows.md#環境変数を足す-denpaenv)・[install-android.md](install-android.md#環境変数を足す-denpaenv))。
+ここが最初の場所で、設定の一覧では「この PC (最初の場所)」(Android は「この端末 (最初の場所)」) の行です。選ぶと最初の場所に戻し、`library.json` を消します。
 
 #### 移すとき
 

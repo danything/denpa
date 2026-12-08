@@ -29,7 +29,7 @@
 #                                         SYSTEM と管理者 (本体のタスクをユーザーで動かすなら、そのユーザーも) だけが読み書きできる
 #   ~/denpa (DENPA_HOME)                  エージェントの config/ (tls\pair-token は denpa とエージェントが組むときの合言葉。無いときだけ作る)・
 #                                         ログ (denpa.log・denpa-agent.log)
-#   ~/Videos/denpa/{recorded,library}     元の TS と出来上がった録画
+#   ~/Videos/denpa/{recorded,library}     元の TS と出来上がった録画。出来上がった録画は設定の「録画」の「保存先」で別のドライブや NAS に変えられる
 #
 # 環境変数: DENPA_VERSION (v1.2.3 のように。既定は最新のリリース。CI はコミットを渡す)、DENPA_HOME、
 # DENPA_AGENT_ZIP・DENPA_SERVER_ZIP (手元でビルドしたエージェント・本体の zip を絶対パスで。CI と開発用)
@@ -796,7 +796,8 @@ function Register-Server([string]$Ref, [string]$Token, [pscredential]$Credential
     Set-DataDir $sid
     if ($sid) {
         if (-not (Test-Path -LiteralPath $ServerLog)) { New-Item -ItemType File -Path $ServerLog | Out-Null }
-        # 置き場がリンク (NAS へ向けた mklink /D) なら触らない。リンク先の権限は NAS の側で決める
+        # 置き場がリンク (前のバージョンの手順で NAS へ向けた mklink /D) なら触らない。リンク先の権限は NAS の側で決める。
+        # 設定の「保存先」で選んだ場所 (library.json) の権限も触らない (docs/install-windows.md)
         foreach ($path in "$Media\recorded", "$Media\library", $ServerLog) {
             if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
             Grant-Modify $path $sid

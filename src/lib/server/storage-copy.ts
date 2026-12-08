@@ -1,4 +1,4 @@
-import { mkdirSync, unlinkSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import {
   type FileHandle,
   open,
@@ -173,15 +173,5 @@ export async function placeFile(from: string, to: string): Promise<void> {
     console.warn(
       `[storage] 置いた元の TS を消せませんでした (${from}): ${error}`,
     );
-  }
-}
-
-/** 同期で消す (無ければ何もしない) */
-export function unlinkQuiet(path: string): boolean {
-  try {
-    unlinkSync(path);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT";
   }
 }

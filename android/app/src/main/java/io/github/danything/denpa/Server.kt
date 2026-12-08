@@ -104,7 +104,8 @@ internal object Server {
         "DENPA_VERSION" to denpaVersion(packageInfo(context).versionName),
         "DENPA_DB" to File(home, "data/denpa.db").path,
         "MEDIA_DIR" to File(home, "media").path,
-        // エージェントには MEDIA_DIR だけを渡す。元の TS とエンコード済みの置き場も MEDIA_DIR の下に固定し、本体とエージェントで食い違わないようにする
+        // エージェントには MEDIA_DIR だけを渡す。元の TS とエンコード済みの置き場も MEDIA_DIR の下に固定し、本体とエージェントで食い違わないようにする。
+        // ENCODED_DIR は最初の場所。設定の「保存先」で SD カードを選ぶと、本体は DENPA_DB の隣の library.json に書かれた場所を ENCODED_DIR より優先して使う (エージェントは library.json を読まない)
         "RAW_DIR" to File(home, "media/raw").path,
         "ENCODED_DIR" to File(home, "media/encoded").path,
         "MPEG2_DIR" to File(dir, "mpeg2").path,
