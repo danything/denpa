@@ -880,7 +880,8 @@ test.describe("ライブ視聴", () => {
     const last = channels.last();
     const picked = await last.getAttribute("data-channel");
     await last.click();
-    await expect(page.getByTestId("live-title")).toBeVisible();
+    // 最後の局 (NHK総合) は番組を載せていないので、タイトルではなく選局中の印で待つ
+    await expect(last).toHaveAttribute("data-current", "true");
 
     await goto(page, "/live");
     const row = page.locator(

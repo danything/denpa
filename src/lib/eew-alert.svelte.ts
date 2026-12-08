@@ -157,8 +157,13 @@ export function eewScreen(screen: EewScreen) {
     waiting = [...waiting, tag];
     void sounding.then(() => {
       waiting = waiting.filter((t) => t !== tag);
-      // 鳴っている間に「元に戻す」「警報を閉じる」を押したか、画面を離れていれば切り替えない
-      if (!alive || alerts[tag]?.settled !== false) return;
+      const held = alerts[tag];
+      if (held === undefined || held.settled) return;
+      // 鳴っている間に取消を受けたか、画面を離れていれば切り替えない。切り替えなかったので「元に戻す」も出さない
+      if (!alive || held.state !== "warning") {
+        save({ ...alerts, [tag]: { ...held, tuned: false, back: null } });
+        return;
+      }
       screen.tune(target);
     });
   }

@@ -117,6 +117,28 @@ describe("閉じた・取消・replay", () => {
     ).toBe("cancelled");
   });
 
+  test("replay で初めて受けた文は、発表から 10 分で消す", () => {
+    const at = "2026-12-08T03:00:00.000Z";
+    const now = Date.parse(at) + 5 * 60_000;
+    const shown = step({}, notice({ replay: true, tune: false, at }), {
+      ...scene,
+      now,
+    }).alerts;
+    expect(shown["eew:1"]?.received).toBe(Date.parse(at));
+    expect(shownAlerts(shown, Date.parse(at) + EEW_KEEP_MS)).toEqual([]);
+    // 発表の時刻が読めなければ受けた時刻、端末の時刻より先なら端末の時刻
+    expect(
+      step({}, notice({ replay: true, at: "x" }), { ...scene, now }).alerts[
+        "eew:1"
+      ]?.received,
+    ).toBe(now);
+    expect(
+      step({}, notice({ replay: true, at }), { ...scene, now: 0 }).alerts[
+        "eew:1"
+      ]?.received,
+    ).toBe(0);
+  });
+
   test("10 分たった tag は消え、また初めての警報として扱う", () => {
     const first = step({}, notice(), scene).alerts;
     expect(shownAlerts(first, NOW + EEW_KEEP_MS)).toEqual([]);

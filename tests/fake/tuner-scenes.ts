@@ -8,7 +8,7 @@
  * - `agent/conformance.test.ts` は本物のエージェントに開かせて、入ったチューナーの `rank` を見る
  * - `src/lib/server/conflict.test.ts` は denpa のなぞり方 (`placements`) で同じ答えになるかを見る
  *
- * 偽の放送にいるのは地上波 T16・T21、衛星 BS11:18000・BS03:16432 だけ (`tests/fake/services.ts`)。
+ * 偽の放送にいるのは地上波 T16・T21・T27、衛星 BS11:18000・BS03:16432 だけ (`tests/fake/services.ts`)。
  */
 
 interface SceneTuner {
