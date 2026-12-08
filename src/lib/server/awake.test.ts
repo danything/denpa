@@ -21,7 +21,7 @@ describe("holdAwake (Windows)", () => {
       expect(await holdAwake(true, "win32", getSet)).toBe(true);
       expect(await holdAwake(true, "win32", getSet)).toBe(true);
       expect(await holdAwake(false, "win32", getSet)).toBe(true);
-      // 解いたあとは伝え直さない
+      // スリープの抑止をやめたあとは伝え直さない
       expect(await holdAwake(false, "win32", getSet)).toBe(true);
     } finally {
       console.log = log;
