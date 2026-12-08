@@ -445,7 +445,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
   let awaiting = false;
   /** 詰まっているか。`<video>` は `waiting` から `playing` まで、canvas は詰まった次の刻みまで (`adapt`) */
   let stuck = false;
-  /** 段を下げた変換で GPU のエンコードが失敗したコーデック (AV1・H.265 はソフトウェアに切り替えない)。段を下げるときの `playable` から外す */
+  /** 段を下げた変換を GPU で出せず、サーバがソフトウェアでも出さなかったコーデック (AV1・H.265)。段を下げるときの `playable` から外す */
   const rungOff = new Set<LiveCodec>();
   /** `encode`・`pinned` の断り書きと、最後に出した時刻。その状態が `ADAPT_HOLD` のあいだ来なければ消す */
   let standing: { text: string; at: number } | null = null;
@@ -928,7 +928,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     upAsk = null;
     /*
      * 互換モードで H.264 を描けない (打ち切って MPEG-2 に移った・VideoDecoder が H.264 を持たない)。段を下げた先は、
-     * GPU でエンコードできるものが無ければソフトウェアの H.264 になる (`server/live.ts` の `rungCodec`) ので描けない
+     * GPU でもソフトウェアでも AV1 をその段で出せなければ H.264 になる (`server/live.ts` の `rungCodec`) ので描けない
      */
     if (!canStep()) return;
     /*
@@ -2039,8 +2039,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
 
   /**
    * 段を動かせるか (段を下げた変換を受け取れるか)。受け取れるコーデックが無い (MSE の無い端末・互換モードを打ち切った)、
-   * 互換モードで H.264 を描けない、ときは動かせない。段を下げた先は、GPU でエンコードできるものが無ければ
-   * ソフトウェアの H.264 になる (`server/live.ts` の `rungCodec`)
+   * 互換モードで H.264 を描けないときは動かせない。段を下げた先は、GPU でもソフトウェアでも AV1 をその段で
+   * 出せなければ H.264 になる (`server/live.ts` の `rungCodec`)
    */
   function canStep(): boolean {
     const list = playable();
@@ -2101,7 +2101,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     });
   }
 
-  /** H.265 を使えるか。4K の局は放送の HEVC の詰め替えを再生できるか、TS の局はサーバが GPU でエンコードできて受け取れるか */
+  /** H.265 を使えるか。4K の局は放送の HEVC の詰め替えを再生できるか、追っかけでない TS の局はサーバがその場でエンコードできて (`options.hevc`) 受け取れるか */
   function hevcCan(): boolean {
     if (compat || hevcGaveUp) return false;
     if (broadcastKind() === "hevc") return broadcastHevc === true;
@@ -2712,7 +2712,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
           !rungOff.has(codec)
         ) {
           /*
-           * 段を下げた変換で GPU のエンコードが失敗した (AV1・H.265 はソフトウェアに切り替えない)。段を下げている間はそのコーデックを
+           * 段を下げた変換を GPU で出せず、サーバがソフトウェアでも出さなかった (AV1・H.265)。段を下げている間はそのコーデックを
            * `playable` から外し、同じ段をリクエストし直す (サーバが次のコーデックを選ぶ)
            */
           rungOff.add(codec);
@@ -2727,7 +2727,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
           broadcastKind() === "mpeg2"
         ) {
           /*
-           * H.265 でリクエストして失敗した (サーバが GPU でエンコードできなかった。ソフトウェアには切り替えられない)。
+           * H.265 でリクエストして失敗した (サーバが GPU でエンコードできず、ソフトウェアにも切り替えなかった)。
            * この画面を開いている間は H.265 をやめて、次の形式でリクエストし直す (`decideFormat`)。
            * 4K の局の `hevc` は詰め替えで GPU を使わないので、エラーは形式のせいではない。ここには入れない
            */
