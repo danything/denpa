@@ -210,7 +210,7 @@ ARG SVT_AV1_VERSION=v4.3.0
 # 配布物は xiph のもの (GitHub の tar には組むときに生成するファイルが無い)
 # renovate: datasource=github-tags depName=xiph/opus extractVersion=^v(?<version>.*)$
 ARG OPUS_VERSION=1.6.1
-# x265 も**ソースから組んで libavcodec に静的に繋ぐ**。ライブと追っかけ再生で、AV1 を再生できない端末に送る H.265 に使う
+# x265 も**ソースから組んで libavcodec に静的に繋ぐ**。ライブとその場の変換で、AV1 を再生できない端末に送る H.265 に使う
 # (録画には使わない)。Debian の libx265 は libnuma を繋いで組まれていて、コンテナの中では NUMA のノードにスレッドを
 # 割り当てられず、スレッドの束を作らずに 1 本で動く (`No thread pool allocated, --wpp disabled`。trixie のコンテナで確かめた)。
 # libnuma を外して組むと、使えるコアの数だけスレッドを作る。ライブは 8 ビットで出すので、8 ビットだけを組む
@@ -244,7 +244,7 @@ COPY patches/ /patches/
 # - lavfi の入力 (GPU の試しの素材) は wrapped_avframe で届くので、その「デコーダ」も要る。
 #   pcm_s16le のデコーダは lavfi の音 (sine) を受ける。データ放送だけの局のライブの無音 (live.ts の SILENCE) と、イメージの確かめで使う
 # - エンコーダ: wrapped_avframe と pcm_s16le は `-f null` の既定。mpeg2video は GPU の試しの素材、mjpeg はサムネイル、
-#   rawvideo は CM 検出のロゴのコマ。libx265 はライブと追っかけ再生で、AV1 を再生できない端末に送る H.265 にだけ使う。
+#   rawvideo は CM 検出のロゴのコマ。libx265 はライブとその場の変換で、AV1 を再生できない端末に送る H.265 にだけ使う。
 #   録画は H.265 を GPU でだけエンコードする (docs/encode.md「録画の H.265 は GPU でだけエンコードする」)。組んだあとに libx265 があるかも見る。
 #   nvenc は amd64、rkmpp は arm64 だけで、相手の arch では configure が黙って外す
 # - パーサ: demuxer が頼るのに configure が自分で足さないもの。画像の *_pipe は区切りをパーサに任せる
