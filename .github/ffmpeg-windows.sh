@@ -7,10 +7,10 @@
 # **バージョンと組む部品は Dockerfile の `ffmpeg` 段から読む** (Renovate が上げるのはそちらだけ。
 # 部品の一覧を 2 か所に書くと、片方に足し忘れる)。読むのは FFMPEG_VERSION・SVT_AV1_VERSION・OPUS_VERSION と、
 # `--enable-<種類>=<名前の並び>` の行。Windows に無いもの (VA-API・Rockchip MPP のエンコーダとフィルタ) は
-# configure が黙って外す。libx265 も Windows では `--enable-libx265` を付けないので同じ。NVENC (h264_nvenc など) は Dockerfile の一覧にあるので、Windows でも組まれる。
+# configure が黙って外す。NVENC (h264_nvenc など) は Dockerfile の一覧にあるので、Windows でも組まれる。
 # patches/ の直しも Linux と同じく当てる。
 #
-# Linux と同じく、SVT-AV1 と Opus はソースから組んで libavcodec に静的に繋ぎ、x264・dav1d・zimg は配布物
+# Linux と同じく、SVT-AV1 と Opus はソースから組んで libavcodec に静的に繋ぎ、x264・x265・dav1d・zimg は配布物
 # (MSYS2 のパッケージの DLL。Linux は Debian のもの) を使う。MSYS2 に opus・svt-av1 のパッケージが入っていると、組むときに
 # そちらの DLL に繋がる。そのため x264 は CLI のパッケージ (MSYS2 の ffmpeg を通して opus・svt-av1 も入れる) ではなく、
 # ライブラリだけの libx264 を入れる (.github/workflows/windows-server.yml。zip に入る DLL は、そこの bundle で決めた一覧と比べる)。
@@ -149,6 +149,7 @@ mkdir "$work/build-ffmpeg" && cd "$work/build-ffmpeg"
   --enable-libopus \
   --enable-libsvtav1 \
   --enable-libx264 \
+  --enable-libx265 \
   --enable-libdav1d \
   --enable-libzimg \
   "${gpu[@]}" \
@@ -247,7 +248,7 @@ while [ "${#queue[@]}" -gt 0 ]; do
 done
 
 # MSYS2 から写した DLL と、静的に繋いだ MSYS2 のライブラリのパッケージの、ライセンスの文書とバージョン
-for lib in lib/libx264.a lib/libdav1d.a lib/libzimg.a lib/libz.a lib/libwinpthread.a lib/libvpl.a include/ffnvcodec/nvEncodeAPI.h include/AMF/core/Version.h; do
+for lib in lib/libx264.a lib/libx265.a lib/libdav1d.a lib/libzimg.a lib/libz.a lib/libwinpthread.a lib/libvpl.a include/ffnvcodec/nvEncodeAPI.h include/AMF/core/Version.h; do
   if [ -e "/ucrt64/$lib" ]; then from_msys+=("/ucrt64/$lib"); fi
 done
 : > "$out/licenses/msys2-packages.txt"
@@ -268,8 +269,8 @@ for file in "${from_msys[@]}"; do
     name=${name%-git}
     mapfile -t texts < <(find /ucrt64/share/licenses -type f -ipath "*/${name}*/*" 2>/dev/null || true)
   fi
-  # x264 は MSYS2 のパッケージに文書が入っていない。ライセンスは GPL-2.0-or-later だけなので、FFmpeg のソースにある GPLv2 の文を置く
-  if [ "${#texts[@]}" -eq 0 ] && [ "${name:-}" = x264 ]; then texts=("$work/ffmpeg/COPYING.GPLv2"); fi
+  # x264 と x265 は MSYS2 のパッケージに文書が入っていない。どちらも GPL-2.0-or-later なので、FFmpeg のソースにある GPLv2 の文を置く
+  if [ "${#texts[@]}" -eq 0 ] && { [ "${name:-}" = x264 ] || [ "${name:-}" = x265 ]; }; then texts=("$work/ffmpeg/COPYING.GPLv2"); fi
   # zimg も MSYS2 のパッケージに文書が入っていない。上流の同じバージョンのタグ (release-<バージョン>) から COPYING (WTFPL) を取る
   if [ "${#texts[@]}" -eq 0 ] && [ "${name:-}" = zimg ]; then
     version=$(pacman -Q "$pkg" | awk '{ print $2 }')
@@ -307,5 +308,7 @@ export PATH="/c/Windows/System32:/c/Windows"
   exit 1
 }
 ./ffmpeg.exe -hide_banner -loglevel error -f lavfi -i testsrc2=s=320x240:r=30:d=1 -c:v libx264 -f null -
+# lookahead-slices=0 はライブの引数 (live.ts) と同じ。320x240 のように 720p より低いと、x265 がこれを切って警告を出すため、先に切る
+./ffmpeg.exe -hide_banner -loglevel error -f lavfi -i testsrc2=s=320x240:r=30:d=1 -c:v libx265 -x265-params lookahead-slices=0 -f null -
 ./ffmpeg.exe -hide_banner -loglevel error -c:v libdav1d -i "$work/av1.mkv" -f null -
 /usr/bin/ls -la "$out"
