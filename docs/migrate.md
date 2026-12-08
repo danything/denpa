@@ -435,7 +435,7 @@ Mac と Windows なら denpa を止めて、`denpa.env` と同じフォルダの
   選んだ場所 (DB の隣の `library.json`) は書き出しに入りません。新しい機械が Windows か Mac なら、その HDD を挿して保存先に選べば写さずに済みます
   ([HDD を挿して保存先に選ぶ](#hdd-を挿して保存先に選ぶ))。Android の保存先 (SD カードのアプリだけの置き場) は選べないので、表の場所へ写します
 - Docker Compose なら、写した場所を `compose.override.yml` で `/media/encoded`・`/media/raw` に重ねます
-  ([置き場を別のディスクに移す](library.md#置き場を別のディスクに移す) と同じ。エージェントも `/media/raw` を見るので両方)。
+  ([マウントを付け替える](library.md#マウントを付け替える-dockerhelm) と同じ。エージェントも `/media/raw` を見るので両方)。
   名前付きボリュームに入れるなら `docker run --rm -v denpa_denpa-library:/to -v <写した場所>:/from alpine cp -a /from/. /to/`
 - Helm なら、TB 単位を `kubectl cp` で流すのは遅いので、PV の後ろのストレージ (NFS など) に直に写し、
   `persistence.encoded.existingClaim` (元の TS は `persistence.raw.existingClaim`) で渡すのを勧めます

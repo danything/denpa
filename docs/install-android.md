@@ -136,7 +136,7 @@ adb push denpa.env /sdcard/Android/data/io.github.danything.denpa/files/denpa.en
 
 ## 置き場
 
-`denpa.env` のほかはアプリの置き場 (`/data/user/0/io.github.danything.denpa/`) の中です。どれもアンインストールで録画ごと消えます。端末のバックアップと引っ越しには載せません。
+`denpa.env` と SD カードに選んだ保存先のほかは、アプリの置き場 (`/data/user/0/io.github.danything.denpa/`) の中です。どれもアンインストールで録画ごと消えます。端末のバックアップと引っ越しには載せません。
 
 **エンコードした録画は、SD カードに置けます** (設定の「録画」の「保存先」で「変更」を押し、SD カードを選ぶ。[library.md](library.md#置き場を別のディスクに移す))。
 置くのはボリュームの直下ではなく、SD カードの中のこのアプリだけの置き場 (`/storage/<ボリューム>/Android/data/io.github.danything.denpa/files/denpa`) です。

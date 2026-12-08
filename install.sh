@@ -36,7 +36,7 @@
 #                /Library/LaunchAgents/io.github.danything.denpa-tray.plist          メニューバーのアプリ (bin/denpa-tray) をログインしたら起こす
 #                /Library/Logs/denpa/{denpa,denpa-agent}.log                          ログ
 #                ~/denpa/config (DENPA_HOME)          エージェントの tuners.json・channels.json・tls/ (tls/pair-token は組むときの合言葉)
-#                ~/Movies/denpa/{recorded,library}    元の TS と出来上がった録画
+#                ~/Movies/denpa/{recorded,library}    元の TS と出来上がった録画。出来上がった録画は設定の「録画」の「保存先」で外付けのディスクに変えられる
 #   (Mac の ~ は sudo を流した人のホーム)
 #
 # 前のバージョン (Mac で本体を Docker で、エージェントを LaunchAgent で動かしていた) からは、DB を写して移る (mac_move_from_docker)。
