@@ -239,7 +239,7 @@ function read(path: string): string {
 }
 
 /**
- * 切れ目の書き出しのうち、読めなかった行。知らない行は飛ばして読むので (`parseCuts`)、飛ばしたことをここで数える。
+ * 切れ目の書き出しのうち、読めなかった行。読み方の決まっていない行は飛ばすので (`parseCuts`)、飛ばしたことをここで数える。
  * `metadata` の書き出しの形が変わったとき (ffmpeg を上げたとき) に気づくため
  */
 function cutWarnings(text: string, frames: number): string[] {
