@@ -556,7 +556,7 @@
   .dot {
     width: 1.25rem;
     height: 1.25rem;
-    border-radius: 50%;
+    border-radius: var(--dp-radius-full);
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--dp-video) 50%, transparent);
   }
 </style>

@@ -231,7 +231,7 @@ async function canDecode(type: string): Promise<boolean> {
 
 /**
  * **AV1 は Level 4.1 (`09`) で問う。** `canDecode` は 1080p60 と言っているので、それが収まる Level で
- * なければならない。AV1 の Level 4.0 (`08`) は 30fps まで。Safari は codecs の Level と
+ * なければならない。AV1 の Level 4.0 (`08`) は 30 fps まで。Safari は codecs の Level と
  * 大きさ・コマ数・ビットレートを突き合わせ (WebKit の `validateAV1PerLevelConstraints`)、
  * 収まらなければ「デコードできない」と答える。4.0 で問うていた頃は、AV1 をデコードできる iPhone
  * (15 Pro Max) でも AV1 を保存しなかった。Chrome は突き合わせない
@@ -343,7 +343,7 @@ async function probeDownloads(
  * 端末に保存する。どれを落とすかは `offlineSource` (この端末で観られる最初のエンコード済みファイル。#1806)。
  *
  * **始めたら返る。** ページで受け取る方式 (`"page"`) も終わりを待たない。待っていた頃は
- * 900MB を受け取り終わるまで押した結果 (通知) が出ず、詳細も閉じなかった。
+ * 900 MB を受け取り終わるまで押した結果 (通知) が出ず、詳細も閉じなかった。
  * ページで受け取っている間の失敗は控えを「失敗」にして `failed` で知らせる
  * (Background Fetch の失敗と同じ経路)
  *
@@ -438,8 +438,8 @@ async function startSave(
 
 /**
  * 動画を塊ごとに置き場へ書きながら受け取る ([stream-parts.ts](./stream-parts.ts))。
- * **全部をメモリに抱えない。** 900MB を抱えていた頃は、iPhone の Safari のタブが重くなって
- * 落とされていた。1 塊は 16MiB (書き込み待ちで抱えるのはこれだけ)
+ * **全部をメモリに抱えない。** 900 MB を抱えていた頃は、iPhone の Safari のタブが重くなって
+ * 落とされていた。1 塊は 16 MiB (書き込み待ちで抱えるのはこれだけ)
  */
 const PART_BYTES = 16 * 1024 * 1024;
 
