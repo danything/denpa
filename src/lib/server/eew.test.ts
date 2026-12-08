@@ -151,6 +151,15 @@ describe("秘密", () => {
     expect(eew.eewState().issued).toBe(false);
   });
 
+  test("削除すると、持っている警報も捨てて送り直さない", () => {
+    eew.issueEewSecret();
+    eew.receiveEew(body(), NOW);
+    expect(eew.eewTags()).toHaveLength(1);
+    eew.deleteEewSecret();
+    expect(eew.eewTags()).toEqual([]);
+    expect(eew.eewReplay()).toEqual([]);
+  });
+
   test("認証の前に通すのは、秘密の形式に合うパスだけ", () => {
     expect(isOpenPath(`/api/eew/${"a".repeat(43)}`)).toBe(true);
     expect(isOpenPath(`/api/eew/${"a".repeat(42)}`)).toBe(false);

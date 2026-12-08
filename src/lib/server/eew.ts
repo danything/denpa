@@ -82,7 +82,7 @@ interface Entry {
 
 const entries = new Map<string, Entry>();
 
-/** 単体テスト用: 持っている `tag` を全部捨てる */
+/** 持っている `tag` を全部捨てる (単体テスト用) */
 export function forgetEew(): void {
   entries.clear();
 }
@@ -128,10 +128,14 @@ export function issueEewSecret(): string {
   return secret;
 }
 
-/** 秘密を消す (削除)。前の URL は 404 になる */
+/**
+ * 秘密を消す (削除)。前の URL は 404 になる。
+ * 持っている警報も捨て、繋がった画面へ送り直さない (連携をやめたあとに、前の警報の文を出し続けない)
+ */
 export function deleteEewSecret(): void {
   orm().delete(settingsTable).where(eq(settingsTable.key, SECRET_KEY)).run();
   forgetReceived();
+  entries.clear();
 }
 
 function forgetReceived(): void {

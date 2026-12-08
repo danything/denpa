@@ -7,6 +7,7 @@ import {
   gotoListening,
   hookAlertSound,
   issueEew,
+  removeEew,
   sendEew,
 } from "./eew";
 import { expect, goto, syncEpg, test } from "./helpers";
@@ -27,6 +28,10 @@ function noteOf(page: Page, tag: string) {
 test.describe("緊急地震速報 (ライブ)", () => {
   test.beforeEach(async ({ request }) => {
     await syncEpg(request);
+  });
+
+  test.afterEach(async ({ page }) => {
+    await removeEew(page);
   });
 
   test("文を出して音を鳴らし、NHK総合に切り替える。「元に戻す」で前の局、取消で文が替わる", async ({

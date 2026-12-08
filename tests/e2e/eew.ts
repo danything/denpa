@@ -113,3 +113,16 @@ export async function gotoListening(page: Page, url: string): Promise<void> {
   await goto(page, url);
   await listening;
 }
+
+/**
+ * 発行した URL を消す。持っている警報もサーバが捨てるので、あとに流れる映像の画面のスペックに前の警報の文が出ない
+ */
+export async function removeEew(page: Page): Promise<void> {
+  await goto(page, "/settings/integrations#eew");
+  const section = page.locator("#eew");
+  if (await section.getByTestId("eew-delete").isVisible()) {
+    await section.getByTestId("eew-delete").click();
+    await section.getByTestId("eew-delete-confirm").click();
+    await expect(section.getByTestId("eew-issue")).toBeVisible();
+  }
+}
