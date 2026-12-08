@@ -503,7 +503,7 @@ public sealed class It930xDevice
     /// </summary>
     public string DescribeTsCounters() =>
         $"EP 0x84: {TsReads} 回で {TsBytes} バイト  入力ごとのパケット {string.Join(" ", _demux.Packets)}  "
-        + $"揃え直しで飛ばした {_demux.Skipped} バイト  知らない同期バイト {_demux.Unknown}  揃え直し {_demux.Lost} 回";
+        + $"揃え直しで飛ばした {_demux.Skipped} バイト  未知の同期バイト {_demux.Unknown}  揃え直し {_demux.Lost} 回";
 
     /// <summary>USB が抜けたなどで使えなくなった。使っている側が返したらすぐ閉じる</summary>
     public bool Faulted => _faulted;

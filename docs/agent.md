@@ -2,7 +2,7 @@
 
 **電波を受けるところ。機材に触るのはここだけです。**
 
-使えるチューナー・B-CAS カード・困ったときは [tuners.md](tuners.md)、Mac と Windows は [install-mac.md](install-mac.md) と [install-windows.md](install-windows.md)。
+使えるチューナー・B-CAS カード・困ったときは [tuners.md](tuners.md)、Mac・Windows・Android は [install-mac.md](install-mac.md)・[install-windows.md](install-windows.md)・[install-android.md](install-android.md)。
 番組表・スキャン・持ち物は [data.md](data.md)、ファイルは [app.md](app.md)、環境変数は [config.md](config.md)。
 
 次の 3 つは denpa からは触れず、チューナーを挿した機械のエージェントでしか扱えません。
@@ -363,7 +363,7 @@ chart の既定の猶予は `SHUTDOWN_WAIT` の 6 時間に 5 分を足した 21
 
 ## 設定はファイルに分ける
 
-既定は Linux (コンテナ) が `/config/tuners.json` と `/config/channels.json`、Mac と Windows と Android (`USB_BROKER` があるとき) が `~/denpa/config/` (`DENPA_HOME` の `config`。インストーラと同じなので、常駐を止めて手で `--tune` などを流しても同じファイルを使う)。`TUNERS_FILE` / `CHANNELS_FILE` で変えられます。どちらも無くて構いません (機材は自分で見つけ、
+既定は Linux (コンテナ) が `/config/tuners.json` と `/config/channels.json`、Mac と Windows と Android (`USB_BROKER` があるとき) が `DENPA_HOME` の `config` です。Mac と Windows の既定は `~/denpa/config/` で、インストーラと同じなので、常駐を止めて手で `--tune` などを流しても同じファイルを使います。`TUNERS_FILE` / `CHANNELS_FILE` で変えられます。どちらも無くて構いません (機材は自分で見つけ、
 チャンネルはスキャンするまで空。ただし衛星を受けられる機材があれば、BS / CS の局が
 無いうちに denpa が放送の一覧から作って預けてくる。`src/lib/server/satellite-lineup.ts`)。
 
@@ -620,7 +620,6 @@ asicen-userland の機材。Linux ではファームウェア待ちだけ) と�
   複製はファイルの位置を共有するので、ディスクリプタは `pread` で読みます (sysfs から開くときも同じ読み方です)
 - 読めない行と、fd の付いていない `attached`、`name`・`vendor`・`product` が読めないかポートの名前を作れない `attached` は、記録に出して捨てます。
   64 KiB を超える行を送ってきた接続は切ります
-- `USB_BROKER` があるときは、`TUNERS_FILE` などが無いときの置き場も `/config` ではなく `DENPA_HOME` の `config` です
 - asicen-userland の機材はエージェントが開かず、受け取った fd の複製をライブラリに渡します ([下記](#asicen-userland-の作り))
 
 ### Siano の機材を直に持つ作り (実機で確かめていない)
@@ -1514,7 +1513,7 @@ denpa は配る・貰うの設定に触らず、各エージェントの `/denpa
 | denpa (TypeScript) | 中身を分かるところ | PSI/SI・EIT・ロゴ・番組表・予約・録画・画面                                 |
 
 ここを崩してエージェントに EIT の解析まで持たせると、どの言語でも同じものを
-2 箇所に持つことになります。使ったままにするには ioctl を直接呼ぶ必要があるので、
+2 箇所に持つことになります。デバイスを開いたまま選局するには ioctl を直接呼ぶ必要があるので、
 bun では書けませんでした。
 
 **.NET を選んだのは書き慣れた言語だから**です。1 人で持つものなので、録画に失敗した夜中に
@@ -1645,7 +1644,7 @@ denpa の `ServiceFilter` とブラウザの `PesDemuxer` もカウンタを見�
 
 `POST /denpa/pair` の本文は 1024 バイトまでです (`AgentTls.PairBodyLimit`)。組む前の相手からも受けるので、中身 (130 バイトほど) に余裕を足したところで切り、越えたら 413 で断ります。
 
-**置き場は tuners.json の隣の `tls/`** です (コンテナなら `/config/tls`、Mac と Windows は `~/denpa/config/tls`)。
+**置き場は tuners.json の隣の `tls/`** です (コンテナなら `/config/tls`、Mac・Windows・Android は `DENPA_HOME` の `config/tls`、Mac と Windows の既定は `~/denpa/config/tls`)。
 
 | ファイル                  | 中身                                                                                                                           |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
