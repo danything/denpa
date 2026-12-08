@@ -515,6 +515,12 @@ public sealed unsafe partial class WinUsbDevice : IUsbDevice
             if (_closed) return;
             _closed = true;
             var handle = _owner._handle;
+            if (handle == 0 && Array.IndexOf(_pending, true) >= 0)
+            {
+                // 機材を先に閉じると、取り消した転送要求の完了がこのあと OVERLAPPED に書かれうる。済んだか確かめられないので返さない
+                Log.Write($"[{_owner.Name}] 機材を閉じたあとで TS の転送要求が残っていたので、バッファを返さずに残します");
+                return;
+            }
             if (handle != 0)
             {
                 WinUsb_AbortPipe(handle, _endpoint);

@@ -708,5 +708,7 @@ public sealed class Dt295NativeTuner : ITuneDevice
     {
         lock (_gate) Stop(release: true);
         _closeIdle?.Invoke();
+        // 開けなかった理由を、捨てたあとまで画面に残さない (XboxOneTuner・AsicenTuner と同じ)
+        TunerNotice.Clear(_key, this);
     }
 }

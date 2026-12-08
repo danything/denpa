@@ -61,6 +61,12 @@ if (args is ["--usb-ids"])
 if (args.ElementAtOrDefault(0) == "--tune") return Probe.Run(args);
 if (args.ElementAtOrDefault(0) == "--decode-file") return Probe.Decode(args);
 if (args.ElementAtOrDefault(0) == "--card") return Probe.Card(args);
+// PIX-DT295 を確かめる。機材を設定して選局し、カードを読むまでの時間と受信の統計を出す (Dt295NativeProbe.cs)
+if (args.ElementAtOrDefault(0) == "--dt295-probe") return Dt295NativeProbe.Run(args);
+// IT930x の機材 (PX-MLT5・PX-Q3・PX-W3 系など) のブリッジを確かめる。ファームウェアを起動してバージョンと EEPROM の写しを出す。--chips でチップも読む (It930xProbe.cs)
+if (args.ElementAtOrDefault(0) == "--it930x-probe") return It930xProbe.Run(args);
+// IT930x の機材を、開いて電源を入れ・すぐ電源を切って閉じるのを続けて繰り返す (電源の短いオン/オフを再現する。It930xProbe.cs)
+if (args.ElementAtOrDefault(0) == "--it930x-cycle") return It930xProbe.Cycle(args);
 
 // 読めない値は既定に戻さずに止める (打ち間違えたまま別のポートで立たないように。CARD_* と同じ)
 var port = 25252;
@@ -107,12 +113,6 @@ if (args is ["--status"] or ["--stop"])
         ? await AgentTls.Stop(config.TlsDir, target, port)
         : await AgentTls.Status(config.TlsDir, target, port);
 }
-// PIX-DT295 を確かめる。機材を設定して選局し、カードを読むまでの時間と受信の統計を出す (Dt295NativeProbe.cs)
-if (args.ElementAtOrDefault(0) == "--dt295-probe") return Dt295NativeProbe.Run(args);
-// IT930x の機材 (PX-MLT5・PX-Q3・PX-W3 系など) のブリッジを確かめる。ファームウェアを起動してバージョンと EEPROM の写しを出す。--chips でチップも読む (It930xProbe.cs)
-if (args.ElementAtOrDefault(0) == "--it930x-probe") return It930xProbe.Run(args);
-// IT930x の機材を、開いて電源を入れ・すぐ電源を切って閉じるのを続けて繰り返す (電源の短いオン/オフを再現する。It930xProbe.cs)
-if (args.ElementAtOrDefault(0) == "--it930x-cycle") return It930xProbe.Cycle(args);
 /*
  * **対応していない引数ではサーバを立てない。** 立ち上げると tuners.json が無ければ挿さっている機材を自分で見つけて使い始めるので、
  * 打ち間違い (`--help` など) で本番と同じ機材を取り合うことになる
@@ -156,6 +156,25 @@ if (!Config.TryShutdownWait(shutdownWaitText, out var shutdownWait))
     return 2;
 }
 /*
+ * 鍵を配る・受け取るのは LAN の中だけ (CardLan.cs)。読めない値なら、範囲を勝手に
+ * 決めずに止まる。機材を探す・鍵を作るより前に確かめる (書き間違えて止まるときに、機材や tls/ に触らない)
+ */
+CardLanPolicy cardLan;
+try
+{
+    cardLan = CardLanPolicy.FromEnvironment();
+}
+catch (ArgumentException error)
+{
+    Log.Write(error.Message);
+    return 2;
+}
+if (cardLan.Port == port)
+{
+    Log.Write($"CARD_SHARE_PORT は AGENT_PORT ({port}) と別のポートにします");
+    return 2;
+}
+/*
  * 元の TS の置き場。**denpa と同じ変数で決める** (`RAW_DIR`、無ければ `MEDIA_DIR/raw`、どちらも無ければ
  * `/media/raw`)。スクランブルされたまま録れた TS を後から復号する (/denpa/decode) ときに読むので、denpa と
  * 同じ実体を同じ名前で見せる。ここの外のファイルは求められても触らない
@@ -186,26 +205,6 @@ CardNotice.Shared = new CardNotice(() => events.Emit("card"));
 // 機材の異常の行 (Log.Fault。IT930x のブリッジの溢れなど) は、直前の記録と一緒に denpa へ送って DB に残させる。denpa が入れ替わっている間のものも、繋ぎ直したときに送る
 Log.Faulted = text => events.Emit("fault", Events.FaultData(text, Log.Recent.Snapshot(), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), retain: true);
 var (tuners, detected) = config.ResolveTuners();
-
-/*
- * 鍵を配る・受け取るのは LAN の中だけ (CardLan.cs)。読めない値なら、範囲を勝手に
- * 決めずに止まる
- */
-CardLanPolicy cardLan;
-try
-{
-    cardLan = CardLanPolicy.FromEnvironment();
-}
-catch (ArgumentException error)
-{
-    Log.Write(error.Message);
-    return 2;
-}
-if (cardLan.Port == port)
-{
-    Log.Write($"CARD_SHARE_PORT は AGENT_PORT ({port}) と別のポートにします");
-    return 2;
-}
 var sharing = cardLan.Port is { } sharePort ? new CardShareServer(cardLan, sharePort) : null;
 
 /*
@@ -480,10 +479,10 @@ app.MapGet("/denpa/stream", async (HttpContext http) =>
             Log.Write($"{channel} ({use}): {sink.FailedWith}");
             if (sent) http.Abort();
             /*
-             * 送る前に取り上げられたなら **409** (空きが無いのと同じ。呼んだ側は待って掛け直せる)。
+             * 送る前に取り上げられた・定義の書き換えや停止で終えたなら **409** (空きが無いのと同じ。呼んだ側は待って掛け直せる)。
              * 500 は選局できなかったときだけにする。denpa は 500 を「受信できない」の記録に数える (reception.ts)
              */
-            else await Respond.Error(http, sink.FailedWith, TunerPool.IsPreempted(sink.FailedWith) ? 409 : 500);
+            else await Respond.Error(http, sink.FailedWith, TunerPool.Withdrawn(sink.FailedWith) ? 409 : 500);
         }
     }
     catch (OperationCanceledException)
@@ -1003,9 +1002,11 @@ internal sealed class Drain(TunerPool pool, long waitMs, IHostApplicationLifetim
 
     private void Handle(PosixSignalContext context)
     {
+        var count = Interlocked.Increment(ref _signalCount);
+        // 3 回目の合図は既定のとおりその場で終了する (選局を離す処理が終わらないときに、SIGKILL のほかに止める手が無くならないように)
+        if (count >= 3) return;
         // 既定ではその場で終了する。それを止め、終了はこちらから指示する
         context.Cancel = true;
-        var count = Interlocked.Increment(ref _signalCount);
         // 止め始めるのは、要求と合図を合わせて 1 回だけ
         if (Interlocked.Exchange(ref _stopping, 1) == 0)
         {

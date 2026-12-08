@@ -54,7 +54,7 @@ public static class AsicenUserland
     /// <para>
     /// <c>ASICEN_FIRMWARE</c> があればそれ (Android はアプリが書き出したもの)。無ければ tuners.json の隣の <c>firmware/</c> に利用者が置いたもの、
     /// 次に <see cref="Dir"/> の <c>firmware/</c> (Linux のイメージに同梱したもの) の順に探す。
-    /// **Windows と macOS の配布物には同梱しない** (再配布の許諾を確かめている途中。docs/licenses.md「ASICEN のファームウェア」)。
+    /// **Windows と macOS の配布物には同梱しない** (SignPath で署名する配布物に、再配布の許諾の分からないものを入れない。docs/licenses.md「ASICEN のファームウェア」)。
     /// 無ければ置き場として tuners.json の隣の <c>firmware/</c> を返す (<see cref="FirmwareProblem"/> が理由を出す)
     /// </para>
     /// </summary>
@@ -409,13 +409,15 @@ public static class AsicenUserland
             Booted.IntersectWith(waiting.Select(enclosure => enclosure.Id));
             foreach (var (id, ports) in waiting)
             {
-                if (AsicenEnclosure.For(id).Opened || !Booted.Add(id)) continue;
+                if (AsicenEnclosure.For(id).Opened || Booted.Contains(id)) continue;
                 var where = string.Join(" / ", ports);
+                // ファームウェアが無いときは流し込んだと数えない (あとから置けば、次に探したときに流し込む)
                 if (FirmwareProblem(Firmware) is { } problem)
                 {
                     warn($"{problem}。ファームウェア待ちの ASICEN の機材 (USB {where}) は使えません");
                     continue;
                 }
+                Booted.Add(id);
                 var loader = new AsicenEnclosure(id, () => AsicenEnclosure.Hardware(ports, Firmware, allowLnb: false, Lend()));
                 try
                 {

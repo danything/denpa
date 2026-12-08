@@ -486,7 +486,7 @@ internal sealed class Tc90522Terrestrial : Tc90522Frontend, ITc90522Receiver
     public override bool Tune(ChannelTable.Tuning tuning)
     {
         if (tuning.Satellite || tuning.Cable || tuning.IsdbC) throw Refuse(tuning, "地上波");
-        var khz = It930xTuner.Khz(tuning.Frequency);
+        var khz = ChannelTable.Khz(tuning.Frequency);
         if (khz is < R850.MinKhz or > R850.MaxKhz) throw new IOException($"地上波の周波数は {R850.MinKhz}〜{R850.MaxKhz} kHz です ({khz} kHz)");
         _tuned = false;
         _attempted = true;
@@ -804,7 +804,7 @@ internal sealed class Tc90522Single : Tc90522Frontend, IIt930xBoard
             {
                 try
                 {
-                    _power(false);
+                    PowerOff();
                 }
                 catch (Exception cleanup) when (cleanup is IOException or ObjectDisposedException)
                 {
@@ -825,15 +825,25 @@ internal sealed class Tc90522Single : Tc90522Frontend, IIt930xBoard
             if (!_open) return;
             _open = false;
             _mode = _attempt = Mode.None;
-            _power(false);
+            PowerOff();
         }
+    }
+
+    /// <summary>
+    /// 電源を切って 20 ms 待つ。すぐ開き直しても、切る → 20 ms → 入れる、の順と待ちが開くときと同じになる (IT930x の仕様書 7.2。
+    /// 電源を入れ直して初期化をやり直すときも、ここを通る)
+    /// </summary>
+    private void PowerOff()
+    {
+        _power(false);
+        Sleep(20);
     }
 
     public override bool Tune(ChannelTable.Tuning tuning)
     {
         if (tuning.Cable || tuning.IsdbC) throw Refuse(tuning, _rt710 is null ? "地上波" : "地上波と衛星");
         if (tuning.Satellite) return _rt710 is { } rt710 ? TuneSatellite(tuning, rt710) : throw Refuse(tuning, "地上波");
-        var khz = It930xTuner.Khz(tuning.Frequency);
+        var khz = ChannelTable.Khz(tuning.Frequency);
         if (khz is < R850.MinKhz or > R850.MaxKhz) throw new IOException($"地上波の周波数は {R850.MinKhz}〜{R850.MaxKhz} kHz です ({khz} kHz)");
         _mode = Mode.None;
         _attempt = Mode.Terrestrial;

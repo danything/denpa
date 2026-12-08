@@ -23,8 +23,6 @@ extern "C" {
 
 #define DENPA_ASICEN_API
 
-#define DENPA_ASICEN_ABI 1
-
 /* denpa_asicen_open の戻り値。ファームウェア待ちの機材に流し込んだだけで、開いてはいない (--fd のとき。つながり直した機材を開き直す) */
 #define DENPA_ASICEN_LOADED 200
 
@@ -34,8 +32,6 @@ extern "C" {
 
 typedef struct denpa_asicen_enclosure denpa_asicen_enclosure;
 typedef struct denpa_asicen_stream denpa_asicen_stream;
-
-DENPA_ASICEN_API int denpa_asicen_abi(void);
 
 /* 組み込んだ asicen-userland のバージョン ("1.0.0") */
 DENPA_ASICEN_API const char* denpa_asicen_version(void);

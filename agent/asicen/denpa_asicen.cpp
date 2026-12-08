@@ -614,8 +614,6 @@ using denpa_asicen::Error;
 
 extern "C" {
 
-int denpa_asicen_abi(void) { return DENPA_ASICEN_ABI; }
-
 const char* denpa_asicen_version(void) { return ASICEN_PROJECT_VERSION; }
 
 const char* denpa_asicen_error_name(int value)

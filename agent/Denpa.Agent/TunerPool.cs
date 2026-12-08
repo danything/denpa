@@ -181,7 +181,7 @@ public sealed class TunerPool(
             {
                 if (Kept(index)) continue;
                 var disabled = index < next.Count && next[index].Disabled;
-                Release(lease, disabled ? "チューナーを無効にしました" : "チューナーの設定が変わりました");
+                Release(lease, disabled ? DisabledReason : ChangedReason);
             }
             /*
              * 別の機材になったかもしれないので、デバイスは取り直す。**選局していなくても、開いたままのデバイスは手放す。**
@@ -613,13 +613,14 @@ public sealed class TunerPool(
     public static ITuneDevice OpenDevice(string path, string? lnb, bool followZd1j = false, string? name = null)
     {
         /*
-         * **Windows は、エージェントが USB を直に持つ機材 (Siano・CECH-ZD1 J・PIX-DT295・IT930x・Xbox One Digital TV Tuner) だけ。** DVB は無く、asicen-userland は Windows を出していない。
-         * 書いてあっても開かない (開けば libc を呼びにいって落ちる)
+         * **Windows は、エージェントが USB を直に持つ機材 (Siano・CECH-ZD1 J・PIX-DT295・IT930x・Xbox One Digital TV Tuner) と、
+         * 子プロセス (denpa-asicen.exe) が持つ asicen-userland の機材だけ。** DVB は無いので、書いてあっても開かない (開けば libc を呼びにいって落ちる)
          */
-        if (OperatingSystem.IsWindows() && !Siano.Is(path) && !Zd1j.Is(path) && !Dt295.Is(path) && !It930x.Is(path) && !XboxOne.Is(path))
+        if (OperatingSystem.IsWindows() && !Siano.Is(path) && !Zd1j.Is(path) && !Dt295.Is(path) && !It930x.Is(path) && !XboxOne.Is(path)
+            && AsicenUserland.Parse(path) is null)
         {
             throw new IOException(
-                $"{path} は Windows では使えません (Windows で使えるのは {Siano.Scheme}<USB のポート> と {Zd1j.Scheme}<USB のポート> と {Dt295.Scheme}<USB のポート> と {It930x.Scheme}<USB のポート>:<受信機> と {XboxOne.Scheme}<USB のポート> だけ)");
+                $"{path} は Windows では使えません (Windows で使えるのは {Siano.Scheme}<USB のポート> と {Zd1j.Scheme}<USB のポート> と {Dt295.Scheme}<USB のポート> と {It930x.Scheme}<USB のポート>:<受信機> と {XboxOne.Scheme}<USB のポート> と {AsicenUserland.Scheme}<USB のポート>:<受信機> だけ)");
         }
         if (Zd1j.Parse(path) is { } zd1j) return new Zd1jTuner(zd1j, followZd1j, name);
         if (Dt295.Parse(path) is { } dt295) return new Dt295NativeTuner(dt295, name);
@@ -822,8 +823,16 @@ public sealed class TunerPool(
 
     private const string Preempted = "取り合いで先になる要求";
 
-    /// <summary>取り上げられた理由か (<see cref="PreemptedBy"/>)。送る前に取り上げられたら 409 で返す (Program.cs)</summary>
-    public static bool IsPreempted(string reason) => reason.StartsWith($"{Preempted} (", StringComparison.Ordinal);
+    private const string ChangedReason = "チューナーの設定が変わりました";
+    private const string DisabledReason = "チューナーを無効にしました";
+    private const string StoppingReason = "停止します";
+
+    /// <summary>
+    /// 選局できなかったのではなく、プールが選局を終えた理由か。取り上げた (<see cref="PreemptedBy"/>)、定義を書き換えた・無効にした (<see cref="Replace"/>)、
+    /// 止める (<see cref="CloseAll"/>) のどれか。送る前にこれで終えたら 409 で返す (Program.cs)。denpa は待って掛け直し、受信できないの記録には数えない
+    /// </summary>
+    public static bool Withdrawn(string reason) =>
+        reason.StartsWith($"{Preempted} (", StringComparison.Ordinal) || reason is ChangedReason or DisabledReason or StoppingReason;
 
     /// <summary>
     /// **選ぶ順** (<c>GET /denpa/tuners</c> の <c>rank</c>)。小さいほど先に使う。無効なチューナーは null。
@@ -1111,7 +1120,7 @@ public sealed class TunerPool(
         {
             _signals?.Dispose();
             _signals = null;
-            foreach (var lease in _leases.Values.ToList()) Release(lease, "停止します");
+            foreach (var lease in _leases.Values.ToList()) Release(lease, StoppingReason);
             closing = Retire(_ => true);
         }
         closing.Wait();

@@ -445,7 +445,7 @@ public sealed class It930xBridge
         syncBytes ??= SyncBytes;
         if (syncBytes.Count != TsInputs) throw new ArgumentException($"入力は {TsInputs} つです ({syncBytes.Count})", nameof(syncBytes));
         _used = [.. syncBytes.Select(sync => sync != 0)];
-        for (var port = 0; port < TsInputs; port++) WriteRegister(TsEnable + (uint)port, 0);
+        CloseTsInputs();
         WriteRegister(IgnoreSyncByte, 0);
 
         // IT9300_setOutTsType (出力は USB。シリアル・パラレルの出力ではないので、その 2 つはここでは触らない)
@@ -596,7 +596,7 @@ public sealed class It930xBridge
     /// </summary>
     public void DisableTsInputs()
     {
-        for (var port = 0; port < TsInputs; port++) WriteRegister(TsEnable + (uint)port, 0);
+        CloseTsInputs();
         _sleep(InputsOffSettleMs);
         WriteRegister(Mp2Reset, 1);
         WriteRegister(Mp2Reset, 0);

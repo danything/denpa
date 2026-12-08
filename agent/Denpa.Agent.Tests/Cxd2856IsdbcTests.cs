@@ -84,7 +84,7 @@ public class Cxd2856IsdbcTests
     {
         var (frontend, bus, clock) = Make();
         var tuning = ChannelTable.Parse("QC51")!;
-        await Assert.That(frontend.TuneIsdbc(It930xTuner.Khz(tuning.Frequency))).IsTrue();
+        await Assert.That(frontend.TuneIsdbc(ChannelTable.Khz(tuning.Frequency))).IsTrue();
         await Assert.That(bus.Log).IsEquivalentTo(FirstTuneLog);
         // 仕様書 4.6 の手順 8 のあと 50 ms。ISDB-C はロックのあとに待ち足さない (仕様書 8.6)
         await Assert.That(clock.Sleeps).IsEquivalentTo(new[] { 50 });
@@ -99,7 +99,7 @@ public class Cxd2856IsdbcTests
     public async Task チューナーには中心周波数の_kHz_を下位から_20_ビットで書く(string name, string row)
     {
         var (frontend, bus, _) = Make();
-        frontend.TuneIsdbc(It930xTuner.Khz(ChannelTable.Parse(name)!.Frequency));
+        frontend.TuneIsdbc(ChannelTable.Khz(ChannelTable.Parse(name)!.Frequency));
         await Assert.That(Relayed(bus.Log)[8]).IsEqualTo(row);
     }
 

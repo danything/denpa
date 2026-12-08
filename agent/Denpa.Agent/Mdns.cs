@@ -710,7 +710,8 @@ internal sealed unsafe partial class WindowsDnsSd : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     private static void Completed(uint status, nint context, nint instance)
     {
-        if (status != 0) Log.Write($"LAN に知らせられませんでした (DnsServiceRegister: {status})。denpa には登録用の URL で登録できます");
+        // 登録と取り下げの両方がここに来るので、どちらかは分けない (取り下げは止めるときだけ)
+        if (status != 0) Log.Write($"mDNS の登録か取り下げが失敗しました ({status})。LAN で見つからないときは、denpa に登録用の URL で登録できます");
     }
 
     public void Dispose()

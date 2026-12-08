@@ -3,8 +3,8 @@
 #
 # **Native AOT で実行ファイル 1 個** (外せないわけは Denpa.Agent.csproj)。
 #
-# denpa から見える API は agent/conformance.test.ts が押さえている
-# (本物を起動して HTTP で確かめる)。入れ替えはイメージのタグを変えるだけ。
+# denpa から見える API の主な振る舞いは agent/conformance.test.ts で確かめる
+# (本物を起動して HTTP で呼ぶ)。入れ替えはイメージのタグを変えるだけ。
 # ---------------------------------------------------------------------------
 # **arch ごとに、その arch のランナーで組む** (CI は amd64 を ubuntu-latest、arm64 を
 # ubuntu-24.04-arm で。QEMU は使わない)。Native AOT は組む機械と同じ arch の実行ファイルを

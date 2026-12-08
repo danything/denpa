@@ -283,8 +283,20 @@ public sealed class Config(string tunersFile, string channelsFile)
     /// ときに全部を置き換えると、BS と CS が設定から消える (実際に消して、
     /// BS の予約が録れなくなった)。
     /// </para>
+    ///
+    /// <para>
+    /// 読んでから書くまでを 1 つのロックで囲む。地上波のスキャンと BS・CS の書き込みが重なると、
+    /// 先に書いたほうの結果が消える (書きかけのファイルの名前も同じなので、書き込みも失敗する)
+    /// </para>
     /// </summary>
     public JsonArray SaveChannels(JsonArray found, HashSet<string> scanned)
+    {
+        lock (ChannelsGate) return MergeChannels(found, scanned);
+    }
+
+    private static readonly Lock ChannelsGate = new();
+
+    private JsonArray MergeChannels(JsonArray found, HashSet<string> scanned)
     {
         var entries = LoadChannels().OfType<JsonNode>()
             .Where(kept => !scanned.Contains(kept["type"]?.GetValue<string>() ?? ""))

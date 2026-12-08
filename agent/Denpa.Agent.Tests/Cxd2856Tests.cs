@@ -112,7 +112,7 @@ public class Cxd2856Tests
         frontend.Init();
         bus.Log.Clear();
         clock.Sleeps.Clear();
-        await Assert.That(frontend.TuneIsdbt(It930xTuner.Khz(ChannelTable.Parse("T27")!.Frequency))).IsTrue();
+        await Assert.That(frontend.TuneIsdbt(ChannelTable.Khz(ChannelTable.Parse("T27")!.Frequency))).IsTrue();
         await Assert.That(bus.Log).IsEquivalentTo(FirstTuneLog);
         // すぐロックしたので、手順 8 から 50 ms たつまで待って手順 9〜10 を書き (仕様書 4.3)、確かめ始めてから 350 ms になるまで待つ (仕様書 5.6)
         await Assert.That(clock.Sleeps).IsEquivalentTo(new[] { 50, 300 });

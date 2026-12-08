@@ -24,8 +24,6 @@ namespace Denpa.Agent;
 /// </summary>
 public sealed class TsObservation
 {
-    private const int PacketSize = 188;
-
     /// <summary>B-CAS の CA_system_id (ARIB STD-B25)</summary>
     public const int BcasSystemId = 0x0005;
 
@@ -38,11 +36,7 @@ public sealed class TsObservation
     private static readonly HashSet<int> EitPids = [0x0012, 0x0026, 0x0027];
 
     /// <summary>PID → 組み立て中のセクション。読む PID だけを入れる</summary>
-    private readonly Dictionary<int, Assembler> _sections = new()
-    {
-        [PatPid] = new(), [CatPid] = new(), [NitPid] = new(), [CdtPid] = new(),
-        [0x0012] = new(), [0x0026] = new(), [0x0027] = new(),
-    };
+    private readonly Dictionary<int, Assembler> _sections = new[] { PatPid, CatPid, NitPid, CdtPid }.Concat(EitPids).ToDictionary(pid => pid, _ => new Assembler());
 
     /// <summary>service_id → PMT の PID (PAT から)</summary>
     private readonly SortedDictionary<int, int> _programs = [];
@@ -64,7 +58,7 @@ public sealed class TsObservation
     /// <summary>188 バイトのパケットを 1 つ。同期バイトの無いものと誤りの印が立っているものは読まない</summary>
     public void Push(ReadOnlySpan<byte> packet)
     {
-        if (packet.Length < PacketSize || packet[0] != 0x47 || (packet[1] & 0x80) != 0) return;
+        if (packet.Length < TsSync.Packet || packet[0] != TsSync.Byte || (packet[1] & 0x80) != 0) return;
         _packets++;
         var pid = TsSync.Pid(packet);
         if (packet[3] >> 6 != 0)
@@ -133,7 +127,7 @@ public sealed class TsObservation
         if ((control & 0x01) == 0) return -1;
         if ((control & 0x02) == 0) return 4;
         var start = 5 + packet[4];
-        return start < PacketSize ? start : -1;
+        return start < TsSync.Packet ? start : -1;
     }
 
     private void Complete(int pid, byte[] section)

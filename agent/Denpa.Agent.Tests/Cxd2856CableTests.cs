@@ -74,7 +74,7 @@ public class Cxd2856CableTests
     {
         var (frontend, bus, clock) = Make();
         var tuning = ChannelTable.Parse("H40")!;
-        await Assert.That(frontend.TuneJ83b(It930xTuner.Khz(tuning.Frequency))).IsTrue();
+        await Assert.That(frontend.TuneJ83b(ChannelTable.Khz(tuning.Frequency))).IsTrue();
         await Assert.That(bus.Log).IsEquivalentTo(FirstTuneLog);
         // 仕様書 4.5 の手順 8 のあと 50 ms。J.83B はロックのあとに待ち足さない (仕様書 5.6 は ISDB-T だけ)
         await Assert.That(clock.Sleeps).IsEquivalentTo(new[] { 50 });

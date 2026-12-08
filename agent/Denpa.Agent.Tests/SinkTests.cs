@@ -36,12 +36,15 @@ public class SinkTests
         await Assert.That(sink.FailedWith).IsEqualTo("取り合いで先になる要求 (epg BS03:16432) にチューナーを譲りました");
     }
 
-    /// <summary>取り上げられたのか、選局できなかったのかを見分ける。送る前に取り上げられたら 409 で返す (Program.cs)</summary>
+    /// <summary>プールが終えたのか (取り上げ・定義の書き換え・停止)、選局できなかったのかを見分ける。送る前にプールが終えたら 409 で返す (Program.cs)</summary>
     [Test]
-    public async Task 取り上げられた理由を見分ける()
+    public async Task プールが選局を終えた理由を見分ける()
     {
-        await Assert.That(TunerPool.IsPreempted(TunerPool.PreemptedBy("rec 12"))).IsTrue();
-        await Assert.That(TunerPool.IsPreempted("同期しません")).IsFalse();
+        await Assert.That(TunerPool.Withdrawn(TunerPool.PreemptedBy("rec 12"))).IsTrue();
+        await Assert.That(TunerPool.Withdrawn("チューナーの設定が変わりました")).IsTrue();
+        await Assert.That(TunerPool.Withdrawn("チューナーを無効にしました")).IsTrue();
+        await Assert.That(TunerPool.Withdrawn("停止します")).IsTrue();
+        await Assert.That(TunerPool.Withdrawn("同期しません")).IsFalse();
     }
 
     /// <summary>

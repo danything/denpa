@@ -429,7 +429,8 @@ afterEach(async () => {
 
   const until = Date.now() + 10_000;
   for (;;) {
-    if (agent.exitCode !== null)
+    // シグナルで落ちたときは signalCode に入る (ready() と同じ)
+    if (agent.exitCode !== null || agent.signalCode !== null)
       throw new Error(`エージェントが落ちました:\n${log}`);
     const status = await tuners();
     if (status.every((tuner) => tuner.users.length === 0)) return;

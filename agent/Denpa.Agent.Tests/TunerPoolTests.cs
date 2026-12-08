@@ -794,6 +794,15 @@ public class TunerPoolTests
         await Assert.That(error.Message).StartsWith(OperatingSystem.IsWindows() ? "px4:0:1 は Windows では使えません" : "px4:0:1 は対応していないデバイスです");
     }
 
+    /// <summary>**asicen-userland の機材は Windows でも開く** (子プロセスの denpa-asicen.exe が持つ)。開くだけで、子プロセスは選局まで起動しない</summary>
+    [Test]
+    public async Task asicen_の受信機はどの_OS_でも開く()
+    {
+        using var tuner = TunerPool.OpenDevice("asicen:99-9:1", null);
+
+        await Assert.That(tuner).IsTypeOf<AsicenTuner>();
+    }
+
     /*
      * 覚えた PAT・PMT (PsiMemory)。偽のチューナーは、スクランブルされていない 2 局の TS (映像が先、PAT・PMT があと) をくり返し返す。
      * 覚えたものを使えば、ライブの最初の塊は差し込んだ PAT から始まる。使わなければ本物の PMT まで溜めるので、映像から始まる
