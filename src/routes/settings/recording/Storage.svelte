@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "@sveti/blades/components/modal";
   import { deserialize } from "$app/forms";
   import { invalidateAll } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -76,7 +77,17 @@
     busy = "list";
     try {
       const res = await fetch(resolve("settings/recording/storage/volumes"));
-      if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+      if (!res.ok) {
+        // 断った理由は SvelteKit の `error` が返す JSON の `message` にある (本文をそのまま出すと JSON の字が見える)
+        const body = (await res.json().catch(() => null)) as {
+          message?: unknown;
+        } | null;
+        throw new Error(
+          typeof body?.message === "string"
+            ? body.message
+            : `HTTP ${res.status}`,
+        );
+      }
       volumes = (await res.json()) as VolumeView[];
     } catch (err) {
       message = `ボリュームの一覧を読めませんでした (${err instanceof Error ? err.message : String(err)})`;

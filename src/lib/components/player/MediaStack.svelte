@@ -85,6 +85,7 @@
       playsinline
       {onclick}
       aria-hidden={slot !== front ? "true" : undefined}
+      data-spare={slot !== front ? "" : undefined}
       data-testid={slot === front ? `${prefix}-video` : `${prefix}-video-spare`}
     ></video>
   {/each}
@@ -120,7 +121,10 @@
     height: 100%;
     background: var(--dp-video);
   }
-  /* 用意している側は見せず、押させない。入れ替えた瞬間に表と裏が替わる */
+  /*
+   * 用意している側は見せず、押させない。入れ替えた瞬間に表と裏が替わる。
+   * 印 (`data-spare`) は観る画面の `<video>` と同じで、舞台 (`PlayerStage`) が映像の縦横比を読むときに外す
+   */
   .back {
     opacity: 0;
     pointer-events: none;
