@@ -343,7 +343,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
 
   /**
    * 段を動かせるか。映像の無い録画と、段を下げた変換を受け取れない (互換モードは H.264 を描けない) 端末では動かさない。
-   * 段を下げた先は、GPU でエンコードできるものが無ければソフトウェアの H.264 (`server/live.ts` の `rungCodec`)
+   * 段を下げた先は、GPU でもソフトウェアでも AV1 をその段で出せなければ H.264 (`server/live.ts` の `rungCodec`)
    */
   function canStep(): boolean {
     if (info?.video === false) return false;
@@ -1423,7 +1423,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       player.paused ||
       (!player.flowing && !canvasStuck) ||
       Date.now() < adaptQuietUntil ||
-      // 段を下げた先は、GPU でエンコードできるものが無ければソフトウェアの H.264 (`server/live.ts` の `rungCodec`)
+      // 段を下げた先は、GPU でもソフトウェアでも AV1 をその段で出せなければ H.264 (`server/live.ts` の `rungCodec`)
       !(compat ? canvasPlayable() : playable()).includes("h264")
     )
       return null;

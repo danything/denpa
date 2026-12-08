@@ -2823,7 +2823,7 @@ class Session {
                 "開いたあとで録画の映像が HEVC と分かり、段を下げた H.265 を写せない",
                 UHD_RUNG_HEVC,
               );
-            // GPU でしかエンコードできない形式 (H.265・段を下げた AV1) を、GPU で出せない
+            // GPU で出せず、ソフトウェアでも出さない (`noGpu`。ソフトウェアで送ってはいけないか、CPU に残りが無い)
             else
               this.died(
                 label,
