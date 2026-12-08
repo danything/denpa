@@ -152,12 +152,12 @@ const BUDGET = 120 * 1024 * 1024;
 /** 戻れる幅の下限 (秒)。ここまで縮めても足りないなら、そもそも抱えられない */
 const KEEP_LEAST = 20;
 /**
- * 刈るときに再生位置の後ろへ残す幅 (秒)。
+ * ライブで再生位置が刈った所より前に残っていたとき、刈った所からこれだけ先 (秒) へ移す (`trim`)。
  *
- * ちょうどで切ると、出している最中のところを取り上げることになる。数秒あれば
+ * ちょうどに置くと、まだ捨て終えていないところを読みに行く。数秒あれば
  * 押し戻し (`pacing` の詰め) にも足りる
  */
-const BEHIND = 2;
+const AFTER_CUT = 2;
 /**
  * 映した 1 枚ごとにバッファを見るときの、`pace` を回す間隔 (ms)。**塊が届かない間も止まる前に手を打つ。**
  *
@@ -1459,12 +1459,12 @@ export function playbackCore(options: PlaybackCoreOptions) {
       // 作り直したあとの前の MSE の失敗は、新しい MSE の捨て直しを止めない
       if (mine === feedRun) trimHeld = true;
     });
-    if (element !== null && at < cut) element.currentTime = cut + BEHIND;
+    if (element !== null && at < cut) element.currentTime = cut + AFTER_CUT;
   }
 
   /**
    * ここより前は捨ててよい (秒。`MseSinkOptions.keepFrom`)。届いている端から戻れる幅 (`keepFor`) より前。
-   * 追っかけは、いま出している所の `BEHIND` 秒前より後ろを捨てない
+   * 追っかけは、いま出している所の `BEHIND` 秒 (`clock-chase.svelte.ts`) 前より後ろを捨てない
    */
   function keepFrom(): number {
     const want = (bufferEnd() ?? 0) - keepFor();
@@ -3643,6 +3643,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     starved = false;
     ending = false;
     stuck = false;
+    trimHeld = false;
     droppedSeen = video.getVideoPlaybackQuality?.().droppedVideoFrames ?? 0;
     pacer.forgetFlow();
     clearCaptions();

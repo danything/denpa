@@ -1,13 +1,10 @@
 /**
- * **実況のコメントを本文と時刻と流し方だけにする**、と**時刻つきの控え** (端末の中)。
+ * **実況のコメントの形と、時刻つきの控え** (端末の中)。
  *
- * NX-Jikkyo の WebSocket も過去ログ API も、旧ニコ生と同じ形式の `chat` を返す
- * (`{ thread, no, vpos, date, date_usec, mail, user_id, premium, anonymity, content }`)。
- * 値は WebSocket が数、過去ログが文字列なので、どちらでも読む。
- * **`user_id`・`premium`・`no` などは読んだその場で捨てる。** 持つのは本文と投稿時刻と、`mail` のうち色・位置・大きさのコマンドだけ
- * (`command.ts`)
+ * 持つのは本文と投稿時刻と、`mail` のうち色・位置・大きさのコマンドだけ (`command.ts`)。
+ * 端末が受けるのはどれも denpa のサーバが詰め直したもの (`live.ts` の `readLiveComment`)
  */
-import { readMail, type Style } from "./command";
+import type { Style } from "./command";
 
 /** 流すコメント。`at` は投稿時刻 (unix ms。公式のものはニコニコ、ほかは NX-Jikkyo のサーバの時計) */
 export interface Comment {
@@ -17,53 +14,6 @@ export interface Comment {
   style?: Style;
   /** この端末から書き込んだもの (流れる字の下に空色の短い線) */
   mine?: true;
-}
-
-/** 数か、数の文字列を数に。読めなければ NaN */
-function num(value: unknown): number {
-  if (typeof value === "number") return value;
-  if (typeof value === "string" && value.trim() !== "") return Number(value);
-  return Number.NaN;
-}
-
-/**
- * `chat` の中身を 1 つ読む。**流さないもの** (本文が空・`/nicoad` などの運営のコメント) は null、
- * **形式がずれていて読めない**ものは undefined (呼ぶ側がまとめて 1 回だけ警告する)
- */
-export function toComment(chat: unknown): Comment | null | undefined {
-  if (chat === null || typeof chat !== "object") return undefined;
-  const raw = chat as Record<string, unknown>;
-  const date = num(raw["date"]);
-  const usec = raw["date_usec"] === undefined ? 0 : num(raw["date_usec"]);
-  const content = raw["content"];
-  if (!Number.isFinite(date) || !Number.isFinite(usec)) return undefined;
-  if (typeof content !== "string") return undefined;
-  const text = content.trim();
-  // 運営のコメント (`/nicoad`・`/gift` など。古い過去ログに入っている) は流さない
-  if (text === "" || /^\/[a-z]/.test(text)) return null;
-  const at = date * 1000 + Math.floor(usec / 1000);
-  const style = readMail(raw["mail"]);
-  return Object.keys(style).length > 0 ? { at, text, style } : { at, text };
-}
-
-/**
- * `{ chat: {...} }` の並び (過去ログ API の `packet`) を読む。`chat` 以外の行は飛ばす。
- * 形式のずれた行は飛ばして、その数を返す
- */
-export function readPackets(packets: unknown[]): {
-  comments: Comment[];
-  odd: number;
-} {
-  const comments: Comment[] = [];
-  let odd = 0;
-  for (const packet of packets) {
-    if (packet === null || typeof packet !== "object" || !("chat" in packet))
-      continue;
-    const comment = toComment((packet as { chat: unknown }).chat);
-    if (comment === undefined) odd++;
-    else if (comment !== null) comments.push(comment);
-  }
-  return { comments, odd };
 }
 
 /** 控えに持つ長さ。前後あわせてこれを超えたら、再生位置から遠いほうから捨てる (長く観てもメモリが増え続けない) */
@@ -79,24 +29,14 @@ export function commentKey(comment: Comment): string {
 /**
  * **時刻つきのコメントの控え。** 観ている局 (録画) ごとに 1 つ。
  *
- * - コメントは投稿時刻の順に並べる。同じ時刻・同じ本文のものは 1 つにする (過去ログと WebSocket の
- *   境目で同じものが 2 度来る。公式から取り込んだものはどちらも同じ投稿時刻を持つ)
+ * - コメントは投稿時刻の順に並べる。同じ時刻・同じ本文のものは 1 つにする (過去ログとライブの購読
+ *   (`/api/jikkyo/feed`) の境目で同じものが 2 度来る。公式から取り込んだものはどちらも同じ投稿時刻を持つ)
  * - **埋めた区間** (`[from, to)` の集まり) も持つ。過去ログに何度も同じ区間を訊かないため
  */
 export class CommentStore {
   private readonly list: Comment[] = [];
   private readonly keys = new Set<string>();
   private spans: Span[] = [];
-
-  /** 持っているコメントの数 */
-  get size(): number {
-    return this.list.length;
-  }
-
-  /** 一番古いコメントの時刻。空なら null */
-  get first(): number | null {
-    return this.list[0]?.at ?? null;
-  }
 
   /**
    * コメントを足す。`span` を渡すと、その区間を「埋めた」ことにする (中にコメントが無くても)。

@@ -125,16 +125,21 @@ export const RUNG_HEADER = "X-Denpa-Rung";
 export const PACE_HEADER = "X-Denpa-Pace";
 
 /** 音声だけの fMP4 (`?codec=audio`) を MSE に渡す型。サーバは AAC にする (`server/playback.ts` の `audioOnlyArgs`) */
-export const AUDIO_TYPE = 'audio/mp4; codecs="mp4a.40.2"';
+export const AUDIO_TYPE = codecsFor("audio");
 
 /**
  * `CODEC_HEADER` の値から、MSE に渡す型を決める。段を下げた変換 (`?rung=`) はサーバがコーデックを選ぶので、
  * 画面は応答を受けてから型を決める。読めない値なら null
  */
 export function typeOfCodec(codec: string | null): string | null {
-  if (codec === "h264" || codec === "hevc" || codec === "av1")
+  if (
+    codec === "h264" ||
+    codec === "hevc" ||
+    codec === "av1" ||
+    codec === "audio"
+  )
     return codecsFor(codec);
-  return codec === "audio" ? AUDIO_TYPE : null;
+  return null;
 }
 
 /** `codec=auto` で、端末が再生できる形式 (`?playable=`) から選べるものが無かったときに返す理由 (406) */

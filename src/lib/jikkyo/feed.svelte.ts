@@ -387,6 +387,7 @@ export class JikkyoFeed {
     this.reader = null;
     this.expected.clear();
     this.seen.clear();
+    this.officialEchoes.clear();
     this.stopKakolog();
     this.failing.clear();
     this.down = false;

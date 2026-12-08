@@ -86,6 +86,11 @@ export function readMail(mail: unknown): Style {
   return style;
 }
 
+/** 運営のコメント (`/nicoad`・`/gift` など。「/」と英小文字で始まる) か。流さず、書き込みでも送らない */
+export function isOperatorCommand(text: string): boolean {
+  return /^\/[a-z]/.test(text);
+}
+
 /** 書き込むときに選んだもの (端末ごとに覚える。`JikkyoCompose`) */
 export interface PostStyle {
   color: PostColor;

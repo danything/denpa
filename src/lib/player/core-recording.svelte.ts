@@ -399,7 +399,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   }
 
   /**
-   * 互換モードで描きはじめる段 (`startPlan` の canvas 版)。データセーバーがオンなら段 3 から。混んでいて断られたら段 0 で
+   * 互換モードで描きはじめる段 (canvas で描くときの `startPlan`)。データセーバーがオンなら段 3 から。混んでいて断られたら段 0 で
    * 作り直す (`stepFrom`。`canvasBusy`)。端末に保存したものは段を動かさない。`stopCanvas` のあとに呼ぶ (`stepFrom` を消すので)
    */
   function canvasStartStep(): void {
@@ -1836,9 +1836,6 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   let overlay = $state<HTMLCanvasElement | null>(null);
   /** 実況の層の置き場。canvas で描くときの映像はこの手前に差し込む (映像 → 実況 → 字幕) */
   let jikkyoSlot = $state<HTMLElement | null>(null);
-
-  /**
-   * 実況のコメント (docs/watch.md の「実況のコメント」)。世帯の設定と端末の ⚙ の両方がオンなら、
 
   /** 字幕を貼り直す処理を回している映像。二重に回さないための目印 (`follow`) */
   let following: HTMLVideoElement | null = null;

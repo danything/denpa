@@ -88,6 +88,11 @@ describe("覚えたものを読む", () => {
     expect(got[1]!.codec).toBeNull();
   });
 
+  test("チューナーから届かない (source) 判断も読み戻す", () => {
+    const source = event({ reason: "source", from: 1, to: 1 });
+    expect(parsePlayback(JSON.stringify([source]))).toEqual([source]);
+  });
+
   test("読めない文字列は空", () => {
     expect(parsePlayback(null)).toEqual([]);
     expect(parsePlayback("{")).toEqual([]);

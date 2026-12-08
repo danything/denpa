@@ -21,7 +21,7 @@
  *
  * 接続先の URL とトークンは記録に書かない
  */
-import { type PostStyle, readMail } from "../jikkyo/command";
+import { isOperatorCommand, type PostStyle, readMail } from "../jikkyo/command";
 import type { Comment } from "../jikkyo/comments";
 import { POST_GAP, type PostResult, REPLY_WAIT, vpos } from "../jikkyo/post";
 import { config, userAgent } from "./config";
@@ -139,10 +139,10 @@ function reconnectUrl(url: string, token: unknown): string | null {
   }
 }
 
-/** 受けたコメントを端末に渡す形に。流さないもの (空・運営の命令) は null。決まりは `comments.ts` の `toComment` と同じ */
+/** 受けたコメントを端末に渡す形に。流さないもの (空・運営の命令) は null。決まりは `jikkyo/live.ts` の `readLiveComment` と同じ */
 function toFeedComment(chat: OfficialChat): FeedComment | null {
   const text = chat.text.trim();
-  if (text === "" || /^\/[a-z]/.test(text)) return null;
+  if (text === "" || isOperatorCommand(text)) return null;
   const style = readMail(chat.mail);
   const comment: FeedComment =
     Object.keys(style).length > 0

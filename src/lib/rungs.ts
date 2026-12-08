@@ -100,7 +100,7 @@ export function encodeSlow(speed: number | null): boolean {
 
 /**
  * 段を替えようとして、サーバが混んでいて断られたときの文言。`down` は下げようとしたか。
- * 録画の観る画面 (`watch-adapt.ts`) と、ライブで変換の枠が埋まっていて段を下げられなかったときのサーバの通知 (`server/live.ts`) が使う
+ * 録画の観る画面 (`player/core-recording.svelte.ts`) と、ライブで変換の枠が埋まっていて段を下げられなかったときのサーバの通知 (`server/live.ts`) が使う
  */
 export function busyNote(down: boolean): string {
   return down

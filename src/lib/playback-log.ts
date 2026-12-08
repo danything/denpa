@@ -13,6 +13,7 @@
 import type { AdaptDecision, AdaptSample, Step } from "./adapt";
 import type { LogSource } from "./issue-report";
 import { read, write } from "./keep";
+import { rungLabel } from "./rungs";
 
 const KEY = "denpa.playback-events";
 /** 覚えておく件数 */
@@ -31,7 +32,7 @@ export interface PlaybackEvent {
   reason: AdaptDecision["reason"];
   /** 動かす前の段 */
   from: Step;
-  /** 動かした先の段。`encode`・`pinned` では `from` と同じ */
+  /** 動かした先の段。`encode`・`pinned`・`source` では `from` と同じ */
   to: Step;
   /** 画面に出した断り書き (`adaptNote`) */
   note: string;
@@ -105,13 +106,16 @@ export function pushPlayback(
 }
 
 const STEPS = new Set<unknown>([0, 1, 2, 3, "audio"]);
-const REASONS = new Set<unknown>([
-  "slow",
-  "restored",
-  "encode",
-  "pinned",
-  "decode",
-]);
+// 理由を `AdaptDecision` に足したら、ここに無いと型で分かるように表で持つ
+const REASON_TABLE: Record<AdaptDecision["reason"], true> = {
+  slow: true,
+  restored: true,
+  encode: true,
+  pinned: true,
+  decode: true,
+  source: true,
+};
+const REASONS = new Set<unknown>(Object.keys(REASON_TABLE));
 const numberOrNull = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
 
@@ -189,15 +193,8 @@ const SCREEN_LABEL: Record<PlaybackScreen, string> = {
   watch: "観る画面",
 };
 
-const STEP_LABEL: Record<Exclude<Step, "audio">, string> = {
-  0: "元の画質",
-  1: "720p",
-  2: "540p",
-  3: "360p",
-};
-
 const stepName = (step: Step) =>
-  step === "audio" ? "音声だけ" : STEP_LABEL[step];
+  step === "audio" ? "音声だけ" : (rungLabel(step) ?? "元の画質");
 
 /** bit/s を `3.2 Mbit/s` に */
 const mbps = (bps: number | null) =>

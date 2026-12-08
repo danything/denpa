@@ -19,6 +19,7 @@ import type { ESEventUpdatedMessage } from "@danything/arib/bml-protocol";
 
 import { decodeEuc } from "../bml/euc";
 import { FiredEventMessages } from "../bml/event-messages";
+import { hex } from "../bml/resources";
 import { rewriteLocation } from "./location";
 import { shim, type ShimInit } from "./shim";
 
@@ -327,7 +328,7 @@ export class EventMessagePicker {
           `${message.componentId}:${event.eventMessageGroupId}:${event.eventMessageId >> 8}`,
       )
       .map((event) => ({
-        esRef: `/${message.componentId.toString(16).padStart(2, "0")}`,
+        esRef: `/${hex(message.componentId, 2)}`,
         componentTag: message.componentId,
         messageGroupId: event.eventMessageGroupId,
         messageId: event.eventMessageId >> 8,
