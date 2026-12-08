@@ -33,7 +33,7 @@ import { orm } from "./db";
 import { pendingEncodes } from "./encoder";
 import { hasLiveViewers } from "./live";
 import { activeRecordingIds } from "./recorder";
-import { plannedStartSql } from "./recording";
+import { dueSql, plannedStartSql } from "./recording";
 import { reservations } from "./schema";
 
 const MIN = 60_000;
@@ -68,10 +68,28 @@ function nextRecording(at: number): number | null {
 }
 
 /**
- * スリープさせないか。録画中・エンコードが残っている (待ち行列で待っているものも)・ライブを観ている人がいる、か次の録画が近い (`HOLD_BEFORE`)
+ * **始める時刻を過ぎたのに、まだ始めていない予約があるか** (`recording.dueSql`)。スケジューラの tick が始めるまでの間。
+ * この間は `nextRecording` (これからの時刻だけ) にも録画中 (`activeRecordingIds`) にも入らないので、
+ * 見ないと定期チェック 1 回ぶん (30 秒) スリープを止めない隙ができる (#3579 の実機でスリープした)。
+ * 始めるか、状態が変わるか、終わる時刻を過ぎれば外れる
+ */
+export function dueRecording(at: number): boolean {
+  return (
+    orm()
+      .select({ id: reservations.id })
+      .from(reservations)
+      .where(dueSql(at))
+      .get() !== undefined
+  );
+}
+
+/**
+ * スリープさせないか。録画中・始める時刻を過ぎてまだ始めていない予約がある・エンコードが残っている (待ち行列で待っているものも)・
+ * ライブを観ている人がいる、か次の録画が近い (`HOLD_BEFORE`)
  */
 export function shouldHold(o: {
   recording: boolean;
+  due: boolean;
   encoding: boolean;
   watching: boolean;
   next: number | null;
@@ -79,6 +97,7 @@ export function shouldHold(o: {
 }): boolean {
   return (
     o.recording ||
+    o.due ||
     o.encoding ||
     o.watching ||
     (o.next !== null && o.next - o.now < HOLD_BEFORE)
@@ -250,6 +269,7 @@ export async function checkPower(now = Date.now()): Promise<void> {
   await holdAwake(
     shouldHold({
       recording: activeRecordingIds().length > 0,
+      due: dueRecording(now),
       encoding: pendingEncodes() > 0,
       watching: hasLiveViewers(),
       next,

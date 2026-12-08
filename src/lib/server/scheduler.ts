@@ -26,7 +26,7 @@ import {
   startRecording,
   stopRecording,
 } from "./recorder";
-import { plannedStartSql } from "./recording";
+import { dueSql } from "./recording";
 import {
   HELD_STATES,
   programs,
@@ -338,21 +338,7 @@ export async function tick(): Promise<void> {
    * **譲ったぶんがあれば、そちらを見る** (`record_from`)。チューナーの取り合いで
    * 冒頭を譲った予約は、番組の始まりに開始してもチューナーを使えない。相手がまだ使っている
    */
-  const due = orm()
-    .select()
-    .from(reservations)
-    .where(
-      and(
-        eq(reservations.state, "scheduled"),
-        isNull(reservations.started_at),
-        lte(plannedStartSql(), at),
-        gt(
-          sql`COALESCE(${reservations.record_to}, ${reservations.end_at})`,
-          at,
-        ),
-      ),
-    )
-    .all();
+  const due = orm().select().from(reservations).where(dueSql(at)).all();
   // 5 秒ごとには出力しない。**始めるものがあるときだけ**
   if (due.length > 0 && isDraining()) {
     console.log(

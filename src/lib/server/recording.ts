@@ -1,5 +1,5 @@
 import { error } from "@sveltejs/kit";
-import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, lte, type SQL, sql } from "drizzle-orm";
 
 import { parseId } from "../id";
 import type { Recording } from "../types";
@@ -82,6 +82,19 @@ function plannedStart(
 /** 予約の行の `plannedStart` を SQL で (始める予約を引くとき。`scheduler.ts`) */
 export function plannedStartSql(): SQL<number> {
   return sql<number>`COALESCE(${reservations.record_from}, ${reservations.start_at} - ${config.startMargin})`;
+}
+
+/**
+ * **`at` の時点で始めるはずの予約** (録る予定で、始める時刻 `plannedStartSql` を過ぎ、まだ始めておらず、録る区間が終わっていない)。
+ * スケジューラの tick が始めるものを引き、始めるまでの間は `power.ts` がスリープさせない
+ */
+export function dueSql(at: number): SQL | undefined {
+  return and(
+    eq(reservations.state, "scheduled"),
+    isNull(reservations.started_at),
+    lte(plannedStartSql(), at),
+    gt(sql`COALESCE(${reservations.record_to}, ${reservations.end_at})`, at),
+  );
 }
 
 /**
