@@ -282,7 +282,7 @@ public class It930xTsTests
     }
 
     [Test]
-    public async Task 知らない同期バイトのパケットは捨てて数える()
+    public async Task 未知の同期バイトのパケットは捨てて数える()
     {
         var (demux, pipes) = Demux();
         // 揃ったあとに、書き換えていないパケット (0x47) と、決めていない値 (0x99) が間に入る
@@ -327,7 +327,7 @@ public class It930xTsTests
     [Arguments(188)]
     [Arguments(189)]
     [Arguments(500)]
-    public async Task 知らない同期バイトと揃え直しは境目で切れても同じに数える(int size)
+    public async Task 未知の同期バイトと揃え直しは境目で切れても同じに数える(int size)
     {
         var (demux, pipes) = Demux();
         var packets = Enumerable.Range(0, 10).Select(number => Packet(0, number)).ToList();
@@ -490,7 +490,7 @@ public class It930xTsTests
         await Assert.That(text).Contains("TS の経路: 設定しました");
         await Assert.That(text).Contains("2 回で 1128 バイト");
         await Assert.That(text).Contains("入力ごとのパケット: 0 (0x17) 3、1 (0x27) 0、2 (0x37) 0、3 (0x57) 0、4 (0x67) 2");
-        await Assert.That(text).Contains("飛ばした 0 バイト、知らない同期バイトのパケット 1 個、揃いが外れた 0 回");
+        await Assert.That(text).Contains("飛ばした 0 バイト、未知の同期バイトのパケット 1 個、揃いが外れた 0 回");
         // バッファを捨て、転送要求を出してから入力を開け、終わったら入力を閉じて EP 0x84 をリセットしてから読み出しを閉じる。そのあと REBOOT する
         var log = usb.Log;
         var opened = log.IndexOf($"TS {It930xBridge.TsRequestSize} {It930xBridge.TsDepth}");

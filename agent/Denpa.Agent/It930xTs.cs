@@ -13,7 +13,7 @@ namespace Denpa.Agent;
 /// <para>
 /// 揃っていないときは、位置 i と i + 188 の両方が決めた同期バイトなら i をパケットの先頭とみなし、そうでなければ 1 バイト進める
 /// (飛ばしたバイトは <see cref="Skipped"/>)。揃ったあとも 188 バイトごとに確かめる。先頭が決めた値でなくても、188 バイト先が決めた値なら
-/// 知らない同期バイトのパケットとして 1 つ捨て (<see cref="Unknown"/>)、188 バイト先も違えば揃いが外れたとみなして揃え直す (<see cref="Lost"/>)。
+/// 未知の同期バイトのパケットとして 1 つ捨て (<see cref="Unknown"/>)、188 バイト先も違えば揃いが外れたとみなして揃え直す (<see cref="Lost"/>)。
 /// TS の中身にたまたま同じ値が並ぶと 1 パケットぶん誤って揃うことがあるが、次のパケットで確かめたときに外れて揃え直す。
 /// </para>
 ///
@@ -62,7 +62,7 @@ internal sealed class It930xTsDemux
     /// <summary>揃っていない間に飛ばしたバイトの数。EP からのバイト列が 188 バイトの並びから外れたときに増える。原因は USB の取りこぼしか、ブリッジの問題</summary>
     public long Skipped { get; private set; }
 
-    /// <summary>揃っている間に来た、知らない同期バイトのパケットの数 (捨てた)</summary>
+    /// <summary>揃っている間に来た、未知の同期バイトのパケットの数 (捨てた)</summary>
     public long Unknown { get; private set; }
 
     /// <summary>揃いが外れて揃え直した回数</summary>
@@ -106,7 +106,7 @@ internal sealed class It930xTsDemux
                     at += PacketSize;
                     continue;
                 }
-                // 先頭が決めた値でない。188 バイト先を見て、知らない値のパケットか、揃いが外れたかを決める
+                // 先頭が決めた値でない。188 バイト先を見て、未知の値のパケットか、揃いが外れたかを決める
                 if (left <= PacketSize) break;
                 if (_input[_store[at + PacketSize]] >= 0)
                 {
