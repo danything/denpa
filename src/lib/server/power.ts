@@ -70,7 +70,7 @@ function nextRecording(at: number): number | null {
 /**
  * **始める時刻を過ぎたのに、まだ始めていない予約があるか** (`recording.dueSql`)。スケジューラの tick が始めるまでの間。
  * この間は `nextRecording` (これからの時刻だけ) にも録画中 (`activeRecordingIds`) にも入らないので、
- * 見ないと定期チェック 1 回ぶん (30 秒) スリープを止めない隙ができる (#3579 の実機でスリープした)。
+ * 見ないと定期チェック 1 回ぶん (30 秒) スリープを止めない隙ができる (#3579 の実機のログに隙があった)。
  * 始めるか、状態が変わるか、終わる時刻を過ぎれば外れる
  */
 export function dueRecording(at: number): boolean {
