@@ -2271,7 +2271,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     }
     /** 映像まで読めたか。探さずに再エンコードしたら音だけ読み直す */
     let video = true;
-    // 探さずにエンコードし直すのはソフトウェアで。H.265 はソフトウェアが無いので、いちばん先の GPU で
+    // 探さずにエンコードし直すのはソフトウェアで。録画の H.265 はソフトウェアでエンコードしないので、いちばん先の GPU で
     const plain = software ? undefined : ways[0];
     if (
       result.code !== 0 &&
