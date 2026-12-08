@@ -48,6 +48,16 @@ export function u32(data: Uint8Array, at: number): number {
   );
 }
 
+/** BCD の桁を左から `digits` 桁ぶん読んで、10 進の整数にする */
+export function bcdDigits(data: Uint8Array, at: number, digits: number): number {
+  let value = 0;
+  for (let i = 0; i < digits; i++) {
+    const byte = data[at + (i >> 1)] ?? 0;
+    value = value * 10 + ((i & 1) === 0 ? byte >> 4 : byte & 0x0f);
+  }
+  return value;
+}
+
 /** `length` バイトをそのまま 1 字ずつの文字列に (MP4 のボックスの種別・PNG のチャンクの名前・言語の符号) */
 export function ascii(data: Uint8Array, at: number, length: number): string {
   return String.fromCharCode(...data.subarray(at, at + length));

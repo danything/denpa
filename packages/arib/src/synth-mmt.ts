@@ -8,11 +8,10 @@
 import { concatBytes } from "./bytes.js";
 import type { Scrambling } from "./mmtp.js";
 import { withCrc } from "./psi.js";
-import { bcdDuration, mjdTime } from "./synth.js";
+import { Bits } from "./synth-av.js";
+import { bcdDuration, be, be32, mjdTime } from "./synth.js";
 import { TLV_COMPRESSED_IP, TLV_IPV6, TLV_SIGNALING } from "./tlv.js";
 
-const be = (value: number) => [(value >> 8) & 0xff, value & 0xff];
-const be32 = (value: number) => [...be(value >>> 16), ...be(value & 0xffff)];
 const utf8 = (text: string) => [...new TextEncoder().encode(text)];
 const JPN = [0x6a, 0x70, 0x6e];
 
@@ -292,26 +291,6 @@ export function mpuExtendedTimestampDescriptor(
   ]);
 }
 
-/** ビットを詰めていく (LATM を書くため) */
-class BitWriter {
-  private readonly bytes: number[] = [];
-  private at = 0;
-
-  put(value: number, count: number): this {
-    for (let i = count - 1; i >= 0; i--) {
-      if (this.at % 8 === 0) this.bytes.push(0);
-      if (Math.floor(value / 2 ** i) % 2)
-        this.bytes[this.bytes.length - 1]! |= 0x80 >> (this.at % 8);
-      this.at++;
-    }
-    return this;
-  }
-
-  get done(): Uint8Array {
-    return Uint8Array.from(this.bytes);
-  }
-}
-
 /**
  * LATM の AudioMuxElement (muxConfigPresent = 1。LOAS の同期のヘッダーは付けない)。
  * `audioSpecificConfig` を渡せば StreamMuxConfig を書き、渡さなければ「前と同じ」にする。
@@ -321,7 +300,7 @@ export function latmElement(
   frame: Uint8Array | number[],
   audioSpecificConfig?: Uint8Array | number[],
 ): Uint8Array {
-  const bits = new BitWriter();
+  const bits = new Bits();
   bits.put(audioSpecificConfig === undefined ? 1 : 0, 1);
   if (audioSpecificConfig !== undefined) {
     // audioMuxVersion 0、allStreamsSameTimeFraming 1、サブフレーム・番組・層は 1 つずつ
@@ -334,7 +313,7 @@ export function latmElement(
   for (; left >= 255; left -= 255) bits.put(255, 8);
   bits.put(left, 8);
   for (const byte of frame) bits.put(byte, 8);
-  return bits.done;
+  return bits.bytes();
 }
 
 /** PA メッセージ。表 (MPT・PLT) を並べる */

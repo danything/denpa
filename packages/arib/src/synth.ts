@@ -11,8 +11,12 @@ import { PACKET, SYNC, withCrc } from "./psi.js";
 // 組み立てる道具と一緒にここから取るテストがある (denpa の logo.test.ts) ので、そのまま出しておく
 export { withCrc };
 
-const be = (value: number) => [(value >> 8) & 0xff, value & 0xff];
-const be32 = (value: number) => [...be(value >>> 16), ...be(value & 0xffff)];
+/** 大きい桁が先の 16 ビット・32 ビット (synth-mmt.ts・synth-mmt-av.ts も使う) */
+export const be = (value: number) => [(value >> 8) & 0xff, value & 0xff];
+export const be32 = (value: number) => [
+  ...be(value >>> 16),
+  ...be(value & 0xffff),
+];
 
 /** 表のバージョンと、何本に分けたうちのどれか。指定しなければバージョン 0・セクション 0/0 */
 export interface SectionPart {

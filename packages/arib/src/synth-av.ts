@@ -28,12 +28,13 @@ export const AUDIO_TICKS = 1920;
 const WIDTH = 256;
 const HEIGHT = 144;
 
-class Bits {
+/** ビットを大きい桁から詰めていく (MPEG-2 の映像と、synth-mmt.ts の LATM を書く) */
+export class Bits {
   private readonly out: number[] = [];
   private acc = 0;
   private used = 0;
 
-  put(value: number, width: number): void {
+  put(value: number, width: number): this {
     for (let i = width - 1; i >= 0; i--) {
       this.acc = (this.acc << 1) | ((value >>> i) & 1);
       if (++this.used === 8) {
@@ -42,6 +43,7 @@ class Bits {
         this.used = 0;
       }
     }
+    return this;
   }
 
   /** 0 で詰めてバイトの切れ目に揃える (next_start_code / byte_alignment) */
