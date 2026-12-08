@@ -11,6 +11,7 @@ import {
 
 const idle = {
   recording: false,
+  due: false,
   encoding: false,
   watching: false,
   next: null,
@@ -30,6 +31,10 @@ describe("shouldHold", () => {
       true,
     );
     expect(shouldHold({ ...idle, next: idle.now + HOLD_BEFORE })).toBe(false);
+  });
+
+  test("始める時刻を過ぎてまだ始めていない予約があればスリープさせない (次の録画が無くなっても)", () => {
+    expect(shouldHold({ ...idle, due: true })).toBe(true);
   });
 });
 

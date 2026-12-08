@@ -2,7 +2,8 @@
  * **Windows と Mac をスリープさせないように OS へ伝える。** ほかの OS では何もしない。
  *
  * - Windows は `SetThreadExecutionState`。伝えるのは「システムが要る」(`ES_SYSTEM_REQUIRED`) だけで、画面は消えてよい。
- *   `ES_CONTINUOUS` を付けるので、取り消すまで (またはプロセスが終わるまで) 効き続ける。効くのは**呼んだスレッドだけ**なので、
+ *   `ES_CONTINUOUS` を付けるので、取り消すまで (またはプロセスが終わるまで) 効くはずだが、タイマーで復帰したあとの無人のスリープは
+ *   止めなかった (#3579) ため、スリープさせない間は定期チェックのたびに伝え直す (`holdAwake`)。効くのは**呼んだスレッドだけ**なので、
  *   JS のスレッドから呼ぶ (bun:ffi の呼び出しはそのスレッドで動く)。サービス (SYSTEM のタスク) からでも効く
  * - Mac は IOKit の `IOPMAssertionCreateWithName` で `PreventUserIdleSystemSleep` を取る。Windows と同じく、操作が無いことで
  *   眠るのだけを止め、画面は消えてよい (蓋を閉じる・メニューからスリープを選ぶのは止めない)。取り消すときは `IOPMAssertionRelease`。
@@ -262,13 +263,24 @@ let assertion: number | null = null;
 const AWAKE_NAME = "denpa: recording, live viewing or encoding";
 
 /**
- * `busy` のあいだスリープさせない。変わったときだけ OS に伝える。
+ * `busy` のあいだスリープさせない。ログは変わったときだけ出す。
  * 伝えられたら true (Windows と Mac 以外と、変わらないときも true)
+ *
+ * **Windows は、`busy` の間は呼ぶたびに伝え直す** (`power.ts` の定期チェックで 30 秒ごと)。スリープの前に伝えた
+ * `ES_CONTINUOUS` は、タイマーでスリープから復帰したあとの無人のスリープを止めなかった (#3579 の実機)。人の操作が無いまま
+ * 復帰した PC は、無人のスリープ解除のタイムアウト (既定 2 分) でスリープし直す。`ES_SYSTEM_REQUIRED` を付けて呼ぶと
+ * システムのアイドルタイマーがリセットされる (Microsoft のドキュメント) ので、30 秒ごとに呼べばタイムアウトに届かない見込み (実機ではまだ確かめていない)。
+ * Mac は伝え直さない (`PreventUserIdleSystemSleep` は返すまで OS が持ち続ける)。
+ * `platform` と `getSet` は単体テストが差し替える
  */
-export async function holdAwake(busy: boolean): Promise<boolean> {
-  if (busy === held) return true;
-  if (process.platform === "win32") {
-    const set = await executionState();
+export async function holdAwake(
+  busy: boolean,
+  platform: NodeJS.Platform = process.platform,
+  getSet: () => Promise<((flags: number) => number) | null> = executionState,
+): Promise<boolean> {
+  if (busy === held && !(busy && platform === "win32")) return true;
+  if (platform === "win32") {
+    const set = await getSet();
     if (set === null) return false;
     const flags = busy
       ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) >>> 0
@@ -278,7 +290,8 @@ export async function holdAwake(busy: boolean): Promise<boolean> {
       console.warn("[power] SetThreadExecutionState が失敗しました");
       return false;
     }
-  } else if (process.platform === "darwin") {
+    if (busy === held) return true;
+  } else if (platform === "darwin") {
     const power = await macPower();
     if (power === null) return false;
     if (busy) {
