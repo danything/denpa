@@ -2101,7 +2101,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     });
   }
 
-  /** H.265 を使えるか。4K の局は放送の HEVC の詰め替えを再生できるか、TS の局はサーバがその場でエンコードできて (`options.hevc`) 受け取れるか */
+  /** H.265 を使えるか。4K の局は放送の HEVC の詰め替えを再生できるか、追っかけでない TS の局はサーバがその場でエンコードできて (`options.hevc`) 受け取れるか */
   function hevcCan(): boolean {
     if (compat || hevcGaveUp) return false;
     if (broadcastKind() === "hevc") return broadcastHevc === true;
