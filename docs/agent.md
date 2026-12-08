@@ -363,7 +363,7 @@ chart の既定の猶予は `SHUTDOWN_WAIT` の 6 時間に 5 分を足した 21
 
 ## 設定はファイルに分ける
 
-既定は Linux (コンテナ) が `/config/tuners.json` と `/config/channels.json`、Mac と Windows と Android (`USB_BROKER` があるとき) が `~/denpa/config/` (`DENPA_HOME` の `config`。インストーラと同じなので、常駐を止めて手で `--tune` などを流しても同じファイルを使う)。`TUNERS_FILE` / `CHANNELS_FILE` で変えられます。どちらも無くて構いません (機材は自分で見つけ、
+既定は Linux (コンテナ) が `/config/tuners.json` と `/config/channels.json`、Mac と Windows と Android (`USB_BROKER` があるとき) が `DENPA_HOME` の `config` です。Mac と Windows の既定は `~/denpa/config/` で、インストーラと同じなので、常駐を止めて手で `--tune` などを流しても同じファイルを使います。`TUNERS_FILE` / `CHANNELS_FILE` で変えられます。どちらも無くて構いません (機材は自分で見つけ、
 チャンネルはスキャンするまで空。ただし衛星を受けられる機材があれば、BS / CS の局が
 無いうちに denpa が放送の一覧から作って預けてくる。`src/lib/server/satellite-lineup.ts`)。
 
@@ -1644,7 +1644,7 @@ denpa の `ServiceFilter` とブラウザの `PesDemuxer` もカウンタを見�
 
 `POST /denpa/pair` の本文は 1024 バイトまでです (`AgentTls.PairBodyLimit`)。組む前の相手からも受けるので、中身 (130 バイトほど) に余裕を足したところで切り、越えたら 413 で断ります。
 
-**置き場は tuners.json の隣の `tls/`** です (コンテナなら `/config/tls`、Mac・Windows・Android は `DENPA_HOME` の `config/tls`。Mac と Windows は `~/denpa/config/tls`)。
+**置き場は tuners.json の隣の `tls/`** です (コンテナなら `/config/tls`、Mac・Windows・Android は `DENPA_HOME` の `config/tls`、Mac と Windows の既定は `~/denpa/config/tls`)。
 
 | ファイル                  | 中身                                                                                                                           |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
