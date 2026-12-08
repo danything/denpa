@@ -141,29 +141,33 @@ export function eewScreen(screen: EewScreen) {
       hidden: document.hidden,
       watching: screen.watching(),
     });
-    const next = result.alerts;
-    if (result.tune !== null) {
-      const held = next[notice.tag];
-      if (held !== undefined)
-        next[notice.tag] = { ...held, back: screen.here() };
-    }
-    save(next);
+    save(result.alerts);
     const sounding = result.sound
       ? playAlert(document.hidden)
       : Promise.resolve(false);
     const target = result.tune;
     if (target === null) return;
     const tag = notice.tag;
+    const nhk = notice.nhk;
     waiting = [...waiting, tag];
     void sounding.then(() => {
       waiting = waiting.filter((t) => t !== tag);
       const held = alerts[tag];
       if (held === undefined || held.settled) return;
-      // 鳴っている間に取消を受けたか、画面を離れていれば切り替えない。切り替えなかったので「元に戻す」も出さない
-      if (!alive || held.state !== "warning") {
+      // 鳴っている間に取消を受けたか、画面を離れたか、タブを裏へ回したか、手で NHK総合を選んでいれば切り替えない。
+      // 切り替えなかったので「元に戻す」も出さない
+      const watching = screen.watching();
+      if (
+        !alive ||
+        held.state !== "warning" ||
+        document.hidden ||
+        (watching !== null && nhk.includes(watching))
+      ) {
         save({ ...alerts, [tag]: { ...held, tuned: false, back: null } });
         return;
       }
+      // 戻る先は切り替える直前に取る (鳴っている間に手で局を替えたら、替えた先へ戻す)
+      save({ ...alerts, [tag]: { ...held, back: screen.here() } });
       screen.tune(target);
     });
   }
