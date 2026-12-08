@@ -24,6 +24,9 @@ import { enabled as oidcEnabled } from "./oidc";
 /** Hybridcast の中継のトークンの形式 (16 バイトを 16 進で書いたもの)。`hc-relay.ts` もこれで確かめる */
 export const HC_TOKEN = "[0-9a-f]{32}";
 
+/** 緊急地震速報を受ける URL の秘密の形式 (32 バイトの乱数を base64url で書いた 43 字)。`eew.ts` もこれで確かめる */
+export const EEW_SECRET = "[A-Za-z0-9_-]{43}";
+
 /**
  * 素通しにするエンドポイント。
  *
@@ -41,6 +44,9 @@ export const HC_TOKEN = "[0-9a-f]{32}";
  * - **Hybridcast のアプリの中継** (`/api/bml/hc/<トークン>/…`)。アプリは使い捨てのオリジンの iframe にいて、
  *   そこからの読み込みにはログインの cookie が付かない。推測できないトークンが許可証で、出すのはログインした人にだけ
  *   (`POST /api/bml/hc`。hc-relay.ts)
+ * - **sonae から緊急地震速報を受ける所** (`POST /api/eew/<秘密>`)。sonae の Webhook はヘッダーを付けられないので、
+ *   URL の秘密 (32 バイトの乱数) だけで通す。信頼するネットワークの中でも、秘密が合わなければ 404 (eew.ts。設定の「連携」で出す)。
+ *   秘密の長さと字の種類まで縛るので、ほかの形のパスはいつもの認証へ回る
  */
 const OPEN_PATHS = [
   /^\/login(\/|$)/,
@@ -49,6 +55,7 @@ const OPEN_PATHS = [
   /^\/manifest\.webmanifest$/,
   /^\/api\/device\/(code|token)$/,
   new RegExp(`^/api/bml/hc/${HC_TOKEN}/`),
+  new RegExp(`^/api/eew/${EEW_SECRET}$`),
 ];
 
 export function isOpenPath(pathname: string): boolean {

@@ -2,6 +2,7 @@
   import Toasts, { errorNotice } from "#lib/components/Toasts.svelte";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
 
+  import Eew from "./Eew.svelte";
   import Jikkyo from "./Jikkyo.svelte";
   import Migrate from "./Migrate.svelte";
   import MigrateEdcb from "./MigrateEdcb.svelte";
@@ -58,6 +59,7 @@
 
 <!-- 節の並びと名前は `#lib/settings-sections.ts`。`id` は左の一覧から飛ぶ先 -->
 <div id="notifications" data-part><Notifications {data} /></div>
+<div id="eew" data-part><Eew {data} {form} /></div>
 <div id="tv" data-part><Tv {data} /></div>
 <div id="jikkyo" data-part><Jikkyo {data} /></div>
 <div id="ranking" data-part><Ranking {data} /></div>

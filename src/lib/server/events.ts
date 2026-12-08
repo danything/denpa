@@ -41,7 +41,13 @@ export type DenpaEvent =
   /** 切り抜きが増えた・消えた・字幕やコメントを切り替えた (`server/clips.ts`)。開いている切り抜きの画面が読み直す */
   | "clips"
   /** 保存先を移す処理が進んだ・止まった・切り替えを待ち始めた (`server/storage-move.ts`)。設定の「録画」の「保存先」が読み直す */
-  | "storage";
+  | "storage"
+  /**
+   * **sonae から緊急地震速報 (警報) を受けた・取り消された** (`server/eew.ts`)。中身は `EewNotice`。
+   * 映像を出している画面 (ライブ・追っかけ・観る画面) とテレビのアプリが、文を出して音を鳴らし、`tune` なら NHK総合に切り替える。
+   * 繋がったときは `hello` のすぐあとに、持っている `tag` ごとの最後の通知を `replay` で送り直す (`api/events`)
+   */
+  | "eew";
 
 /** `chapters` イベントの中身 */
 export interface ChaptersChanged {

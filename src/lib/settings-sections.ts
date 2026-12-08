@@ -36,6 +36,7 @@ export const SETTINGS_GROUPS = [
     label: "連携",
     sections: [
       { slug: "notifications", label: "通知" },
+      { slug: "eew", label: "緊急地震速報" },
       { slug: "tv", label: "テレビのアプリ" },
       { slug: "jikkyo", label: "実況" },
       { slug: "ranking", label: "番組ランキング" },
