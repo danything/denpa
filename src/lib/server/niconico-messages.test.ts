@@ -164,7 +164,7 @@ describe("コメント", () => {
     expect(readMessage(new Uint8Array(notice), nobody)).toBeNull();
   });
 
-  test("知らないフィールド (固定長を含む) は読み飛ばす。壊れていたら投げる", () => {
+  test("未対応のフィールド (固定長を含む) は読み飛ばす。壊れていたら例外を送出する", () => {
     const extra = [...chatMessage(), ...[(9 << 3) | 5, 1, 2, 3, 4]];
     expect(readMessage(new Uint8Array(extra), nobody)?.id).toBe("m1");
     expect(() =>

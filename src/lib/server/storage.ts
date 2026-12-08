@@ -210,7 +210,7 @@ export function setSwitching(value: boolean): void {
 }
 
 /** 最後の 1 周の間に返す文 */
-export const SWITCHING_MESSAGE = "保存先を切り替えています";
+const SWITCHING_MESSAGE = "保存先を切り替えています";
 
 /**
  * 最後の 1 周の間なら、ページと `/api/*` に返す 503 (`hooks.server.ts` の `handle`)。ほかは null。
@@ -282,7 +282,7 @@ export class StorageUnreachable extends Error {
 }
 
 /**
- * **保存先の下にフォルダを作るときは、すべてここを通す。** 保存先に繋がらなければ作らずに `StorageUnreachable` を投げる。
+ * **保存先の下にフォルダを作るときは、すべてここを通す。** 保存先に繋がらなければ作らずに `StorageUnreachable` を送出する。
  * Mac で HDD が外れている間に `/Volumes/<名前>/denpa` を作ると起動ディスクに書いてしまい、Windows で別の USB メモリが同じドライブ文字に
  * 付くとそちらに置いてしまうため。`library.json` があるときは、保存先そのものは作らない (目印ファイルがあれば、もうある)。
  * 保存先の外のパスは受けない (取り違えを防ぐため例外にする)

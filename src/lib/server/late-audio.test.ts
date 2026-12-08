@@ -43,7 +43,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 /**
  * **途中から副音声が始まる録画** (偽の TS)。映像 (MPEG-2) と主音声 (AAC) は先頭から、副音声は `subFrom` 秒から。
- * 副音声が始まるときに PMT を作り直して ES を足す (版を上げる)。PAT と PMT は 3 コマ (約 100 ms) ごと
+ * 副音声が始まるときに PMT を作り直して ES を足す (バージョンを上げる)。PAT と PMT は 3 コマ (約 100 ms) ごと
  */
 function recording(seconds: number, subFrom: number): Uint8Array {
   const counters = new Map<number, number>();

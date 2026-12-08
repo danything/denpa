@@ -26,7 +26,12 @@ import {
   writeFailure,
 } from "./storage";
 import { parseUnc, uncRefusal } from "./storage-unc";
-import { freeAndTotal, isFat32, type Volume } from "./storage-volumes";
+import {
+  fat32Message,
+  freeAndTotal,
+  isFat32,
+  type Volume,
+} from "./storage-volumes";
 import { busy as transferBusy } from "./transfer";
 
 /**
@@ -35,7 +40,7 @@ import { busy as transferBusy } from "./transfer";
  */
 
 /** 確定したら何をするか */
-export type CheckKind =
+type CheckKind =
   /** 今の保存先の中身をコピーして移す */
   | "move"
   /** 今の保存先に繋がらないので、移さずに切り替える */
@@ -70,7 +75,7 @@ export function junk(name: string): boolean {
 }
 
 /** 移す量に足す余り */
-export const SPARE = 10 * 1024 ** 3;
+const SPARE = 10 * 1024 ** 3;
 
 /**
  * リンクとジャンクションをたどった形。無いパスは、ある一番近い祖先をたどってから残りをつなぐ。
@@ -118,7 +123,7 @@ function insideOurs(dir: string, ids: readonly string[]): boolean {
 }
 
 /** 保存先にあるはずの録画 (エンコードしたもの・置いた TS) の、保存先からの相対パス */
-export function expectedFiles(): string[] {
+function expectedFiles(): string[] {
   const root = resolve(config.encodedDir);
   return orm()
     .select({ library_path: recordings.library_path })
@@ -180,9 +185,7 @@ export function marked(dir: string): Marked {
  * 保存先の下を 1 回たどり、ファイルの大きさの合計と、シンボリックリンク・ジャンクションの数を出す。
  * リンクはたどらない (リンクの先の録画は移せない)。読めないフォルダは数えない。非同期でたどる
  */
-export async function survey(
-  dir: string,
-): Promise<{ bytes: number; links: number }> {
+async function survey(dir: string): Promise<{ bytes: number; links: number }> {
   let bytes = 0;
   let links = 0;
   let list: Dirent[];
@@ -254,7 +257,7 @@ const refuse = (to: string, message: string): StorageCheck => ({
 
 export const MOVE_MESSAGE =
   "保存先を移している途中です。ほかの場所を選ぶには、先に「中断」を押してください";
-export const IMPORT_MESSAGE =
+const IMPORT_MESSAGE =
   "別の機械からの取り込みの途中です。取り込みを終えるか「取消」を押してから選んでください";
 export const cleanupMessage = (from: string) =>
   `前の保存先 (${from}) の片付けが終わっていません。両方の保存先を繋いだまま待ってください。どちらかが外れたままなら「片付けを中断」を押してください`;
@@ -298,11 +301,7 @@ export async function checkPath(
   const current = config.encodedDir;
 
   if (transferBusy()) return refuse(to, IMPORT_MESSAGE);
-  if (fs !== "" && isFat32(fs))
-    return refuse(
-      to,
-      `FAT32 のディスクには 4 GB を超える録画を置けないため、使えません。${process.platform === "darwin" ? "exFAT か APFS" : "exFAT か NTFS"} でフォーマットしてから選んでください`,
-    );
+  if (fs !== "" && isFat32(fs)) return refuse(to, fat32Message());
 
   let names: string[] | null;
   try {
@@ -457,7 +456,7 @@ export interface VolumeView {
 }
 
 /** 最初の場所の 1 行の名前 */
-export function defaultLabel(platform: string = process.platform): string {
+function defaultLabel(platform: string = process.platform): string {
   return platform === "android"
     ? "この端末 (最初の場所)"
     : "この PC (最初の場所)";

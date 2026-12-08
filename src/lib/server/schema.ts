@@ -887,12 +887,7 @@ export const captionLines = sqliteTable(
 );
 
 /** 録画ごとの、字幕を読んだ結果。`done` は読めた、`missing` は字幕が無い、`failed` は読めなかった、`waiting` はファイルが置き場に無かった */
-export const CAPTION_INDEX_STATES = [
-  "done",
-  "missing",
-  "failed",
-  "waiting",
-] as const;
+const CAPTION_INDEX_STATES = ["done", "missing", "failed", "waiting"] as const;
 
 /**
  * **録画ごとに、字幕のインデックスをどこまで作ったか** (`caption-index.ts`)。後から埋める仕事の進み具合はこの表だけで、メモリには持たない。
@@ -975,7 +970,7 @@ export const encodeJobs = sqliteTable(
  * 測ったものの用途。`record` は録画の引数、`live` はライブの引数で 1 本ずつ測ったもの (x264 と GPU は段 0、ソフトウェアの AV1・H.265 は段 0〜3)、
  * `parallel` はライブの段 0 の引数で並べられる本数を測ったもの (`encode-measure.ts`)
  */
-export const MEASURE_PURPOSES = ["record", "live", "parallel"] as const;
+const MEASURE_PURPOSES = ["record", "live", "parallel"] as const;
 
 /**
  * **エンコーダを測った結果** (`encode-measure.ts`)。設定ではなく機械の状態なので、設定の表とは分ける。
@@ -1213,7 +1208,7 @@ export const deviceCodes = sqliteTable(
 
 /**
  * **実況のコメントの中継 (denpa-hub) のトークン** (`jikkyo-hub.ts`。行は多くて 1 つ、`id` はいつも 1)。
- * 世帯の設定 (連携の「実況」) で初めてコメントを取るときに hub から受け取る。hub が知らないと言ったら (401) 取り直して置き換える。
+ * 世帯の設定 (連携の「実況」) で初めてコメントを取るときに hub から受け取る。hub がトークンを受け付けなかったら (401) 取り直して置き換える。
  * 書いた人の ID (`author`) もこのトークンから作るので、替えると hub と NX-Jikkyo での書いた人の ID も替わる
  */
 export const jikkyoLink = sqliteTable("jikkyo_link", {

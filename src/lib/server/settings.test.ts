@@ -33,7 +33,7 @@ describe("コーデックの選択", () => {
     expect(parseCodecs("")).toEqual([]);
   });
 
-  test("知らない値は捨てる", () => {
+  test("決まっていない値は捨てる", () => {
     expect(parseCodecs("av1,vp9")).toEqual(["av1"]);
   });
 
@@ -118,7 +118,7 @@ describe("録画とライブのエンコーダ", () => {
     expect(settings().liveHwChoice).toEqual({ h264: device });
   });
 
-  test("壊れた値は空として読み、知らないコーデックと文字列でない値は捨てる", () => {
+  test("壊れた値は空として読み、対応していないコーデックと文字列でない値は捨てる", () => {
     store("liveHwChoice", "{");
     expect(settings().liveHwChoice).toEqual({});
     store(

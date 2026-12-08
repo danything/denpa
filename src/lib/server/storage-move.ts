@@ -16,7 +16,7 @@ import { basename, dirname, join, posix, win32 } from "node:path";
 
 import { and, eq, gt, isNull, lte, sql } from "drizzle-orm";
 
-import { size } from "../format";
+import { size, time } from "../format";
 import type { StorageState } from "../storage-text";
 import type { Recording } from "../types";
 import { clipsBusy } from "./clips";
@@ -56,7 +56,7 @@ import {
   type Target,
 } from "./storage-check";
 import { copyFile, PARTIAL, Stopped } from "./storage-copy";
-import { freeAndTotal } from "./storage-volumes";
+import { fat32Message, freeAndTotal } from "./storage-volumes";
 import { probe, storageState } from "./storage-watch";
 import { busy as transferBusy, restartSoon } from "./transfer";
 import { running as importRunning } from "./ts-import";
@@ -350,14 +350,11 @@ const FRESH_PASS = 30_000;
 class MoveStop extends Error {}
 
 export const FROM_UNREACHABLE = "今の保存先に繋がりません";
-export const TO_UNREACHABLE = "新しい保存先に繋がりません";
+const TO_UNREACHABLE = "新しい保存先に繋がりません";
 export const PREVIOUS_UNREACHABLE = "前の保存先に繋がりません";
-/** FAT32 で 4 GB を超えるファイルを書けなかった (EFBIG)。確かめるときの文言 (`storage-check.checkPath`) とそろえる */
-const fat32Message = () =>
-  `FAT32 のディスクには 4 GB を超える録画を置けないため、使えません。${process.platform === "darwin" ? "exFAT か APFS" : "exFAT か NTFS"} でフォーマットしてから選んでください`;
 
 /** 再起動して切り替えている途中の断り */
-export const RESTARTING_MESSAGE =
+const RESTARTING_MESSAGE =
   "保存先を切り替えるため再起動しています。しばらく待ってから開き直してください";
 
 interface Pass {
@@ -369,7 +366,7 @@ interface Pass {
   fromCheck: () => string | null;
   /** 元の目印ファイルの `id`。目印ファイルが無ければ null (開けるかだけを見る) */
   fromId: string | null;
-  /** UNC の元を、消えたと決める直前か、元を読めずに止める直前に確かめて、読めなかったときに投げるもの */
+  /** UNC の元を、消えたと決める直前か、元を読めずに止める直前に確かめて、読めなかったときに送出するもの */
   fromLost: () => Error;
   /** 新しい保存先に繋がらないときの理由 */
   toReason: string;
@@ -382,7 +379,7 @@ interface Pass {
  * 一覧と比べて、新しいものと大きさか更新時刻が変わったものをコピーし、元から消えたものを新しい保存先と一覧から消す。
  * **周の初めと、元から消えたと決める前に、両方に繋がっているかを確かめる。** 新しい保存先はフォルダを作る前にも確かめる。
  * UNC の元は、消えたと決める直前と、元の一覧・stat・コピーで読めずに止める直前に、その場で目印ファイルを確かめ
- * (`storage-watch.probe`)、読めなければ `fromLost` を投げる
+ * (`storage-watch.probe`)、読めなければ `fromLost` を送出する
  */
 async function syncPass(pass: Pass): Promise<void> {
   const checkFrom = () => {
@@ -394,7 +391,7 @@ async function syncPass(pass: Pass): Promise<void> {
   };
   // Windows は届かない UNC を ENOENT に読み替え、`fromCheck` は UNC では 5 分ごとの確認の結果を返す。
   // そのため UNC の元は、消えたと決める直前と、元を読めずに止める直前に、その場で目印ファイルを確かめる。
-  // 読めなければ何も消さず、止めもせずに `fromLost` を投げる (移す周は見送る)
+  // 読めなければ何も消さず、止めもせずに `fromLost` を送出する (移す周は見送る)
   const confirmFrom = async () => {
     if (isUnc(pass.from) && (await probe(pass.from, pass.fromId)) !== "ok")
       throw pass.fromLost();
@@ -609,11 +606,6 @@ function startPass(): Promise<boolean> {
 /** 録画を待つ範囲 (ms)。これより先に始まる録画は、切り替えのあとに録る */
 const RECORDING_SOON = 10 * 60_000;
 
-function clock(at: number): string {
-  const date = new Date(at);
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
 /**
  * 切り替えを待っているもの。無ければ null。
  * 録画中と 10 分以内に始まる録画・保存先に置いている途中の録画・動いているエンコード (CM 検出・スクランブルの復号も)・ライブ視聴と追っかけ・切り抜きを撮っている途中・
@@ -653,7 +645,7 @@ export function waitingFor(at: number = Date.now()): string | null {
   const after =
     upcoming === undefined
       ? ""
-      : `${clock(upcoming)} からの録画のあとに切り替えます。`;
+      : `${time(upcoming)} からの録画のあとに切り替えます。`;
   return `${labels.join("と")}が終わるのを待っています。${after}`;
 }
 
@@ -736,7 +728,7 @@ export function startMove(check: StorageCheck): string | null {
 }
 
 /** 待っている切り替えの文 (`pending` があるときの断り) */
-export const pendingMessage = (to: string) =>
+const pendingMessage = (to: string) =>
   `${to} への切り替えを待っています。ほかの場所を選ぶには、先に「取消」を押してください`;
 const pendingRetryMessage = (to: string) =>
   `${to} への切り替えを待っています。「再試行」と「中断」を使うには、先に「取消」を押してください`;
@@ -1149,7 +1141,7 @@ const raw = (column: unknown) => sql<string | null>`${column}`;
  *
  * @returns 書き直した列の数
  */
-export function relativizeRows(base: string): number {
+function relativizeRows(base: string): number {
   let changed = 0;
   const rows = orm()
     .select({

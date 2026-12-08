@@ -373,7 +373,7 @@ describe("SKY の局で、カード無しで分かること", () => {
     expect((Bun.nanoseconds() - started) / 1e9).toBeLessThan(5);
   });
 
-  test("番組表が来ないまま流れが終われば、局はそのまま入れて番組表は来ていないとする", async () => {
+  test("番組表が来ないままストリームが終われば、局はそのまま入れて番組表は来ていないとする", async () => {
     const observer = new CaObserver();
     const { services, error } = await readServices(
       fromBytes(stream([[1024, 0x01]])),
