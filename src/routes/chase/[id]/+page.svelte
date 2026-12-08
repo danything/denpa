@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { onMount, untrack } from "svelte";
 
@@ -10,6 +11,8 @@
   import ControlRow from "#lib/components/player/ControlRow.svelte";
   import { playerControls } from "#lib/components/player/controls.svelte.js";
   import EdgeButton from "#lib/components/player/EdgeButton.svelte";
+  import EewButtons from "#lib/components/player/EewButtons.svelte";
+  import EewNote from "#lib/components/player/EewNote.svelte";
   import Extras from "#lib/components/player/Extras.svelte";
   import FactsAside from "#lib/components/player/FactsAside.svelte";
   import { stageFullscreen } from "#lib/components/player/fullscreen.svelte.js";
@@ -58,6 +61,7 @@
   import Toasts, { type Notice } from "#lib/components/Toasts.svelte";
   import { programDetail, recordingFacts } from "#lib/detail.svelte.js";
   import { driveGate } from "#lib/drive-gate.svelte.js";
+  import { eewActive, eewScreen } from "#lib/eew-alert.svelte.js";
   import { clock as clockLabel } from "#lib/format.js";
   import { JikkyoFeed } from "#lib/jikkyo/feed.svelte.js";
   import { KAKOLOG_LAG } from "#lib/jikkyo/kakolog.js";
@@ -112,6 +116,17 @@
         })
         .catch(() => {});
     },
+    eew: (payload) => eew.receive(payload),
+  });
+
+  /**
+   * **緊急地震速報** (`eew-alert.svelte.ts`。docs/player.md の「緊急地震速報」)。切り替えるときはページを読み直さない `goto` で
+   * ライブへ移る。観た位置は出ていくときに送る (`keepResuming`) ので、「元に戻す」でそこから観られる
+   */
+  const eew = eewScreen({
+    watching: () => null,
+    here: () => ({ path: `chase/${data.rec.id}` }),
+    tune: (serviceId) => void goto(resolve(`live?service=${serviceId}`)),
   });
 
   /** 右に出す番組の中身 (観る画面と同じ)。追っかけは放送中なので、たいてい番組表から引ける */
@@ -355,8 +370,10 @@
       />
 
       <!-- 右端の縦の列。**観る画面と同じ並び** (上から閉じる・切り抜き・コメントの一覧。観る画面はその下に削除) -->
-      <ControlBar side shown={controls.shown}>
+      <ControlBar side shown={controls.shown || eewActive()}>
         <CloseLink />
+        <!-- 緊急地震速報の「元に戻す」と「警報を閉じる」(文を出している間だけ) -->
+        <EewButtons undo={eew.undo} prefix="chase" />
         <ControlButton
           icon={shooter.saved ? CHECK : CAMERA}
           label="この場面を切り抜く"
@@ -518,6 +535,8 @@
 
     <!-- 映像の上の通知は舞台の列に積む (`PlayerStage` の `notes`)。いくつ出ても重ならない -->
     {#snippet notes()}
+      <!-- 緊急地震速報の文。列の先頭 -->
+      <EewNote />
       {#if encoded}
         <!--
           エンコードが終わったら、この先はみな観る画面の話なのでこれだけを出す。

@@ -37,6 +37,39 @@ export function audioSession(): { type: string } | undefined {
     .audioSession;
 }
 
+/** 警報の音の高さ (Hz)。高い音と低い音を交互に鳴らす */
+const ALERT_TONES = [1320, 880, 1320, 880] as const;
+/** 警報の音 1 つの長さと、次の音を始めるまで (秒)。4 つで 1 秒ほど */
+const ALERT_TONE = 0.2;
+const ALERT_STEP = 0.25;
+/** 警報の音の大きさ (リミッタの前の gain)。放送の音より目立ち、リミッタで割れない大きさ */
+const ALERT_LEVEL = 0.25;
+/** 鳴らし終えるのを待つのは長くてもここまで (ms)。終わりの合図 (`ended`) が来なくても切り替える */
+export const ALERT_WAIT_MS = 1500;
+
+/** いま使っている出口。作った順 (新しいものが後ろ)。警報はいちばん新しく作った鳴らせる出口で鳴らす (`playAlert`) */
+const live: Outlet[] = [];
+
+/**
+ * **緊急地震速報の音を、プレイヤーがもう動かしている AudioContext で鳴らす** (`Outlet.alert`)。新しく作った AudioContext は、
+ * Safari などで人の操作が無いと止まったまま始まるので作らない。鳴らせる出口が無ければ (画面を一度も押していない・
+ * 音量を変えられない端末の `<video>`・WebKit の MSE) 鳴らさずに false を返す。
+ * 鳴らしたら、鳴らし終えるか `ALERT_WAIT_MS` たったところで true を返す
+ */
+export async function playAlert(hidden: boolean): Promise<boolean> {
+  const outlet = live.findLast((candidate) => candidate.alertable(hidden));
+  if (outlet === undefined) return false;
+  try {
+    await Promise.race([
+      outlet.alert(),
+      new Promise((done) => setTimeout(done, ALERT_WAIT_MS)),
+    ]);
+  } catch {
+    // 鳴らせなかった。文は出ているので、そのまま切り替える
+  }
+  return true;
+}
+
 /** `<audio>` を通す出口。**要るまで作らない** (`Outlet.route`) */
 interface Through {
   audio: HTMLAudioElement;
@@ -52,6 +85,8 @@ interface Through {
 export class Outlet {
   /** ここへ繋ぐ。音量 (`level`) を掛ける */
   readonly input: GainNode;
+  /** 緊急地震速報の音の入口 (`alert`)。音量を掛けずにリミッタへ繋ぐ (`input` は音量 0 で gain が 0 になる) */
+  private readonly alertInput: GainNode;
   /** リミッタが足す大きさを打ち消す (`limiterTrim`)。鳴らす先を差し替えるのはここの後ろ */
   private readonly tail: GainNode;
   /** `<audio>` を通したいか (`want`)。通しているかは `through` */
@@ -85,8 +120,54 @@ export class Outlet {
     this.tail = context.createGain();
     this.tail.gain.value = limiterTrim(LIMITER);
     this.input.connect(limiter);
+    this.alertInput = context.createGain();
+    this.alertInput.connect(limiter);
     limiter.connect(this.tail);
     this.tail.connect(context.destination);
+    live.push(this);
+  }
+
+  /**
+   * **緊急地震速報の音を鳴らせるか** (`playAlert`)。AudioContext が動いていて (`running`)、止めて `<audio>` を通している間でないとき。
+   * 見えていないタブでは、止めている間は直に鳴らす出口でも鳴らさない (再生を止めて裏に回っている。観ていない)
+   */
+  alertable(hidden: boolean): boolean {
+    if (this.gone || this.context.state !== "running") return false;
+    return !this.held || (!this.passing && !hidden);
+  }
+
+  /**
+   * **警報の短い音を鳴らす** (1 秒ほど。放送の警報の音は使わない)。音量 (`input`) の後ろ・リミッタの前に繋ぐので、
+   * 音を消していても音量 0 でも鳴る。観ている人が音を切っていても、警報には気付かせたい。鳴らし終えたら解決する
+   */
+  alert(): Promise<void> {
+    const context = this.context;
+    const start = context.currentTime + 0.02;
+    const gain = context.createGain();
+    gain.gain.value = 0;
+    gain.connect(this.alertInput);
+    // 高さの違う 2 つの音を交互に 4 回。1 回は 0.2 秒で、間を 0.05 秒あける (`ALERT_TONES`)。端で音が跳ねないよう 10 ms で上げ下げする
+    const tones = ALERT_TONES.map((frequency, index) => {
+      const at = start + index * ALERT_STEP;
+      const tone = context.createOscillator();
+      tone.type = "square";
+      tone.frequency.value = frequency;
+      tone.connect(gain);
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(ALERT_LEVEL, at + 0.01);
+      gain.gain.setValueAtTime(ALERT_LEVEL, at + ALERT_TONE - 0.01);
+      gain.gain.linearRampToValueAtTime(0, at + ALERT_TONE);
+      tone.start(at);
+      tone.stop(at + ALERT_TONE);
+      return tone;
+    });
+    const ending = tones.at(-1);
+    return new Promise((done) => {
+      ending?.addEventListener("ended", () => {
+        gain.disconnect();
+        done();
+      });
+    });
   }
 
   /** 音量 (%。`volume.ts` の `volumeGain`)。null は放送のまま */
@@ -167,6 +248,8 @@ export class Outlet {
   destroy(): void {
     if (this.gone) return;
     this.gone = true;
+    const at = live.indexOf(this);
+    if (at >= 0) live.splice(at, 1);
     if (this.out !== null) {
       this.out.audio.pause();
       this.out.audio.srcObject = null;

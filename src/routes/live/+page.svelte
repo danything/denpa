@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { onMount, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
 
@@ -17,6 +18,8 @@
     pressD,
   } from "#lib/components/player/DataBroadcast.svelte";
   import EdgeButton from "#lib/components/player/EdgeButton.svelte";
+  import EewButtons from "#lib/components/player/EewButtons.svelte";
+  import EewNote from "#lib/components/player/EewNote.svelte";
   import Extras from "#lib/components/player/Extras.svelte";
   import FactsAside from "#lib/components/player/FactsAside.svelte";
   import { stageFullscreen } from "#lib/components/player/fullscreen.svelte.js";
@@ -75,6 +78,7 @@
   } from "#lib/components/Toasts.svelte";
   import { programDetail } from "#lib/detail.svelte.js";
   import { driveGate } from "#lib/drive-gate.svelte.js";
+  import { eewActive, eewScreen } from "#lib/eew-alert.svelte.js";
   import { SERVICE_TYPE_LABEL, time } from "#lib/format.js";
   import { JikkyoFeed } from "#lib/jikkyo/feed.svelte.js";
   import { slides } from "#lib/jikkyo/ranking.js";
@@ -107,7 +111,9 @@
    * EIT[p/f] を読んで知らせてくる (`programs`)。観ていない局は番組表の予定で、いちばん早く終わる番組の
    * 少し後に読み直す。読み直しても観ているものは変わらない
    */
-  liveUpdates(["programs", "services"]);
+  liveUpdates(["programs", "services"], {
+    eew: (payload) => eew.receive(payload),
+  });
   $effect(() => {
     const ends = channels.flatMap((channel) =>
       channel.now === null ? [] : [channel.now.endAt],
@@ -298,6 +304,25 @@
     // 映像がまだ無い (選局できない) なら失敗にする。文書は閉じない
     return found !== undefined && select(found);
   }
+
+  /**
+   * **緊急地震速報** (`eew-alert.svelte.ts`。docs/player.md の「緊急地震速報」)。切り替えはデータ放送の選局と同じ `select` で、
+   * 同じページへの `goto` では局が替わらないため。局が一覧に無い (読んだあとに増えた) か、映像がまだ無くて選局できなければ、
+   * ページを読み直して `live?service=` を開く (文と状態は `sessionStorage` にあるので消えない)
+   */
+  function tuneService(serviceId: number): boolean {
+    const found = channels.find((c) => c.id === serviceId);
+    return found !== undefined && select(found);
+  }
+  const eew = eewScreen({
+    watching: () => player.tuned?.serviceId ?? null,
+    here: () => (current === undefined ? null : { service: current.id }),
+    tune: (serviceId) => {
+      if (!tuneService(serviceId))
+        location.assign(resolve(`live?service=${serviceId}`));
+    },
+    backTo: tuneService,
+  });
 
   /**
    * 横にしたスマホでは、一覧から選んだら映像へ戻す (映像が高さいっぱいを取り、一覧はその下にある)。
@@ -646,7 +671,9 @@
       -->
       {#if player.tuned !== null || player.yielded !== null}
         <!-- 右端の縦の列。観る画面と同じ場所 (上から録画・d・切り抜き・コメントの一覧。観る画面はいちばん上が閉じるで、d は ⚙ の中) -->
-        <ControlBar side shown={controls.shown}>
+        <ControlBar side shown={controls.shown || eewActive()}>
+          <!-- 緊急地震速報の「元に戻す」と「警報を閉じる」(文を出している間だけ。列の先頭) -->
+          <EewButtons undo={eew.undo} prefix="live" />
           <!--
             いま観ている番組を録る (手動予約と同じ `?/record`。二重にはならない)。
             録画に譲っている間は出さない (もう録っている)。データ放送も局のもの
@@ -909,6 +936,11 @@
             />
           </ControlRow>
         </ControlBar>
+      {:else if eewActive()}
+        <!-- 局を開けていない間も、緊急地震速報のボタンは出す -->
+        <ControlBar side shown>
+          <EewButtons undo={eew.undo} prefix="live" />
+        </ControlBar>
       {/if}
 
       {#if player.silenced && player.state === "playing"}
@@ -952,6 +984,8 @@
 
     <!-- 映像の上の通知は舞台の列に積む (`PlayerStage` の `notes`)。幕 (`PlayerVeil`) の文言は真ん中なので重ならない -->
     {#snippet notes()}
+      <!-- 緊急地震速報の文。列の先頭 -->
+      <EewNote />
       {#if dataNote !== ""}
         <StageNote testid="live-data-note">{dataNote}</StageNote>
       {/if}
