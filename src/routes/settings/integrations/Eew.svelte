@@ -99,7 +99,8 @@
             >
           </div>
           <span class="hint"
-            >この URL はあとから見返せません。sonae に追加してから閉じてください</span
+            >この画面を離れると URL は見返せません。先に sonae
+            に追加してください</span
           >
           <span class="hint"
             >信頼するネットワークで使っていて、sonae

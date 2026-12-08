@@ -24,9 +24,19 @@ export function load(request: Request) {
  * 発行・再発行して、URL を 1 度だけ返す (`eewUrl`)。持つのはハッシュだけなので、あとから見返せない。
  * URL はほかの画面の URL と同じく、リバースプロキシの接頭辞を含めて作る (`publicBase`)
  */
-function issue(url: URL, request: Request, locals: { token?: number }) {
+function issue(
+  url: URL,
+  request: Request,
+  locals: { token?: number },
+  again: boolean,
+) {
   const refused = tokenRefusal(locals);
   if (refused !== null) return fail(403, { message: refused });
+  // 古いタブに残った「発行」で、2 回押しを通らずに今の URL を効かなくしない
+  if (!again && eewState().issued)
+    return fail(409, {
+      message: "もう発行してあります。作り直すときは「再発行」を押してください",
+    });
   if (underIngress(request.headers)) return fail(400, { message: INGRESS });
   const secret = issueEewSecret();
   return {
@@ -40,8 +50,8 @@ function issue(url: URL, request: Request, locals: { token?: number }) {
  * 再発行と削除は画面で 2 回押させる (押し間違えると、気付くまで警報が届かない)
  */
 export const actions = {
-  issueEew: ({ url, request, locals }) => issue(url, request, locals),
-  reissueEew: ({ url, request, locals }) => issue(url, request, locals),
+  issueEew: ({ url, request, locals }) => issue(url, request, locals, false),
+  reissueEew: ({ url, request, locals }) => issue(url, request, locals, true),
   deleteEew: ({ locals }) => {
     const refused = tokenRefusal(locals);
     if (refused !== null) return fail(403, { message: refused });

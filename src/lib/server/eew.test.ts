@@ -281,6 +281,25 @@ describe("切り替えるか", () => {
     eew.receiveEew(body({ sentAt: "2026-12-08T03:02:00.000Z" }), NOW);
     expect(sent[0]).toMatchObject({ reason: "no-service" });
   });
+
+  test("切り替えたあとの続報は、ほかの理由が当たっても repeat", () => {
+    eew.receiveEew(body({ matched: true }), NOW);
+    setHidden(TOKYO, true);
+    setHidden(MITO, true);
+    setHidden(CABLE, true);
+    eew.receiveEew(body({ sentAt: "2026-12-08T03:02:00.000Z" }), NOW);
+    expect(sent[1]).toMatchObject({ tune: false, reason: "repeat" });
+  });
+
+  test("stale は unmatched より先。60 秒ちょうどはまだ切り替える", () => {
+    eew.receiveEew(body({ sentAt: "2026-12-08T03:01:00.001Z" }), NOW);
+    expect(sent[0]).toMatchObject({ reason: "stale" });
+    eew.receiveEew(
+      body({ tag: "edge", matched: true, sentAt: "2026-12-08T03:01:00.000Z" }),
+      NOW,
+    );
+    expect(sent[1]).toMatchObject({ tune: true, reason: null });
+  });
 });
 
 describe("取消と着く順", () => {

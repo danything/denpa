@@ -87,7 +87,7 @@ export function forgetEew(): void {
   entries.clear();
 }
 
-/** 単体テスト用: 持っている `tag` の数 */
+/** 単体テスト用: 持っている `tag` (受けた順) */
 export function eewTags(): string[] {
   return [...entries.keys()];
 }
@@ -284,6 +284,8 @@ export function receiveEew(body: unknown, now = Date.now()): EewOutcome {
     }
     if (entry.state === "cancelled") return { status: 204 };
     entry.state = "cancelled";
+    // 取消を受けた `tag` も、そこから 10 分持つ (あとから着いた警報を捨てるため)
+    entry.expires = clock + EEW_KEEP_MS;
     if (read.sentAt >= entry.sentAt) {
       entry.body = read.body;
       entry.sentAt = read.sentAt;

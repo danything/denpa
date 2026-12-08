@@ -59,6 +59,9 @@ describe("緊急地震速報の URL", () => {
       );
     expect(match).not.toBeNull();
     expect(eewSecretMatches(match![1]!)).toBe(true);
+    // 発行してあれば「発行」は断る (作り直すのは再発行だけ)
+    expect(actions.issueEew(event({}, {}))).toMatchObject({ status: 409 });
+    expect(eewSecretMatches(match![1]!)).toBe(true);
     actions.deleteEew(event({}, {}));
     expect(eewState().issued).toBe(false);
   });
