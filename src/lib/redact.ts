@@ -3,7 +3,7 @@
  *
  * 伏せるのは、貼ったその人やその家に辿り着けるものと、盗まれると使われるもの。
  * B-CAS カードの番号・アクセストークン・パスワード・秘密の値 (OIDC のクライアントシークレットなど)・
- * Webhook の URL・Cookie と Authorization・IP アドレスとホスト名 (家の LAN の作り)・メールアドレス・
+ * Webhook の URL・緊急地震速報を受ける URL の秘密・Cookie と Authorization・IP アドレスとホスト名 (家の LAN の作り)・メールアドレス・
  * ホームフォルダのユーザー名。
  *
  * **番組名・局名・ファイル名は伏せない。** 再現に要る (どの局のどの番組で起きたか)。
@@ -30,6 +30,9 @@ export const MASK = {
  * (パスそのものが秘密の値になっている)
  */
 const WEBHOOK = /\bhttps?:\/\/[^\s"'<>]*?hooks?\b[^\s"'<>]*/gi;
+
+/** 緊急地震速報を受ける URL の秘密 (`/api/eew/<秘密>`。server/eew.ts)。パスの後ろだけを伏せる */
+const EEW_PATH = /(\/api\/eew\/)[A-Za-z0-9_-]+/g;
 
 /** `scheme://user:pass@host` の資格情報 */
 const URL_CREDENTIALS =
@@ -206,6 +209,7 @@ export function redact(text: string, known: Known = {}): string {
   );
   out = out
     .replace(WEBHOOK, MASK.webhook)
+    .replace(EEW_PATH, `$1${MASK.secret}`)
     .replace(URL_CREDENTIALS, `$1${MASK.secret}@`)
     .replace(AUTH_HEADER, `$1$2${MASK.secret}`)
     .replace(BEARER, `$1 ${MASK.secret}`)

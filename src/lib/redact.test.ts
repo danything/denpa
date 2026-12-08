@@ -94,6 +94,12 @@ describe("伏せる (Issue に貼る前)", () => {
         `POST ${MASK.webhook} -> 500`,
       );
     });
+
+    test("緊急地震速報を受ける URL は秘密だけ", () => {
+      expect(redact(`POST /api/eew/${"a1_-".repeat(10)}abc 204`)).toBe(
+        `POST /api/eew/${MASK.secret} 204`,
+      );
+    });
   });
 
   describe("LAN の作り", () => {
