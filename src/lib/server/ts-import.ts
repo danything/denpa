@@ -42,12 +42,12 @@ import { parseTitle } from "./title";
 import { busy as transferBusy, BUSY_MESSAGE } from "./transfer";
 import { readTsFacts, type TsFacts } from "./ts-import-read";
 
-export interface TsImportOptions {
+interface TsImportOptions {
   /** false なら何が入るかを出すだけで DB に書かない */
   apply: boolean;
 }
 
-export interface TsImportStatus extends TsImportOptions {
+interface TsImportStatus extends TsImportOptions {
   /** `canceled` は「中断」で止めたとき。次の実行は入れ終えたファイルを飛ばして続く */
   state: "idle" | "running" | "done" | "failed" | "canceled";
   /** 見つけた TS の数 */
@@ -278,7 +278,7 @@ export function pickEvent(
 }
 
 /** 入れる録画の行。`ts_path`・`imported_ts`・作った時刻は {@link importFile} が足す */
-export type ImportValues = Omit<
+type ImportValues = Omit<
   typeof recordings.$inferInsert,
   "ts_path" | "imported_ts" | "created_at" | "updated_at" | "finished_at"
 >;
@@ -585,7 +585,7 @@ export function cancel(): boolean {
   return true;
 }
 
-/** 走っているか (テストが終わるのを待つ) */
+/** 走っているか (保存先を移す前に、動いている処理として数える。`storage-move.ts`) */
 export function running(): boolean {
   return controller !== null;
 }

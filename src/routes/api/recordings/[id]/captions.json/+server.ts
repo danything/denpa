@@ -52,7 +52,7 @@ const CAPTION_TAG = `c${CAPTION_TEXT_VERSION}.${createHash("md5")
   .slice(0, 8)}`;
 
 /**
- * 取り出した結果を JSON にする。**失敗 (時間切れ・上限で切れた・ffmpeg を起こせなかった) は覚えない** (404 を投げる)。
+ * 取り出した結果を JSON にする。**失敗 (時間切れ・上限で切れた・ffmpeg を起動できなかった) は覚えない** (404 を送出する)。
  * 時間切れや、ffmpeg を起こせなかっただけかもしれないため
  */
 function toMade(result: CaptionResult): Made {

@@ -33,7 +33,7 @@ import { undecodableReason } from "#lib/types.js";
  * `?codec=auto` は端末が再生できる形式 (`?playable=`) からサーバが「自動」の順で選ぶ (`viewing.askedFormat`)。選べなければ 406。
  * どれも中身の形式を `X-Denpa-Codec` で返す。
  * `?audio=only` で音声だけ (AAC の fMP4。画面の無いスピーカーへの Cast 向け。録画の API と同じ書き方)。
- * `?audio=<音声ID>` (`now.audios` の `id`。`0:sub` など) でエンコードする音声を選ぶ。知らないものは主音声、変換しないときは効かない。
+ * `?audio=<音声ID>` (`now.audios` の `id`。`0:sub` など) でエンコードする音声を選ぶ。無いものは主音声、変換しないときは効かない。
  * `?rung=1〜3` で回線に合わせて画質を下げる (`#lib/rungs.ts`)。コーデックは `?playable=` (`,` 区切り) からサーバが選ぶ
  * (`live.rungCodec`)。同じ段を誰も観ていなければその場で変換する本数の枠を使い、埋まっていれば 503。
  * `?audio=only` に段を付けると、音声のビットレートだけを下げる (`viewing.liveAudioOnly`。枠は使わない)。

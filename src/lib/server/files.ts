@@ -67,8 +67,14 @@ export function deleteRecordingFiles(
   }
   // 取り込んだ TS はユーザーのファイルなので消さない (`source.ownsTs`)。行の `ts_path` だけ外す
   if (ownsTs(recording)) removeIfExists(recording.ts_path);
-  // 失敗した録画を消したときに理由を上書きすると、なぜ失敗したのかが分からなくなる。
-  // 元の理由があるならそちらを残す
+  markDeleted(recording.id, reason);
+}
+
+/**
+ * 録画の行を削除済みにし、字幕のインデックスと切り抜きからの行き先を外す (`deleteRecordingFiles`・`retireMissing`)。
+ * 失敗した録画を消したときに理由を上書きすると、なぜ失敗したのかが分からなくなるので、元の理由があるならそちらを残す
+ */
+function markDeleted(id: number, reason: string): void {
   orm()
     .update(recordings)
     .set({
@@ -80,15 +86,15 @@ export function deleteRecordingFiles(
       error: sql`COALESCE(NULLIF(${recordings.error}, ''), ${reason})`,
       updated_at: now(),
     })
-    .where(eq(recordings.id, recording.id))
+    .where(eq(recordings.id, id))
     .run();
   // 字幕のインデックスも消す (消した録画は検索に出さない。`caption-index.ts`)
-  dropCaptionIndex(recording.id);
+  dropCaptionIndex(id);
   // 切り抜きは残す (撮ったときの番組名を持っている)。録画への行き先だけ外す
   orm()
     .update(clips)
     .set({ recording_id: null })
-    .where(eq(clips.recording_id, recording.id))
+    .where(eq(clips.recording_id, id))
     .run();
 }
 
@@ -121,26 +127,8 @@ export function retireMissing(recording: Recording): boolean {
       .run();
     return false;
   }
-  orm()
-    .update(recordings)
-    .set({
-      deleted_at: now(),
-      library_path: null,
-      hevc_path: null,
-      alt_path: null,
-      ts_path: null,
-      // `restoreFound` が戻すときにこの理由を外す。元の理由があればそちらを残す (`deleteRecordingFiles` と同じ)
-      error: sql`COALESCE(NULLIF(${recordings.error}, ''), ${MISSING})`,
-      updated_at: now(),
-    })
-    .where(eq(recordings.id, recording.id))
-    .run();
-  dropCaptionIndex(recording.id);
-  orm()
-    .update(clips)
-    .set({ recording_id: null })
-    .where(eq(clips.recording_id, recording.id))
-    .run();
+  // `restoreFound` が戻すときにこの理由を外す
+  markDeleted(recording.id, MISSING);
   return true;
 }
 

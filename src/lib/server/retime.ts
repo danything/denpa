@@ -41,13 +41,13 @@ const SCHEDULE_ACTUAL_MIN = 0x50;
 const SCHEDULE_ACTUAL_MAX = 0x5f;
 
 /** 開始と尺 (ms) */
-export interface Timed {
+interface Timed {
   startAt: number;
   duration: number;
 }
 
 /** 録画をどうするか。移す (`move`)、終わりだけ延ばす (`extend`)、何もしない (null) */
-export type RetimeAction =
+type RetimeAction =
   | { kind: "move"; startAt: number; endAt: number }
   | { kind: "extend"; startAt: number; endAt: number }
   | null;

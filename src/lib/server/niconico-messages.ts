@@ -1,7 +1,7 @@
 /**
  * **公式のニコニコ実況のメッセージサーバの返事を読む** (protobuf。`niconico-view.ts` が使う)。
  *
- * - 依存を足さず、使うフィールドだけを読む小さな読み取り関数。知らないフィールドは読み飛ばす
+ * - 依存を足さず、使うフィールドだけを読む小さな読み取り関数。未対応のフィールドは読み飛ばす
  * - 返事は「長さ (varint) + メッセージ」の並びで、少しずつ届く。`Delimited` が届いたぶんを溜めて、そろったものから返す
  * - view (`ChunkedEntry`) から使うのは `segment` (URI) と `next` (次の view の時刻)。
  *   セグメント (`ChunkedMessage`) から使うのは `meta` の ID と投稿時刻、`message` のコメント (`chat` と `overflowed_chat`)
@@ -31,7 +31,7 @@ function varint(
   return null;
 }
 
-/** メッセージを 1 つ、フィールドに分ける。形式が壊れていたら例外を投げる */
+/** メッセージを 1 つ、フィールドに分ける。形式が壊れていたら例外を送出する */
 function fields(buf: Uint8Array): Field[] {
   const out: Field[] = [];
   let at = 0;
@@ -58,7 +58,7 @@ function fields(buf: Uint8Array): Field[] {
       at = len.next + len.value;
     } else if (wire === 1) at += 8;
     else if (wire === 5) at += 4;
-    else throw new Error(`知らない種類のフィールドです (${wire})`);
+    else throw new Error(`未対応の種類のフィールドです (${wire})`);
   }
   if (at > buf.length) throw new Error("フィールドが途中で切れています");
   return out;

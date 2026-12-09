@@ -202,7 +202,7 @@ describe("構造体を読む", () => {
     });
   });
 
-  test("後ろに知らない欄が増えた ver 6 も同じに読める", () => {
+  test("後ろに未対応の欄が増えた ver 6 も同じに読める", () => {
     const r = reader((w) => {
       writeAutoAdd(w, rule, 6, 7);
       writeAutoAdd(w, { ...rule, id: 13 }, 6, 7);

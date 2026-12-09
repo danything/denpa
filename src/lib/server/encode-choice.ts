@@ -726,7 +726,7 @@ export function choiceView(
               ? ""
               : r.short <= 0.05
                 ? "目標どおり"
-                : `目標より ${r.short.toFixed(2)} dB 低い`,
+                : `目標より ${r.short.toFixed(1)} dB 低い`,
           speed: perHour(m?.speed ?? null),
           note: picked(r)
             ? "選んでいます"

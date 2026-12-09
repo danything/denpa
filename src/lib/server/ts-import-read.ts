@@ -340,7 +340,7 @@ function summarize(scan: TsScan, head: Region, tail: Region): TsFacts | null {
   };
 }
 
-/** `from` から `length` バイトを `CHUNK` ずつ読んで渡す。`stop` が true を返したらやめる */
+/** `from` から `length` バイトを `CHUNK` ずつ読んで渡す。`feed` が true を返したらやめる */
 async function readRange(
   file: FileHandle,
   from: number,

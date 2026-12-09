@@ -243,7 +243,7 @@ describe("形式をサーバに選ばせる (codec=auto)", () => {
   /** どれも GPU でエンコードできる */
   const gpu = () => ({ kind: "test" }) as never;
 
-  test("playable を省けば H.264 だけ。知らない値は捨て、何も残らなければ null", () => {
+  test("playable を省けば H.264 だけ。決まっていない値は捨て、何も残らなければ null", () => {
     expect(parseFormats(null)).toEqual(["h264"]);
     expect(parseFormats("raw,av1,vp9,av1")).toEqual(["raw", "av1"]);
     expect(parseFormats("")).toBeNull();

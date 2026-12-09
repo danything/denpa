@@ -183,7 +183,7 @@ describe("取り消しのあとに保存したルール", () => {
     });
   });
 
-  test("引き取ったルールを消すと取り消しに戻り、取り消しより前のルールは拾わない", async () => {
+  test("引き取ったルールを消すと取り消しに戻り、取り消しより前のルールは当てはめない", async () => {
     program(10, "テスト魔法 #1");
     const older = await saveRule("テスト");
     await later();
@@ -235,7 +235,7 @@ describe("取り消しのあとに保存したルール", () => {
 });
 
 describe("ルールを消したときの人の取り消し", () => {
-  test("取り消しの記録は手動予約の取り消しとして残り、前のルールは拾わない", async () => {
+  test("取り消しの記録は手動予約の取り消しとして残り、前のルールは当てはめない", async () => {
     program(10, "テスト魔法 #1");
     const older = await saveRule("テスト");
     await later();
@@ -250,7 +250,7 @@ describe("ルールを消したときの人の取り消し", () => {
       manual: true,
       state: "canceled",
     });
-    // newer も取り消しより前に保存したので拾わない
+    // newer も取り消しより前に保存したので当てはめない
     applyRules();
     expect(rowOf(10)).toMatchObject({ state: "canceled" });
     expect(newer).toBeGreaterThan(0);

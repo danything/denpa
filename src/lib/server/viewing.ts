@@ -89,7 +89,7 @@ export function indoorOf(url: URL): boolean {
 
 /**
  * `?playable=` (`,` 区切り。`raw` / `av1` / `hevc` / `h264`) を読む。**省けば H.264 だけ** (どの端末でも再生できる)。
- * 知らない値は捨て、重なりはまとめる。並びの順は使わない。何も残らなければ null (呼ぶ側が 406 にする)
+ * 決まっていない値は捨て、重なりはまとめる。並びの順は使わない。何も残らなければ null (呼ぶ側が 406 にする)
  */
 export function parseFormats(value: string | null): LiveFormat[] | null {
   if (value === null) return ["h264"];
@@ -160,7 +160,7 @@ export function autoFormat(o: {
  * **HTTP の `live`・`chase` が流す形式と段** (`?codec=`・`?rung=`・`?playable=`)。音声だけ (`?audio=only`) は呼ぶ側が先に見る。
  *
  * - `codec=auto` … `autoFormat`。選べなければ null (呼ぶ側が 406「再生できる形式がありません」にする)
- * - `codec=h264` (省いたとき・知らない値も) / `av1` / `raw`、ライブなら `hevc` も … そのまま。H.265 を出せなければ H.264 にする
+ * - `codec=h264` (省いたとき・ほかの値も) / `av1` / `raw`、ライブなら `hevc` も … そのまま。H.265 を出せなければ H.264 にする
  *   (応答ヘッダで分かる。WebSocket の `tune` と同じ)。段を下げるならコーデックは `rungCodec` が `?playable=` から選ぶ
  * - `raw` は段を下げない
  * - 4K の局 (`broadcast` が `hevc`) の `hevc` は放送の HEVC の詰め替えで、GPU は要らない。`raw` は元の TS か、1 局に絞った TLV。

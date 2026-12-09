@@ -8,7 +8,7 @@
  *
  * 見分けは開いたときに 1 回だけ。小さな WebGL の箱を作ってレンダラの名前を読み、すぐ捨てる。
  * 名前を読めるのは Chrome・Edge だけで、Firefox は丸めた名前、Safari は「Apple GPU」しか出さない。
- * 見分けられないときは付けない (回り続ける側に倒す)
+ * 見分けられないときは付けない (動きは止めない)
  */
 
 /** ソフトウェアのレンダラの名前。新しい名前が分かったら足す */
@@ -44,7 +44,7 @@ export function markLite(): void {
   try {
     name = rendererName();
   } catch {
-    // 箱を作るところで投げる端末は、見分けられない側 (回り続ける) に倒す
+    // 箱を作るところで投げる端末は、見分けられないものとして扱い、印を付けない
     return;
   }
   if (isSoftwareRenderer(name)) document.documentElement.dataset["lite"] = "";

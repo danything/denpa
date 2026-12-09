@@ -76,7 +76,7 @@
    */
   const TUNER_SKELETON = [2.4, 2.4, 2.4, 2.4];
 
-  /** 読み直しの間も前の中身を出したままにする (`held`) */
+  /** 再読み込みの間も前の中身を出したままにする (`held`) */
   const shownTuners = held(() => agent.tuners);
   const shownCard = held(() => agent.card);
   const shownContracts = held(() => agent.contracts);
