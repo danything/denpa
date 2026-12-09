@@ -123,6 +123,37 @@ describe("parseMhEit", () => {
     });
   });
 
+  test("多言語の音声で 2 つ目の言語の符号まで無い記述子は、1 つ目の言語だけ読む", () => {
+    const J = [0x6a, 0x70, 0x6e];
+    const parsed = parseMhEit(
+      section({
+        events: [
+          event({
+            // 多言語・主音声・48 kHz。2 つ目の言語は 2 バイトで切れている
+            rawDescriptors: [
+              0x80,
+              0x14,
+              12,
+              0x02,
+              0x03,
+              0x00,
+              0x10,
+              0x11,
+              0xff,
+              0xce,
+              ...J,
+              0x65,
+              0x6e,
+            ],
+          }),
+        ],
+      }),
+    )!;
+    expect(parsed.events[0]!.audios).toEqual([
+      { componentType: 3, langs: ["jpn"], samplingRate: 48000, main: true },
+    ]);
+  });
+
   test("MH-EIT でなければ null", () => {
     expect(parseMhEit(section({ tableId: 0x9f }))).toBeNull();
   });

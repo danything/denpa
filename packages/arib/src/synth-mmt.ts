@@ -574,6 +574,8 @@ export interface SynthMhEvent {
   /** コンテンツコピー制御記述子の digital_recording_control_data (3 はコピー禁止) */
   copyControl?: number;
   isFree?: boolean;
+  /** 記述子のバイト列をそのまま後ろに足す (壊れた記述子を試すため。`synth.ts` の `rawDescriptors` と同じ) */
+  rawDescriptors?: number[];
 }
 
 function eventDescriptors(event: SynthMhEvent): number[] {
@@ -629,6 +631,7 @@ function eventDescriptors(event: SynthMhEvent): number[] {
     );
   if (event.copyControl !== undefined)
     out.push(...mmtDescriptor(0x8038, [(event.copyControl << 6) | 0x0f, 0xff]));
+  if (event.rawDescriptors !== undefined) out.push(...event.rawDescriptors);
   return out;
 }
 

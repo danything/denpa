@@ -49,7 +49,11 @@ export function u32(data: Uint8Array, at: number): number {
 }
 
 /** BCD の桁を左から `digits` 桁ぶん読んで、10 進の整数にする */
-export function bcdDigits(data: Uint8Array, at: number, digits: number): number {
+export function bcdDigits(
+  data: Uint8Array,
+  at: number,
+  digits: number,
+): number {
   let value = 0;
   for (let i = 0; i < digits; i++) {
     const byte = data[at + (i >> 1)] ?? 0;

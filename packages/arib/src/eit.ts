@@ -392,7 +392,8 @@ function readDescriptors(event: EitEvent, body: Uint8Array): void {
         const flags = data[5]!;
         const multiLingual = (flags & 0x80) !== 0;
         const langs = [languageCode(data, 6)];
-        if (multiLingual && data.length >= 12) langs.push(languageCode(data, 9));
+        if (multiLingual && data.length >= 12)
+          langs.push(languageCode(data, 9));
         const text = decodeAribText(
           data.subarray(6 + (multiLingual ? 6 : 3)),
         ).trim();
