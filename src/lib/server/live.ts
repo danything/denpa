@@ -4068,7 +4068,7 @@ class Session {
       const streams = new StreamsWatch();
       /*
        * **字幕を写す ffmpeg は、PAT と PMT を読んでから起こす** (`PsiHead`)。入力の先頭にその 2 つを置くので、ffmpeg は
-       * 流れのどこから受け取っても局の字幕を指定できる。PMT に字幕が無ければ起こさない。
+       * ストリームのどこから受け取っても局の字幕を指定できる。PMT に字幕が無ければ起こさない。
        * 局の番号が分からない (0 以下) なら絞らないので、初めから起こす
        */
       this.psi = filter === null ? null : new PsiHead(this.program);
@@ -4103,17 +4103,20 @@ class Session {
             for (const viewer of this.viewers) this.tellCaptions(viewer, []);
             undecided = true;
           }
-          if (undecided && this.psi !== null) {
-            const head = this.psi.head;
-            const count = this.psi.captions;
-            if (head !== null && count !== null) {
-              undecided = false;
-              if (count > this.track) captioner = this.captions(head);
-              else
-                console.log(
-                  `[live] ${this.id}: PMT に ${this.track + 1} 本目の字幕が無いので、字幕を写す ffmpeg を起動しません`,
-                );
-            }
+          /*
+           * 並びが変わった PMT は、`tap` が同じ `out` のパケットとして `psi` にも渡し終えている (`ServiceFilter` が通した PMT のパケットが `out` に入る)。
+           * なので決めるのはいつも新しい PMT で
+           */
+          const start = undecided
+            ? (this.psi?.captionStart(this.track) ?? null)
+            : null;
+          if (start !== null) {
+            undecided = false;
+            if (start !== false) captioner = this.captions(start);
+            else
+              console.log(
+                `[live] ${this.id}: PMT に ${this.track + 1} 本目の字幕が無いので、字幕を写す ffmpeg を起動しません`,
+              );
           }
           if (out.length === 0) continue;
           if (this.opening.sent === undefined) {
@@ -4264,7 +4267,7 @@ class RawCaptions {
   private readonly flush: CaptionFlush;
 
   /**
-   * @param head 最初の塊の前に書く PAT と PMT (`PsiHead`)。ffmpeg が入力を探る間に読めるように、流れのどこから渡しても先頭に置く
+   * @param head 最初の塊の前に書く PAT と PMT (`PsiHead`)。ffmpeg が入力を探る間に読めるように、ストリームのどこから渡しても先頭に置く
    */
   constructor(
     private readonly proc: ReturnType<typeof Bun.spawn>,

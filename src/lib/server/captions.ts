@@ -496,12 +496,15 @@ function sectionPackets(pid: number, section: Uint8Array): Uint8Array {
  * **1 局に絞った TS から、いまの PAT と PMT を持っておく。** 放送のままの経路で、字幕を写す ffmpeg の入力の先頭に置く
  * (`live.ts` の `Session.runRaw`)。
  *
- * ffmpeg は入力を探る間 (`-probesize` の 100KB) に PAT と PMT を読めないと、局の字幕を指定できずに終了する
+ * ffmpeg は入力を探る間 (`-probesize` の 100 KB) に PAT と PMT を読めないと、局の字幕を指定できずに終了する
  * (`Failed to set value '0:p:X:s:0' for option 'map'`)。字幕を持つ局でも同じ。ffmpeg 9.0 に合成の TS を渡して、
- * PAT から 60KB 後の PMT は読め、150KB 後の PMT は読めずに終了した。放送の PMT は 100ms ごと (1 局で 200KB 以上) なので、
- * 流れの途中から渡すと読めないことがある。字幕の ffmpeg は番組が替わると流れの途中で起動し直し、書き込みが捌けない間に来た塊を
+ * PAT から 60 KB 後の PMT は読め、150 KB 後の PMT は読めずに終了した。放送の PMT は 100 ms ごと (1 局で 200 KB 以上) なので、
+ * ストリームの途中から渡すと読めないことがある。字幕の ffmpeg は番組が替わるとストリームの途中で起動し直し、書き込みが捌けない間に来た塊を
  * 渡さない (`RawCaptions`) ので、PMT の載った塊を渡さないこともある (#3619 の間欠的な失敗はこのどちらかと推定。実機では確かめていない)。
- * 先頭に置けば、どこから渡しても最初に読める
+ * 先頭に置けば、どこから渡しても最初に読める。
+ *
+ * 置く PAT と PMT の連続性カウンタは 0 から数えるので、あとに続く元のパケットとは揃わない。ffmpeg 9.0 に、先頭に置いたあと
+ * 元のカウンタの PAT・PMT が続く合成の TS を渡して、警告も出さずに字幕を写せた
  */
 export class PsiHead {
   private readonly pat = new SectionAssembler(PID_PAT);
@@ -543,6 +546,18 @@ export class PsiHead {
       sectionPackets(PID_PAT, this.patSection),
       sectionPackets(this.pmt.pid, this.pmtSection),
     ]);
+  }
+
+  /**
+   * **字幕を写す ffmpeg を起動するか** (`Session.runRaw`)。PAT と PMT を読むまでは null (まだ決めない)。
+   * 最後に読んだ PMT に `track` 本目の字幕があれば、入力の先頭に置く PAT と PMT (`head`)。無ければ false (起動しない)
+   * @param track その局の中で何本目の字幕か
+   */
+  captionStart(track: number): Uint8Array | false | null {
+    const count = this.captions;
+    const head = this.head;
+    if (count === null || head === null) return null;
+    return count > track ? head : false;
   }
 }
 

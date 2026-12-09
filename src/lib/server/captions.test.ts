@@ -393,6 +393,18 @@ describe("PsiHead", () => {
     expect(psi.captions).toBe(1);
   });
 
+  /** 放送のままの経路が字幕の ffmpeg を起動するか決める (`Session.runRaw`) */
+  test("PMT を読むまで決めず、字幕が無ければ起動しない。番組が替わって字幕が付けば起動する", () => {
+    const psi = new PsiHead(SERVICE);
+    expect(psi.captionStart(0)).toBeNull();
+    feedAll(psi, head([]));
+    expect(psi.captionStart(0)).toBe(false);
+    feedAll(psi, head(captionEs(1)));
+    expect(psi.captionStart(0)).toEqual(psi.head!);
+    // 2 本目は無い
+    expect(psi.captionStart(1)).toBe(false);
+  });
+
   test("ほかの局の PMT は置かない", () => {
     const psi = new PsiHead(SERVICE + 1);
     feedAll(psi, head(captionEs(1)));
