@@ -20,7 +20,7 @@ import { chapterArgs, probeLiveAudio, probeVideo } from "./cm";
 import { config } from "./config";
 import { buildArgs } from "./encoder";
 import {
-  AUDIO_MIN_FRAMES,
+  AUDIO_MIN_PES,
   type AudioEs,
   encodeLateAudio,
   findLateAudio,
@@ -50,7 +50,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 function recording(
   seconds: number,
   subFrom: number,
-  /** 副音声を中身の無い音声にする (#3618)。PMT には挙げるが、中身が ADTS ではない壊れた PES をこの数だけ送る */
+  /** 副音声の PES を、中身が ADTS ではない壊れたものにして、この数だけ送る (#3618)。0 なら PMT に挙げるだけ */
   broken?: number,
 ): Uint8Array {
   const counters = new Map<number, number>();
@@ -113,7 +113,7 @@ function es(overrides: Partial<AudioEs>): AudioEs {
     resume: 0,
     first: BASE,
     last: BASE,
-    frames: AUDIO_MIN_FRAMES,
+    pes: AUDIO_MIN_PES,
     ...overrides,
   };
 }
@@ -162,10 +162,29 @@ describe("録画全体から音声の ES を探す", () => {
     writeFileSync(path, recording(4, 0, 3));
     const { found, empty } = await scanAudioEs(path);
     expect(empty).toEqual([SUB_PID]);
-    // PES は来ているので現れた位置は分かるが、ADTS で始まるものは 1 つも無い
-    expect(found.find((e) => e.pid === SUB_PID)?.frames).toBe(0);
-    expect(found.find((e) => e.pid === MAIN_PID)!.frames).toBeGreaterThan(
-      AUDIO_MIN_FRAMES,
+    // PES は来ているので現れた位置は分かるが、数が足りない
+    expect(found.find((e) => e.pid === SUB_PID)?.pes).toBe(3);
+    expect(found.find((e) => e.pid === MAIN_PID)!.pes).toBeGreaterThan(
+      AUDIO_MIN_PES,
+    );
+  });
+
+  test("PES が 1 つも来ない ES も、中身の無い ES として返す (#3618)", async () => {
+    const path = join(dir, "none.ts");
+    writeFileSync(path, recording(4, 0, 0));
+    const { found, empty } = await scanAudioEs(path);
+    expect(empty).toEqual([SUB_PID]);
+    expect(found.map((e) => e.pid)).toEqual([MAIN_PID]);
+  });
+
+  test("中身が ADTS のヘッダで始まらない PES も数える (#3618)", async () => {
+    const path = join(dir, "unaligned.ts");
+    // 副音声の PES はどれも ADTS のヘッダで始まらないが、主音声と同じ数だけ来る
+    writeFileSync(path, recording(4, 0, Number.POSITIVE_INFINITY));
+    const { found, empty } = await scanAudioEs(path);
+    expect(empty).toEqual([]);
+    expect(found.find((e) => e.pid === SUB_PID)!.pes).toBeGreaterThan(
+      AUDIO_MIN_PES,
     );
   });
 
@@ -181,7 +200,7 @@ describe("録画全体から音声の ES を探す", () => {
     );
     expect(whole.empty).toEqual([]);
     expect(head.empty).toEqual([MAIN_PID, SUB_PID]);
-    expect(head.found[0]!.frames).toBeLessThan(whole.found[0]!.frames);
+    expect(head.found[0]!.pes).toBeLessThan(whole.found[0]!.pes);
   });
 
   test("中身が 1 秒ぶんに届かない ES も、中身の無い ES とみなす", async () => {
@@ -189,8 +208,8 @@ describe("録画全体から音声の ES を探す", () => {
     // 副音声は最後の 0.5 秒だけ (AAC 約 23 フレーム)
     writeFileSync(path, recording(4, 3.5));
     const { found, empty } = await scanAudioEs(path);
-    expect(found.find((e) => e.pid === SUB_PID)!.frames).toBeLessThan(
-      AUDIO_MIN_FRAMES,
+    expect(found.find((e) => e.pid === SUB_PID)!.pes).toBeLessThan(
+      AUDIO_MIN_PES,
     );
     expect(empty).toEqual([SUB_PID]);
   });
@@ -254,7 +273,7 @@ describe("足す ES を選ぶ", () => {
   test("録画全体で中身が 1 秒ぶんに届かない ES は足さない", () => {
     const hollow = es({
       first: BASE + 90_000 * 30,
-      frames: AUDIO_MIN_FRAMES - 1,
+      pes: AUDIO_MIN_PES - 1,
     });
     expect(lateAudio([hollow], [MAIN_PID], span)).toEqual([]);
   });

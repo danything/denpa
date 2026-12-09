@@ -15,7 +15,7 @@
  * チャプターを書き足すときに `-c copy` で足す (`cm.chapterArgs` の `extra`)。時刻は元の TS の PTS のまま読み
  * (`-copyts`)、本編と同じ物差しへずらして書く (`lateOffset`)。
  *
- * 同じ読み取りで、**中身の無い ES** (PMT で宣言されているだけで、壊れたパケットが少し来る音声。#3618) も見つける (`AudioScan.empty`)。
+ * 同じ読み取りで、**中身の無い ES** (PMT で宣言されているだけで、PES が来ないか少ししか来ない音声。#3618) も見つける (`AudioScan.empty`)。
  * エンコードする ffmpeg には、先頭の探りと同じ範囲だけを読んで決める (`usableAudio`。エンコードの始まりを録画全体を読むまで待たせない)。
  * 足す音声は録画全体で決める (`lateAudio`)。先頭で中身が足りずに外した音声も、あとで中身が来ていれば足す音声として残る
  */
@@ -59,8 +59,8 @@ export interface AudioEs {
   first: number;
   /** 最後の PES の PTS (90 kHz) */
   last: number;
-  /** 中身が ADTS のフレームで始まる PES の数 (`adts`)。録画全体で数える */
-  frames: number;
+  /** PTS の付いた PES の数。読んだ範囲で数える */
+  pes: number;
 }
 
 /**
@@ -70,17 +70,19 @@ export interface AudioScan {
   /** 中身 (PES) が 1 つでも来た音声の ES。現れた順 */
   found: AudioEs[];
   /**
-   * PMT に挙がったのに、読んだ範囲で中身が `AUDIO_MIN_FRAMES` に届かない ES の PID。
-   * PMT で宣言されているだけで中身の無い音声 (#3618。壊れたパケットが少しだけ来る) はここに入る
+   * PMT に挙がったのに、読んだ範囲で中身が `AUDIO_MIN_PES` に届かない ES の PID。
+   * PMT で宣言されているだけで中身の無い音声 (#3618。PES が 1 つも来ない、または壊れたものが少しだけ来る) はここに入る
    */
   empty: number[];
 }
 
 /**
  * **中身のある音声とみなす PES の数。** 1 つの PES に AAC の 1 フレーム (1024 サンプル) なら、48 kHz の 1 秒ぶん。
- * 本物の音声は 1 分の副音声でも数千あり、#3618 の宣言だけの音声に混ざっていた壊れたパケットは「わずか」だったので、その間で分ける
+ * 本物の音声は 1 分の副音声でも数千ある。#3618 の宣言だけの音声は、PES が 1 つも来ないか、壊れたものが「わずか」だったので、その間で分ける。
+ *
+ * PES の中身が ADTS のヘッダで始まるかは見ない。#3618 の別の録画では、主音声の PES の約 98.5% が ADTS のヘッダで始まっていなかった
  */
-export const AUDIO_MIN_FRAMES = 47;
+export const AUDIO_MIN_PES = 47;
 
 /**
  * **TS のパケットを順に受け取り、音声の ES が現れる位置を記録する。** ファイルを読むのは `scanAudioEs`。
@@ -112,11 +114,10 @@ class AudioEsScanner {
     if (es === undefined) return;
     const pts = pesPts(packet);
     if (pts === null) return;
-    const frame = adts(packet) ? 1 : 0;
     const seen = this.found.get(pid);
     if (seen !== undefined) {
       seen.last = pts;
-      seen.frames += frame;
+      seen.pes++;
       return;
     }
     this.found.set(pid, {
@@ -126,7 +127,7 @@ class AudioEsScanner {
       resume: this.lastPat,
       first: pts,
       last: pts,
-      frames: frame,
+      pes: 1,
     });
   }
 
@@ -134,7 +135,7 @@ class AudioEsScanner {
     return {
       found: [...this.found.values()],
       empty: [...this.listed.keys()].filter(
-        (pid) => (this.found.get(pid)?.frames ?? 0) < AUDIO_MIN_FRAMES,
+        (pid) => (this.found.get(pid)?.pes ?? 0) < AUDIO_MIN_PES,
       ),
     };
   }
@@ -161,22 +162,6 @@ function pesPts(packet: Uint8Array): number | null {
   // PTS_DTS_flags の上のビットが PTS
   if ((packet[start + 7]! & 0x80) === 0) return null;
   return readStamp(packet, start + 9);
-}
-
-/**
- * PES の中身が ADTS のヘッダで始まるか (syncword 0xFFF・layer 0・使えるサンプリング周波数)。
- * チャンネル数は見ない (デュアルモノはチャンネル数 0 で PCE に書く)。中身の先頭がこのパケットに無ければ数えない
- */
-function adts(packet: Uint8Array): boolean {
-  const adaptation = (packet[3]! >> 4) & 0x03;
-  const start = adaptation === 3 ? 5 + packet[4]! : 4;
-  const at = start + 9 + packet[start + 8]!;
-  if (at + 7 > PACKET) return false;
-  return (
-    packet[at] === 0xff &&
-    (packet[at + 1]! & 0xf6) === 0xf0 &&
-    ((packet[at + 2]! >> 2) & 0x0f) <= 12
-  );
 }
 
 /** 1 回に読む大きさ。188 の倍数で約 1 MB */
@@ -249,7 +234,7 @@ export function sinceStart(pts: number, formatStart: number): number {
  *
  * - 番組が終わってから現れるもの (末尾に入った次の番組の副音声) は足さない
  * - 番組が始まる前に消えたもの (先頭に入った前の番組の副音声) は足さない
- * - 録画全体で中身が `AUDIO_MIN_FRAMES` に届かないもの (宣言だけで、壊れたパケットが少し来る音声) は足さない
+ * - 録画全体で中身が `AUDIO_MIN_PES` に届かないもの (宣言だけの音声) は足さない
  *
  * 録画の先頭の時刻 (`formatStart`) が分からなければ、位置を決められないので何も足さない
  */
@@ -262,7 +247,7 @@ export function lateAudio(
   return found.filter(
     (es) =>
       !live.includes(es.pid) &&
-      es.frames >= AUDIO_MIN_FRAMES &&
+      es.pes >= AUDIO_MIN_PES &&
       sinceStart(es.first, span.formatStart) < span.programEnd &&
       sinceStart(es.last, span.formatStart) >= span.programStart,
   );
