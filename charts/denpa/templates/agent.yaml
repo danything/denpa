@@ -50,6 +50,9 @@ spec:
               valueFrom:
                 fieldRef: { fieldPath: spec.nodeName }
               {{- end }}
+            {{- with .Values.agent.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           volumeMounts:
             - name: agent-config
               mountPath: /config

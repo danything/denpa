@@ -112,6 +112,8 @@ agent:
       path: /dev/bus
     - name: dev-dvb
       path: /dev/dvb
+  # 追加の環境変数。そのまま container.env に入る (一時的な計測の DENPA_AC_PROBE など。docs/tuner-it930x.md)
+  extraEnv: []
   # denpa と同じ (録画中は録画が終わるまで止まらない)
   terminationGracePeriodSeconds: 21900
   resources: {}

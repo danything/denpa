@@ -946,6 +946,37 @@ public sealed class TunerPool(
     /// <summary>名指しの目印。デバイスがあればデバイス、無ければ名前</summary>
     public static string PinKey(TunerSpec spec) => spec.Device ?? spec.Name;
 
+    /// <summary>目印 <paramref name="pin"/> (<see cref="PinKey"/>) のチューナーの、開いているデバイス。開いていなければ null。AC の番地を探す一時的な計測 (<see cref="AcProbe"/>) だけが使う</summary>
+    internal ITuneDevice? DeviceFor(string pin)
+    {
+        int index;
+        lock (_gate)
+        {
+            index = -1;
+            for (var i = 0; i < _specs.Count && index < 0; i++)
+                if (PinKey(_specs[i]) == pin) index = i;
+        }
+        if (index < 0) return null;
+        lock (_deviceGate) return _held.TryGetValue(index, out var held) ? held.Device : null;
+    }
+
+    /// <summary>
+    /// 目印 <paramref name="pin"/> のチューナーを、ほかの利用者が読んでいるか (余韻だけの選局は数えない)。
+    /// AC の番地を探す一時的な計測 (<see cref="AcProbe"/>) が、録画などを取り上げないよう、空くまで待つのに使う
+    /// </summary>
+    internal bool InUse(string pin)
+    {
+        lock (_gate)
+        {
+            for (var i = 0; i < _specs.Count; i++)
+            {
+                if (PinKey(_specs[i]) != pin || !_leases.TryGetValue(i, out var lease)) continue;
+                lock (lease.Sinks) return lease.Sinks.Count > 0;
+            }
+            return false;
+        }
+    }
+
     /// <summary>
     /// <paramref name="pin"/> のデバイスのチューナーを返す。**ほかのチューナーへは振り替えない。**
     /// 見つからない・無効・その種別を受けられないときは <see cref="TunerPinException"/>、
@@ -1153,7 +1184,7 @@ public sealed class Sink(string use, int priority, Action<Sink> onLeave)
     public int? Service { get; init; }
 
     /// <summary>鍵の要らない利用者の名乗り (denpa の <c>StreamUse</c>)</summary>
-    private static readonly HashSet<string> KeylessUses = ["epg", "logo", "scan"];
+    private static readonly HashSet<string> KeylessUses = ["epg", "logo", "scan", AcProbe.Use];
 
     /// <summary>利用者がいなくなったか、チューナーを取り上げられたか。どちらでも読み出しは終わる</summary>
     public ChannelReader<byte[]> Reader => _queue.Reader;

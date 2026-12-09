@@ -747,6 +747,13 @@ internal sealed class Cxd2856(CxdLink link)
         return new CxdTsOutput(link.Read(T, 0xC3, 1)[0], link.Read(T, 0x81, 1)[0], link.Read(T, 0x32, 1)[0], link.Read(T, 0xC4, 1)[0]);
     }
 
+    /// <summary>T のバンク <paramref name="bank"/> を選んで、<paramref name="register"/> から続けて読む。AC の番地を探す一時的な計測 (<see cref="AcProbe"/>) だけが使う</summary>
+    public byte[] ReadBank(byte bank, byte register, int length)
+    {
+        link.Write(T, 0x00, bank);
+        return link.Read(T, register, length);
+    }
+
     /// <summary>
     /// ISDB-T の状態と C/N の元の値を読む (仕様書 9.1)。値を固めて (T の <c>01</c> ← <c>01</c>) から読み、読み終えたら (途中で失敗しても) <c>00</c> に戻す (仕様書 2.3)。
     /// 復調がロックしていなければ C/N の値は 0
@@ -1309,6 +1316,36 @@ public sealed class Cxd2856Frontend
         lock (_op)
         {
             lock (_busLock) return _demod.ReadTsOutput();
+        }
+    }
+
+    /// <summary>
+    /// 地上波で動作中なら、T のバンク <paramref name="bank"/> の <paramref name="start"/> から <paramref name="length"/> バイトを、<paramref name="chunk"/> バイトずつ読む。
+    /// 1 回読むごとにバスのロックを放す (同じバスの受信機を長く待たせない)。書くのはバンクの選択だけ。地上波で動作中でなければ null。
+    /// AC の番地を探す一時的な計測 (<see cref="AcProbe"/>) だけが使う
+    /// </summary>
+    public byte[]? ReadBankIsdbt(byte bank, int start, int length, int chunk)
+    {
+        var data = new byte[length];
+        for (var offset = 0; offset < length; offset += chunk)
+        {
+            var size = Math.Min(chunk, length - offset);
+            lock (_op)
+            {
+                if (_state != State.Isdbt) return null;
+                lock (_busLock) _demod.ReadBank(bank, (byte)(start + offset), size).CopyTo(data, offset);
+            }
+        }
+        return data;
+    }
+
+    /// <summary>地上波で動作中なら TMCC の 13 バイト (仕様書 5.8。値を固めて読む)。動作中でなければ null。AC の番地を探す一時的な計測 (<see cref="AcProbe"/>) だけが使う</summary>
+    public byte[]? ReadTmccIsdbt()
+    {
+        lock (_op)
+        {
+            if (_state != State.Isdbt) return null;
+            lock (_busLock) return _demod.ReadTmcc();
         }
     }
 

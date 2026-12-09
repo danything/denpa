@@ -1985,6 +1985,15 @@ public sealed class It930xTuner : ITuneDevice
         lock (_gate) return (_frontend as CxdReceiver)?.Chip.ReadTsOutput();
     }
 
+    /// <summary>CXD2856ER の受信機なら、その復調器とチューナー。初期化していないか、ほかのチップなら null。AC の番地を探す一時的な計測 (<see cref="AcProbe"/>) だけが使う</summary>
+    public Cxd2856Frontend? CxdChip
+    {
+        get
+        {
+            lock (_gate) return _device is { Closed: true } or { Lost: true } ? null : (_frontend as CxdReceiver)?.Chip;
+        }
+    }
+
     /// <summary>受信をやり直す (IT930x の仕様書 6.4。<see cref="It930xDevice.RestartStream"/>)。<c>--tune</c> が、TS が届かないときに試す</summary>
     public void RestartStream()
     {
