@@ -684,7 +684,7 @@ jobs:
           retention-days: 3
 
   # Intel の Mac (x64) で動かすエージェント。agent-macos と同じものを osx-x64 で組んで起こす (テストと入れ方の通しは agent-macos だけ)。
-  # GitHub の Intel のランナーは macos-15-intel が最後で、2027 年 8 月まで。**必須チェックにはしない** (Mac のランナーは混むと待たされる)
+  # **必須チェックにはしない** (Mac のランナーは混むと待たされる)
   agent-macos-x64:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
@@ -1224,7 +1224,7 @@ jobs:
   # 2. 本体をそのまま `bun server.js` で起こし、/api/health・画面・字・デコーダが返るか
   # 3. 前のバージョン (本体が Docker) から移る形で install.sh を流し (偽の docker。tests/install-mac-migrate.sh)、本体ごと入れて
   #    (LaunchDaemon は root)、本体がエージェントと組めるか。上げ直して、外す
-  # x64 (Intel の Mac) は macos-15-intel で 1 と 2 だけ見る (3 で入れるエージェントとメニューバーのアプリは arm64 だけを組んでいる)。
+  # x64 (Intel の Mac) は macos-26-intel で 1 と 2 だけ見る (3 で入れるエージェントとメニューバーのアプリは arm64 だけを組んでいる)。
   # チェックの名前は `server-macos (arm64, …)`・`server-macos (x64, …)` で、どちらも必須チェックではない。
   # 片方の arch の配布物が組めなくても、もう片方は流す (`!cancelled()`。組めなかった arch は配布物を取るところで落ちる)
   server-macos:
@@ -1237,7 +1237,7 @@ jobs:
           - arch: arm64
             runner: macos-26
           - arch: x64
-            runner: macos-15-intel
+            runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
