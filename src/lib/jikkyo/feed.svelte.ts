@@ -21,7 +21,7 @@ import { ECHO_SPAN, Echoes, type PostResult } from "./post";
 /** 過去ログが読めなかったとき、もう一度試すまで */
 const KAKOLOG_RETRY = 60_000;
 /** 過去ログにまだ入りきっていないところを取り足す間隔 (過去ログは 5 分おきに集めている) */
-const KAKOLOG_REFRESH = 5 * 60_000;
+export const KAKOLOG_REFRESH = 5 * 60_000;
 /** 書き込みの結果としてサーバが返すもの */
 const HUB_RESULTS: readonly PostResult[] = [
   "sent",
