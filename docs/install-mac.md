@@ -22,7 +22,9 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 **LaunchDaemon は root で動くので、誰もログインしていなくても録画でき、外から観られます。** そのために sudo で流します
 (sudo を付けなければ、install.sh がそう表示して止まる)。
 
-- **要るのは macOS だけです。** Homebrew も要りません。エージェントは USB を OS の IOKit で直に扱い、
+- **要るのは macOS 14 (Sonoma) 以降だけです。** Apple Silicon・Intel の Mac のどちらも同じです。
+  エージェントとメニューバーのアプリは .NET 11 の Native AOT で作っていて、その既定の最低バージョンが macOS 14 です。
+  それより古い macOS では install.sh が止まります。Homebrew も要りません。エージェントは USB を OS の IOKit で直に扱い、
   同梱の ffmpeg も macOS に最初からあるものにしか繋ぎません
 - **Developer ID の署名と公証はしていません。** curl で取ったファイルには「インターネットから来た」印 (隔離) が付かないので、
   Gatekeeper に止められません。ブラウザでダウンロードした tar.gz を手で渡したとき (`DENPA_AGENT_TARBALL` など) は、install.sh が印を外します。

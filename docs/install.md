@@ -33,7 +33,7 @@ irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1 | iex   #
 ```
 
 - **Linux** (amd64 / arm64): 全部 Docker Compose。`~/denpa` に compose.prod.yml を `compose.yml` として置いて起動します
-- **Mac** (Apple Silicon・Intel。Intel は実機で確かめていない): denpa 本体もエージェントも Mac の上で直接 (root の LaunchDaemon)。Docker は要りません。sudo で流します ([install-mac.md](install-mac.md))
+- **Mac** (Apple Silicon・Intel、macOS 14 以降。Intel は実機で確かめていない): denpa 本体もエージェントも Mac の上で直接 (root の LaunchDaemon)。Docker は要りません。sudo で流します ([install-mac.md](install-mac.md))
 - **Windows** (x64): denpa 本体もエージェントも Windows の上で直接 (タスク スケジューラのタスク。エージェントは SYSTEM、本体は流したユーザーで、そのパスワードを聞く)。WSL・Docker Desktop は要りません。管理者の PowerShell で流します。
   チューナーは IT930x の機材 (PX-MLT5 系・PX-Q3U4 など) と PX-S1UD と Sony CECH-ZD1 J と PIXELA PIX-DT295 と Xbox One Digital TV Tuner (ケーブルだけ) と PX-W3U3 などの ASICEN 系 (試験的)。ドライバは `install.ps1 -WinUsb` で WinUSB に替える ([install-windows.md](install-windows.md#チューナーのドライバを-winusb-に替える))
 - **Docker は入れません** (Linux)。無ければ入れ方 (<https://get.docker.com>) を示して止まります
