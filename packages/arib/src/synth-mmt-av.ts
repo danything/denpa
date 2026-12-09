@@ -12,7 +12,7 @@
  * (偽エージェントの 4K の局。`tests/fake/broadcast.ts`)
  */
 
-import { concatBytes } from "./bytes.js";
+import { concatBytes, fromBase64 } from "./bytes.js";
 import {
   compressedIp,
   mfuPackets,
@@ -23,6 +23,7 @@ import {
   signalingPackets,
   type SynthNtp,
 } from "./synth-mmt.js";
+import { be32 } from "./synth.js";
 
 /** 映像の素材 (HEVC Main10 の Annex B。base64) */
 export const HEVC =
@@ -125,13 +126,8 @@ const AUDIO_FRAME = 3840;
 /** 音声の 1 MPU のフレーム数 (実機の BS4K と同じ) */
 const AUDIO_PER_MPU = 4;
 
-/** base64 をバイト列に */
-export function base64Bytes(base64: string): Uint8Array {
-  const text = atob(base64);
-  const out = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) out[i] = text.charCodeAt(i);
-  return out;
-}
+/** base64 をバイト列に (`bytes.ts` の `fromBase64`。公開している名前なので、次のメジャーまで残す) */
+export const base64Bytes = fromBase64;
 
 /** HEVC の NAL ユニットの種類 */
 function nalType(nal: Uint8Array): number {
@@ -168,13 +164,6 @@ export function latmElements(loas: Uint8Array): Uint8Array[] {
   }
   return out;
 }
-
-const be32 = (n: number) => [
-  n >>> 24,
-  (n >> 16) & 0xff,
-  (n >> 8) & 0xff,
-  n & 0xff,
-];
 
 /** 4K の局 1 つぶんの組み立ての決まり (`SynthMmtAv`) */
 export interface SynthMmtAvOptions {
@@ -238,8 +227,8 @@ export class SynthMmtAv {
   private readonly sequence = new Map<number, number>();
 
   constructor(private readonly options: SynthMmtAvOptions) {
-    this.video = hevcPictures(base64Bytes(HEVC));
-    this.audio = latmElements(base64Bytes(LOAS));
+    this.video = hevcPictures(fromBase64(HEVC));
+    this.audio = latmElements(fromBase64(LOAS));
     this.ids = {
       video: options.videoPacketId ?? 0xf100,
       audio: options.audioPacketId ?? 0xf110,

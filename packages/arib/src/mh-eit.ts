@@ -132,7 +132,7 @@ function readDescriptors(event: EitEvent, body: Uint8Array): void {
         const flags = data[6]!;
         const multiLingual = (flags & 0x80) !== 0;
         const langs = [lang(data, 7)];
-        if (multiLingual) langs.push(lang(data, 10));
+        if (multiLingual && data.length >= 13) langs.push(lang(data, 10));
         const text = mmtText(data.subarray(multiLingual ? 13 : 10)).trim();
         const samplingRate = SAMPLING_RATE[(flags >> 1) & 0x07];
         event.audios.push({

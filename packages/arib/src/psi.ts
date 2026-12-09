@@ -13,7 +13,7 @@
  */
 
 import { decodeAribText } from "./aribtext.js";
-import { concatBytes, u16 } from "./bytes.js";
+import { bcdDigits, concatBytes, u16 } from "./bytes.js";
 
 export const PACKET = 188;
 export const SYNC = 0x47;
@@ -561,16 +561,6 @@ export interface NetworkTransport extends TransportInfo {
    * 載せていなければ空
    */
   partialReception: number[];
-}
-
-/** BCD の桁を左から `digits` 桁ぶん読んで、10 進の整数にする */
-function bcdDigits(data: Uint8Array, at: number, digits: number): number {
-  let value = 0;
-  for (let i = 0; i < digits; i++) {
-    const byte = data[at + (i >> 1)] ?? 0;
-    value = value * 10 + ((i & 1) === 0 ? byte >> 4 : byte & 0x0f);
-  }
-  return value;
 }
 
 /**

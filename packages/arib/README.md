@@ -27,7 +27,7 @@
 npm install @danything/arib
 ```
 
-ES モジュールだけです。`bml`・`b24caption`・`drcs-smooth` は `node:zlib`・`node:crypto`・`node:buffer` を、`cm-scan` は `node:fs`・`node:os`・`node:path` を使うので、
+ES モジュールだけです。`bml`・`b24caption` は `node:zlib`・`node:crypto`・`node:buffer` を、`cm-scan` は `node:fs`・`node:os`・`node:path` を使うので、
 Node.js・Bun・Deno で動きます。ほかのモジュールはブラウザでも動きます。型は TypeScript 5.7 以降で読めます。
 
 ## 使い方

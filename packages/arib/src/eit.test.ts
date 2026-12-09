@@ -253,6 +253,53 @@ describe("EIT の解析", () => {
     expect(parsed?.events[0]?.audios[0]).not.toHaveProperty("text");
   });
 
+  test("多言語の音声で 2 つ目の言語の符号まで無い記述子は、1 つ目の言語だけ読む", () => {
+    const parsed = parseEit(
+      section([
+        event({
+          // 多言語・主音声・48 kHz。2 つ目の言語は 2 バイトで切れている
+          rawDescriptors: [
+            0xc4, 11, 0x02, 0x03, 0x10, 0x0f, 0xff, 0xce, 0x6a, 0x70, 0x6e,
+            0x65, 0x6e,
+          ],
+        }),
+      ]),
+    );
+    expect(parsed?.events[0]?.audios).toEqual([
+      {
+        componentType: 3,
+        componentTag: 0x10,
+        langs: ["jpn"],
+        samplingRate: 48000,
+        main: true,
+      },
+    ]);
+  });
+
+  test("拡張形式イベントで本文の長さまで無い項目は足さない", () => {
+    const heading = [0x3d, 0x50]; // 「出」
+    const parsed = parseEit(
+      section([
+        event({
+          // descriptor_number 0・言語 jpn・項目の長さ 3 (見出しの長さと見出しだけ)・text_length 0
+          rawDescriptors: [
+            0x4e,
+            9,
+            0x00,
+            0x6a,
+            0x70,
+            0x6e,
+            3,
+            heading.length,
+            ...heading,
+            0,
+          ],
+        }),
+      ]),
+    );
+    expect(parsed?.events[0]?.extended).toEqual({});
+  });
+
   /** 短く切れた component・audio_component は読まない。読むと「480i」や言語が空の音声が出る */
   test("短すぎる映像・音声の記述子は読まない", () => {
     const parsed = parseEit(

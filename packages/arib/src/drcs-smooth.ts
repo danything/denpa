@@ -19,8 +19,7 @@
  * **置き換え表の MD5 は元の画像から取る** (b24caption.ts)。ここで作った画像は送るためだけのもの。
  */
 
-import { Buffer } from "node:buffer";
-
+import { toBase64 } from "./bytes.js";
 import type { CaptionDrcs } from "./caption-text.js";
 
 /** 濃さ 0〜255 の画像 (左上から 1 画素 1 バイト) */
@@ -160,7 +159,7 @@ export function smoothDrcs(
       h: height,
       depth,
       bits,
-      data: Buffer.from(data).toString("base64"),
+      data: toBase64(data),
     };
   }
   let g = collapseDoubled(decodeGrey(width, height, depth, bits, data));
@@ -174,7 +173,7 @@ export function smoothDrcs(
     h: g.height,
     depth: 16,
     bits: 4,
-    data: Buffer.from(pack4(g)).toString("base64"),
+    data: toBase64(pack4(g)),
   };
 }
 

@@ -15,7 +15,7 @@
  */
 
 import { decodeAribText } from "./aribtext.js";
-import { ascii, joinBytes, u16 } from "./bytes.js";
+import { ascii, bcdDigits, joinBytes, u16 } from "./bytes.js";
 import {
   DESC_DIGITAL_COPY_CONTROL,
   descriptors,
@@ -183,7 +183,7 @@ const MJD_EPOCH = 40587;
 /** 放送の時刻は日本時間で書かれている */
 const JST_OFFSET = 9 * 3600;
 
-const bcd = (byte: number) => (byte >> 4) * 10 + (byte & 0x0f);
+const bcd = (data: Uint8Array, at: number) => bcdDigits(data, at, 2);
 
 /** TDT / TOT が流れている PID。**放送の現在時刻** */
 export const PID_TIME = 0x0014;
@@ -213,9 +213,9 @@ export function parseMjdTime(data: Uint8Array, at: number): number | null {
   const mjd = u16(data, at);
   const seconds =
     (mjd - MJD_EPOCH) * 86400 +
-    bcd(data[at + 2]!) * 3600 +
-    bcd(data[at + 3]!) * 60 +
-    bcd(data[at + 4]!) -
+    bcd(data, at + 2) * 3600 +
+    bcd(data, at + 3) * 60 +
+    bcd(data, at + 4) -
     JST_OFFSET;
   return seconds * 1000;
 }
@@ -225,8 +225,7 @@ export function parseBcdDuration(data: Uint8Array, at: number): number | null {
   if (data[at] === 0xff && data[at + 1] === 0xff && data[at + 2] === 0xff)
     return null;
   return (
-    (bcd(data[at]!) * 3600 + bcd(data[at + 1]!) * 60 + bcd(data[at + 2]!)) *
-    1000
+    (bcd(data, at) * 3600 + bcd(data, at + 1) * 60 + bcd(data, at + 2)) * 1000
   );
 }
 
@@ -341,13 +340,15 @@ function readDescriptors(event: EitEvent, body: Uint8Array): void {
       }
       case DESC_EXTENDED_EVENT: {
         let at = 5;
-        const itemsEnd = 5 + data[4]!;
-        while (at < itemsEnd && at < data.length) {
+        const itemsEnd = Math.min(5 + (data[4] ?? 0), data.length);
+        // 見出しの後ろに本文の長さまで無い項目 (壊れた記述子) は足さない
+        while (at < itemsEnd) {
           const headingLength = data[at]!;
           const heading = decodeAribText(
             data.subarray(at + 1, at + 1 + headingLength),
           );
           at += 1 + headingLength;
+          if (at >= itemsEnd) break;
           const textLength = data[at]!;
           const text = data.subarray(at + 1, at + 1 + textLength);
           at += 1 + textLength;
@@ -391,7 +392,8 @@ function readDescriptors(event: EitEvent, body: Uint8Array): void {
         const flags = data[5]!;
         const multiLingual = (flags & 0x80) !== 0;
         const langs = [languageCode(data, 6)];
-        if (multiLingual) langs.push(languageCode(data, 9));
+        if (multiLingual && data.length >= 12)
+          langs.push(languageCode(data, 9));
         const text = decodeAribText(
           data.subarray(6 + (multiLingual ? 6 : 3)),
         ).trim();
