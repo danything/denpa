@@ -124,10 +124,13 @@ import {
   lacksExtradata,
 } from "./hwenc";
 import {
+  type AudioScan,
   encodeLateAudio,
   findLateAudio,
   type LateAudio,
   lateOffset,
+  scanAudioEs,
+  usableAudio,
 } from "./late-audio";
 import {
   encodedFiles,
@@ -155,6 +158,7 @@ import { recordingInput, verifyRecording } from "./recording-io";
 import { encodeJobs, programs, recordings, services } from "./schema";
 import { descramble, isDecoded, isScrambled, scrambledBody } from "./scramble";
 import { settings } from "./settings";
+import { stallReason, stallWatch } from "./stall";
 import { ensureDir, reachable, StorageUnreachable } from "./storage";
 import { chunks, lines, lowerPriority, run, sideOutput } from "./stream";
 import { displayTitle } from "./title";
@@ -464,8 +468,8 @@ interface EncodeOptions {
   /** 音声トラックの名前。**番組表と同じ言い方** (`arib.audioTitles`) */
   audioTitles?: string[];
   /**
-   * 使う音声 (音声の何本目か。`cm.probeLiveAudio`)。**冒頭に中身の無い音声を外すため。**
-   * 無い・空なら全部使う。デュアルモノでは 1 本目を左右に割り、残りはそのまま使う
+   * 使う音声 (音声の何本目か。`cm.probeLiveAudio` から `late-audio.usableAudio` で選んだもの)。**中身の無い音声を外すため。**
+   * 無ければ全部使い、空なら音声なしでエンコードする (中身のある音声が 1 本も無い)。デュアルモノでは 1 本目を左右に割り、残りはそのまま使う
    */
   audioStreams?: number[];
   /** 入れ物 (mkv) の title に埋め込む番組名 (`title.displayTitle`) */
@@ -614,9 +618,11 @@ export function buildArgs(
    * チャンネル数は番組表の構成にそろえる (`audioChannels`)。出す何本目 (out) と、入力の何本目は `audioStreams` で対応する
    */
   const streams = options.audioStreams ?? [];
+  // 中身のある音声が 1 本も無い (`audioStreams` が空)。音声を map しない。中身の無い音声を map すると ffmpeg が書き出さずに溜め続ける (#3618)
+  const silent = options.audioStreams?.length === 0;
   const channels = options.audioChannels ?? [];
   let titles: number[] = [];
-  if (audioType === DUAL_MONO) {
+  if (!silent && audioType === DUAL_MONO) {
     /*
      * 1 本目 (左に主音声・右に副音声) を左右 2 本に割る。**ほかの音声はそのまま足す** (2 本目の ES が
      * あるデュアルモノの番組。名前は `audioTitles` の 3 つ目から)。中身のある音声が分からなければ 1 本目だけを割る。
@@ -644,7 +650,7 @@ export function buildArgs(
     // 割った 2 本の名前は番組表の 1 本目 (デュアルモノの音声) のもの。番組表の構成 (`audio_type`) は 1 本目の音声なので、
     // 割るのも 1 本目と見ている。2 本目からの音声 k の名前は `audioTitles` の k + 1 番目
     titles = [0, 1, ...others.map((index) => index + 1)];
-  } else {
+  } else if (!silent) {
     // 音声ストリームを全て使う (多言語放送などで複数トラックある場合に備える)。
     // ただし冒頭に中身の無いもの (次の番組の副音声・途中から現れる副音声) は外す (`audioStreams`)
     if (streams.length === 0) args.push("-map", "0:a");
@@ -656,7 +662,8 @@ export function buildArgs(
     });
     if (streams.length > 0) titles = streams;
   }
-  args.push("-c:a", "libopus", "-b:a", "256k"); // 元の放送 (AAC 256 kbps) と同じビットレート
+  // 元の放送 (AAC 256 kbps) と同じビットレート
+  if (!silent) args.push("-c:a", "libopus", "-b:a", "256k");
 
   // 字幕は**映像・音声のあと**に map する (= 最後のトラック)。映像が先頭でないと弱いデマルチプレクサがある
   args.push(...captionArgs());
@@ -671,7 +678,11 @@ export function buildArgs(
    * 外した音声があるときは、出す何本目と名前の何番目を `titles` で対応させる
    */
   const names = options.audioTitles ?? [];
-  const named = titles.length === 0 ? names.map((_, i) => i) : titles;
+  const named = silent
+    ? []
+    : titles.length === 0
+      ? names.map((_, i) => i)
+      : titles;
   named.forEach((from, out) => {
     const title = names[from];
     if (title === undefined || title === "") return;
@@ -680,7 +691,8 @@ export function buildArgs(
 
   // トラックの default フラグを明示する (未設定だとプレイヤーが自動選択せず音声が出ないことがある。
   // 字幕は captionArgs で立てる)
-  args.push("-disposition:v:0", "default", "-disposition:a:0", "default");
+  args.push("-disposition:v:0", "default");
+  if (!silent) args.push("-disposition:a:0", "default");
 
   /*
    * 進捗を key=value 形式で出力させる。stderr の人間向けログをパースするより確実。
@@ -1313,6 +1325,14 @@ async function runFfmpeg(
   procs.set(jobId, running);
   // 起動する前に中止されていた (同時に動くコーデックの片方が、押されたのと同時に起動した)
   if (canceled.has(jobId)) proc.kill();
+  /*
+   * **出力が増えなくなったら止める** (`stall.stallWatch`)。止めた ffmpeg の出力は捨てるので、後始末を待たずに SIGKILL で終わらせる
+   * (メモリが足りなくなりかけていると、SIGTERM のあとの書き出しも進まない)
+   */
+  const watch = stallWatch(() => {
+    console.error(`[encode] ${stallReason()} (ジョブ ${jobId}、${codec})`);
+    proc.kill("SIGKILL");
+  });
 
   /*
    * 進み具合はエンコードできたコマ数から出す (encodeProgress)。分母はエンコードする前に測った尺、
@@ -1347,6 +1367,7 @@ async function runFfmpeg(
   const bench: string[] = [];
 
   const onProgress = (block: Record<string, string>) => {
+    watch.block(block);
     const at = Number(block["out_time_us"]);
     if (Number.isFinite(at) && at > 0) outTimeUs = at;
 
@@ -1418,14 +1439,23 @@ async function runFfmpeg(
     readStdout,
     readStderr,
     readProgress,
-  ]);
+  ]).finally(() => watch.stop());
   running.delete(proc);
   report({ percent: code === 0 ? 1 : percent, etaMs: null, log }, true);
   return {
     code,
-    stderrTail: failureReason(tail.join("\n")),
+    stderrTail: watch.stalled
+      ? stallReason()
+      : proc.signalCode === "SIGKILL"
+        ? "ffmpeg が強制終了されました (SIGKILL)。メモリが足りなくなった OS が止めたときなどに起きます"
+        : failureReason(tail.join("\n")),
     outTimeUs,
     bench: parseBenchmark(bench.join("\n")),
+    /**
+     * SIGKILL で終わった。出力が増えなくなって止めたか、外から止められた (メモリが足りなくなった OS が止めたときなど)。
+     * どちらも同じ録画で起こし直すと同じことになりやすいので、ほかの方式では試さない (`encodeWays`)
+     */
+    killed: watch.stalled || proc.signalCode === "SIGKILL",
   };
 }
 
@@ -1980,6 +2010,19 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * (覚えていなければキーフレームだけ読んで覚える)
    */
   let reading: CmReading | null = null;
+  /*
+   * **録画全体の音声の ES を、エンコードする前に読む** (`late-audio.scanAudioEs`。デコードはせず、速さはディスクで決まる)。
+   * 中身の無い音声をエンコードする ffmpeg から外し (`usableAudio`)、途中から現れる音声を足す (`findLateAudio`) のに使う。
+   * ロゴとコマ数を確かめている間に読み終える。4K の局の録画 (`.mmts`) は MP4 に詰め替えたものが入力で、音声は MPT の 1 本だけなので読まない
+   */
+  const audioScan: Promise<AudioScan> = tlv
+    ? Promise.resolve({ found: [], empty: [] })
+    : scanAudioEs(sourceTs, signal).catch((error: unknown) => {
+        console.error(
+          `[encode] 録画全体の音声を読めませんでした。先頭の探りの音声でエンコードします: ${error}`,
+        );
+        return { found: [], empty: [] };
+      });
   setPhase(jobId, "cm", "局ロゴを確かめています");
   try {
     reading = await openCm(sourceTs, {
@@ -2038,7 +2081,30 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     sourceTs,
     encodeOptions.probeLead ?? 0,
   );
-  encodeOptions.audioStreams = liveAudio.map((audio) => audio.index);
+  /*
+   * 先頭の探りで中身のあった音声から、録画全体で中身の無い音声を外す (#3618)。先頭の探りで分からなければ全部使う (`audioStreams` を渡さない)
+   */
+  const scanned = await audioScan;
+  if (canceled.has(jobId)) return finishCanceled(jobId, decoded);
+  if (liveAudio.length > 0) {
+    const usable = usableAudio(liveAudio, scanned);
+    if (usable.length < liveAudio.length)
+      console.warn(
+        `[encode] 録画全体で中身の無い音声 (PID ${liveAudio
+          .filter((audio) => !usable.includes(audio))
+          .map((audio) => audio.pid)
+          .join(", ")}) を外してエンコードします (録画 ${recording.id})`,
+      );
+    encodeOptions.audioStreams = usable.map((audio) => audio.index);
+  }
+  /*
+   * CM 検出の無音は、エンコードする 1 本目の音声で測る (`cm-scan` の既定は音声の 1 本目)。1 本目が中身の無い音声だと、
+   * 無音を測る出力もエンコードする出力と同じく書き出さずに溜め続ける。中身のある音声が 1 本も無ければ CM を探さない
+   */
+  const silent = encodeOptions.audioStreams?.length === 0;
+  const firstAudio = encodeOptions.audioStreams?.[0];
+  const silenceAudio =
+    firstAudio === undefined ? {} : { audioStream: `0:a:${firstAudio}` };
   // 映像が出るまでの音声だけの区間。先頭から捨てて 0 秒から始める
   encodeOptions.videoStart = await probeLeadIn(
     sourceTs,
@@ -2199,6 +2265,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       stderrTail: "",
       outTimeUs: 0,
       bench: null,
+      killed: false,
     };
     let found: Scan | null = null;
     let skip = 0;
@@ -2229,7 +2296,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       hardware = attempt.hardware;
       // ロゴの点は読むたびに一から数える (落ちた回の途中までを持ち越さない)
       const want = extra.analysis ? reading?.want() : undefined;
-      const reader = want === undefined ? undefined : scanReader(want);
+      const reader =
+        want === undefined ? undefined : scanReader(want, silenceAudio);
       // 起動できずに例外になったときも、書き出しの一時フォルダは片付ける
       const pending = runFfmpeg(
         jobId,
@@ -2268,6 +2336,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       }
       // 落ちた回の書き出しは捨てる (一時ファイルを片付けるだけ)
       reader?.result(result.code, "");
+      // 止めた・止められた ffmpeg (`killed`) は、先頭を捨てても方式を替えても同じになりやすい。起こし直さずに落ちたことにする (#3618)
+      if (result.killed) break;
     }
     /** 映像まで読めたか。探さずに再エンコードしたら音だけ読み直す */
     let video = true;
@@ -2276,6 +2346,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     if (
       result.code !== 0 &&
       extra.analysis &&
+      !result.killed &&
       reading !== null &&
       !canceled.has(jobId) &&
       (software || plain !== undefined)
@@ -2299,6 +2370,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
         const audio = await scan(sourceTs, {
           video: false,
           audio: true,
+          ...silenceAudio,
           before: inputArgs(skip, encodeOptions.probeLead ?? 0),
           signal,
           timeoutMs: config.cmDetectTimeout,
@@ -2419,7 +2491,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   const encodeCodec = async (codec: HwCodec, first: boolean) => {
     const done = await encodeInSlot(
       codec,
-      { analysis: first && reading !== null },
+      { analysis: first && reading !== null && !silent },
       first ? leadStart : null,
     );
     if (done === null || canceled.has(jobId)) return null;
@@ -2453,29 +2525,20 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   };
 
   /*
-   * **途中から現れる音声 (野球中継の副音声など。`late-audio.ts`)。** エンコードと並行して録画全体を読み、
+   * **途中から現れる音声 (野球中継の副音声など。`late-audio.ts`)。** エンコードする前に読んだ録画全体 (`audioScan`) から、
    * 先頭の探りで中身の無かった音声を探す。見つけた音声は仕上げ (`finish`) で、本編の物差し (先頭から捨てた長さ) に
-   * 合わせて音声だけ Opus にし、チャプターと一緒に足す。4K の局の録画 (`.mmts`) は MP4 に詰め替えたものが入力で、
-   * 音声は MPT の 1 本だけなので読まない。失敗しても足さないだけ
+   * 合わせて音声だけ Opus にし、チャプターと一緒に足す。失敗しても足さないだけ
    */
   const lateStop = new AbortController();
   const lateSignal = AbortSignal.any([signal, lateStop.signal]);
-  const lateFound: Promise<LateAudio[]> = tlv
-    ? Promise.resolve([])
-    : findLateAudio(sourceTs, {
-        live: liveAudio,
-        formatStart: measured.formatStart,
-        programStart: encodeOptions.probeLead ?? 0,
-        programEnd:
-          (encodeOptions.probeLead ?? 0) + programSpan(recording).programLength,
-        audios: recording.audios ?? [],
-        signal: lateSignal,
-      }).catch((error: unknown) => {
-        console.error(
-          `[encode] 途中から現れる音声を探せませんでした。足さずに置きます: ${error}`,
-        );
-        return [];
-      });
+  const lateFound: LateAudio[] = findLateAudio(scanned, {
+    live: liveAudio,
+    formatStart: measured.formatStart,
+    programStart: encodeOptions.probeLead ?? 0,
+    programEnd:
+      (encodeOptions.probeLead ?? 0) + programSpan(recording).programLength,
+    audios: recording.audios ?? [],
+  });
   /** 先頭から捨てた長さごとの、足す音声。コーデックが違っても捨てた長さが同じなら 1 回だけエンコードする */
   const lateBySkip = new Map<number, Promise<ExtraAudio[]>>();
   const lateTracks = (skip: number): Promise<ExtraAudio[]> => {
@@ -2484,7 +2547,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       const n = lateBySkip.size;
       tracks = (async () => {
         const made: ExtraAudio[] = [];
-        const found = await lateFound;
+        const found = lateFound;
         if (found.length > 0)
           setStep(jobId, "途中から始まる音声をエンコードしています");
         for (const late of found) {
@@ -2513,9 +2576,13 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   };
   /** エンコードしたものに入っている音声の本数 (`buildArgs`)。足す音声はこの後ろに並ぶ */
   const liveCount = encodeOptions.audioStreams?.length ?? 0;
-  // デュアルモノは 1 本目を左右 2 本に割る (中身のある音声が分からなくても 2 本)
+  // デュアルモノは 1 本目を左右 2 本に割る (中身のある音声が分からなくても 2 本)。中身のある音声が 1 本も無ければ 0 本
   const mainAudios =
-    recording.audio_type === DUAL_MONO ? Math.max(liveCount, 1) + 1 : liveCount;
+    encodeOptions.audioStreams?.length === 0
+      ? 0
+      : recording.audio_type === DUAL_MONO
+        ? Math.max(liveCount, 1) + 1
+        : liveCount;
 
   /**
    * 1 本目。CM を一緒に探し、エンコードし終えたら境目を決め、仕上げる。ほかのコーデックはこれが終わるのを待ってから

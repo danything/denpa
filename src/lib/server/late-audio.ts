@@ -13,7 +13,10 @@
  * そこで、録画全体の PMT と音声の PES を読み (`scanAudioEs`)、先頭の探りで中身の無かった ES を見つける (`lateAudio`)。
  * 見つけた ES は、現れる手前から別の ffmpeg で音声だけを Opus にし (`lateAudioArgs`)、
  * チャプターを書き足すときに `-c copy` で足す (`cm.chapterArgs` の `extra`)。時刻は元の TS の PTS のまま読み
- * (`-copyts`)、本編と同じ物差しへずらして書く (`lateOffset`)
+ * (`-copyts`)、本編と同じ物差しへずらして書く (`lateOffset`)。
+ *
+ * 同じ読み取りで、**録画全体を通して中身の無い ES** (PMT で宣言されているだけで、壊れたパケットが少し来る音声。#3618) も見つける
+ * (`AudioScan.empty`)。エンコードする ffmpeg にも、足す音声にも使わない (`usableAudio`・`lateAudio`)
  */
 
 import { existsSync } from "node:fs";
@@ -38,6 +41,7 @@ import type { LiveAudio } from "./cm";
 import { config } from "./config";
 import { removeIfExists } from "./fsx";
 import { openRecording, recordingInput } from "./recording-io";
+import { stallReason, stallWatch } from "./stall";
 import { run } from "./stream";
 import { TS_PROBE } from "./ts-probe";
 
@@ -54,7 +58,28 @@ export interface AudioEs {
   first: number;
   /** 最後の PES の PTS (90 kHz) */
   last: number;
+  /** 中身が ADTS のフレームで始まる PES の数 (`adts`)。録画全体で数える */
+  frames: number;
 }
+
+/**
+ * 録画全体を読んだ結果 (`scanAudioEs`)。読めなかったときはどちらも空
+ */
+export interface AudioScan {
+  /** 中身 (PES) が 1 つでも来た音声の ES。現れた順 */
+  found: AudioEs[];
+  /**
+   * PMT に挙がったのに、録画全体で中身が `AUDIO_MIN_FRAMES` に届かない ES の PID。
+   * PMT で宣言されているだけで中身の無い音声 (#3618。壊れたパケットが少しだけ来る) はここに入る
+   */
+  empty: number[];
+}
+
+/**
+ * **中身のある音声とみなす PES の数。** 1 つの PES に AAC の 1 フレーム (1024 サンプル) なら、48 kHz の 1 秒ぶん。
+ * 本物の音声は 1 分の副音声でも数千あり、#3618 の宣言だけの音声に混ざっていた壊れたパケットは「わずか」だったので、その間で分ける
+ */
+export const AUDIO_MIN_FRAMES = 47;
 
 /**
  * **TS のパケットを順に受け取り、音声の ES が現れる位置を記録する。** ファイルを読むのは `scanAudioEs`。
@@ -86,9 +111,11 @@ class AudioEsScanner {
     if (es === undefined) return;
     const pts = pesPts(packet);
     if (pts === null) return;
+    const frame = adts(packet) ? 1 : 0;
     const seen = this.found.get(pid);
     if (seen !== undefined) {
       seen.last = pts;
+      seen.frames += frame;
       return;
     }
     this.found.set(pid, {
@@ -98,12 +125,17 @@ class AudioEsScanner {
       resume: this.lastPat,
       first: pts,
       last: pts,
+      frames: frame,
     });
   }
 
-  /** 中身 (PES) が 1 つでも来た音声の ES。現れた順 */
-  result(): AudioEs[] {
-    return [...this.found.values()];
+  result(): AudioScan {
+    return {
+      found: [...this.found.values()],
+      empty: [...this.listed.keys()].filter(
+        (pid) => (this.found.get(pid)?.frames ?? 0) < AUDIO_MIN_FRAMES,
+      ),
+    };
   }
 
   private readPmt(section: Uint8Array): void {
@@ -130,11 +162,27 @@ function pesPts(packet: Uint8Array): number | null {
   return readStamp(packet, start + 9);
 }
 
+/**
+ * PES の中身が ADTS のヘッダで始まるか (syncword 0xFFF・layer 0・使えるサンプリング周波数)。
+ * チャンネル数は見ない (デュアルモノはチャンネル数 0 で PCE に書く)。中身の先頭がこのパケットに無ければ数えない
+ */
+function adts(packet: Uint8Array): boolean {
+  const adaptation = (packet[3]! >> 4) & 0x03;
+  const start = adaptation === 3 ? 5 + packet[4]! : 4;
+  const at = start + 9 + packet[start + 8]!;
+  if (at + 7 > PACKET) return false;
+  return (
+    packet[at] === 0xff &&
+    (packet[at + 1]! & 0xf6) === 0xf0 &&
+    ((packet[at + 2]! >> 2) & 0x0f) <= 12
+  );
+}
+
 /** 1 回に読む大きさ。188 の倍数で約 1 MB */
 const CHUNK = PACKET * 5577;
 
 /**
- * **録画全体を読んで、音声の ES が現れる位置を返す。** 読めなければ空。
+ * **録画全体を読んで、音声の ES が現れる位置と、中身の無い ES を返す。** 読めなければどちらも空。
  *
  * 映像も音声もデコードせず、パケットの先頭だけを見るので、読む速さはディスクで決まる。
  * チャンクごとに await してイベントループを止めない (`recorded-bml.ts` の `capture` と同じ考え)。
@@ -143,14 +191,14 @@ const CHUNK = PACKET * 5577;
 export async function scanAudioEs(
   path: string,
   signal?: AbortSignal,
-): Promise<AudioEs[]> {
+): Promise<AudioScan> {
   const scanner = new AudioEsScanner();
   const file = await openRecording(path);
   try {
     const buffer = Buffer.alloc(CHUNK);
     let position = 0;
     for (;;) {
-      if (signal?.aborted === true) return [];
+      if (signal?.aborted === true) return { found: [], empty: [] };
       const { bytesRead } = await file.read(buffer, 0, CHUNK, position);
       if (bytesRead < PACKET) break;
       let at = 0;
@@ -191,6 +239,7 @@ export function sinceStart(pts: number, formatStart: number): number {
  *
  * - 番組が終わってから現れるもの (末尾に入った次の番組の副音声) は足さない
  * - 番組が始まる前に消えたもの (先頭に入った前の番組の副音声) は足さない
+ * - 録画全体で中身が `AUDIO_MIN_FRAMES` に届かないもの (宣言だけで、壊れたパケットが少し来る音声) は足さない
  *
  * 録画の先頭の時刻 (`formatStart`) が分からなければ、位置を決められないので何も足さない
  */
@@ -203,8 +252,26 @@ export function lateAudio(
   return found.filter(
     (es) =>
       !live.includes(es.pid) &&
+      es.frames >= AUDIO_MIN_FRAMES &&
       sinceStart(es.first, span.formatStart) < span.programEnd &&
       sinceStart(es.last, span.formatStart) >= span.programStart,
+  );
+}
+
+/**
+ * **エンコードする ffmpeg に渡す音声** (`encoder.buildArgs` の `audioStreams`)。先頭の探りで中身のあった音声 (`cm.probeLiveAudio`) から、
+ * 録画全体で中身の無い ES (`AudioScan.empty`) を外す。
+ *
+ * 先頭の探りは、壊れたパケットのヘッダからチャンネル数を読むことがある (推定)。宣言だけの音声を map すると、ffmpeg はその音声の
+ * エンコーダを開けず、ほかのトラックも書き出さずにメモリへ溜め続ける (#3618)。
+ * PID が分からない音声は先頭の探りのまま使う。全部外れたら空を返し、音声なしでエンコードする
+ */
+export function usableAudio(
+  live: readonly LiveAudio[],
+  scan: AudioScan,
+): LiveAudio[] {
+  return live.filter(
+    (audio) => audio.pid === null || !scan.empty.includes(audio.pid),
   );
 }
 
@@ -233,6 +300,7 @@ export function lateOffset(
  * - **本編の 0 秒から ES が現れるまでは無音で埋める** (`aresample` の `first_pts=0`)。途中で途切れた所も埋める (`async`)。
  *   埋めないと、その音声へ切り替えたときに、現れるまでの間は音声が無く再生が進まない
  * - ビットレートは本編の音声と同じ (`encoder.buildArgs`)。チャンネル数は番組表の構成にそろえる
+ * - 進み具合は標準エラーへ出させる (`-progress pipe:2`)。出力が増えなくなったら止めるため (`encodeLateAudio`)
  */
 export function lateAudioArgs(
   input: string,
@@ -246,6 +314,9 @@ export function lateAudioArgs(
     "-y",
     "-v",
     "error",
+    "-nostats",
+    "-progress",
+    "pipe:2",
     "-copyts",
     "-itsoffset",
     offset.toFixed(6),
@@ -278,32 +349,27 @@ export interface LateAudio {
 }
 
 /**
- * **途中から現れる音声を探す。** 録画全体を読む (`scanAudioEs`) ので、エンコードと並行して呼ぶ。
+ * **途中から現れる音声を、録画全体を読んだ結果 (`scanAudioEs`) から選ぶ。**
  *
  * 先頭の探りで中身のあった音声 (`live`) が分からなければ (ffprobe が使えない・PID が読めない)、何が途中から
  * 現れたかを決められないので何も探さない
  */
-export async function findLateAudio(
-  input: string,
+export function findLateAudio(
+  scan: AudioScan,
   options: {
     live: readonly LiveAudio[];
     formatStart: number;
     programStart: number;
     programEnd: number;
     audios: Audio[];
-    signal: AbortSignal;
   },
-): Promise<LateAudio[]> {
+): LateAudio[] {
   const pids = options.live.flatMap((audio) =>
     audio.pid === null ? [] : [audio.pid],
   );
   if (pids.length === 0 || pids.length < options.live.length) return [];
   if (!Number.isFinite(options.formatStart)) return [];
-  const found = lateAudio(
-    await scanAudioEs(input, options.signal),
-    pids,
-    options,
-  );
+  const found = lateAudio(scan.found, pids, options);
   return found.map((es) => {
     const audio = onPmt(options.audios, es.tags)[es.index];
     const title =
@@ -321,7 +387,8 @@ export async function findLateAudio(
 
 /**
  * 見つけた音声を 1 本、本編の物差し (`offset`) で Opus にして `output` に書く。書けたら true。
- * 書けなかったものは足さないだけで、本編のエンコードは止めない
+ * 書けなかったものは足さないだけで、本編のエンコードは止めない。
+ * 出力が増えなくなったら止める (`stall.stallWatch`。進み具合は標準エラーへ出させる)
  */
 export async function encodeLateAudio(
   input: string,
@@ -329,16 +396,33 @@ export async function encodeLateAudio(
   offset: number,
   output: string,
   signal: AbortSignal,
+  stall: { ms?: number; every?: number } = {},
 ): Promise<boolean> {
+  const stop = new AbortController();
+  const watch = stallWatch(() => stop.abort(), stall);
+  /** 落ちた理由を読むための、進み具合でない行の末尾 */
+  const tail: string[] = [];
   const result = await run(
     lateAudioArgs(input, late.es, output, offset, late.channels),
-    { signal, lowPriority: true, stderr: true },
-  );
-  if (result.code === 0 && existsSync(output)) return true;
+    {
+      signal: AbortSignal.any([signal, stop.signal]),
+      lowPriority: true,
+      onStderrLine: (line) => {
+        if (/^\w+=/.test(line)) {
+          watch.line(line);
+          return;
+        }
+        if (line === "") return;
+        tail.push(line);
+        if (tail.length > 8) tail.shift();
+      },
+    },
+  ).finally(() => watch.stop());
+  if (result.code === 0 && !watch.stalled && existsSync(output)) return true;
   removeIfExists(output);
   if (!signal.aborted)
     console.error(
-      `[encode] 途中から現れる音声 (PID ${late.es.pid}) をエンコードできませんでした。足さずに置きます: ${result.stderr.slice(-500)}`,
+      `[encode] 途中から現れる音声 (PID ${late.es.pid}) をエンコードできませんでした。足さずに置きます: ${watch.stalled ? stallReason(stall.ms) : tail.join("\n").slice(-500)}`,
     );
   return false;
 }
