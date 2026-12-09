@@ -43,7 +43,7 @@ describe("ライブが譲った録画を名指しする", () => {
     // ライブの利用者は消え、録画が別のチャンネルで入っている
     const after = [tuner(0, "T16", "epg T16"), tuner(1, "T27", "rec 42")];
     expect(recordingOn(after, 1)).toBe(42);
-    // 録画のいないチューナー・知らないチューナーなら分からない
+    // 録画のいないチューナー・登録の無いチューナーなら分からない
     expect(recordingOn(after, 0)).toBeNull();
     expect(recordingOn(after, 7)).toBeNull();
   });

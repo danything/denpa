@@ -218,7 +218,7 @@ describe("読み方", () => {
     expect(facts!.headAt).toBe(T0 + 600);
   });
 
-  test("大きいファイルでも、PCR が候補を過ぎるまで先頭を読み続ける (音声の PES が後ろの read に入っていても拾う)", async () => {
+  test("大きいファイルでも、PCR が候補を過ぎるまで先頭を読み続ける (音声の PES が後ろの read に入っていても読み取る)", async () => {
     // 表と TDT は映像の PES と同じ最初の read に入る。音声の PES はその 2 MB 後ろで、そのあとの PCR (100.7 秒) で決まる
     const whole = tsBytes();
     const tail = 188 * 2;

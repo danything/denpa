@@ -1,10 +1,10 @@
 /**
- * **エンコーダを測る流れ (`encode-measure.ts`) に、ほかの重い処理が動いたことを伝える。**
+ * **エンコーダを測る処理 (`encode-measure.ts`) に、ほかの重い処理が動いたことを伝える。**
  *
  * 測る ffmpeg は録画のエンコードの枠の外で動き、ほかの処理を待たせない。そのかわり、録画のエンコードのジョブが始まったときと、
  * 変換するライブ・追っかけ・その場の変換が始まったときに、測るほうが止まって結果を捨てる (docs/encode.md「エンコーダを測る」)。
- * ライブ・変換・エンコードの側から測る流れを読み込むと循環するので、ここで合図だけを受け渡す。
- * 変換をデバイスごとに数えるのは `transcode.ts`
+ * ライブ・変換・エンコードの側から測る処理を読み込むと循環するので、ここで合図だけを受け渡す。
+ * 変換をデバイスごとに数えるのは `device-use.ts`
  */
 
 /**
@@ -63,14 +63,14 @@ export function setMeasureYield(wait: () => Promise<void>): void {
 }
 
 /**
- * **変換に譲る測定が終わるまで待つ。** 変換を始めたところ (`transcode.holdUse`) で呼ぶ。GPU のエンコーダを開く前に待つと、
+ * **変換に譲る測定が終わるまで待つ。** 変換を始めたところ (`device-use.holdUse`) で呼ぶ。GPU のエンコーダを開く前に待つと、
  * 測る ffmpeg とセッションを取り合わない
  */
 export function measureYield(): Promise<void> {
   return yielded();
 }
 
-/** 変換が 1 本終わった (`transcode.ts`) */
+/** 変換が 1 本終わった (`device-use.ts`) */
 export function noteConversionEnd(): void {
   lastConversionEnd = performance.now();
   sendMeasureSignal("conversion-end");

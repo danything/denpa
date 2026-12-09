@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 const { GET } = await import("./+server");
 
-/** SvelteKit の `error` が投げるものの状態コード */
+/** SvelteKit の `error` が送出するものの状態コード */
 async function status(run: () => Promise<unknown>): Promise<number> {
   try {
     await run();

@@ -40,12 +40,10 @@ import {
   recordingHolds,
   recordingOf,
   recordingUse,
+  ROUTE_ASK_WAIT,
   type StreamUse,
   tunerSnapshot,
 } from "./tuner";
-
-/** 割り振りでカードを訊くときに答えを待つ上限 (ms。振り分けの `ROUTE_ASK_WAIT` と同じ) */
-const CARD_ASK_WAIT = 3_000;
 
 interface Candidate extends Reservation {
   type: string;
@@ -77,7 +75,7 @@ export async function tunerState(): Promise<{
   // 録画の選局はカードの契約で絞って振り分ける (`tuner.route` の手順 1)。割り振りも同じ順で受けられる所を絞る
   const narrow = await cardNarrower(
     [...new Set(tuners.map((t) => t.agent))],
-    CARD_ASK_WAIT,
+    ROUTE_ASK_WAIT,
   );
   const ids = tuners.flatMap((t) =>
     t.users.flatMap((u) => recordingOf(u.use) ?? []),

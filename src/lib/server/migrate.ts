@@ -342,7 +342,7 @@ function placement(
   };
 }
 
-/** EPGStation の局の名前 (`/channels`)。知らない局の名前を写すのに使う */
+/** EPGStation の局の名前 (`/channels`)。denpa に無い局の名前を写すのに使う */
 type ChannelNames = ReadonlyMap<number, string>;
 
 /** {@link importOne} が要るもの。取るのに使う相手・EPGStation の局の名前・止めるための signal */
@@ -419,7 +419,7 @@ async function importOne(
     return "missing";
   }
 
-  // 局は denpa の局から引く (`serviceByChannel`)。知らない局なら名前だけ写す
+  // 局は denpa の局から引く (`serviceByChannel`)。denpa に無い局なら名前だけ写す
   const channelId = isId(recorded.channelId) ? recorded.channelId : null;
   const service = channelId === null ? undefined : serviceByChannel(channelId);
   const extended = isObject(recorded.rawExtended)
@@ -522,7 +522,7 @@ function historyImported(source: string): boolean {
 }
 
 /**
- * 局を ONID・SID で引く。知らない局なら undefined。**アンテナの局を先に、無ければケーブルの局。**
+ * 局を ONID・SID で引く。denpa に無い局なら undefined。**アンテナの局を先に、無ければケーブルの局。**
  * 引き継ぎ元は局を ONID・SID だけで持ち、アンテナとケーブルの再送信を分けない。
  * denpa はケーブルの局の内部 ID だけをずらしている (`tuner.serviceKey`) ので、ID の小さいほうがアンテナの局
  */
@@ -575,7 +575,7 @@ export function insertRule(values: RuleValues, source: string): void {
 
 /**
  * 録画の履歴を 1 件入れる。**`sources` のどれかで取り込み済みなら飛ばす** (入れるときの `source` は先頭)。
- * 局の名前 (`serviceName`) は、呼ぶ側が denpa の局から引き、知らない局なら引き継ぎ元の名前を渡す。
+ * 局の名前 (`serviceName`) は、呼ぶ側が denpa の局から引き、denpa に無い局なら引き継ぎ元の名前を渡す。
  * 下見なら件数だけ数える
  */
 export function addHistory(
@@ -991,7 +991,7 @@ function checkSpace(
       record(`空きを読めません: ${where} (取り込む ${formatSize(need.bytes)})`);
       continue;
     }
-    const keep = Math.max(0, config.diskLowThreshold);
+    const keep = config.diskLowThreshold;
     record(
       `置き場 ${where}: 取り込む ${formatSize(need.bytes)} / 空き ${formatSize(free)} (残す量 ${formatSize(keep)})`,
     );

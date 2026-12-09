@@ -59,7 +59,7 @@
     min-height: var(--dp-btn-h-sm);
     padding-inline: var(--dp-space-3) var(--dp-space-1);
     border-radius: var(--dp-radius-full);
-    font-weight: 700;
+    font-weight: var(--dp-weight-bold);
     cursor: pointer;
   }
   .open:focus-visible {
