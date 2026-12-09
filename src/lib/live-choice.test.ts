@@ -136,6 +136,45 @@ describe("自動の形式", () => {
       }),
     ).toBe("hevc");
   });
+
+  test("外と互換モードは live の順 (GPU が先)。家の中は autoOrder の順のまま (issue #3615)", () => {
+    // Intel N100: QSV で H.265・H.264、ソフトウェアの SVT-AV1 も間に合う
+    const n100 = ["hevc", "h264", "av1"] as const;
+    expect(autoCodec({ ...all, ...where, live: n100 })).toBe("hevc");
+    expect(autoCodec({ ...all, ...where, hevc: false, live: n100 })).toBe(
+      "h264",
+    );
+    expect(
+      autoCodec({ ...all, ...where, hevc: false, h264: false, live: n100 }),
+    ).toBe("av1");
+    // 互換モードは H.265 を使わないので H.264。MPEG-2 は最後のまま
+    expect(autoCodec({ ...all, indoor: false, compat: true, live: n100 })).toBe(
+      "h264",
+    );
+    expect(
+      autoCodec({
+        ...all,
+        indoor: false,
+        compat: true,
+        av1: false,
+        h264: false,
+        live: n100,
+      }),
+    ).toBe("raw");
+    // 家の中は MPEG-2 → H.264
+    expect(autoCodec({ ...all, indoor: true, compat: false, live: n100 })).toBe(
+      "raw",
+    );
+    expect(
+      autoCodec({
+        ...all,
+        indoor: true,
+        compat: false,
+        rawOk: false,
+        live: n100,
+      }),
+    ).toBe("h264");
+  });
 });
 
 describe("覚えていた選択の読み方", () => {

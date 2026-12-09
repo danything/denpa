@@ -1061,7 +1061,7 @@ export function rungPlan(o: {
 
 /**
  * **このコーデックと段を、ソフトウェアで流せるか** (測った結果で決まり、CPU とメモリの残りは見ない)。
- * メニューと自動に並べるもの (`liveRealtime`) はこれだけを見る。いま始めてよいかは、始める所が CPU の残りで決める (`transcodeRoom`)。
+ * メニューと自動に並べるもの (`liveRealtime`。GPU に載るもののあとに並べる) はこれだけを見る。いま始めてよいかは、始める所が CPU の残りで決める (`transcodeRoom`)。
  *
  * - H.264 はいつも真
  * - AV1・H.265 は、1080i の MPEG-2 を変換するとき (`interlaced`) だけ。4K の局とエンコード済みの録画は偽 (測ったのは 1080i の MPEG-2 で、
@@ -1489,20 +1489,26 @@ export function liveHevc(devices: HwDevice[] = hwEncode().devices): boolean {
 }
 
 /**
- * **ライブでその場でエンコードできるコーデック。** エンコード済みの順 (`autoOrder("encoded")`。AV1 → H.265 → H.264) のうち、
- * ライブの選び方で GPU に載って最近落ちていないものと、ソフトウェアで段 0 を流せるもの (`softwareFits`。H.264 はいつも)。
+ * **ライブでその場でエンコードできるコーデック。GPU に載るものが先で、ソフトウェアはそのあと。** それぞれの中はエンコード済みの順
+ * (`autoOrder("encoded")`。AV1 → H.265 → H.264)。GPU は、ライブの選び方で GPU に載って最近落ちていないもの。ソフトウェアは、
+ * 段 0 を流せるもの (`softwareFits`。H.264 はいつも)。
+ * GPU を先にするのは、CPU を録画のエンコードに残すため。ソフトウェアの SVT-AV1 は 1 本だけで測ると間に合っても、録画のエンコードと並ぶと遅れる
+ * (issue #3615。Intel N100 で QSV の H.265・H.264 より前に SVT-AV1 を並べ、メニューに AV1 だけが出た)。
  * CPU の残りは見ない (メニューが残りで揺れず、残りが無いときも動いている同じセッションに入れるため)。
- * 先頭がコーデックのメニューに並ぶ候補 (`#lib/live-choice.ts` の `shownCodec`・`hiddenCodecs`。`viewing.viewingOptions` が渡す)。「自動」もこの中から先に選ぶ (`autoCodec`)。
- * 順番 (`liveTurn`) は進めない。`devices` はテストで差し替えるときだけ渡す
+ * 先頭がコーデックのメニューに並ぶ候補 (`#lib/live-choice.ts` の `shownCodec`・`hiddenCodecs`。`viewing.viewingOptions` が渡す)。
+ * 外と互換モードの「自動」も、この並びの順に選ぶ (`autoCodec`)。順番 (`liveTurn`) は進めない。`devices` はテストで差し替えるときだけ渡す
  */
 export function liveRealtime(
   devices: HwDevice[] = hwEncode().devices,
 ): LiveCodec[] {
-  return autoOrder("encoded").filter(
-    (codec) =>
-      liveHwAvailable(codec, true, devices) !== null ||
-      softwareFits(codec, 0, true, devices),
+  const order = autoOrder("encoded");
+  const gpu = order.filter(
+    (codec) => liveHwAvailable(codec, true, devices) !== null,
   );
+  const software = order.filter(
+    (codec) => !gpu.includes(codec) && softwareFits(codec, 0, true, devices),
+  );
+  return [...gpu, ...software];
 }
 
 /**
