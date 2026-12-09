@@ -39,7 +39,11 @@
     PreviewRow,
     RankingView,
   } from "./+page.server";
-  import RuleDraft, { KEPT_LABEL, SKIP_LABEL } from "./RuleDraft.svelte";
+  import RuleDraft, {
+    DECLINED_LABEL,
+    KEPT_LABEL,
+    SKIP_LABEL,
+  } from "./RuleDraft.svelte";
 
   let { data, form } = $props();
   /**
@@ -823,8 +827,7 @@
                       row.kept
                     ]}){/if}{:else if row.skip !== null}・録らない ({SKIP_LABEL[
                     row.skip.kind
-                  ]}){:else if row.declined}・録る
-                  (取り消し済み・保存すると録る){:else if row.reservation_state === null}・録る{/if}{#if row.conflicts.length > 0 || row.conflict_reason !== null}・<span
+                  ]}){:else if row.declined}・{DECLINED_LABEL}{:else if row.reservation_state === null}・録る{/if}{#if row.conflicts.length > 0 || row.conflict_reason !== null}・<span
                     class="text-error"
                     >{row.conflict_reason ??
                       `チューナーの競合 ${row.conflicts.length} 件`}</span
@@ -1029,7 +1032,7 @@
             data-testid="search-verdict"
             >{verdict.kind === "record"
               ? verdict.declined
-                ? "録る (取り消し済み・保存すると録る)"
+                ? DECLINED_LABEL
                 : "録る"
               : "録らない"}</span
           >

@@ -29,12 +29,15 @@
     empty: "条件なし",
   };
 
+  /** 人が取り消した回で、保存すると引き取って録るときの言葉 (`rule-preview.ts` の `declined`。下見の行と検索の結果の行) */
+  export const DECLINED_LABEL = "録る (取り消し済み・保存すると録る)";
+
   /** 条件から外れたのに録る理由 (下見の行に添える。`rule-preview.ts` の `kept`) */
   export const KEPT_LABEL: Record<NonNullable<PreviewRow["kept"]>, string> = {
     grace: "条件の外・まもなく始まる",
     retimed: "条件の外・録り始めた番組の続き",
     unlisted: "条件の外・番組表から読めない",
-    manual: "条件の外・手動予約に戻す",
+    manual: "条件の外・手動予約に戻る",
     moved: "条件の外・ほかのルールが録る",
   };
 </script>

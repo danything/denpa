@@ -38,6 +38,7 @@ import {
   cmMaterials,
   deletedRecordings,
   encodeJobs,
+  recordedLength,
   recordedRecording,
   recordings,
   reservations,
@@ -648,10 +649,7 @@ export function pruneHistory(): {
             extended: recordings.extended,
             series_episode: recordings.series_episode,
             start_at: recordings.start_at,
-            length_ms:
-              sql<number>`max(coalesce(${recordings.duration_ms}, ${recordings.end_at} - ${recordings.start_at}), 0)`.as(
-                "length_ms",
-              ),
+            length_ms: recordedLength().as("length_ms"),
             watched_at: recordings.watched_at,
           })
           .from(recordings)

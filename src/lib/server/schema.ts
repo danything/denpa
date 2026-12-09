@@ -865,6 +865,14 @@ export function recordedRecording() {
 }
 
 /**
+ * 録画の録れた長さ (ms)。測った長さ (`duration_ms`) が無い古い行は番組の尺。0 未満にしない。
+ * 「denpa の 1 年」の長さと、消した録画の控え (`deletedRecordings.length_ms`) が使う
+ */
+export function recordedLength() {
+  return sql<number>`max(coalesce(${recordings.duration_ms}, ${recordings.end_at} - ${recordings.start_at}), 0)`;
+}
+
+/**
  * **消した録画の控え**。消した録画の行は 14 日で消す (`files.pruneHistory`) が、ルールの「録ってある回」(30 日) と
  * 「denpa の 1 年」の数はそれより長く要るので、行を消すときに録れた録画だけをここに写す。
  * 持つのは回を読む列 (`episode.episodeOf`) と年の数に要る列だけ。
@@ -883,7 +891,7 @@ export const deletedRecordings = sqliteTable(
     extended: json("extended", record),
     series_episode: integer("series_episode"),
     start_at: integer("start_at").notNull(),
-    /** 録れた長さ (ms)。`coalesce(duration_ms, end_at - start_at)` を 0 以上にしたもの */
+    /** 録れた長さ (ms。{@link recordedLength}) */
     length_ms: integer("length_ms").notNull(),
     watched_at: integer("watched_at"),
   },
