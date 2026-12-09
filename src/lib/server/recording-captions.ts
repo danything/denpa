@@ -37,7 +37,7 @@ const LIMIT = 32 * 1024 * 1024;
  * 字幕を何から読むか。`path` は読むファイル、`encoded` は時刻がエンコード済みの物差しか (false なら元の録画の物差し)。
  * 読めるものが無い (元の録画もエンコード済みも無い・録画中の `.mmts`) なら `none`
  */
-export type CaptionSource =
+type CaptionSource =
   | { kind: "ffmpeg"; argv: string[]; path: string; encoded: boolean }
   | { kind: "sidecar"; path: string; encoded: true }
   | {

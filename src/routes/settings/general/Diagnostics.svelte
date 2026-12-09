@@ -39,7 +39,7 @@
    */
   const phone = new MediaQuery(PHONE_FORM);
 
-  /** 読み直しの間も前の中身を出したままにする (`held`。設定の「チューナー」と同じ) */
+  /** 再読み込みの間も前の中身を出したままにする (`held`。設定の「チューナー」と同じ) */
   const tuners = held(() => data.tuners);
   const card = held(() => data.card);
   /** エージェントごとのログとバージョン (`data.agents` と同じ並び) */

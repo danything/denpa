@@ -274,7 +274,7 @@ async function publicKey(kid: string): Promise<CryptoKey> {
 
 /**
  * ID トークンの中身。**形式はここで確かめる** (`shape.ts`)。相手が入れてくる
- * 知らないクレームは捨てる (通すかどうかに使うのは下の分だけ)
+ * ほかのクレームは捨てる (通すかどうかに使うのは下の分だけ)
  */
 const CLAIMS = object({
   sub: string,

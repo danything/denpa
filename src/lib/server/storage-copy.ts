@@ -74,7 +74,7 @@ async function closeAfter(handle: FileHandle, error: unknown): Promise<void> {
   else await handle.close();
 }
 
-export interface CopyOptions {
+interface CopyOptions {
   /** 合わせる更新時刻 (ms)。無ければ元の更新時刻 */
   mtimeMs?: number;
   /** 立てると、次の読み書きの前で例外 `Stopped` にする */

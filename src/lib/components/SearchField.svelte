@@ -14,7 +14,7 @@
   } from "#lib/search-suggest.js";
 
   /**
-   * **サイト全体の検索の欄** (`/search?q=`)。広い形はヘッダーの真ん中、スマホの形は検索の画面の上の 1 行に
+   * **サイト全体の検索の欄** (`/search?q=`)。広い形はヘッダーの真ん中、スマホの形は検索の画面で上の 1 行に
    * 同じものを置く (`Shell.svelte`)。`/` と Ctrl/⌘+K で入る (`data-search-field`。見えている欄を
    * `Shell.svelte` が探す)。
    *

@@ -1141,7 +1141,7 @@ describe("savePrograms", () => {
       expect(epgAt()).toBeNumber();
     });
 
-    test("時刻が未定の番組と、知らない局の番組は写さない", async () => {
+    test("時刻が未定の番組と、局の表に無い局の番組は写さない", async () => {
       await fresh();
       const undecided = event({ eventId: 3, duration: null });
       const stranger = event({ eventId: 4, serviceId: 99 });

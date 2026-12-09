@@ -85,7 +85,7 @@
     trail: HTMLElement | null;
   }
 
-  /** 枠の外の幅と、外の所の中での枠の位置 (px) */
+  /** 枠の外の幅と、外の所から見た枠の位置 (px) */
   interface Around extends Outside {
     x: number;
     y: number;
@@ -115,7 +115,7 @@
   /** 枠の外の所。光を枠の外に出していなければ null */
   const outer = $derived(outsideOf?.() ?? null);
 
-  /** 枠の大きさと、外の所の中での枠の位置を測る */
+  /** 枠の大きさと、外の所から見た枠の位置を測る */
   function measure(): void {
     if (box === null) return;
     frame = fitRect(box.clientWidth, box.clientHeight, 16, 9);

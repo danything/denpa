@@ -234,7 +234,7 @@ export interface GateInput {
   gpu: boolean;
   /** 録画のエンコードの枠の使われている数 (`encode-slots.ts`。ffmpeg の本数) */
   encodes: number;
-  /** 変換するライブ・追っかけ・その場の変換の数 (`measure-signals.conversionsInUse`) */
+  /** 変換するライブ・追っかけ・その場の変換の数 (`device-use.conversionsInUse`) */
   conversions: number;
   /** 最後の変換が終わってからの時間 (ms)。まだ終わったことが無ければ Infinity */
   sinceConversion: number;

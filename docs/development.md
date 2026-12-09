@@ -173,10 +173,10 @@ main は ruleset の必須チェックで守ってあります。`check`・`unit
 - test.yml・ci-changes.sh・`.github/actions/` (いくつもの workflow が使う composite action)・global.json を触ったときは全部回します。bundle を回すときは windows・macos・android も回します (配布物を確かめるジョブがそちらで組んだエージェントを使い、Android の APK にも同じ denpa 本体を入れる)
 - 回したか飛ばしたかは `changes` ジョブの Summary に出ます。`changes` が落ちたときも、必須チェックのジョブは回します
 - e2e だけはジョブを走らせ、`changes` を待たずにそれぞれのジョブの最初の段で決めて、中身の段を飛ばします。E2E がいちばん長いので、始まりを遅らせないためです
-- `check`・`unit`・`agent`・`agent-conformance`・`agent-asicen-mock`・`install-linux`・`talos` は `changes` の後に始めます。ランナーの同時に動く数 (20 台) を超えたときに、E2E が先にランナーを取るためです (「並べて流す」)
 - CodeQL の C# の解析は、PR が `agent/`・`tray/`・C# のファイル・global.json・codeql.yml を触っていなければ飛ばします (codeql.yml の `language-paths`。中身は 5ym/repo-config の共有の workflow)。
   matrix の 1 つだけはジョブの `if` で飛ばせないので、ジョブは走らせて解析の段を飛ばします。main への push と週 1 回の実行では全部解析します
 - `check`・`unit`・`agent`・`agent-conformance`・`agent-asicen-mock`・`install-linux`・`talos` はいつも回します。どれも ubuntu のランナーで 1 分ほどです。
+  `changes` の後に始めるのは、ランナーの同時に動く数 (20 台) を超えたときに E2E が先にランナーを取るためです ([並べて流す](#並べて流す))。
   単体テストは `--parallel=2` で 2 つのプロセスに分けて流します (3 つ以上にすると、時間を測るテストが CPU の取り合いで落ちる)
 - ジョブが読むファイルを足したら、ci-changes.sh の一覧にも足します。足さないと、そのファイルだけを触った PR でジョブの中身が回りません
 
@@ -400,7 +400,7 @@ PATH=/opt/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH OPENSSL_ROOT_DIR=/
 使い方は [install-android.md](install-android.md)、エージェントとの取り決めは [agent.md](agent.md#android-でアプリから-usb-を受け取る) にあります。
 
 - Kotlin で、Android の標準の API (`android.*`) だけで書きます。AndroidX も使わず、APK に入る依存は Kotlin の標準ライブラリだけです。
-  Gradle・AGP・Kotlin・compileSdk・JDK・依存は、その時点の最新の安定版にします。上げるのは Renovate です (JDK は `renovate.json` の注釈で追う)
+  Gradle・AGP・Kotlin・compileSdk・JDK・依存は、その時点の最新の安定バージョンにします。上げるのは Renovate です (JDK は `renovate.json` の注釈で追う)
 - エージェントは `android/agent-libs/<ABI>/libdenpa_agent.so` に置くと APK に入ります (`DENPA_AGENT_LIBS` で別の置き場も渡せます)。
   入れるときに `nativeLibraryDir` へ展開させ (`useLegacyPackaging`)、そこから exec します。Android 10 からは、アプリのデータの置き場のファイルは実行できません
 - asicen-userland は `android/asicen-userland/` に置くと APK に入ります (`DENPA_ASICEN` で別の置き場も渡せます)。`bash .github/asicen-android.sh android/asicen-userland <組んだもの> arm64 x86_64` が、

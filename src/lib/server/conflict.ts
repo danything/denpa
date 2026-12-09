@@ -57,7 +57,7 @@ export interface Assignable {
  * 採用したもの。**使ってよい区間つき** (前後マージン込み)。
  *
  * 丸ごと入らないときは**入るところまで**にする (`assign` の「入るところまで録る」)。
- * `from`/`to` が番組の時刻を食っていれば、その録画は先頭か末尾が欠ける
+ * `from`/`to` が番組の時刻にかかっていれば、その録画は先頭か末尾が欠ける
  */
 export interface Accepted<T extends Assignable> {
   reservation: T;
@@ -738,7 +738,7 @@ function room<T extends Assignable>(
     if (bodyTo <= bodyFrom) return [];
     const trims: Trim<T>[] = [];
     for (const rival of rivals) {
-      // 同じチャンネルは選局を共有するので、どいてもらっても何も空かない
+      // 同じチャンネルは選局を共有するので、相手を外しても何も空かない
       if (keyOf(rival.reservation.type, rival.reservation.channel) === key)
         continue;
       let { from: rFrom, to: rTo } = rival;
@@ -895,7 +895,7 @@ export function settled(
  *   `assign` も同じ扱いで、勝手に競合扱いにはしない。
  *
  * 名指しするのは、待っているものが受けられるチューナーを**使っている相手と、同じチューナーを待っている相手**。
- * 同じチャンネルの相手がいるものは言わない (その 1 台を共有するので、自分だけ諦めても何も空かない)。
+ * 同じチャンネルの相手がいるものは言わない (その 1 台を共有するので、自分だけ外しても何も空かない)。
  * 番組 ID は重ならないこと (呼ぶ側で番組 ID ごとに 1 つにまとめてある)。
  *
  * **渡すのは、誰も使っていない瞬間から先** (`settled`)。途中から渡すと、その前に誰が
@@ -1051,7 +1051,7 @@ interface Worst {
  * 番組が、待っている種別のどれの取り合いに入っているか (`types` の順のビット)。
  *
  * 入っているのは、**その種別を受けられるチューナーを使っている番組と、受けられるチューナーが重なる
- * 待ちの番組**。それ以外を諦めても、待っているものは入れない
+ * 待ちの番組**。それ以外を外しても、待っているものは入れない
  */
 function membership(
   moment: Moment,
@@ -1094,7 +1094,7 @@ function judge(moment: Moment, capacity: Capacity): Worst[] {
   }
   /*
    * 自分の入っている取り合いの相手の数 (同じチャンネルは除く。1 台で足りるので、
-   * 諦めても何も空かない)。種別は高々数個なので、組み合わせごとに数えておく
+   * 外しても何も空かない)。種別は高々数個なので、組み合わせごとに数えておく
    */
   const combos = 1 << types.length;
   const size = new Array<number>(combos).fill(0);
@@ -1111,7 +1111,7 @@ function judge(moment: Moment, capacity: Capacity): Worst[] {
   }
   /*
    * 同じチャンネルの相手がいるものは言わない。その 1 台を共有するので、
-   * 自分だけ諦めても何も空かない (名指しの相手には入る)
+   * 自分だけ外しても何も空かない (名指しの相手には入る)
    */
   const riders = new Map<string, number>();
   for (const x of moment.active) {
@@ -1126,7 +1126,7 @@ function judge(moment: Moment, capacity: Capacity): Worst[] {
 }
 
 /** ホームの「競合」の絞り込みに並べる 1 件 (`contenders`) */
-export interface Involved {
+interface Involved {
   id: number;
   /** 局の種別 */
   type: string;

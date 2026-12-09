@@ -290,7 +290,7 @@ export function bearerToken(authorization: string | null): string | null {
   return match[1];
 }
 
-/** アクセストークンが有効なら持ち主。無効にした・知らないものなら null */
+/** アクセストークンが有効なら持ち主。無効にした・発行していないものなら null */
 export function verifyToken(token: string, at = now()): TokenOwner | null {
   const row = orm()
     .select({
@@ -377,7 +377,7 @@ export function issueAppCookie(
 }
 
 /**
- * アプリの Cookie が有効なら、結んだアクセストークンの持ち主。切れた・知らない・アクセストークンを取り消したものなら null。
+ * アプリの Cookie が有効なら、結んだアクセストークンの持ち主。切れた・発行していない・アクセストークンを取り消したものなら null。
  * 有効なら期限を延ばす (`TOUCH_INTERVAL_MS` に 1 度だけ書く)
  */
 export function verifyAppCookie(value: string, at = now()): TokenOwner | null {

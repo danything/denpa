@@ -9,7 +9,7 @@ import {
 
 /**
  * **ペアリングコードを出す** (device-auth.ts。テレビはまだ何も持っていないので、資格は要らない)。
- * URL は denpa の根からの相対。テレビは `verificationUriComplete` を QR にして出す
+ * URL は denpa のルートからの相対。テレビは `verificationUriComplete` を QR にして出す
  */
 export async function POST(event) {
   const { request } = event;

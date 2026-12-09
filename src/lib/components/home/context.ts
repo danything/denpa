@@ -59,7 +59,7 @@ interface HomeContext {
   readonly now: number;
   /** 「いま」の行に添える一言 (次の録画まで)。次の予約が無ければ null */
   readonly nowStatus: NowStatus | null;
-  /** バーの先に「いま」の時刻を出す、いちばん上の録画中の行のキー (無ければ null で、「いま」の行を見せる。`TimelineHeading`) */
+  /** バーの先に「いま」の時刻を出す行 (録画中でいちばん上) のキー (無ければ null で、「いま」の行を見せる。`TimelineHeading`) */
   readonly firstLiveKey: string | null;
   /** 保存先に繋がらないか (`storage-watch.storageNotice` が文を返すとき)。エンコードを待つ行に「保存先に繋がるまで待っています」を添える */
   readonly storageDown: boolean;

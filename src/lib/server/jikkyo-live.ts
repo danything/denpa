@@ -8,7 +8,7 @@
  * - `epoch` はこのプロセスを作るたびに替わる。端末は替わったら番号を捨てて控えの全部を受け直す
  * - 切れたら 1 秒 → 2 秒 → … 60 秒で頭打ちで繋ぎ直す。繋ぎ直すときは hub の通し番号と `epoch` を渡して続きを受ける
  * - 端末に呼ばれなくなって 30 秒たったら、hub への購読を閉じて控えも捨てる。世帯の設定で実況をオフにしたら全部閉じる (`closeAll`)
- * - hub が局を知らない (`unknown_channel`) と言ったら、その局は 10 分のあいだ繋ぎ直さない
+ * - hub が局を扱っていない (`unknown_channel`) と答えたら、その局は 10 分のあいだ繋ぎ直さない
  *
  * コメントの形は hub と同じ (denpa-hub の docs/jikkyo.md の「コメントの形」)。トークンは記録に書かない
  */
@@ -22,13 +22,13 @@ export interface LiveComment {
   at: number;
   text: string;
   mail?: string;
-  /** `hub`・`nx`・`nicolive` (知らない値もそのまま渡す) */
+  /** `hub`・`nx`・`nicolive` (ほかの値もそのまま渡す) */
   src: string;
   id?: string;
 }
 
 /** 端末への返事 */
-export interface FeedResult {
+interface FeedResult {
   epoch: string;
   seq: number;
   /** hub に繋がっているか */
@@ -45,7 +45,7 @@ const KEEP_COUNT = 1000;
 export const LONG_POLL = 20_000;
 /** 呼ばれなくなってから hub への購読を閉じるまで (ms) */
 export const IDLE = 30_000;
-/** 知らない局を繋ぎ直さない長さ (ms) */
+/** hub が扱っていない局を繋ぎ直さない長さ (ms) */
 const UNKNOWN_WAIT = 10 * 60_000;
 /** 局を開いたときに、hub に繋がるのを待つ上限 (ms) */
 export const CONNECT_WAIT = 3_000;
@@ -103,7 +103,7 @@ class Channel {
   /** hub の続きを受けるための番号と印 */
   private hubAfter: string | null = null;
   private hubEpoch: string | null = null;
-  /** hub が局を知らないと言った時刻 */
+  /** hub が局を扱っていないと答えた時刻 */
   unknownAt: number | null = null;
 
   constructor(
@@ -322,7 +322,7 @@ export class JikkyoLive {
     };
   }
 
-  /** hub が局を知らないと言った。しばらく繋ぎ直さない */
+  /** hub が局を扱っていないと答えた。しばらく繋ぎ直さない */
   forget(live: Channel): void {
     if (this.channels.get(live.channel) !== live) return;
     this.channels.delete(live.channel);

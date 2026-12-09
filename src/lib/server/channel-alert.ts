@@ -1,6 +1,6 @@
 /**
- * ヘッダーの印に出すチャンネルのお知らせ (`ChannelAlert.svelte`。スマホの形は設定の入口の印)。どの画面にも渡す (`routes/+layout.server.ts`)。
- * BS・CS のチャンネルを書き換えた (`lineup-follow.ts`) ほうを先に、地上波のお知らせ (`ground-watch.ts`) をあとに出す
+ * ヘッダーの印に出すチャンネルの通知 (`ChannelAlert.svelte`。スマホの形は設定の入口の印)。どの画面にも渡す (`routes/+layout.server.ts`)。
+ * BS・CS のチャンネルを書き換えた (`lineup-follow.ts`) ほうを先に、地上波の通知 (`ground-watch.ts`) をあとに出す
  */
 import type { ChannelAlertKind } from "#lib/channel-notice.js";
 

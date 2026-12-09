@@ -65,7 +65,7 @@ export function onFreed(listener: () => void): () => void {
 
 /**
  * **1 つ数える。** 断らない (断るかは呼ぶ側が `transcode.transcodeRoom` などで決める)。変換 (`live`・`transcode`) なら、
- * エンコーダを測る流れに伝え、GPU と空いている前提で測っているものを止めさせる (`measure-signals.ts`)。
+ * エンコーダを測る処理に伝え、GPU と空いている前提で測っているものを止めさせる (`measure-signals.ts`)。
  * `form` はコーデック・段・1080i の MPEG-2 を変換するか。重さと maxrss は、これと場所だけで決める (`live-load.usageLoad`)
  */
 export function holdUse(

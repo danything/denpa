@@ -31,7 +31,7 @@ function call(
   } as never);
 }
 
-/** SvelteKit の `error()` は投げる。その状態を読む */
+/** SvelteKit の `error()` は例外を送出する。その状態を読む */
 async function status(response: Promise<Response>): Promise<number> {
   try {
     return (await response).status;

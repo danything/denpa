@@ -350,7 +350,7 @@ export function recordingSize(path: string): number | null {
 }
 
 /** 開いた録画 (`recordingFile`)。大きさと中身は同じファイルから取る */
-export interface OpenedRecording {
+interface OpenedRecording {
   /** 開いたときの大きさ (バイト) */
   readonly size: number;
   /** `start` から `end` の手前までを流す (省けば先頭から・開いたときの末尾まで)。1 回だけ呼ぶ。呼べば `close` は要らない */

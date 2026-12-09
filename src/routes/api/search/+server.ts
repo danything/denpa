@@ -17,7 +17,7 @@ const MAX_LIMIT = 10;
  * 節ごとに先頭の数件と、その先にもあるか (`more`) だけを返す。件数は数えない (`count(*)` も読まない)。
  *
  * 行は候補に出すぶんだけの形にする (詳細や操作は結果の画面で)。録画の観る先・予約の追っかけ再生の先は
- * denpa の根からの相対 (`watch/12`) で返す (ほかの API と同じ)
+ * denpa のルートからの相対 (`watch/12`) で返す (ほかの API と同じ)
  */
 export function GET({ url }) {
   const q = searchQuery(url.searchParams.get("q"));

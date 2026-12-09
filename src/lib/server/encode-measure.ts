@@ -169,7 +169,7 @@ interface Current {
   busy: boolean;
   /** 測っている GPU のデバイス (ソフトウェアは null) */
   device: string | null;
-  /** GPU を使っている間、そのデバイスに数えたもの (`transcode.holdUse` の `measure`) */
+  /** GPU を使っている間、そのデバイスに数えたもの (`device-use.holdUse` の `measure`) */
   use: Held | null;
 }
 

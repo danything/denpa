@@ -406,7 +406,6 @@ describe("openChannelStream の答えを待つ上限", () => {
           4,
           [],
           "it930x:3-1:0",
-          null,
           50,
         ).catch((thrown: unknown) => thrown);
         release();
@@ -442,7 +441,6 @@ describe("openChannelStream の答えを待つ上限", () => {
           "live GR/T27",
           4,
           [],
-          null,
           null,
           50,
         );
