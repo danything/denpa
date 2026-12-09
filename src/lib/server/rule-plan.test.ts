@@ -534,6 +534,95 @@ describe("当てない番組", () => {
   });
 });
 
+/**
+ * **下見の控え (`rule-preview.generationOf`) は、番組表か局が変わったら作り直す。** 古い当たりで答えない。
+ * 番組表は件数・`updated_at` の合計・ID の合計で、局は下見と判定が読む列で見分ける
+ */
+describe("下見の控え", () => {
+  const verdicts = async (ids: number[]) =>
+    (await previewFor(draftRule(form({ keyword: "テスト魔法" }))!, { ids }))
+      .verdicts;
+  // ほかのルールの当たりも控えるので、保存してあるルールを 1 本置く (下見のたびに控えから読む)
+  beforeEach(() => rule(1, "テスト魔法", { serviceIds: [BS11] }));
+
+  test("番組が増えたら (件数)", async () => {
+    program(1, "テスト魔法 #1", 5 * HOUR);
+    expect(await verdicts([1])).toEqual({ 1: { kind: "record" } });
+    program(2, "テスト魔法 #2", 8 * HOUR);
+    expect(await verdicts([1, 2])).toEqual({
+      1: { kind: "record" },
+      2: { kind: "record" },
+    });
+  });
+
+  test("番組が書き換わったら (updated_at)", async () => {
+    program(1, "テスト魔法 #1", 5 * HOUR);
+    expect(await verdicts([1])).toEqual({ 1: { kind: "record" } });
+    orm()
+      .update(programs)
+      .set({ name: "別の番組 #1", updated_at: base + 1 })
+      .where(eq(programs.id, 1))
+      .run();
+    expect(await verdicts([1])).toEqual({
+      1: { kind: "skip", reason: "keyword" },
+    });
+  });
+
+  test("件数と updated_at が同じまま別の番組に入れ替わったら (ID)", async () => {
+    program(1, "テスト魔法 #1", 5 * HOUR);
+    expect(await verdicts([1])).toEqual({ 1: { kind: "record" } });
+    orm().delete(programs).where(eq(programs.id, 1)).run();
+    program(3, "テスト魔法 #3", 8 * HOUR);
+    // 件数 (1) と updated_at の合計は同じで、ID の合計だけが変わる
+    expect(await verdicts([3])).toEqual({ 3: { kind: "record" } });
+  });
+
+  test("局を隠したら (局の列)", async () => {
+    program(1, "テスト魔法 #1", 5 * HOUR);
+    expect(await verdicts([1])).toEqual({ 1: { kind: "record" } });
+    orm()
+      .update(services)
+      .set({ hidden: true })
+      .where(eq(services.id, MX))
+      .run();
+    expect(await verdicts([1])).toEqual({
+      1: { kind: "skip", reason: "hidden" },
+    });
+  });
+
+  test("ほかのルールの条件を直したら、そのルールの当たりを作り直す", async () => {
+    program(1, "テスト魔法 #5", 5 * HOUR, BS11);
+    program(2, "テスト魔法 #5", DAY);
+    orm()
+      .update(ruleTable)
+      .set({ dedupe: true })
+      .where(eq(ruleTable.id, 1))
+      .run();
+    const onMx = async () =>
+      (
+        await previewFor(
+          draftRule(
+            form({
+              keyword: "テスト魔法",
+              serviceIds: String(MX),
+              dedupe: "1",
+            }),
+          )!,
+          { ids: [2] },
+        )
+      ).verdicts;
+    // ルール 1 が BS11 の先の放送を録るので、MX の回は同じ回の 2 回目
+    expect(await onMx()).toEqual({ 2: { kind: "skip", reason: "repeat" } });
+    // ルール 1 が当たらなくなれば、MX の回がいちばん早い放送
+    orm()
+      .update(ruleTable)
+      .set({ keyword: "当たらない語" })
+      .where(eq(ruleTable.id, 1))
+      .run();
+    expect(await onMx()).toEqual({ 2: { kind: "record" } });
+  });
+});
+
 describe("planRules", () => {
   /** いまの DB で当て直しの答えを出す。`hits` は並べ替えて渡せる */
   function planNow(

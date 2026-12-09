@@ -224,7 +224,7 @@ export async function previewFor(
  */
 interface Generation {
   key: string;
-  programs: PlanProgram[];
+  programs: readonly PlanProgram[];
   /** 検索範囲 → 番組の並びと同じ順の検索用テキスト (要ったときに作る) */
   texts: Map<string, string[]>;
   /** ルール ID → 当てた条件と、当たった番組 (`programs` の位置) */
@@ -413,18 +413,21 @@ async function countPreview(
    * (`missOf` は有料かどうかを最初に見るので、絞る順を入れ替えても答えは同じ)。始まった番組もここで落とす
    */
   const generation = generationOf();
+  // 消したルールの当たりは捨てる (番組表と局が変わらないと控えごと作り直さないので、残り続ける)
+  const live = new Set(saved.map((rule) => rule.id));
+  for (const id of generation.matches.keys())
+    if (!live.has(id)) generation.matches.delete(id);
   const usable = (p: PlanProgram) =>
     p.start_at > at && (p.is_free || paidOk(p.service_id));
   // 書く欄が当たる番組 (復号できない局も、行に「録らない」と出すので入れる)
-  const hits = matchedIndexes(generation, compiled, false)
-    .map((i) => generation.programs[i]!)
-    .filter(usable);
+  const draftIndexes = matchedIndexes(generation, compiled, false);
+  const hits = draftIndexes.map((i) => generation.programs[i]!).filter(usable);
   /** 番組 ID → 当たったルール (`rules` の順)。予約を立てるとき (`rules.matchRules`) と同じく、復号できない局は当てない */
   const matched = new Map<number, PlanHit>();
   for (const rule of rules) {
     const indexes =
       rule === draft
-        ? matchedIndexes(generation, compiled, false)
+        ? draftIndexes
         : matchedIndexes(generation, compile(rule), true);
     for (const i of indexes) {
       const program = generation.programs[i]!;

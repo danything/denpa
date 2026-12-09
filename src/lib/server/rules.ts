@@ -640,7 +640,7 @@ type Candidate = Omit<Airing, "type"> & {
 };
 
 /** 番組の行 → 局の種別を添えたもの ({@link episodeSkips}) */
-const typedAirings = new WeakMap<object, Airing>();
+const typedAirings = new WeakMap<object, Readonly<Airing>>();
 
 /**
  * **同じ回の読み方で決める「録らない」。** ルールの「同じ回は最初の放送だけ」(`dedupe`。
@@ -944,7 +944,7 @@ export function upcomingPrograms(at: number) {
 }
 
 /** 当て直しに渡す番組 ({@link upcomingPrograms}) */
-export type PlanProgram = ReturnType<typeof upcomingPrograms>[number];
+export type PlanProgram = Readonly<ReturnType<typeof upcomingPrograms>[number]>;
 
 /** 当たった番組と、当たったルール (渡したルールの順。人の取り消しで絞る前) */
 export interface PlanHit {
