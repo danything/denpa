@@ -153,6 +153,10 @@ describe("前回の局と選択の控え (cookie)", () => {
       "auto",
     );
     expect(readKept(cookie({ choice: "raw" }), ["h264"]).choice).toBe("raw");
+    // GPU が先の並び (Intel N100) でも、選んでいた H.264 はそのまま (issue #3615)
+    expect(
+      readKept(cookie({ choice: "h264" }), ["hevc", "h264", "av1"]).choice,
+    ).toBe("h264");
   });
 });
 
@@ -168,6 +172,13 @@ describe("開いたときに先回りする形式と局", () => {
     // AV1 をその場でエンコードできなければ、外の先回りも H.265 か H.264
     expect(warmFormat("auto", false, "mpeg2", ["hevc", "h264"])).toBe("hevc");
     expect(warmFormat("auto", false, "mpeg2", ["h264"])).toBe("h264");
+    // GPU で H.265・H.264、ソフトウェアの SVT-AV1 も間に合うサーバ (Intel N100) は、外も GPU の H.265 (issue #3615)
+    expect(warmFormat("auto", false, "mpeg2", ["hevc", "h264", "av1"])).toBe(
+      "hevc",
+    );
+    expect(warmFormat("auto", true, "mpeg2", ["hevc", "h264", "av1"])).toBe(
+      "raw",
+    );
     expect(warmFormat("av1", true)).toBe("av1");
     expect(warmFormat("raw", false)).toBe("raw");
   });
@@ -267,6 +278,15 @@ describe("形式をサーバに選ばせる (codec=auto)", () => {
     );
     // 外の並びに放送のままは無い
     expect(autoFormat({ ...base, formats: ["raw"], indoor: false })).toBeNull();
+    // GPU が先の並び (Intel N100) なら、外は AV1 を再生できる端末にも GPU の H.265 (issue #3615)
+    const n100 = { ...base, live: ["hevc", "h264", "av1"] as const };
+    expect(autoFormat({ ...n100, formats: all, indoor: false })).toBe("hevc");
+    expect(
+      autoFormat({ ...n100, formats: ["raw", "av1", "h264"], indoor: false }),
+    ).toBe("h264");
+    expect(autoFormat({ ...n100, formats: ["av1"], indoor: false })).toBe(
+      "av1",
+    );
   });
 
   test("H.265 はライブでその場でエンコードできるとき (`live` にあるとき) だけ。追っかけでは出さない", () => {

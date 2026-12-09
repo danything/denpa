@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Held } from "./device-use";
-import type { LiveHw } from "./hwenc";
+import type { HwDevice, LiveHw } from "./hwenc";
 import type { Slot } from "./live";
 
 /**
@@ -138,6 +138,32 @@ describe("ソフトウェアで流せるか (softwareFits)", () => {
     expect(liveRealtime([])).toEqual(["av1", "hevc", "h264"]);
     measured({ av1: { 3: 0.5 }, hevc: { 3: 0.5 } });
     expect(liveRealtime([])).toEqual(["h264"]);
+  });
+
+  test("GPU に載るものが先で、ソフトウェアの SVT-AV1 はそのあと (issue #3615。Intel N100 の QSV)", () => {
+    const n100: HwDevice = {
+      path: "qsv0",
+      label: "qsv0 (Intel)",
+      gpu: 0,
+      vaapi: [],
+      rkmpp: [],
+      nvenc: [],
+      qsv: ["hevc", "h264"],
+      amf: [],
+      videotoolbox: [],
+      mediacodec: [],
+      v4l2m2m: [],
+      cqp: [],
+      amfTranscoding: [],
+      qsvSystem: [],
+      bDepth1: [],
+      full: ["hevc", "h264"],
+    };
+    // H.265 は GPU に載るので、ソフトウェアの x265 としては並べない
+    expect(liveRealtime([n100])).toEqual(["hevc", "h264", "av1"]);
+    // SVT-AV1 が間に合わなければ GPU のものだけ
+    measured({ av1: { 3: 0.5 }, hevc: { 3: 0.5 } });
+    expect(liveRealtime([n100])).toEqual(["hevc", "h264"]);
   });
 
   test("ソフトウェアの H.265 は、AV1 を再生できないと送ってきた端末にだけ (softwareFor)", () => {
