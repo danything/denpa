@@ -287,7 +287,7 @@ async function checkCard(
 
 /**
  * カードの契約の一覧 (設定のダイアログ)。card_contracts の行に、番組表に有料の番組があって行がまだ無い局を
- * 「確かめていない」として足す。並びは種別、局の番号の順
+ * 「確かめていない」として足す。復号できない局 (SKY など) は、前に書いた行があっても出さない。並びは種別、局の番号の順
  */
 export function getContractRows(
   cardId: string,
@@ -310,7 +310,7 @@ export function getContractRows(
     })
     .from(cardContracts)
     .innerJoin(services, eq(services.id, cardContracts.service_id))
-    .where(eq(cardContracts.card_id, cardId))
+    .where(and(eq(cardContracts.card_id, cardId), eq(services.decodable, true)))
     .all()
     .map(({ decodedAt, ...row }) => ({
       ...row,
