@@ -63,6 +63,10 @@ const WAKABA = DOCS_SERVICES.find((s) => s.name === "テレビわかば")!;
 /** 実況のコメントを流す局 (作り物の地上波。局の番号が実況のチャンネルの表に当たる) */
 const DENPA = DOCS_SERVICES.find((s) => s.name === "でんぱテレビ")!;
 const DENPA_LIVE = `/live?service=${DENPA.id}`;
+/** 緊急地震速報の場面で、警報の前に観ている局 (作り物の地上波) */
+const SORA = DOCS_SERVICES.find((s) => s.name === "ソラ放送")!;
+/** 緊急地震速報の場面で、`prepare` が発行した警報を受ける URL */
+let eewUrl = "";
 
 /** 実況の場面で流すコメント。どれも作った文で、実在の人や作品の名前を出さない。`mail` は色のコマンド */
 const JIKKYO_LINES: { text: string; mail?: string }[] = [
@@ -261,6 +265,80 @@ const SCENES: Record<string, Scene> = {
           .filter({ hasText: JIKKYO_POST })
           .last(),
       );
+      await page.waitForTimeout(3500);
+    },
+  },
+
+  /**
+   * 緊急地震速報 (v2.73.0)。ソラ放送のライブを観ている間に、sonae と同じ形式の警報をサーバへ送る。
+   * 映像の上に文が出て、音を鳴らし終えると NHK総合に当たる局 (でんぱテレビ。局の番号 1024 が実況の表で `jk1`) に切り替わる。
+   * 少し観てから「元に戻す」を押し、ソラ放送に戻ったところで止める。音は録らない (動画は音声なし)
+   */
+  eew: {
+    start: `/live?service=${SORA.id}`,
+    prepare: async (page, stack) => {
+      // 設定の「連携」で警報を受ける URL を発行する
+      await page.goto(`${stack.appUrl}/settings/integrations#eew`);
+      await settle(page, 300);
+      await page.getByTestId("eew-issue").click();
+      const url = await page.getByTestId("eew-url").inputValue();
+      eewUrl = `${stack.appUrl}${new URL(url).pathname}`;
+      // ライブは放送のまま (MPEG-2) で観る (変換する経路は偽 ffmpeg が映像を作らない)
+      await page.goto(`${stack.appUrl}/live?service=${SORA.id}`);
+      await settle(page, 500);
+      await wake(page);
+      await page.getByTestId("live-settings").click();
+      await page.getByTestId("live-codec").click();
+      await page
+        .locator('[data-testid="live-codec-option"][data-codec="mpeg2"]')
+        .click();
+    },
+    run: async (page) => {
+      // 押したことにしてプレイヤーの AudioContext を起こす (警報の音を鳴らし終えてから切り替えるため)
+      await page.keyboard.press("Shift");
+      await wake(page);
+      await page.waitForTimeout(3000);
+
+      const now = new Date().toISOString();
+      const res = await fetch(eewUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          text: "緊急地震速報 (警報) 強い揺れに警戒",
+          title: "緊急地震速報 (警報) 強い揺れに警戒",
+          body: "千葉県北西部で地震。強い揺れに警戒してください。",
+          tag: "demo-eew",
+          url: "/",
+          timestamp: now,
+          sentAt: now,
+          event: {
+            type: "eew",
+            kind: "warning",
+            cancelled: false,
+            matched: true,
+          },
+        }),
+      });
+      if (res.status !== 204)
+        throw new Error(`警報を送れませんでした: ${res.status}`);
+
+      await page.getByTestId("eew-note").first().waitFor();
+      await page
+        .locator(
+          `[data-testid="live-channel"][data-current="true"][data-service="${DENPA.id}"]`,
+        )
+        .waitFor({ timeout: 30_000 });
+      // 下の操作バーに、切り替えた先の局の名前を出す
+      await wake(page);
+      await page.waitForTimeout(5000);
+
+      await clickAt(page, page.getByTestId("live-eew-undo"));
+      await page
+        .locator(
+          `[data-testid="live-channel"][data-current="true"][data-service="${SORA.id}"]`,
+        )
+        .waitFor({ timeout: 30_000 });
+      await wake(page);
       await page.waitForTimeout(3500);
     },
   },
