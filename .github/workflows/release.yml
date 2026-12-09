@@ -247,9 +247,8 @@ jobs:
         include:
           - arch: arm64
             runner: macos-26
-          # GitHub の Intel のランナーは macos-15-intel が最後で、2027 年 8 月まで
           - arch: x64
-            runner: macos-15-intel
+            runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
     permissions:
       # write はリリースに添えるため

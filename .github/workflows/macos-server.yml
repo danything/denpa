@@ -16,8 +16,7 @@ name: Mac server bundle
 # 依存 (Opus・SVT-AV1・x264・dav1d・zimg) の組み上がりはそれぞれ別のキャッシュに置き、バージョンと組み方が変わるまで使い回す
 # (ffmpeg の configure の引数だけを変えたときに、依存を組み直さない。windows-server.yml と同じ)。
 # **Mac のジョブは arch ごとに 1 つだけ** (Mac のランナーは混むと待たされる)。キャッシュに当たれば、取り出して渡すだけで終わる。
-# arm64 は macos-26、x64 (Intel の Mac) は macos-15-intel で組む。GitHub の Intel のランナーは macos-15-intel が最後で、
-# 2027 年 8 月まで。それより後の x64 の組み方は、そのときに決める
+# arm64 は macos-26、x64 (Intel の Mac) は macos-26-intel で組む
 #
 # 組むのは呼んだ workflow のコミット (リリースならタグ)。コミットを入力で受けて取り出すことはしない (windows-server.yml の冒頭と同じ理由)
 
@@ -42,7 +41,7 @@ jobs:
           - arch: arm64
             runner: macos-26
           - arch: x64
-            runner: macos-15-intel
+            runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     steps:
