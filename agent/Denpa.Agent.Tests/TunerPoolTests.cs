@@ -244,7 +244,10 @@ public class TunerPoolTests
             await Assert.That(a.Closed).IsTrue();
             await Assert.That(a.ClosedWhileBusy).IsEqualTo(0);
             await Assert.That(a.UsedAfterClose).IsEqualTo(0);
-            await Assert.That(await Drain(sink, cancel)).IsEqualTo("チューナーの設定が変わりました");
+            var reason = await Drain(sink, cancel);
+            await Assert.That(reason).IsEqualTo("チューナーの設定が変わりました");
+            // 送る前にこれで終えたら 409 で返す (Program.cs)
+            await Assert.That(TunerPool.Withdrawn(reason!)).IsTrue();
         }
         finally
         {
@@ -792,6 +795,15 @@ public class TunerPoolTests
         var error = Assert.Throws<IOException>(() => TunerPool.OpenDevice("px4:0:1", null));
 
         await Assert.That(error.Message).StartsWith(OperatingSystem.IsWindows() ? "px4:0:1 は Windows では使えません" : "px4:0:1 は対応していないデバイスです");
+    }
+
+    /// <summary>**asicen-userland の機材は Windows でも開く** (子プロセスの denpa-asicen.exe が持つ)。開くだけで、子プロセスは選局まで起動しない</summary>
+    [Test]
+    public async Task asicen_の受信機はどの_OS_でも開く()
+    {
+        using var tuner = TunerPool.OpenDevice("asicen:99-9:1", null);
+
+        await Assert.That(tuner).IsTypeOf<AsicenTuner>();
     }
 
     /*

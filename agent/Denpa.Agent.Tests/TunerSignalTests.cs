@@ -5,7 +5,7 @@ namespace Denpa.Agent.Tests;
 /*
  * 受信の状態と C/N と強度 (GET /denpa/tuners の signal。TunerSignal.cs)。
  * dB に直せるもの (DVB の DTV_STAT_CNR・DiB8000 の式・PIX-DT295 の TC90522 系の式) を dB にする。
- * 強度は dBm で返すもの (DVB の FE_SCALE_DECIBEL・DiB8000 の表) だけ出す
+ * 強度は dBm で返すものだけ出す。このファイルで確かめるのは DVB の FE_SCALE_DECIBEL と DiB8000 の表 (CXD2856ER と Siano はそれぞれのテスト)
  */
 public class TunerSignalTests
 {

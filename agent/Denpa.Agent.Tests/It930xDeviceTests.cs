@@ -1308,8 +1308,8 @@ public class It930xDeviceTests
     public async Task 周波数は_kHz_に丸めて渡す()
     {
         // T13 は 473,142,857 Hz → 473,143 kHz (仕様書 5.1 の 473143 + (N - 13) × 6000)
-        await Assert.That(It930xTuner.Khz(ChannelTable.Parse("T13")!.Frequency)).IsEqualTo(473143u);
-        await Assert.That(It930xTuner.Khz(ChannelTable.Parse("T62")!.Frequency)).IsEqualTo(473143u + 49 * 6000);
+        await Assert.That(ChannelTable.Khz(ChannelTable.Parse("T13")!.Frequency)).IsEqualTo(473143u);
+        await Assert.That(ChannelTable.Khz(ChannelTable.Parse("T62")!.Frequency)).IsEqualTo(473143u + 49 * 6000);
     }
 
     // ---------------------------------------------------------------------

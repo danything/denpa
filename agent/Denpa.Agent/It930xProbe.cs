@@ -38,9 +38,6 @@ public static class It930xProbe
     /// <summary><c>--ts</c> の上限 (秒)</summary>
     internal const int MaxTsSeconds = 600;
 
-    /// <summary>EP 0x84 の 1 回の読み出しの待ち</summary>
-    private const int TsReadTimeoutMs = 200;
-
     // 読むレジスタ (SDK の brRegister.h・brVariable.h)
     /// <summary><c>chip_version_7_0</c>。続く 2 バイトはチップの種類 (下位から。<c>DRV_getFirmwareVersionFromFile</c>)</summary>
     internal const uint ChipVersion = 0x1222;
@@ -247,7 +244,7 @@ public static class It930xProbe
                 started = clock.Elapsed;
                 while (clock.Elapsed - started < length)
                 {
-                    var got = input.Read(buffer, TsReadTimeoutMs);
+                    var got = input.Read(buffer, It930xDevice.TsReadTimeoutMs);
                     if (got == 0) continue;
                     reads++;
                     bytes += got;

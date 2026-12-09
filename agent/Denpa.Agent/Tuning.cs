@@ -15,7 +15,7 @@ namespace Denpa.Agent;
 /// </para>
 ///
 /// <para>
-/// 方式は 6 つある。どれも「開く → 選局 → 流し始める → 読む → 選局し直す」で、
+/// 方式は 7 つある。どれも「開く → 選局 → 流し始める → 読む → 選局し直す」で、
 /// 違うのは誰がデバイスを持っているか。
 /// </para>
 ///
@@ -26,6 +26,7 @@ namespace Denpa.Agent;
 /// <item><see cref="SianoTuner"/> … Siano の機材 (PX-S1UD などをカーネルに使わせていないとき)。エージェントが USB を直に持ち、機材を開いたまま選局のメッセージを送り直す (Siano.cs)</item>
 /// <item><see cref="Zd1jTuner"/> … Sony CECH-ZD1 J。エージェントが USB を直に持ち、ボードを開いたまま周波数まわりだけ書き換える (Zd1j.cs)</item>
 /// <item><see cref="Dt295NativeTuner"/> … PIXELA PIX-DT295。エージェントが USB を直に持ち、機材を初めての選局で開いたまま選局し直す (Dt295NativeTuner.cs)</item>
+/// <item><see cref="XboxOneTuner"/> … Microsoft Xbox One Digital TV Tuner (ケーブル (ISDB-C) だけ)。エージェントが USB を直に持ち、機材を初めての選局で開いたまま選局し直す (XboxOne.cs)</item>
 /// </list>
 /// </summary>
 public interface ITuneDevice : IDisposable
@@ -935,9 +936,9 @@ public sealed unsafe class DvbTuner : ITuneDevice
         // 読む側 (denpa) には途中で中身が変わったようにしか見えない
         if (_streaming)
         {
-            Sys.Call(_demux, DmxStop, 0, "demux の停止");
-            // 選局し直しに失敗したら流していないままにする (Tuned と Signal が前のチャンネルのまま答えないように)
+            // 選局し直しに失敗したら流していないままにする (Tuned と Signal が前のチャンネルのまま答えないように)。止められなくても同じ
             _streaming = false;
+            Sys.Call(_demux, DmxStop, 0, "demux の停止");
             /*
              * **止めたうえで、dvr に残っている前のチャンネルのぶんを捨てる。** dvr のリングバッファは
              * DMX_START でも空にならず (カーネルが空にするのは開いたときと溢れを読んだときだけ)、
@@ -1083,10 +1084,19 @@ public sealed unsafe class DvbTuner : ITuneDevice
         var decision = tsmf.Wait(TsmfSelector.TimeoutMs);
         if (decision is TsmfDecision.Selected or TsmfDecision.Passthrough) return;
         StopCable();
-        Sys.Call(_demux, DmxStop, 0, "demux の停止");
-        _dvr.Discard();
         _streaming = false;
-        throw new IOException(It930xTuner.TsmfFailure(tsmf, decision, TsMissing));
+        var failure = It930xTuner.TsmfFailure(tsmf, decision, TsMissing);
+        try
+        {
+            Sys.Call(_demux, DmxStop, 0, "demux の停止");
+            _dvr.Discard();
+        }
+        catch (IOException e)
+        {
+            // 伝えるのは TSMF の判定の失敗のほう。止められなかったことは記録に残す
+            Log.Write($"[{_name}] {e.Message}");
+        }
+        throw new IOException(failure);
     }
 
     /// <summary>ISDB-C の TS を流す処理を止める。dvr の溢れと、読む側が詰まって捨てたパケットがあれば記録に残す</summary>

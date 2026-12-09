@@ -194,18 +194,21 @@ public sealed class SianoTuner : ITuneDevice
     /// </summary>
     public TunerSignal? Signal()
     {
+        SianoDevice device;
         lock (_gate)
         {
-            if (_stream is not { Ended: false } || _device is not { Faulted: false } device) return null;
-            try
-            {
-                return device.ReadStats() is { } stats ? new TunerSignal(stats.Locked, stats.SnrDb, TunerSignal.Db, StrengthDbm: stats.PowerDbm) : null;
-            }
-            catch (Exception error) when (error is IOException or ObjectDisposedException)
-            {
-                // 送れなかった・抜かれた。TS の側が同じ理由で終わるので、ここでは測れなかったことだけを返す
-                return null;
-            }
+            if (_stream is not { Ended: false } || _device is not { Faulted: false } open) return null;
+            device = open;
+        }
+        // 応答を待つ間 (最大 2 秒) は _gate を持たない (選局と Tuned を止めない)。機材への送受信は SianoDevice が 1 つずつ通す
+        try
+        {
+            return device.ReadStats() is { } stats ? new TunerSignal(stats.Locked, stats.SnrDb, TunerSignal.Db, StrengthDbm: stats.PowerDbm) : null;
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException)
+        {
+            // 送れなかった・抜かれた・その間に閉じた。TS の側が同じ理由で終わるので、ここでは測れなかったことだけを返す
+            return null;
         }
     }
 

@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace Denpa.Agent;
 
 /*
- * エージェントが USB を直に持つ機材 (CECH-ZD1 J・PIX-DT295・IT930x の機材・Siano) の、開いた 1 台の小さな抽象。OS ごとの実装は
+ * エージェントが USB を直に持つ機材 (CECH-ZD1 J・PIX-DT295・IT930x の機材・Siano・Xbox One Digital TV Tuner) の、開いた 1 台の小さな抽象。OS ごとの実装は
  * UsbFsDevice (Linux の usbfs)・WinUsbDevice (Windows の WinUSB)・IoKitDevice (macOS の IOKit)。どれも P/Invoke だけで、
  * 外のライブラリ (libusb など) は使わない。iso の転送は持たない (要る機材が無い)。並べる・開くのは IUsbHost (UsbHost.cs)。
  */
@@ -33,7 +33,7 @@ public interface IUsbDevice : IDisposable
     IUsbInStream OpenInStream(byte endpoint, int transferSize, int depth);
 
     /// <summary>
-    /// インターフェース 0 (代替設定 0) の端点の一覧。端点のアドレスを決め打ちにできない機材 (Siano。SianoDevice.cs) が、開いたあとに読む。
+    /// インターフェース 0 (代替設定 0) の端点の一覧。端点のアドレスを決め打ちにできない機材 (Siano・Xbox One Digital TV Tuner。SianoDevice.cs・XboxOne.cs) が、開いたあとに読む。
     /// 読めない実装は例外を送出する
     /// </summary>
     IReadOnlyList<UsbPipe> Pipes() => throw new NotSupportedException($"{Name} は端点の一覧を読めません");
@@ -164,7 +164,7 @@ public static class UsbDevices
 
     /// <summary>
     /// 端点の一覧を 1 行に (<c>EP 0x81 bulk 512 バイト、EP 0x83 interrupt 64 バイト</c>)。種類は USB の決まりの番号
-    /// (0 = control、1 = isochronous、2 = bulk、3 = interrupt)。macOS で開いたとき (IoKitDevice) と、Siano の機材の様子を出すとき (SianoDevice) に使う
+    /// (0 = control、1 = isochronous、2 = bulk、3 = interrupt)。macOS で開いたとき (IoKitDevice) と、Siano と Xbox One Digital TV Tuner の様子を出すとき (SianoDevice・XboxOne) に使う
     /// </summary>
     public static string DescribePipes(IEnumerable<(byte Endpoint, int Type, int MaxPacket)> pipes) =>
         string.Join("、", pipes.Select(pipe =>

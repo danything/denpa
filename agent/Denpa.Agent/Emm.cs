@@ -115,10 +115,10 @@ public sealed class Emm(Func<IKeySource> source, TimeProvider? clock = null, Act
         return false;
     }
 
-    /// <summary>自分宛てのペイロード。まだ応答を受け取っていなければ順番待ちに入れる。長すぎるものはカードに送れないので入れない</summary>
+    /// <summary>自分宛てのペイロード。まだ応答を受け取っていなければ順番待ちに入れる。短すぎるものと長すぎるものはカードに送れないので入れない</summary>
     internal void Offer(ReadOnlySpan<byte> payload)
     {
-        if (payload.Length > MaxPayload) return;
+        if (payload.Length is < MinPayload or > MaxPayload) return;
         if (Volatile.Read(ref _unsupported) is { } gone && ReferenceEquals(gone, source())) return;
         var hash = Convert.ToHexString(SHA256.HashData(payload));
         lock (_gate)

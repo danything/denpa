@@ -58,7 +58,7 @@ public static partial class ChannelTable
     /// </param>
     /// <param name="ShiftedFrequency">
     /// J.83B と ISDB-C で、ずらして送られることがあるチャンネルの、ずらした周波数 (Hz)。ほかは null。
-    /// どちらで送られているかは選局するまで分からないので、受ける側が両方を試す (<see cref="It930xTuner"/>・<see cref="DvbTuner"/>)
+    /// どちらで送られているかは選局するまで分からないので、受ける側が両方を試す (<see cref="It930xTuner"/>・<see cref="DvbTuner"/>・<see cref="XboxOneTuner"/>)
     /// </param>
     /// <param name="TsmfIndex">
     /// ISDB-C で受ける TS。TSMF のフレームにある有効な TS を、相対 TS 番号の小さい順に並べたときの何本目か (0〜14。CXD2856 の仕様書 8.7)。
@@ -76,7 +76,7 @@ public static partial class ChannelTable
         public bool IsdbC => Delivery == SysIsdbc;
     }
 
-    /// <summary>地上波とケーブルの周波数 (Hz) を、復調器やチューナーに渡す kHz に丸める (衛星の周波数ははじめから kHz)</summary>
+    /// <summary>地上波とケーブルの周波数 (Hz) を、復調器やチューナーに渡す中心周波数の kHz に丸める (衛星の周波数ははじめから kHz。CXD2856 の仕様書 5.1、TC90522 の仕様書 4.1)</summary>
     public static uint Khz(uint hertz) => (uint)((hertz + 500UL) / 1000);
 
     /// <summary>

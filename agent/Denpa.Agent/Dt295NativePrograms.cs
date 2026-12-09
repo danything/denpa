@@ -105,7 +105,7 @@ public static class Dt295NativePrograms
     /// <param name="Words">body の語 (BodyOrigin から。32 ビットずつ)</param>
     /// <param name="CodeBytes">プログラムの長さ</param>
     /// <param name="HookBytes">hook に書く 8 バイト</param>
-    public sealed record Image(uint[] Words, int CodeBytes, byte[] HookBytes, string Listing);
+    public sealed record Image(uint[] Words, int CodeBytes, byte[] HookBytes);
 
     public static Image Build()
     {
@@ -366,7 +366,7 @@ public static class Dt295NativePrograms
         hook.Jmp(R12);
         hook.Nop();
         var hookBytes = hook.Words().SelectMany(word => new[] { (byte)(word >> 8), (byte)word }).ToArray();
-        return new Image(words, bytes, hookBytes, asm.Listing);
+        return new Image(words, bytes, hookBytes);
     }
 
     /// <summary>

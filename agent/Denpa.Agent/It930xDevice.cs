@@ -148,7 +148,7 @@ internal sealed class CxdReceiver(Cxd2856Frontend frontend, Action keepMatching)
             keepMatching();
             return TuneCable(tuning, frontend.TuneIsdbc);
         }
-        return frontend.TuneIsdbt(It930xTuner.Khz(tuning.Frequency));
+        return frontend.TuneIsdbt(ChannelTable.Khz(tuning.Frequency));
     }
 
     /// <summary>
@@ -162,7 +162,7 @@ internal sealed class CxdReceiver(Cxd2856Frontend frontend, Action keepMatching)
             : [tuning.Frequency];
         foreach (var hertz in tries)
         {
-            if (!tune(It930xTuner.Khz(hertz)))
+            if (!tune(ChannelTable.Khz(hertz)))
             {
                 // ISDB-C がロックしなかったときの状態 (J.83B では null)
                 if (frontend.IsdbcLockFailure is { } failure) _isdbcLockFailures.Add(failure);
@@ -313,7 +313,7 @@ internal sealed class CxdBoard : IIt930xBoard
 public sealed class It930xDevice
 {
     /// <summary>EP 0x84 の 1 回の読み出しの待ち</summary>
-    private const int TsReadTimeoutMs = 200;
+    internal const int TsReadTimeoutMs = 200;
 
     /// <summary>電源を切ったあと (GPIOH7 ← 1 のあと) の待ち (ms。IT930x の仕様書 7.2・10)</summary>
     internal const int PowerOffSettleMs = 100;
@@ -1993,9 +1993,6 @@ public sealed class It930xTuner : ITuneDevice
 
     /// <summary>初期化の前に読んだチューナーの <c>62</c> (CXD2856 の仕様書 10.3。<see cref="Cxd2856Frontend.PowerProbe"/>)。<c>--tune</c> が出す。CXD2856ER の機種だけ</summary>
     public byte? PowerProbe => (_frontend as CxdReceiver)?.Chip.PowerProbe;
-
-    /// <summary>周波数 (Hz) を kHz に丸める (チューナーに渡すのは中心周波数の kHz。CXD2856 の仕様書 5.1、TC90522 の仕様書 4.1)</summary>
-    internal static uint Khz(uint hertz) => (uint)((hertz + 500L) / 1000);
 
     /// <summary>衛星で受けているとき、TMCC から読んだ相対 TS 0〜7 の TSID (<c>--tune</c> が出す)。読めなければ null</summary>
     public ushort[]? SatelliteStreams()

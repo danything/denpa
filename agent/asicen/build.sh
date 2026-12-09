@@ -17,7 +17,7 @@
 # **上流のバージョンと SHA-256 はここ 1 か所に固定する** (agent/Dockerfile・.github/asicen-android.sh・windows-agent.yml・release.yml はここを呼ぶ)。
 # 上流のソースのアーカイブ (libusb と dtv-userland-core を同梱したもの) から組み、上流のファイルは変えない。
 # ファームウェアはソースのアーカイブに入っていないので、バイナリの配布物 (linux-glibc-x86_64。ファームウェアと通知は arch に依らない) から写す。
-# **Windows と macOS の配布物にはファームウェアを入れない** (再配布の許諾を確かめている途中。利用者が置く。docs/licenses.md)。
+# **Windows と macOS の配布物にはファームウェアを入れない** (SignPath で署名する配布物に、再配布の許諾の分からないものを入れない。利用者が置く。docs/licenses.md)。
 # バージョンを上げるときは、denpa_asicen.cpp に写した起動の手順を上流の asicend_hardware.cpp と比べ直し、下の SHA-256 を入れ替える
 # (Renovate は PR を出すだけで、自動ではマージしない。SHA-256 が合わずに CI で落ちる)。
 # ---------------------------------------------------------------------------

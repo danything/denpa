@@ -130,6 +130,19 @@ public class EmmTests
         await Assert.That(card.Sent.Select(p => p[10]).ToArray()).IsEquivalentTo(new byte[] { 2, 3 });
     }
 
+    /// <summary>関連情報バイト長が 0 の自分宛て (7 バイト) はカードが受け付けないので送らず、うしろのペイロードは送る</summary>
+    [Test]
+    public async Task 最短より短いペイロードは送らない()
+    {
+        var card = new Card();
+        var (emm, clock) = Ready(card);
+
+        emm.Section(Section([.. Payload(Mine, 1)[..6], 0], Payload(Mine, 2)));
+        Tick(emm, clock, 3);
+
+        await Assert.That(card.Sent.Select(p => p[10]).ToArray()).IsEquivalentTo(new byte[] { 2 });
+    }
+
     [Test]
     [Arguments(0x2100)]
     [Arguments(0xA102)]
