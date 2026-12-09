@@ -169,6 +169,21 @@ describe("録画全体から音声の ES を探す", () => {
     );
   });
 
+  test("読むバイト数を絞ると、その範囲だけで中身を数える", async () => {
+    const path = join(dir, "head.ts");
+    const data = recording(4, 0);
+    writeFileSync(path, data);
+    const whole = await scanAudioEs(path);
+    const head = await scanAudioEs(
+      path,
+      undefined,
+      Math.floor(data.length / 10),
+    );
+    expect(whole.empty).toEqual([]);
+    expect(head.empty).toEqual([MAIN_PID, SUB_PID]);
+    expect(head.found[0]!.frames).toBeLessThan(whole.found[0]!.frames);
+  });
+
   test("中身が 1 秒ぶんに届かない ES も、中身の無い ES とみなす", async () => {
     const path = join(dir, "short.ts");
     // 副音声は最後の 0.5 秒だけ (AAC 約 23 フレーム)
@@ -326,7 +341,15 @@ describe("途中から現れる音声を探す", () => {
         live: [{ index: 0, pid: null }],
       }),
     ).toEqual([]);
-    expect(findLateAudio(scan, { ...options, live: [] })).toEqual([]);
+  });
+
+  test("先頭で中身が足りずにエンコードから外した音声も、あとで中身が来ていれば足す", async () => {
+    // 主音声を外した (エンコードする ffmpeg が使う音声が無い) ときも、録画全体で中身のある ES を探す
+    const found = findLateAudio(await scanAudioEs(path), {
+      ...options,
+      live: [],
+    });
+    expect(found.map((f) => f.es.pid)).toEqual([MAIN_PID, SUB_PID]);
   });
 
   test("中身の無い副音声は足さない", async () => {

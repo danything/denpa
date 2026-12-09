@@ -59,6 +59,18 @@ describe("run の標準出力", () => {
     expect(code).toBe(143);
     expect(Date.now() - started).toBeLessThan(1_000);
   });
+
+  /** 出力が増えなくなって止めるとき (`stall.stallWatch`)。SIGTERM を受けても終わらないプロセスも止まる */
+  test("killSignal が押されたら SIGKILL で殺す", async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 100);
+    const { code } = await run(["sh", "-c", "trap '' TERM; sleep 5"], {
+      killSignal: controller.signal,
+    });
+    expect(code).toBe(137);
+    expect(Date.now() - started).toBeLessThan(3_000);
+  });
 });
 
 describe("run の標準出力を流して受ける (onStdout)", () => {

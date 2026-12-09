@@ -15,8 +15,9 @@
  * チャプターを書き足すときに `-c copy` で足す (`cm.chapterArgs` の `extra`)。時刻は元の TS の PTS のまま読み
  * (`-copyts`)、本編と同じ物差しへずらして書く (`lateOffset`)。
  *
- * 同じ読み取りで、**録画全体を通して中身の無い ES** (PMT で宣言されているだけで、壊れたパケットが少し来る音声。#3618) も見つける
- * (`AudioScan.empty`)。エンコードする ffmpeg にも、足す音声にも使わない (`usableAudio`・`lateAudio`)
+ * 同じ読み取りで、**中身の無い ES** (PMT で宣言されているだけで、壊れたパケットが少し来る音声。#3618) も見つける (`AudioScan.empty`)。
+ * エンコードする ffmpeg には、先頭の探りと同じ範囲だけを読んで決める (`usableAudio`。エンコードの始まりを録画全体を読むまで待たせない)。
+ * 足す音声は録画全体で決める (`lateAudio`)。先頭で中身が足りずに外した音声も、あとで中身が来ていれば足す音声として残る
  */
 
 import { existsSync } from "node:fs";
@@ -69,7 +70,7 @@ export interface AudioScan {
   /** 中身 (PES) が 1 つでも来た音声の ES。現れた順 */
   found: AudioEs[];
   /**
-   * PMT に挙がったのに、録画全体で中身が `AUDIO_MIN_FRAMES` に届かない ES の PID。
+   * PMT に挙がったのに、読んだ範囲で中身が `AUDIO_MIN_FRAMES` に届かない ES の PID。
    * PMT で宣言されているだけで中身の無い音声 (#3618。壊れたパケットが少しだけ来る) はここに入る
    */
   empty: number[];
@@ -182,15 +183,18 @@ function adts(packet: Uint8Array): boolean {
 const CHUNK = PACKET * 5577;
 
 /**
- * **録画全体を読んで、音声の ES が現れる位置と、中身の無い ES を返す。** 読めなければどちらも空。
+ * **録画を読んで、音声の ES が現れる位置と、中身の無い ES を返す。** 読めなければどちらも空。
  *
  * 映像も音声もデコードせず、パケットの先頭だけを見るので、読む速さはディスクで決まる。
  * チャンクごとに await してイベントループを止めない (`recorded-bml.ts` の `capture` と同じ考え)。
- * 188 バイトのパケットの並びでなければ (同期が取れなければ) 何も見つからない
+ * 188 バイトのパケットの並びでなければ (同期が取れなければ) 何も見つからない。
+ *
+ * `limit` を渡すと先頭からそのバイト数で読むのをやめる (中身の無い音声を先頭の探りの範囲で見分けるとき。`ts-probe.probeSize`)
  */
 export async function scanAudioEs(
   path: string,
   signal?: AbortSignal,
+  limit = Number.POSITIVE_INFINITY,
 ): Promise<AudioScan> {
   const scanner = new AudioEsScanner();
   const file = await openRecording(path);
@@ -199,7 +203,13 @@ export async function scanAudioEs(
     let position = 0;
     for (;;) {
       if (signal?.aborted === true) return { found: [], empty: [] };
-      const { bytesRead } = await file.read(buffer, 0, CHUNK, position);
+      if (position >= limit) break;
+      const { bytesRead } = await file.read(
+        buffer,
+        0,
+        Math.min(CHUNK, Math.floor(limit - position)),
+        position,
+      );
       if (bytesRead < PACKET) break;
       let at = 0;
       while (at + PACKET <= bytesRead) {
@@ -260,7 +270,8 @@ export function lateAudio(
 
 /**
  * **エンコードする ffmpeg に渡す音声** (`encoder.buildArgs` の `audioStreams`)。先頭の探りで中身のあった音声 (`cm.probeLiveAudio`) から、
- * 録画全体で中身の無い ES (`AudioScan.empty`) を外す。
+ * 先頭の探りと同じ範囲 (`ts-probe.probeSize`) を読んで中身の無かった ES (`AudioScan.empty`) を外す。
+ * 外した音声にあとから中身が来ていれば、途中から現れる音声として足す (`findLateAudio` の `live` に外したあとのものを渡す)。
  *
  * 先頭の探りは、壊れたパケットのヘッダからチャンネル数を読むことがある (推定)。宣言だけの音声を map すると、ffmpeg はその音声の
  * エンコーダを開けず、ほかのトラックも書き出さずにメモリへ溜め続ける (#3618)。
@@ -349,10 +360,10 @@ export interface LateAudio {
 }
 
 /**
- * **途中から現れる音声を、録画全体を読んだ結果 (`scanAudioEs`) から選ぶ。**
+ * **途中から現れる音声を、録画全体を読んだ結果 (`scanAudioEs`) から選ぶ。** `live` はエンコードする ffmpeg が使う音声 (`usableAudio`)。
  *
- * 先頭の探りで中身のあった音声 (`live`) が分からなければ (ffprobe が使えない・PID が読めない)、何が途中から
- * 現れたかを決められないので何も探さない
+ * PID の読めない音声があれば、何が途中から現れたかを決められないので何も選ばない。先頭の探りそのものが分からない
+ * (ffprobe が使えない) ときは、呼ぶ側が呼ばない
  */
 export function findLateAudio(
   scan: AudioScan,
@@ -367,7 +378,7 @@ export function findLateAudio(
   const pids = options.live.flatMap((audio) =>
     audio.pid === null ? [] : [audio.pid],
   );
-  if (pids.length === 0 || pids.length < options.live.length) return [];
+  if (pids.length < options.live.length) return [];
   if (!Number.isFinite(options.formatStart)) return [];
   const found = lateAudio(scan.found, pids, options);
   return found.map((es) => {
@@ -388,7 +399,7 @@ export function findLateAudio(
 /**
  * 見つけた音声を 1 本、本編の物差し (`offset`) で Opus にして `output` に書く。書けたら true。
  * 書けなかったものは足さないだけで、本編のエンコードは止めない。
- * 出力が増えなくなったら止める (`stall.stallWatch`。進み具合は標準エラーへ出させる)
+ * 出力が増えなくなったら SIGKILL で止める (`stall.stallWatch`。進み具合は標準エラーへ出させる)
  */
 export async function encodeLateAudio(
   input: string,
@@ -405,7 +416,8 @@ export async function encodeLateAudio(
   const result = await run(
     lateAudioArgs(input, late.es, output, offset, late.channels),
     {
-      signal: AbortSignal.any([signal, stop.signal]),
+      signal,
+      killSignal: stop.signal,
       lowPriority: true,
       onStderrLine: (line) => {
         if (/^\w+=/.test(line)) {
