@@ -64,7 +64,7 @@ export interface AudioEs {
 }
 
 /**
- * 録画全体を読んだ結果 (`scanAudioEs`)。読めなかったときはどちらも空
+ * 読んだ範囲の結果 (`scanAudioEs`。`limit` を渡したときは先頭だけ)。読めなかったときはどちらも空
  */
 export interface AudioScan {
   /** 中身 (PES) が 1 つでも来た音声の ES。現れた順 */
