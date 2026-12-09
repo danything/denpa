@@ -265,7 +265,7 @@ export interface PlaybackOptions {
    */
   hevc?: boolean;
   /**
-   * その場でエンコードできるコーデック (AV1 → H.265 → H.264 の順。サーバが決める。`server/viewing.ts` の `liveCodecs`)。
+   * その場でエンコードできるコーデック (GPU に載るものが先で、それぞれの中は AV1 → H.265 → H.264 の順。サーバが決める。`server/viewing.ts` の `liveCodecs`)。
    * コーデックのメニューには、この先頭から端末で再生できるものを 1 つだけ並べる (`menuCodec`)。省くと H.264 だけ
    */
   liveCodecs?: readonly LiveCodec[];

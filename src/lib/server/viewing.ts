@@ -34,7 +34,7 @@ interface ViewingOptions {
   /** 開いた名前が家の中か */
   indoor: boolean;
   /**
-   * ライブでその場でエンコードできるコーデック (`live.liveRealtime`。AV1 → H.265 → H.264 の順)。画面はこの先頭から
+   * ライブでその場でエンコードできるコーデック (`live.liveRealtime`。GPU に載るものが先で、それぞれの中は AV1 → H.265 → H.264 の順)。画面はこの先頭から
    * 端末で再生できるものを 1 つだけメニューに並べる (`#lib/live-choice.ts` の `shownCodec`)
    */
   liveCodecs: LiveCodec[];
