@@ -118,6 +118,7 @@
     scene: data.scene,
     ready: () => ready,
     indoor: () => data.indoor,
+    realtime: () => ({ live: data.liveCodecs, uhd: data.uhdCodecs }),
     storage: () => data.storage,
     hasData: () => data.hasData,
     autoStart: () => data.autoStart,

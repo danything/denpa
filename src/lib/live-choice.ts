@@ -1,5 +1,5 @@
 /**
- * **どの形式で観るか** (コーデックのメニュー)。「自動」の順はライブ・追っかけ・録画の観る画面で同じ関数 (`autoOrder`) から出す。
+ * **どの形式で観るか** (コーデックのメニュー)。「自動」の順はライブ・追っかけ・録画の観る画面で同じ関数 (`autoOrder`・`autoCodec`) から出す。
  * 録画の観る画面の互換モードは、エンコード済みと同じ形式の詰め替えを先にして、そのあとは互換モードの順 (`ts/playback.ts` の `pickCanvas`。下の `autoOrder` の表)。
  * 画面 (`player/core.svelte.ts`・`ts/playback.ts`) とサーバ (`server/viewing.ts` の先回りと、テレビのアプリ向けの `codec=auto`) が同じ決め方をするので、
  * ここに置く (docs/stream.md「どの形式で流すか」)。
@@ -108,7 +108,7 @@ type EncodedCodec = HwCodec;
  *
  * | 場面 | 家の中 (`indoor`) | 外 | 互換モード (`compat`。canvas に描く) |
  * | --- | --- | --- | --- |
- * | その場でエンコード (ライブ・追っかけ) | MPEG-2 → H.264 → AV1 → H.265 | AV1 → H.265 → H.264 | AV1 → H.264 → MPEG-2 |
+ * | その場でエンコード (ライブ・追っかけ・録画の観る画面の変換) | MPEG-2 → H.264 → AV1 → H.265 | AV1 → H.265 → H.264 | AV1 → H.264 → MPEG-2 |
  * | 4K の局のライブ (`broadcast` が `hevc`) | HEVC → H.264 → AV1 | AV1 → H.264 | AV1 → H.264 (canvas は HEVC を描かない) |
  * | エンコード済み (`encoded`。録画の観る画面) | AV1 → H.265 → H.264 | AV1 → H.265 → H.264 | 同じ形式の詰め替え → 上の互換モードの順 (`ts/playback.ts` の `pickCanvas`) |
  *
@@ -118,6 +118,7 @@ type EncodedCodec = HwCodec;
  * - エンコード済みは小さい順。もうエンコードしてあるので、開く速さはコーデックで変わらない
  * - **4K の局は、放送のまま (MPEG-2) の場所に HEVC (詰め替え) を入れる。** H.265 にエンコードすることはしないので、
  *   エンコードする H.265 は並べない。外で放送のままを選ばないのは MPEG-2 の局と同じ (4K の HEVC は 1 局で約 33 Mbit/s)
+ * - 上の表は GPU の有無を見ない基準の順。外と互換モードのエンコードする形式は、実際にはサーバがその場でエンコードできる並び (GPU が先) で選ぶ (`autoCodec`)
  */
 export function autoOrder(scene: "encoded"): readonly EncodedCodec[];
 export function autoOrder(scene: {
@@ -142,7 +143,7 @@ export function autoOrder(
 }
 
 /**
- * **ライブと追っかけの「自動」の形式。** `autoOrder` の順で、使えるもの (`rawOk`・`av1`・`hevc`・`h264`) の先頭。どれも
+ * **ライブ・追っかけと、録画の観る画面でその場でエンコードするものの「自動」の形式。** `autoOrder` の順で、使えるもの (`rawOk`・`av1`・`hevc`・`h264`) の先頭。どれも
  * 使えなければ null。
  *
  * `rawOk` は「この端末で MPEG-2 をデコードできて、まだ打ち切っていない」、`av1`・`hevc`・`h264` は「受け取れて (互換モードなら
@@ -155,7 +156,12 @@ export function autoOrder(
  * `live` に使えるものが無ければ、ほかの形式も選ぶ (H.264 を再生できない端末でも、AV1 をソフトウェアでエンコードして流せる)。
  * 4K の局 (`broadcast` が `hevc`) の `hevc` は「放送の HEVC (2160p・10 ビット・HLG) を再生できる」で、詰め替えなので `live` は見ない (`#lib/hevc-4k.ts`)
  */
-export function autoCodec(o: {
+export function autoCodec(o: AutoScene): LiveFormat | null {
+  return autoFormats(o)[0] ?? null;
+}
+
+/** 「自動」で選ぶ場面と、使えるもの (`autoCodec`) */
+interface AutoScene {
   indoor: boolean;
   rawOk: boolean;
   av1: boolean;
@@ -164,7 +170,13 @@ export function autoCodec(o: {
   compat: boolean;
   live: readonly LiveCodec[];
   broadcast?: BroadcastCodec;
-}): LiveFormat | null {
+}
+
+/**
+ * **「自動」で選ぶ順に並べた、使えるもの全部。** 先頭が `autoCodec`。録画の観る画面は、その場でエンコードするストリームを
+ * この順に選ぶ (`ts/playback.ts` の `pickOffer`。端末が受け取れなかったものを飛ばして次へ進むので、先頭だけでなく並びを使う)
+ */
+export function autoFormats(o: AutoScene): LiveFormat[] {
   const order = autoOrder(o);
   const can = (format: LiveFormat) => (format === "raw" ? o.rawOk : o[format]);
   const listed = order.filter(
@@ -181,7 +193,11 @@ export function autoCodec(o: {
     return at === -1 ? o.live.length + order.indexOf(format) : at;
   };
   const first = o.indoor
-    ? listed[0]
-    : [...listed].sort((a, b) => rank(a) - rank(b))[0];
-  return first ?? order.find(can) ?? null;
+    ? listed
+    : [...listed].sort((a, b) => rank(a) - rank(b));
+  // `live` に使えるものが無ければ、ほかの形式も `autoOrder` の順に
+  return [
+    ...first,
+    ...order.filter((format) => can(format) && !first.includes(format)),
+  ];
 }
