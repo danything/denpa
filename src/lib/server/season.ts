@@ -9,7 +9,12 @@ import { and, gte, isNotNull, lt, sql } from "drizzle-orm";
 
 import { newYearOf, type YearSummary } from "../season";
 import { orm } from "./db";
-import { deletedRecordings, recordedRecording, recordings } from "./schema";
+import {
+  deletedRecordings,
+  recordedLength,
+  recordedRecording,
+  recordings,
+} from "./schema";
 import { store, stored } from "./settings";
 
 const GREETED_KEY = "greetedYear";
@@ -83,7 +88,7 @@ function tally(rows: PerService[]): {
 export function yearSummary(year: number): YearSummary {
   const from = newYearOf(year);
   const to = newYearOf(year + 1);
-  const length = sql<number>`max(coalesce(${recordings.duration_ms}, ${recordings.end_at} - ${recordings.start_at}), 0)`;
+  const length = recordedLength();
   const recorded = tally([
     ...orm()
       .select({
