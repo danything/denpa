@@ -1224,10 +1224,12 @@ jobs:
   # 2. 本体をそのまま `bun server.js` で起こし、/api/health・画面・字・デコーダが返るか
   # 3. 前のバージョン (本体が Docker) から移る形で install.sh を流し (偽の docker。tests/install-mac-migrate.sh)、本体ごと入れて
   #    (LaunchDaemon は root)、本体がエージェントと組めるか。上げ直して、外す
-  # x64 (Intel の Mac) は macos-15-intel で 1 と 2 だけ見る (3 で入れるエージェントとメニューバーのアプリは arm64 だけを組んでいる)
+  # x64 (Intel の Mac) は macos-15-intel で 1 と 2 だけ見る (3 で入れるエージェントとメニューバーのアプリは arm64 だけを組んでいる)。
+  # チェックの名前は `server-macos (arm64, …)`・`server-macos (x64, …)` で、どちらも必須チェックではない。
+  # 片方の arch の配布物が組めなくても、もう片方は流す (`!cancelled()`。組めなかった arch は配布物を取るところで落ちる)
   server-macos:
     needs: [changes, server-macos-bundle, agent-macos, tray-macos]
-    if: needs.changes.outputs.bundle == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.bundle == 'true' }}
     strategy:
       fail-fast: false
       matrix:
