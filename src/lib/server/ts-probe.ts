@@ -23,14 +23,26 @@ export const TS_PROBE = tsProbe(0);
  * 番組が変わって PMT が更新されてから現れるので、探りが本編に届かないと字幕のストリームが見つからない
  */
 export function tsProbe(lead: number): readonly string[] {
-  const extra = Number.isFinite(lead)
-    ? Math.min(Math.max(0, lead), LEAD_MOST)
-    : 0;
-  const seconds = PROBE_SECONDS + extra;
+  const seconds = probeSeconds(lead);
   return [
     "-analyzeduration",
     String(Math.round(seconds * 1_000_000)),
     "-probesize",
-    String(Math.round((seconds * 30_000_000) / PROBE_SECONDS)),
+    String(probeSize(lead)),
   ];
+}
+
+function probeSeconds(lead: number): number {
+  const extra = Number.isFinite(lead)
+    ? Math.min(Math.max(0, lead), LEAD_MOST)
+    : 0;
+  return PROBE_SECONDS + extra;
+}
+
+/**
+ * 先頭の探りで読むバイト数 (`-probesize`)。ffmpeg が録画を開くときに音声のパラメータを決める範囲で、
+ * 中身の無い音声を先頭で見分けるとき (`late-audio.scanAudioEs` の `limit`) もここまで読む
+ */
+export function probeSize(lead: number): number {
+  return Math.round((probeSeconds(lead) * 30_000_000) / PROBE_SECONDS);
 }
