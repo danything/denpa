@@ -78,15 +78,16 @@
     try {
       const res = await fetch(resolve("settings/recording/storage/volumes"));
       if (!res.ok) {
-        // 断った理由は SvelteKit の `error` が返す JSON の `message` にある (本文をそのまま出すと JSON の字が見える)
-        const body = (await res.json().catch(() => null)) as {
-          message?: unknown;
-        } | null;
-        throw new Error(
-          typeof body?.message === "string"
-            ? body.message
-            : `HTTP ${res.status}`,
-        );
+        // 断った理由は SvelteKit の `error` が返す JSON の `message` にある (本文をそのまま出すと JSON の文字列が見える)。JSON でなければ本文を出す
+        const text = await res.text();
+        let reason = text;
+        try {
+          const body = JSON.parse(text) as { message?: unknown } | null;
+          if (typeof body?.message === "string") reason = body.message;
+        } catch {
+          // JSON でない本文はそのまま
+        }
+        throw new Error(reason || `HTTP ${res.status}`);
       }
       volumes = (await res.json()) as VolumeView[];
     } catch (err) {
