@@ -8,6 +8,7 @@ import {
   type Bml,
   type BmlOptions,
   createBml,
+  jpegDimensions,
   keyGroup,
   MAX_IMAGES,
   MAX_QUEUE,
@@ -2114,5 +2115,17 @@ describe("input の文字入力", () => {
     const none = await start("");
     await none.press(18);
     expect(none.asked).toEqual([]);
+  });
+});
+
+describe("jpegDimensions", () => {
+  test("マーカーの前の詰め物の 0xFF を飛ばして SOF の大きさを読む", () => {
+    const jpeg = Uint8Array.from([
+      0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00,
+      // 詰め物の 0xFF が 2 つ続いてから SOF0
+      0xff, 0xff, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x1c, 0x03, 0xc0, 0x03,
+      0x00, 0x00, 0x00,
+    ]);
+    expect(jpegDimensions(jpeg)).toEqual({ width: 960, height: 540 });
   });
 });

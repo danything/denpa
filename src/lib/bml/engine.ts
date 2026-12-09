@@ -294,7 +294,7 @@ function looksLikeBml(file: CarouselFile): boolean {
 }
 
 /** JPEG の画像の大きさ (SOF)。描く大きさは render.ts の `jpegSize` */
-function jpegDimensions(
+export function jpegDimensions(
   data: Uint8Array,
 ): { width: number; height: number } | null {
   let at = 2;

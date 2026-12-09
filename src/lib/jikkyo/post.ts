@@ -95,8 +95,9 @@ export class Spacing {
 export const spacing = new Spacing();
 
 /**
- * **自分の書き込みが戻ってきたものを 1 回だけ捨てる。** 送れたらすぐ自分で流すので、公式に書いたものを
- * NX-Jikkyo が取り込んで流してくる (`src: "nicolive"`) 同じものは流さない (`feed.svelte.ts`)。送ってから `ECHO_SPAN` の間に、本文が同じものを 1 件ずつ
+ * **自分の書き込みが戻ってきたものを 1 回だけ捨てる。** 送れたらすぐ自分で流すので、戻ってきた同じものは流さない。
+ * 戻ってくるのは、公式に書いたものを NX-Jikkyo が取り込んで流してくるもの (`src: "nicolive"`。`feed.svelte.ts`)。
+ * 捨てるのは、送ってから `ECHO_SPAN` の間に届いた本文が同じものを 1 件ずつ
  */
 export class Echoes {
   private readonly waiting: { text: string; until: number }[] = [];

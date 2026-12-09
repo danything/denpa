@@ -220,11 +220,11 @@ function browserSupport(
  * 相対の名前は手がかりにしない (相対は何に対してかが決まっていない)
  */
 function aitUri(args: Value[]): string | null {
-  return (
-    args.find(
-      (arg): arg is string => typeof arg === "string" && isRemote(arg),
-    ) ?? null
+  const found = args.find(
+    (arg): arg is string => typeof arg === "string" && isRemote(arg),
   );
+  // `isRemote` は前後の空白を落として見るので、返す URL も落とす
+  return found?.trim() ?? null;
 }
 
 /** 文字列を `Denbun=` の形式に (付属 2 7.10。英数と -_.!~*'() のほかは %XX) */
