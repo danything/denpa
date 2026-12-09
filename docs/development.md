@@ -269,6 +269,7 @@ X に載せる短い画面録画は `scripts/capture-demo.ts` で撮ります。
 ```sh
 docker compose run --rm docs bun scripts/capture-demo.ts hide-service      # 局を非表示にする
 docker compose run --rm docs bun scripts/capture-demo.ts jikkyo-comments   # 実況のコメントを流して書き込む
+docker compose run --rm docs bun scripts/capture-demo.ts eew               # 緊急地震速報で NHK総合に切り替え、「元に戻す」で戻す
 ```
 
 `jikkyo-comments` のコメントは偽の denpa-hub (`tests/fake/denpa-hub.ts`) から流し、本文はスクリプトの中で作った文です。
