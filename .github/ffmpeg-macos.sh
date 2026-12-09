@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# Mac (Apple Silicon) 用の ffmpeg / ffprobe を組む。CI の macOS のランナーで流す (.github/workflows/macos-server.yml)。
+# Mac 用の ffmpeg / ffprobe を、ランナーの arch (Apple Silicon か Intel) で組む。CI の macOS のランナーで流す (.github/workflows/macos-server.yml)。
 #
 #   bash .github/ffmpeg-macos.sh <出力先> [opus | svt-av1 | x264 | dav1d | zimg]
 #

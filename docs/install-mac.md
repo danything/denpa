@@ -1,6 +1,6 @@
 # Mac に入れる
 
-**Apple Silicon の Mac なら、ターミナルの 1 行で denpa ごと立ち上がってブラウザが開きます** (入口の `install.sh` は Linux と同じで、OS を見て振り分ける)。
+**Mac なら、ターミナルの 1 行で denpa ごと立ち上がってブラウザが開きます** (入口の `install.sh` は Linux と同じで、OS を見て振り分ける)。
 Mac は管理者で流すので `sudo` を付け、パスワードを聞かれたら入れます。
 
 ```sh
@@ -10,8 +10,9 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 引数は `… | sudo bash -s -- --uninstall` のように渡します (`--no-open` ブラウザを開かない / `--uninstall` 止めて外す / `--agent-only` エージェントだけ)。
 
 **denpa 本体もエージェントも、Mac の上でそのまま動かします。** Docker Desktop・OrbStack・コンテナは使いません。
-本体はリリースに添えた `denpa-<バージョン>-darwin-arm64.tar.gz` (bun・アプリ・ffmpeg・フォント・ブラウザへ配るデコーダ) で、
-エージェントは `denpa-agent-<バージョン>-darwin-arm64.tar.gz` (.NET の実行ファイル。[メニューバーのアプリ](#メニューバーのアプリ)も入っている) です。どちらも同じバージョンを入れます。
+本体はリリースに添えた `denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz` (bun・アプリ・ffmpeg・フォント・ブラウザへ配るデコーダ) で、
+エージェントは `denpa-agent-<バージョン>-darwin-<arm64 | x64>.tar.gz` (.NET の実行ファイル。[メニューバーのアプリ](#メニューバーのアプリ)も入っている) です。どちらも同じバージョンを入れます。
+`install.sh` は Apple Silicon の Mac に `arm64` を、Intel の Mac に `x64` を入れます。
 
 1. **エージェント**: LaunchDaemon (`/Library/LaunchDaemons/io.github.danything.denpa-agent.plist`) に root で載せます。
    Mac の起動時に起動し、落ちたら起動し直し、止めるときは録画の終わりを待ちます (launchd に強制終了されないよう、待ちの上限を 6 時間より長くしてある)
@@ -193,7 +194,7 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   VideoToolbox が使えるかは起動時の試しのエンコードで確かめ ([encode.md](encode.md#mac-でエンコードする))、どれを使うかは測った結果で選びます ([encode.md](encode.md#エンコーダの選び方))。AV1 はソフトウェアだけです
 - エンコードの進み具合は、エンコードできたコマ数から出します。Linux のように ffmpeg の読み位置 (`/proc`) は読めないので、
   尺が測れなかった録画は割合が動きません (出来上がりは変わらない)
-- **Apple Silicon だけ** (配布物は `darwin-arm64` だけ)
+- **Apple Silicon (`darwin-arm64`) と Intel (`darwin-x64`) の Mac で動きます。** Intel の Mac は実機で確かめていません ([確かめたこと](#確かめたこと))
 
 ## 確かめたこと
 
@@ -204,6 +205,8 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   本体を `bun server.js` で起こして画面・フォント・デコーダが返ることを見る。install.sh で本体ごと入れて root の LaunchDaemon で動き、
   本体がエージェントと組むところまで。Docker の本体からの移行は偽の docker で流す (`tests/install-mac-migrate.sh`)。メニューバーのアプリは、組んで起こして落ちないこと・
   LaunchAgent に載ること・上げ直すと動いているものを止めること・外すと消えることまで
+- **Intel の Mac** (CI の `macos-15-intel`。test.yml の `server-macos (x64)`・`agent-macos-x64`): 配布物の ffmpeg と `bun server.js` は arm64 と同じことを見る。
+  エージェントは組んで起こし、`--status` が答えるところまで。install.sh で入れる流れは arm64 だけで流す。GitHub の Intel のランナーは 2027 年 8 月までです
 - **Mac の実機でチューナーとカードを繋いで確かめたのは、以前の方式 (ファームウェアを入れる方式) の PIX-DT295 の報告 (#2218) だけです** ([tuners.md](tuners.md#pixela-pix-dt295))。それも前のバージョン
   (エージェントがユーザーの LaunchAgent) のときのものです
 - **まだ確かめていないこと**: root の LaunchDaemon で動くエージェントから USB の機材とカードリーダー (PC/SC) を使えるか、VideoToolbox で

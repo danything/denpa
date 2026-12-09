@@ -11,8 +11,8 @@
 # Windows は install.ps1 (同じ作りを PowerShell で。docs/install-windows.md)
 #
 # **Linux** は全部 Docker Compose (compose.prod.yml をそのまま置く)。
-# **Mac (Apple Silicon)** は、denpa 本体もエージェントも Mac の上でそのまま動かす (コンテナは使わない)。本体は配布物の bun と
-# ffmpeg (`denpa-<バージョン>-darwin-arm64.tar.gz`)、エージェントは .NET の実行ファイル。どちらも **root の LaunchDaemon** に
+# **Mac** は、denpa 本体もエージェントも Mac の上でそのまま動かす (コンテナは使わない)。本体は配布物の bun と
+# ffmpeg (`denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz`)、エージェントは .NET の実行ファイル。どちらも **root の LaunchDaemon** に
 # 載せるので、誰もログインしていなくても録画でき、外から観られる。そのために sudo で流す。
 #
 # **Docker は勝手に入れない** (Linux)。無い・起きていない・触る権限が無いときは、入れ方を案内して止まる。
@@ -638,10 +638,10 @@ mac_payload() {
   # --- エージェント本体 (GitHub のリリース) -------------------------------
   agent="${DENPA_AGENT_TARBALL:-}"
   if [ -n "$1" ]; then
-    agent="denpa-agent-${1#v}-darwin-arm64.tar.gz"
+    agent="denpa-agent-${1#v}-darwin-$MAC_ARCH.tar.gz"
     say "denpa-agent $1"
     curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$agent" "https://github.com/$REPO/releases/download/$1/$agent" \
-      || die "$1 には Mac 用のエージェントがありません。Mac 用は v1.23.0 からなので、それより前のバージョンは Mac に入れられません"
+      || die "$1 には Mac ($MAC_ARCH) 用のエージェントがありません。Apple Silicon 用は v1.23.0 から、Intel 用はそれより後のバージョンからです"
     fetch "https://github.com/$REPO/releases/download/$1/$agent.sha256" "$agent.sha256"
     check "$agent" "$(awk '{print $1}' "$agent.sha256")"
   fi
@@ -655,7 +655,7 @@ mac_payload() {
     if [ -z "$server" ]; then
       v=${1:-$(version)}
       server_version=$v
-      server="denpa-${v#v}-darwin-arm64.tar.gz"
+      server="denpa-${v#v}-darwin-$MAC_ARCH.tar.gz"
       say "denpa $v"
       curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$server" "https://github.com/$REPO/releases/download/$v/$server" \
         || die "$v には Mac でそのまま動かす denpa 本体がありません。新しいバージョンを入れてください"
@@ -701,7 +701,12 @@ mac_main() {
     return 0
   fi
 
-  [ "$(uname -m)" = arm64 ] || die "対応しているのは Apple Silicon (arm64) の Mac だけです (エージェントの配布物が arm64 用だけです)"
+  # Apple Silicon でも Rosetta の下から流すと uname -m は x86_64 を返すので、sysctl で元の CPU を見る
+  case "$(uname -m)" in
+    arm64) MAC_ARCH=arm64 ;;
+    x86_64) if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then MAC_ARCH=arm64; else MAC_ARCH=x64; fi ;;
+    *) die "対応しているのは Apple Silicon (arm64) と Intel (x86_64) の Mac です (この Mac は $(uname -m))" ;;
+  esac
 
   # 作業場所は /tmp の下に、その人も入れるように作る (sudo -u で docker を呼ぶとき、今いる場所を読めないと sh が警告を出す)
   work=$(mktemp -d /tmp/denpa-install.XXXXXX)

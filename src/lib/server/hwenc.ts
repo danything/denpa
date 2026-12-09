@@ -44,7 +44,7 @@ import { run } from "./stream";
  * Intel は QSV (libvpl)、AMD は AMF。**Linux の Intel で QSV を使わない理由は、Windows には当てはまらない**
  * (Windows の Intel の GPU で使えるエンコーダは QSV だけ。docs/encode.md「Windows でエンコードする」)。
  *
- * **Mac は VideoToolbox だけ** (`probeMac`)。Apple Silicon のメディアエンジンは 1 つの方式 (`videotoolbox`) で、
+ * **Mac は VideoToolbox だけ** (`probeMac`)。ハードウェアのエンコーダ (Apple Silicon のメディアエンジン、Intel の Mac は Intel の GPU か T2) は 1 つの方式 (`videotoolbox`) で、
  * 番号もデバイスファイルも無い。H.264 と H.265 を 1 コマずつ試す (VideoToolbox に AV1 のエンコーダは無い。
  * docs/encode.md「Mac でエンコードする」)。
  *
@@ -1473,7 +1473,7 @@ async function probeOnce(): Promise<HwEncode> {
 
 /**
  * **Mac は VideoToolbox で H.264 と H.265 を 1 コマずつ試す。** 行は `videotoolbox` の 1 つだけ
- * (Apple Silicon のメディアエンジンは VideoToolbox が選ぶので、番号もデバイスファイルも無い)。
+ * (ハードウェアのエンコーダは VideoToolbox が選ぶので、番号もデバイスファイルも無い)。
  * どちらも落ちれば (ハードウェアのエンコーダが見えない) 行は 0 になり、ソフトウェアでエンコードする (Windows と同じ)
  */
 async function probeMac(): Promise<HwDevice[]> {

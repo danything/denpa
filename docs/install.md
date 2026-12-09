@@ -25,7 +25,7 @@ Mac と Windows の入れ方の中身は [install-mac.md](install-mac.md) と [i
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | bash        # Linux
-curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash   # Mac (Apple Silicon)
+curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash   # Mac
 ```
 
 ```powershell
@@ -33,7 +33,7 @@ irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1 | iex   #
 ```
 
 - **Linux** (amd64 / arm64): 全部 Docker Compose。`~/denpa` に compose.prod.yml を `compose.yml` として置いて起動します
-- **Mac** (Apple Silicon): denpa 本体もエージェントも Mac の上で直接 (root の LaunchDaemon)。Docker は要りません。sudo で流します ([install-mac.md](install-mac.md))
+- **Mac** (Apple Silicon・Intel。Intel は実機で確かめていない): denpa 本体もエージェントも Mac の上で直接 (root の LaunchDaemon)。Docker は要りません。sudo で流します ([install-mac.md](install-mac.md))
 - **Windows** (x64): denpa 本体もエージェントも Windows の上で直接 (タスク スケジューラのタスク。エージェントは SYSTEM、本体は流したユーザーで、そのパスワードを聞く)。WSL・Docker Desktop は要りません。管理者の PowerShell で流します。
   チューナーは IT930x の機材 (PX-MLT5 系・PX-Q3U4 など) と PX-S1UD と Sony CECH-ZD1 J と PIXELA PIX-DT295 と Xbox One Digital TV Tuner (ケーブルだけ) と PX-W3U3 などの ASICEN 系 (試験的)。ドライバは `install.ps1 -WinUsb` で WinUSB に替える ([install-windows.md](install-windows.md#チューナーのドライバを-winusb-に替える))
 - **Docker は入れません** (Linux)。無ければ入れ方 (<https://get.docker.com>) を示して止まります
@@ -154,7 +154,7 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/talos/install.
 ### 配布物を確かめる
 
 リリースのイメージ (`denpa`・`denpa-agent`・`denpa-aio`) と、Mac・Windows 用のエージェントと denpa 本体と、Android のアプリ
-(リリースに添えた `denpa-agent-…-darwin-arm64.tar.gz`・`denpa-agent-…-windows-x64.zip`・`denpa-…-darwin-arm64.tar.gz`・`denpa-…-windows-x64.zip`・`denpa-…-android-arm64.apk`) には、
+(リリースに添えた `denpa-agent-…-darwin-arm64.tar.gz`・`denpa-agent-…-darwin-x64.tar.gz`・`denpa-agent-…-windows-x64.zip`・`denpa-…-darwin-arm64.tar.gz`・`denpa-…-darwin-x64.tar.gz`・`denpa-…-windows-x64.zip`・`denpa-…-android-arm64.apk`) には、
 **出所の証明 (attestation)** を付けています (2.13.0 から。あとから足した配布物は、足したときから)。このリポジトリのリリースの
 workflow が作ったものかを、[GitHub CLI](https://cli.github.com/) で確かめられます。
 
