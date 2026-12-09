@@ -84,7 +84,7 @@ jobs:
               case "$name" in
                 e2e) jobs="e2e (1)〜(14)" ;;
                 windows) jobs="agent-windows・agent-windows-install" ;;
-                macos) jobs="agent-macos・tray-macos" ;;
+                macos) jobs="agent-macos・agent-macos-x64・tray-macos" ;;
                 android) jobs="agent-android" ;;
                 bundle) jobs="server-windows-bundle・server-windows・server-macos-bundle・server-macos" ;;
               esac
@@ -683,6 +683,43 @@ jobs:
           path: ${{ runner.temp }}/denpa-tray
           retention-days: 3
 
+  # Intel の Mac (x64) で動かすエージェント。agent-macos と同じものを osx-x64 で組んで起こす (テストと入れ方の通しは agent-macos だけ)。
+  # GitHub の Intel のランナーは macos-15-intel が最後で、2027 年 8 月まで。**必須チェックにはしない** (Mac のランナーは混むと待たされる)
+  agent-macos-x64:
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "11.0.100"
+
+      - name: Publish (Native AOT, osx-x64)
+        run: |
+          dotnet publish agent/Denpa.Agent/Denpa.Agent.csproj -c Release -r osx-x64 -o out
+          codesign --force -s - out/denpa-agent
+          codesign -v out/denpa-agent
+          file out/denpa-agent | grep -q x86_64
+
+      # 起動して、自分の証明書で聞いた --status にチューナーの一覧 (空) が返るまで
+      - name: Smoke test (published binary)
+        run: |
+          set -euo pipefail
+          smoke="$RUNNER_TEMP/smoke"
+          mkdir -p "$smoke"
+          export AGENT_PORT=25300 AGENT_HOST=127.0.0.1 TUNERS_FILE="$smoke/tuners.json" CHANNELS_FILE="$smoke/channels.json"
+          AGENT_PAIR_TOKEN=smoke-token ./out/denpa-agent > agent.log 2>&1 &
+          pid=$!
+          for _ in $(seq 30); do ./out/denpa-agent --status > tuners.json 2>/dev/null && break; sleep 1; done
+          jq -e '.tuners | type == "array"' tuners.json
+          kill -TERM "$pid"
+          cat agent.log
+
   # Windows (x64) で動かすエージェント (docs/install-windows.md)。
   #
   # agent-macos と同じく、Native AOT は Linux から Windows 向けにビルドできないので Windows のランナーでビルドして起こす。
@@ -1187,10 +1224,19 @@ jobs:
   # 2. 本体をそのまま `bun server.js` で起こし、/api/health・画面・字・デコーダが返るか
   # 3. 前のバージョン (本体が Docker) から移る形で install.sh を流し (偽の docker。tests/install-mac-migrate.sh)、本体ごと入れて
   #    (LaunchDaemon は root)、本体がエージェントと組めるか。上げ直して、外す
+  # x64 (Intel の Mac) は macos-15-intel で 1 と 2 だけ見る (3 で入れるエージェントとメニューバーのアプリは arm64 だけを組んでいる)
   server-macos:
     needs: [changes, server-macos-bundle, agent-macos, tray-macos]
     if: needs.changes.outputs.bundle == 'true'
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -1199,16 +1245,18 @@ jobs:
       - name: Download the server tarball
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: denpa-darwin-arm64
+          name: denpa-darwin-${{ matrix.arch }}
           path: ${{ runner.temp }}/server
 
       - name: Download the agent tarball
+        if: matrix.arch == 'arm64'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: denpa-agent-macos
           path: ${{ runner.temp }}/agent
 
       - name: Download the tray
+        if: matrix.arch == 'arm64'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: denpa-tray-macos
@@ -1220,7 +1268,7 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/denpa"
           mkdir -p "$dir" "$RUNNER_TEMP/smoke"
-          tar -xzf "$RUNNER_TEMP"/server/denpa-*-darwin-arm64.tar.gz -C "$dir"
+          tar -xzf "$RUNNER_TEMP"/server/denpa-*-darwin-*.tar.gz -C "$dir"
           codesign -v "$dir/ffmpeg/ffmpeg" "$dir/ffmpeg/ffprobe" "$dir/bun"
           sudo "$dir/bun" tests/native-smoke.ts "$dir" "$RUNNER_TEMP/smoke"
 
@@ -1252,7 +1300,7 @@ jobs:
       # 1 回目は前のバージョン (本体が Docker) から移る形で。2 回目は上げ直し、最後に外す
       - name: install.sh with the server
         # 前の段が落ちても流す (どこまで動くかを 1 回で見る)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.arch == 'arm64' }}
         timeout-minutes: 10
         run: |
           set -euo pipefail
