@@ -90,7 +90,7 @@ export function listRules(): RuleRow[] {
         string | null
       >`(SELECT s.name FROM reservations r JOIN services s ON s.id = r.service_id
                 WHERE r.rule_id = ${RULE} AND ${PENDING} ORDER BY r.start_at LIMIT 1)`,
-      // 録れた録画は `v.error IS NULL` (`schema.recordedRecording` と同じ条件。別名 `v` の上で書くので式は使い回せない)
+      // 録れた録画は `v.error IS NULL` で、`schema.recordedRecording` と同じ条件。別名 `v` の上で書くので、式は使い回せない
       recordings:
         sql<number>`(SELECT COUNT(*) FROM recordings v JOIN reservations r ON r.id = v.reservation_id
                 WHERE r.rule_id = ${RULE} AND v.error IS NULL AND v.deleted_at IS NULL)`.mapWith(

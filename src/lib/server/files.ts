@@ -629,7 +629,7 @@ export function pruneHistory(): {
   /*
    * 実体はもう無い (deleted_at が立つときに消してある)。**録れた録画は、行を消す前に控え (`deleted_recordings`) に写す。**
    * ルールの「録ってある回」と「denpa の 1 年」の数は 14 日より長く要るため。失敗した録画は写さない。
-   * 写すのと消すのは 1 つのトランザクションで (途中で落ちても、控えと行の両方にある録画も、どちらにも無い録画も作らない)
+   * 写すのと消すのは 1 つのトランザクションでする。途中で落ちても、控えと行の両方にある録画も、どちらにも無い録画も作らない
    */
   const expired = and(
     isNotNull(recordings.deleted_at),
@@ -659,6 +659,8 @@ export function pruneHistory(): {
             and(
               expired,
               recordedRecording(),
+              // 録画中の行は消さない (`removeRecording` が断り、照合と保存先の切り替えは保存先に置いた録り終えた行だけを見る) ので、
+              // ここで外れる行は無い。「denpa の 1 年」と同じく、録り終えた録画だけを数える印として書いておく
               isNotNull(recordings.finished_at),
             ),
           ),

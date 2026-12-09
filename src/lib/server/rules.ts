@@ -10,6 +10,7 @@ import {
   lt,
   ne,
   or,
+  type SQL,
 } from "drizzle-orm";
 
 import { genreMatches } from "#lib/arib.js";
@@ -518,21 +519,34 @@ const TAKEN_WINDOW = 30 * 24 * 60 * 60 * 1000;
  */
 function recordedEpisodes(at: number): Taken {
   return takenOf(
-    byStart([
-      ...orm()
-        .select(TAKEN_COLUMNS)
-        .from(recordings)
-        .where(
-          and(gt(recordings.start_at, at - TAKEN_WINDOW), recordedRecording()),
-        )
-        .all(),
-      ...orm()
-        .select(TOMBSTONE_COLUMNS)
-        .from(deletedRecordings)
-        .where(gt(deletedRecordings.start_at, at - TAKEN_WINDOW))
-        .all(),
-    ]),
+    recordedRows(
+      gt(recordings.start_at, at - TAKEN_WINDOW),
+      gt(deletedRecordings.start_at, at - TAKEN_WINDOW),
+    ),
   );
+}
+
+/**
+ * **録れた録画の行と、消した録画の控えを足して、放送の順に並べる。** 録画の行は録れたもの ({@link recordedRecording}) だけ。
+ * 控えは録れた録画しか持たないので、渡した条件だけで引く。
+ * 並べるのは、`episode.firstAirings` が先に見つけた回を使うため
+ */
+function recordedRows(
+  inRecordings: SQL | undefined,
+  inTombstones: SQL | undefined,
+): TakenRow[] {
+  return [
+    ...orm()
+      .select(TAKEN_COLUMNS)
+      .from(recordings)
+      .where(and(inRecordings, recordedRecording()))
+      .all(),
+    ...orm()
+      .select(TOMBSTONE_COLUMNS)
+      .from(deletedRecordings)
+      .where(inTombstones)
+      .all(),
+  ].sort((a, b) => a.start_at - b.start_at);
 }
 
 /** 「録ってある回」として録画から読む列 */
@@ -555,22 +569,18 @@ const TOMBSTONE_COLUMNS = {
   service_name: deletedRecordings.service_name,
 };
 
-/** 録画の行と控えを足したものを放送の順に並べる (`episode.firstAirings` は先に見つけた回を使う) */
-function byStart<T extends { start_at: number }>(rows: T[]): T[] {
-  return rows.sort((a, b) => a.start_at - b.start_at);
+/** 「録ってある回」として読む 1 行 (`TAKEN_COLUMNS`・`TOMBSTONE_COLUMNS`) */
+interface TakenRow {
+  name: string;
+  description: string;
+  extended: Record<string, string> | null;
+  series_episode: number | null;
+  start_at: number;
+  service_name: string;
 }
 
 /** 録画の行を回に。番組表の番組と同じ読み方をする (録画は録ったときのタイトル・概要・詳細を持っている) */
-function takenOf(
-  rows: {
-    name: string;
-    description: string;
-    extended: Record<string, string> | null;
-    series_episode: number | null;
-    start_at: number;
-    service_name: string;
-  }[],
-): Taken {
+function takenOf(rows: TakenRow[]): Taken {
   return rows.flatMap(({ start_at, service_name, ...described }) => {
     const episode = episodeOf(described);
     return episode === null ? [] : [{ episode, start_at, service_name }];
@@ -623,18 +633,10 @@ function seriesEpisodes(list: readonly Described[]): Taken {
     const chunk = all.slice(i, i + 500);
     taken.push(
       ...takenOf(
-        byStart([
-          ...orm()
-            .select(TAKEN_COLUMNS)
-            .from(recordings)
-            .where(and(inArray(recordings.series, chunk), recordedRecording()))
-            .all(),
-          ...orm()
-            .select(TOMBSTONE_COLUMNS)
-            .from(deletedRecordings)
-            .where(inArray(deletedRecordings.series, chunk))
-            .all(),
-        ]),
+        recordedRows(
+          inArray(recordings.series, chunk),
+          inArray(deletedRecordings.series, chunk),
+        ),
       ),
     );
   }
@@ -908,30 +910,19 @@ export function duplicateAtStart(recordingId: number): string | null {
   }
 
   // 控え (消した録画) は、どれもこの録画より先に録り始めて行まで消したものなので、id と番組では絞らない
-  const rows = byStart([
-    ...orm()
-      .select(TAKEN_COLUMNS)
-      .from(recordings)
-      .where(
-        and(
-          lt(recordings.id, recording.id),
-          gt(recordings.start_at, recording.start_at - TAKEN_WINDOW),
-          recordedRecording(),
-          recording.program_id === null
-            ? undefined
-            : or(
-                isNull(recordings.program_id),
-                ne(recordings.program_id, recording.program_id),
-              ),
-        ),
-      )
-      .all(),
-    ...orm()
-      .select(TOMBSTONE_COLUMNS)
-      .from(deletedRecordings)
-      .where(gt(deletedRecordings.start_at, recording.start_at - TAKEN_WINDOW))
-      .all(),
-  ]);
+  const rows = recordedRows(
+    and(
+      lt(recordings.id, recording.id),
+      gt(recordings.start_at, recording.start_at - TAKEN_WINDOW),
+      recording.program_id === null
+        ? undefined
+        : or(
+            isNull(recordings.program_id),
+            ne(recordings.program_id, recording.program_id),
+          ),
+    ),
+    gt(deletedRecordings.start_at, recording.start_at - TAKEN_WINDOW),
+  );
   const airing: Airing = {
     id: recording.program_id ?? -recording.id,
     name: recording.name,
