@@ -15,6 +15,7 @@ import {
   lacksExtradata,
   liveHw,
   liveHwArgs,
+  missingAdapter,
   nvencBusy,
   parseMediacodecEncoders,
 } from "./hwenc";
@@ -634,6 +635,27 @@ describe("Windows の QSV・AMF", () => {
     expect(capped.encoder.join(" ")).toBe(
       "hevc_qsv -preset:v veryfast -b:v 3000000 -maxrate 3000000 -bf 0 -async_depth 1",
     );
+  });
+});
+
+describe("無い Direct3D 11 のアダプタの番号 (missingAdapter)", () => {
+  // `-v repeat+level+verbose` の行の形 (hwcontext_d3d11va.c の `d3d11va_device_create`)
+  const select = (n: number) =>
+    `[AVHWDeviceContext @ 000001c2a3f0] [verbose] Selecting d3d11va adapter ${n}`;
+  const using =
+    "[AVHWDeviceContext @ 000001c2a3f0] [info] Using device 8086:46d1 (Intel(R) UHD Graphics).";
+
+  test("アダプタを取れた番号は使う", () => {
+    expect(missingAdapter([select(0), using].join("\r\n"))).toBeNull();
+  });
+
+  test("番号を選んだのにアダプタの行が無ければ、無い番号 (既定のアダプタで開いた)", () => {
+    expect(missingAdapter([select(2), "[info] frame=1"].join("\n"))).toBe(2);
+  });
+
+  test("番号を選ぶ行が出ないときは外さない", () => {
+    expect(missingAdapter("")).toBeNull();
+    expect(missingAdapter(using)).toBeNull();
   });
 });
 

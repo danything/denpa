@@ -1103,8 +1103,10 @@ interface RungCap {
  * - `rate` … ドライバにそのレート制御が無い (i965・Mesa の ICQ)
  * - `l1` … B フレームを L1 の参照にできない (Mesa の radeonsi。`-b_depth 1` で試し直す)
  * - `failed` … それ以外で落ちた
+ * - `noAdapter` … 指定した Direct3D 11 のアダプタの番号が無く、ffmpeg が既定のアダプタで開いた (`missingAdapter`)。
+ *   通っていても使わない
  */
-type Trial = "ok" | "missing" | "rate" | "l1" | "failed";
+type Trial = "ok" | "missing" | "rate" | "l1" | "failed" | "noAdapter";
 
 /** 1 本だけ試しにエンコードして、通ったかを返す (`trial`) */
 async function tryEncode(args: string[], label: string): Promise<boolean> {
@@ -1125,7 +1127,7 @@ const HW_PROBE_TIMEOUT = 20_000;
  * `Last message repeated` を出させないため。
  *
  * **決まった理由で使えないもの (`missing`・`rate`・`l1`) は警告にしない。** GPU の世代で決まっていて、
- * 起動のたびに同じ警告が出るだけになるため
+ * 起動のたびに同じ警告が出るだけになるため。無いアダプタの番号 (`noAdapter`) も同じく警告にしない
  */
 async function trial(args: string[], label: string): Promise<Trial> {
   const result = await run(
@@ -1141,6 +1143,13 @@ async function trial(args: string[], label: string): Promise<Trial> {
     ],
     { timeoutMs: HW_PROBE_TIMEOUT, stderr: true },
   );
+  const absent = missingAdapter(result.stderr);
+  if (absent !== null) {
+    console.log(
+      `[hwenc] ${label} は使いません。Direct3D 11 のアダプタ ${absent} 番が無く、ffmpeg が既定のアダプタで開いたためです`,
+    );
+    return "noAdapter";
+  }
   if (result.code === 0) return "ok";
   const log = readTrialLog(result.stderr);
   const driver = log.driver === null ? "" : ` (ドライバ: ${log.driver})`;
@@ -1196,6 +1205,39 @@ const VAAPI_RATE = /Driver does not support (\S+|any) RC mode/;
  * 機械で決まっているので、起動のたびに警告しない
  */
 const V4L2_NONE = /Could not find a valid device/;
+
+/**
+ * **番号を指定して Direct3D 11 のデバイスを開いたときの FFmpeg の行** (hwcontext_d3d11va.c の `d3d11va_device_create`)。
+ * 番号があればいつも `Selecting d3d11va adapter <番号>` (verbose) を出し、`IDXGIFactory2_EnumAdapters` でその番号の
+ * アダプタを取れたときだけ `Using device <ベンダー>:<デバイス> (<名前>).` (info) を出す
+ */
+const D3D11_SELECT = /Selecting d3d11va adapter (\d+)/;
+const D3D11_USING = /Using device [0-9a-f]{4}:[0-9a-f]{4} /i;
+
+/**
+ * **指定した Direct3D 11 のアダプタの番号が無かったか** (QSV の `child_device`・AMF の `d3d11va=…:<番号>`)。無ければその番号、
+ * あった・番号を指定していないときは null。`trial` の標準エラー (`-v repeat+level+verbose`) から読む。
+ *
+ * FFmpeg は、番号のアダプタを `EnumAdapters` で取れないと黙って `D3D11CreateDevice` に既定のハードウェアのアダプタを開かせる。
+ * そのため GPU が 1 枚の機械でも、無い番号 (N100 で 2 番・3 番) の試しのエンコードが 0 番と同じ GPU で通り、
+ * 同じ GPU が `qsv0`・`qsv2`・`qsv3` の 3 行に出て、その場の変換の本数を 3 倍に数えていた (#3615)。
+ * 番号を選んだ行の数が、アダプタを取れた行より多ければ、無い番号だったと読む。
+ * 同じ型の GPU を 2 枚挿したときは、どちらの番号もアダプタを取れるので、2 行のまま残る。
+ * 行の形が変わって `Selecting …` が出ないときは、外さずに今までどおり使う
+ */
+export function missingAdapter(stderr: string): number | null {
+  let selected: number | null = null;
+  let selects = 0;
+  let uses = 0;
+  for (const line of stderr.split(/\r?\n/)) {
+    const select = D3D11_SELECT.exec(line);
+    if (select !== null) {
+      selects++;
+      selected = Number(select[1]);
+    } else if (D3D11_USING.test(line)) uses++;
+  }
+  return selected !== null && selects > uses ? selected : null;
+}
 
 /** B フレームを L1 の参照にできないドライバのエラー (Mesa の radeonsi。`-b_depth 2` で落ちる。#3376) */
 const VAAPI_L1 = /B-frame as L1 reference not supported/;
@@ -1486,6 +1528,8 @@ const WINDOWS_GPUS = 4;
  * - NVENC は番号がつながっている (0 のあとは 1) ので、落ちた番号で止める。
  *   QSV・AMF は Direct3D 11 のアダプタの番号で、Intel でも AMD でもないアダプタ (NVIDIA・ソフトウェア) が先頭にあることがあるので、
  *   落ちても `WINDOWS_GPUS` 番まで試す
+ * - **QSV・AMF は、無いアダプタの番号を外す** (`missingAdapter`)。FFmpeg は無い番号を既定のアダプタで開くので、
+ *   試しのエンコードが通るかだけで見ると、GPU が 1 枚でも同じ GPU が番号の数だけ行に出る (#3615)
  * - **AMF は高画質の指定で落ちたら、古い世代向けの指定でもう一度試す** (`hwArgs` の説明)。通ったらそのコーデックに
  *   印を付け (`HwDevice.amfTranscoding`)、録画もその指定でエンコードする。NVENC は同じ仕組みに乗せない。
  *   NVENC はドライバが FFmpeg の求める API のバージョンを持たなければどの指定でも開けず、指定を替えても通らない
@@ -1538,7 +1582,10 @@ async function tryOn(
   codec: HwCodec,
 ): Promise<boolean> {
   const way: HwWay = { device: device.path, kind, gpu: device.gpu ?? 0 };
-  if (await tryWay(way, codec)) return true;
+  const first = await tryWayFor(way, codec);
+  if (first === "ok") return true;
+  // 無いアダプタの番号は、指定を替えても同じ既定のアダプタで開くだけなので試し直さない
+  if (first === "noAdapter") return false;
   if (kind === "qsv") {
     if (!(await tryWay({ ...way, qsvSystem: true }, codec))) return false;
     console.log(
