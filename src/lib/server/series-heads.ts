@@ -256,6 +256,8 @@ async function observe(at: number): Promise<boolean> {
         tx.update(seriesTitles).set({ last_seen: at }).where(same).run();
       }
     });
+    // 書き終えた組の変化は、ここで覚える。後ろの組で失敗すると次は同じ番組から読み直すが、書き終えた行は変化として数えない
+    if (changed) unlearned = true;
     await pause();
   }
   observedThrough = through;

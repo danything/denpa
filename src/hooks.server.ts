@@ -49,11 +49,18 @@ export async function handle({ event, resolve }) {
   if (switching !== null) return switching;
 
   /*
+   * **ログイン方法が 1 つも無ければ、`OPEN_PATHS` のほかは全部断る** (`auth.configured`)。設定していた間に出した
+   * アクセストークンとアプリの Cookie も通さない (下で先に通すので、ここで断る)
+   */
+  if (!configured() && !isOpenPath(pathname))
+    return denied(clientAddress(event));
+
+  /*
    * **アクセストークン** (`Authorization: Bearer denpa_…`、device-auth.ts)。ペアリングで渡したもの。
    * 有効ならログインした人と同じに通す (どこから来ても。家の外の OIDC 越しでも使えるように)。
    *
    * **出されたアクセストークンが駄目なら、ほかの認証方法へ回さずに 401。** 信頼するネットワークの中でも同じ。
-   * 取り消されたアクセストークンで黙って通すと、アプリは取り消されたことに気付けず、外へ出た途端に
+   * 取り消されたアクセストークンで黙って通すと、アプリには取り消されたことが分からず、外へ出た途端に
    * 使えなくなる。401 ならアプリはペアリングし直す必要があると分かる。
    * `denpa_` で始まらない Bearer (前段の SSO などが付けるもの) は見ずに、いつもの認証へ回す
    */
@@ -148,10 +155,10 @@ export async function handle({ event, resolve }) {
         );
       }
     } else if (configured() && pathname.startsWith("/api/")) {
-      // 信頼するネットワークの外か知らない名前で、アクセストークンを持たずに来た。アプリはこれで「ペアリングが要る」と分かる
+      // 信頼するネットワークの外か許可していない名前で、アクセストークンを持たずに来た。アプリはこれで「ペアリングが要る」と分かる
       return needsPairing();
     } else {
-      // 入る手段が無い (設定していないか、信頼するネットワークの外の画面か、知らない名前)。言葉で返す (auth.denied)
+      // 入る手段が無い (設定していないか、信頼するネットワークの外の画面か、許可していない名前)。言葉で返す (auth.denied)
       return denied(address, foreign);
     }
   }

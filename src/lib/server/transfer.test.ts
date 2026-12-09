@@ -143,6 +143,10 @@ function seedOld(where: ReturnType<typeof machine>): void {
     })
     .run();
   orm()
+    .insert(schema.jikkyoLink)
+    .values({ id: 1, token: "jikkyo-secret", issued_at: now })
+    .run();
+  orm()
     .insert(schema.rankingSent)
     .values({
       network_id: 4,
@@ -276,6 +280,8 @@ describe("書き出す", () => {
     expect(n("ranking_link")).toBe(0);
     expect(n("ranking_sent")).toBe(0);
     expect(n("ranking_watched")).toBe(0);
+    // 実況のコメントの中継のトークンも移さない (移した先で取り直す)
+    expect(n("jikkyo_link")).toBe(0);
     // 参加していたので決めた印も消し、移した先で参加の案内を出す。ほかの設定は持っていく
     const keys = (
       db.query("SELECT key FROM settings ORDER BY key").all() as {

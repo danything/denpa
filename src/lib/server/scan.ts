@@ -789,7 +789,7 @@ class Scanner {
     cable.planned += change;
     this.onProgress({
       line: `CATV: 放送の一覧から ${added.length} チャンネルを回します${
-        first && !lineup.others
+        first && rest.length > 0
           ? `。一覧に無い ${rest.length} チャンネルは総当たりで探します`
           : ""
       }`,
@@ -1503,7 +1503,7 @@ async function runScan(
 }
 
 /**
- * 選んだ種別から、回すチャンネルを決める。知らない種別と重複は除く。
+ * 選んだ種別から、回すチャンネルを決める。対応していない種別と重複は除く。
  * パススルー (`PASSTHROUGH`) は UHF も回すので、地上波と両方来ても UHF を 2 回回さない。
  * CATV は QC・QU・QV を (`cable.catvChannels`。NIT を読めたら残りを一覧に置き換える)、SKY は H01〜H105 を総当たりする。
  * 衛星は総当たりしないので、チャンネルの一覧は持たない。進み具合では 1 つと数える
@@ -1560,7 +1560,7 @@ export function start(options: ScanOptions): {
   return { started: true, message: "チャンネルスキャンを始めました" };
 }
 
-/** 選んだエージェント (並びの順)。渡さなければ全部。知らない ID は除く */
+/** 選んだエージェント (並びの順)。渡さなければ全部。登録の無い ID は除く */
 function chosenAgents(ids: readonly number[] | undefined): Agent[] {
   let all: Agent[];
   try {

@@ -35,6 +35,7 @@ export async function GET({ url }) {
   } catch {
     error(503, "いまは過去ログを読めません");
   }
-  if (!res.ok) error(503, "いまは過去ログを読めません");
-  return json(await res.json());
+  const body: unknown = res.ok ? await res.json().catch(() => null) : null;
+  if (body === null) error(503, "いまは過去ログを読めません");
+  return json(body);
 }

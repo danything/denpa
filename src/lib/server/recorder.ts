@@ -10,6 +10,7 @@ import { and, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { RECORDED_EXT } from "#lib/source.js";
 import { TsHead } from "#lib/ts/ts-head.js";
 
+import { time as clockOf } from "../format";
 import {
   isSatellite,
   type Recording,
@@ -365,14 +366,6 @@ interface Retime {
   startedAt: number;
 }
 
-/** ログと通知に出す時刻 (時:分)。プロセスの TZ は Asia/Tokyo (`server/library.ts`) */
-function clockOf(at: number): string {
-  return new Date(at).toLocaleTimeString("ja-JP", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
 /**
  * **繰り下げを 1 回判定する** (`retime.retimeAction`)。移すと決めたら移す先を返す。
  * 終わりを延ばしたとき・録る番組が「いま」に来たときは `"done"` を返し、呼ぶ側はもう判定しない
@@ -587,7 +580,7 @@ async function openWithRetry(
  */
 function extendIfLonger(recording: Recording, endAt: number): void {
   const current = orm()
-    .select({ end_at: recordings.end_at })
+    .select({ end_at: recordings.end_at, record_to: recordings.record_to })
     .from(recordings)
     .where(eq(recordings.id, recording.id))
     .get();
@@ -608,7 +601,11 @@ function extendIfLonger(recording: Recording, endAt: number): void {
   }
   const minutes = Math.round((endAt - current.end_at) / 60000);
   console.log(
-    `[recorder] 放送が延びました: ${recording.name} (+${minutes} 分)`,
+    `[recorder] 放送が延びました: ${recording.name} (+${minutes} 分)` +
+      // 末尾を譲っていれば譲った時刻で止める (`recordingUntil`)。後ろの録画がそのチューナーを使う
+      (current.record_to === null
+        ? ""
+        : `。末尾を後ろの録画に譲っているので ${clockOf(current.record_to)} で止めます`),
   );
   emit("recordings");
   emit("reservations");

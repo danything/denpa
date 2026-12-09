@@ -117,7 +117,7 @@ export function relayed(
 }
 
 /**
- * fetch・XHR からの読み込みでなければ 403 (`/api/bml/proxy` と `/api/bml/post` の入口)。
+ * fetch・XHR からの読み込みでなければ 403 (`/api/bml/proxy`・`/api/bml/post`・`/api/bml/confirm` の入口)。
  *
  * 中継を読むのは画面の fetch だけ (`DataBroadcast`・`HybridcastFrame`)。ページとして開かれたり、
  * `<img>` や `<script>` から読まれたりする筋合いは無いので、相手に繋ぐ前に断る。

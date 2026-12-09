@@ -15,12 +15,14 @@ import {
   confirmReachable,
   refusalMessage,
   requireBmlNetwork,
+  requireFetch,
 } from "#lib/server/bml-network.js";
 
 import type { RequestHandler } from "./$types";
 
-export const GET: RequestHandler = async ({ url }) => {
+export const GET: RequestHandler = async ({ url, request }) => {
   requireBmlNetwork();
+  requireFetch(request);
 
   const to = url.searchParams.get("to");
   if (to === null || to === "") error(400, "to がありません");
