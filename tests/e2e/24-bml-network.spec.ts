@@ -269,6 +269,11 @@ test.describe("データ放送の双方向", () => {
     xhr.responseType = 'json';
     await new Promise(function (done) { xhr.onload = done; xhr.onerror = done; xhr.send(); });
     out.xhr = xhr.response && xhr.response.v;
+    // on* が例外を投げても、本物の XHR と同じく loadend まで届く
+    var thrown = new XMLHttpRequest();
+    thrown.open('GET', 'api/data.json');
+    thrown.onreadystatechange = function () { throw new Error('app'); };
+    out.thrown = await new Promise(function (done) { thrown.onloadend = function () { done(thrown.readyState); }; thrown.send(); });
     // 受信機を名乗り、データ放送の Greg と NVRAM を使える (NHK のアプリが当てにする)
     out.ua = navigator.userAgent.indexOf('Hybridcast/') >= 0;
     // キーの番号は素の名前でも読める (NHK のアプリは case VK_LEFT: と書く)
@@ -376,6 +381,7 @@ test.describe("データ放送の双方向", () => {
       fetch: "relayed",
       denpa: "refused",
       xhr: "relayed",
+      thrown: 4,
       ua: true,
       vk: true,
       style: true,

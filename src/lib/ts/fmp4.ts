@@ -431,7 +431,7 @@ function audioSpecificConfig(esds: Uint8Array): Uint8Array<ArrayBuffer> | null {
 }
 
 /** sample_flags の `sample_is_non_sync_sample` (ISO/IEC 14496-12 §8.8.3.1) */
-const NON_SYNC = 0x10000;
+export const NON_SYNC = 0x10000;
 
 /**
  * メディアセグメント (`moof` + `mdat`。間に別のボックスが挟まってもよい) を読む。**知らないトラックのコマは捨てる。**

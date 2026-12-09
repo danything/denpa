@@ -115,4 +115,11 @@ describe("Echoes", () => {
     expect(echoes.take("888", 3_200)).toBe(true);
     expect(echoes.take("888", 3_300)).toBe(false);
   });
+
+  test("局を替えたら (clear) 前の局で送ったものは捨てない", () => {
+    const echoes = new Echoes();
+    echoes.expect("草", 0);
+    echoes.clear();
+    expect(echoes.take("草", 10)).toBe(false);
+  });
 });

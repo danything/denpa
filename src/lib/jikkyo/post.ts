@@ -11,6 +11,7 @@
  *   その接続の書き込みをすべて捨てる。公式に書くときは世帯で 1 つのアカウントなので、サーバでもアカウントごとに 3 秒空ける
  * - 書けるのはライブで「いま」に追い付いているとき (映しているコマが放送の今から 30 秒以内) だけ
  */
+import { isOperatorCommand } from "./command";
 
 /** 長さの上限 (書記素。上の説明) */
 export const MAX_LENGTH = 60;
@@ -61,7 +62,7 @@ export function refusal(text: string): string | null {
   const body = text.trim();
   if (body === "") return "";
   if (CONTROL.test(text)) return "改行や制御文字は送れません";
-  if (/^\/[a-z]/.test(body)) return "「/」と英小文字で始まるものは送れません";
+  if (isOperatorCommand(body)) return "「/」と英小文字で始まるものは送れません";
   if (graphemes(body) > MAX_LENGTH) return `${MAX_LENGTH} 文字までです`;
   return null;
 }
@@ -94,8 +95,9 @@ export class Spacing {
 export const spacing = new Spacing();
 
 /**
- * **自分の書き込みが戻ってきたものを 1 回だけ捨てる。** 送れたらすぐ自分で流すので、NX-Jikkyo から
- * `yourpost: 1` で戻ってくる同じものは流さない。送ってから `ECHO_SPAN` の間に、本文が同じものを 1 件ずつ
+ * **自分の書き込みが戻ってきたものを 1 回だけ捨てる。** 送れたらすぐ自分で流すので、戻ってきた同じものは流さない。
+ * 戻ってくるのは、公式に書いたものを NX-Jikkyo が取り込んで流してくるもの (`src: "nicolive"`。`feed.svelte.ts`)。
+ * 捨てるのは、送ってから `ECHO_SPAN` の間に届いた本文が同じものを 1 件ずつ
  */
 export class Echoes {
   private readonly waiting: { text: string; until: number }[] = [];
@@ -119,5 +121,10 @@ export class Echoes {
     if (at < 0) return false;
     this.waiting.splice(at, 1);
     return true;
+  }
+
+  /** 局を替えた。前の局で覚えたものは戻ってこない */
+  clear(): void {
+    this.waiting.length = 0;
   }
 }

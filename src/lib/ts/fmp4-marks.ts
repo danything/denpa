@@ -19,10 +19,9 @@
 
 import { ascii, joinBytes } from "@danything/arib/bytes";
 
+import { NON_SYNC } from "./fmp4";
 import { type NalCodec, startable } from "./random-access";
 
-/** sample_flags の sample_is_non_sync_sample */
-const NON_SYNC = 0x10000;
 /** sample_flags の sample_depends_on (2 ビット) */
 const DEPENDS_MASK = 0x03000000;
 const DEPENDS_YES = 0x01000000;

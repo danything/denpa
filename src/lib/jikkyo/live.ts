@@ -7,7 +7,7 @@
  * - 届かない・断られたら 10 秒置く。3 回続けて届かなければ「hub に繋がっていない」にする
  * - 受けたコメントは本文・時刻・流し方と、出どころ (`src`) と独自コメントの `id` だけ
  */
-import { readMail } from "./command";
+import { isOperatorCommand, readMail } from "./command";
 import type { Comment } from "./comments";
 
 /** 出どころの付いたコメント。`src` は `hub`・`nx`・`nicolive` (知らない値は `nx` と同じに扱う) */
@@ -32,7 +32,6 @@ interface LiveEvents {
   odd: (what: string) => void;
 }
 
-/** 差し替えられるもの (単体テストで偽物を渡す) */
 /**
  * 同じ呼び出しに載せる公式のコメントの受け手 (連携している世帯のライブ。`official.ts` の `OfficialReader`)。
  * 端末から denpa のサーバへのロングポーリングを 1 本にするため、公式のぶんも同じ `/api/jikkyo/feed` で受ける
@@ -43,6 +42,7 @@ export interface OfficialPart {
   fail: () => void;
 }
 
+/** 差し替えられるもの (単体テストで偽物を渡す) */
 export interface LiveDeps {
   fetch: (url: string, init: RequestInit) => Promise<Response>;
   now: () => number;
@@ -64,7 +64,7 @@ export function readLiveComment(raw: unknown): LiveComment | null | undefined {
   if (typeof c["at"] !== "number" || typeof c["text"] !== "string")
     return undefined;
   const text = c["text"].trim();
-  if (text === "" || /^\/[a-z]/.test(text)) return null;
+  if (text === "" || isOperatorCommand(text)) return null;
   const style = readMail(c["mail"]);
   const comment: LiveComment = {
     at: c["at"],

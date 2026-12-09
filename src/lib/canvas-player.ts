@@ -34,6 +34,7 @@
 import { CLOCK } from "@danything/arib/pes";
 
 import type { AudioSide } from "#lib/arib.js";
+import { HOLD_ABOVE } from "#lib/live-chase.js";
 import { openCanvas } from "#lib/player/canvas-sink.js";
 import type { RawEngine } from "#lib/raw/engine.js";
 import type { GrabSize, RawInput } from "#lib/raw/messages.js";
@@ -58,7 +59,11 @@ const TARGET = 1;
  * (`raw/worker.ts` の `FOLLOW_PENDING_MOST`・`FOLLOW_BYTES_MOST`) の手前で止める。追っかけで送るのを止めさせる量
  * (`live-chase.ts` の `HOLD_ABOVE`) と同じ。切れたときに続きが届くまで再生し続けられる長さでもある
  */
-const AHEAD: Record<RawInput, number> = { fmp4: 30, mkv: 30, "ts-mpeg2": 20 };
+const AHEAD: Record<RawInput, number> = {
+  fmp4: 30,
+  mkv: 30,
+  "ts-mpeg2": HOLD_ABOVE,
+};
 /** デコードし始める前に渡しておく上限 (バイト)。デコーダを読み終えるまでは、手元の尺で測れない */
 const EARLY_BYTES = 8 * 1024 * 1024;
 /** `bytesPerSecond` で抑えるときも、ここまでは読む (バイト。先頭と最初のキーフレームが入る量) */

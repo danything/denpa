@@ -154,7 +154,7 @@ export class LiveFeed {
     return ws;
   }
 
-  /** 開いた接続の受け口を付け直す (裏で用意した接続をいまの接続にしたとき)。`open` は付けない */
+  /** 接続の受け口を付ける。裏で用意した接続をいまの接続にしたときは付け直す (開き終えているので、`open` は渡されたときだけ付ける) */
   listen(ws: WebSocket, events: LiveSocketEvents, measure: boolean): void {
     if (events.open !== undefined) ws.onopen = () => events.open?.();
     ws.onerror = () => events.error?.();

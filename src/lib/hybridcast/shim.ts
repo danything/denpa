@@ -305,7 +305,14 @@ export function shim(init: ShimInit): void {
   const fire = (xhr: Record<string, unknown>, type: string): void => {
     const event = new ProgressEvent(type);
     const handler = xhr[`on${type}`];
-    if (typeof handler === "function") handler.call(xhr, event);
+    // アプリの `on*` が例外を投げても、本物の XHR と同じく報告して続ける (止めると load・loadend が届かない)
+    if (typeof handler === "function") {
+      try {
+        handler.call(xhr, event);
+      } catch (error) {
+        reportError(error);
+      }
+    }
     (xhr["_target"] as EventTarget).dispatchEvent(event);
   };
   const state4 = (xhr: Record<string, unknown>, ready: number): void => {

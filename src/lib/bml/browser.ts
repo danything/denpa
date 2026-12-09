@@ -220,10 +220,11 @@ function browserSupport(
  * 相対の名前は手がかりにしない (相対は何に対してかが決まっていない)
  */
 function aitUri(args: Value[]): string | null {
-  for (const arg of args) {
-    if (typeof arg === "string" && /^https?:\/\//i.test(arg)) return arg;
-  }
-  return null;
+  const found = args.find(
+    (arg): arg is string => typeof arg === "string" && isRemote(arg),
+  );
+  // `isRemote` は前後の空白を落として見るので、返す URL も落とす
+  return found?.trim() ?? null;
 }
 
 /** 文字列を `Denbun=` の形式に (付属 2 7.10。英数と -_.!~*'() のほかは %XX) */
@@ -231,9 +232,7 @@ function denbun(text: string): Uint8Array {
   let out = "Denbun=";
   for (const byte of encodeEuc(text)) {
     const c = String.fromCharCode(byte);
-    out += /[A-Za-z0-9\-_.!~*'()]/.test(c)
-      ? c
-      : `%${byte.toString(16).padStart(2, "0")}`;
+    out += /[A-Za-z0-9\-_.!~*'()]/.test(c) ? c : `%${hex(byte, 2)}`;
   }
   return new TextEncoder().encode(out);
 }

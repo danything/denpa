@@ -15,13 +15,13 @@
 const MAX_KEYS = 1024;
 
 export class FiredEventMessages {
-  /** 鍵 (message_id。呼ぶ側が部品やグループを足す) → 最後のストリーム記述子に並んでいたバージョン */
+  /** キー (message_id。呼ぶ側が部品やグループを足す) → 最後のストリーム記述子に並んでいたバージョン */
   private readonly versions = new Map<string, Set<number>>();
 
   /**
    * 1 つのストリーム記述子に並んだもの (呼ぶ側が絞ったもの) から、起こすものを届いた順に選ぶ
    *
-   * @param key 覚える単位の鍵。同じ鍵のものを同じ message_id として数える
+   * @param key 覚える単位のキー。同じキーのものを同じ message_id として数える
    */
   pick<T extends { eventMessageId: number }>(
     events: readonly T[],

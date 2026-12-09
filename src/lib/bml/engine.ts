@@ -294,13 +294,18 @@ function looksLikeBml(file: CarouselFile): boolean {
 }
 
 /** JPEG の画像の大きさ (SOF)。描く大きさは render.ts の `jpegSize` */
-function jpegDimensions(
+export function jpegDimensions(
   data: Uint8Array,
 ): { width: number; height: number } | null {
   let at = 2;
   while (at + 9 < data.length) {
     if (data[at] !== 0xff) return null;
     const marker = data[at + 1]!;
+    // マーカーの前に詰め物の 0xFF が続くことがある
+    if (marker === 0xff) {
+      at++;
+      continue;
+    }
     if (
       marker >= 0xc0 &&
       marker <= 0xcf &&
