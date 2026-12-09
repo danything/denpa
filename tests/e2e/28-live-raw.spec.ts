@@ -48,66 +48,78 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
   test("MPEG-2 を選ぶと、エンコードせず放送のままデコードして描き、音も出す", async ({
     page,
     stack,
+    request,
   }) => {
-    const before = ffmpegRuns(stack.liveArgsFile).length;
-    await goto(page, "/live");
-    await page.getByTestId("live-channel").first().click();
-    await expect(page.getByTestId("live-title")).toBeVisible();
-    await chooseRaw(page);
-
-    const canvas = page.getByTestId("live-raw");
-    await expect(canvas).toBeVisible({ timeout: 30_000 });
-    // 切り替えに選んだものが出る
-    await expect(page.getByTestId("live-codec")).toContainText("MPEG-2");
-
-    // **コマが進む。** 1 秒に 60 枚 (フィールドごと) 描くので、数秒で数十は進む
-    const shown = async () =>
-      Number((await canvas.getAttribute("data-shown")) ?? 0);
-    await expect.poll(shown, { timeout: 30_000 }).toBeGreaterThan(10);
-    const first = await shown();
-    await expect.poll(shown, { timeout: 15_000 }).toBeGreaterThan(first + 10);
-
-    // **音もデコードできている** (WASM の AAC デコーダが ADTS をデコードした)
-    await expect
-      .poll(
-        async () => Number((await canvas.getAttribute("data-audio")) ?? 0),
-        { timeout: 15_000 },
-      )
-      .toBeGreaterThan(0);
-
-    // **映像が動いている。** 縞が流れるので、時間をおいて撮った 2 枚は違う
-    const one = await canvas.screenshot();
-    await expect(async () => {
-      const two = await canvas.screenshot();
-      expect(two.equals(one)).toBe(false);
-    }).toPass({ timeout: 10_000 });
-
-    // 再生中になり、止める・再開するも繋がっている (再開は放送の今から)
-    await expect(page.getByTestId("live-status")).toHaveCount(0);
-    const play = page.getByTestId("live-play");
-    // 操作バーは触らないと引っ込む (`ControlBar`)。動かして出してから押す
-    await wakeControls(page, "live-frame");
-    await play.click();
-    await expect(play).toHaveAttribute("aria-label", "再生");
-    await wakeControls(page, "live-frame");
-    await play.click();
-    await expect(play).toHaveAttribute("aria-label", "一時停止");
-    const resumed = await shown();
-    await expect.poll(shown, { timeout: 15_000 }).toBeGreaterThan(resumed + 10);
-
     /*
-     * **エンコードする ffmpeg は起こさない。** 起きるのは字幕だけを描く 1 本で、放送の時刻のまま
-     * 出させる (`-copyts`。`server/captions.ts` の `rawCaptionArgs`)。
-     *
-     * 見るのは**MPEG-2 のままでリクエストしたあと**にエンコードし始めていないこと
+     * 偽の放送の PMT に字幕の ES を載せる。無ければ字幕を写す ffmpeg を起動しない (`server/captions.ts` の `PsiHead`)。
+     * 載せたままだと、同じ偽の放送を使うデータ放送の E2E を乱す (`Knobs.captions`)
      */
-    const runs = ffmpegRuns(stack.liveArgsFile).slice(before);
-    const captions = runs.findIndex((run) => run.includes("-copyts"));
-    expect(captions).toBeGreaterThanOrEqual(0);
-    const baked = runs
-      .slice(captions)
-      .some((run) => run.includes("libx264") || run.includes("libsvtav1"));
-    expect(baked).toBe(false);
+    await request.post(`${stack.agentUrl}/__control/captions?on=1`);
+    try {
+      const before = ffmpegRuns(stack.liveArgsFile).length;
+      await goto(page, "/live");
+      await page.getByTestId("live-channel").first().click();
+      await expect(page.getByTestId("live-title")).toBeVisible();
+      await chooseRaw(page);
+
+      const canvas = page.getByTestId("live-raw");
+      await expect(canvas).toBeVisible({ timeout: 30_000 });
+      // 切り替えに選んだものが出る
+      await expect(page.getByTestId("live-codec")).toContainText("MPEG-2");
+
+      // **コマが進む。** 1 秒に 60 枚 (フィールドごと) 描くので、数秒で数十は進む
+      const shown = async () =>
+        Number((await canvas.getAttribute("data-shown")) ?? 0);
+      await expect.poll(shown, { timeout: 30_000 }).toBeGreaterThan(10);
+      const first = await shown();
+      await expect.poll(shown, { timeout: 15_000 }).toBeGreaterThan(first + 10);
+
+      // **音もデコードできている** (WASM の AAC デコーダが ADTS をデコードした)
+      await expect
+        .poll(
+          async () => Number((await canvas.getAttribute("data-audio")) ?? 0),
+          { timeout: 15_000 },
+        )
+        .toBeGreaterThan(0);
+
+      // **映像が動いている。** 縞が流れるので、時間をおいて撮った 2 枚は違う
+      const one = await canvas.screenshot();
+      await expect(async () => {
+        const two = await canvas.screenshot();
+        expect(two.equals(one)).toBe(false);
+      }).toPass({ timeout: 10_000 });
+
+      // 再生中になり、止める・再開するも繋がっている (再開は放送の今から)
+      await expect(page.getByTestId("live-status")).toHaveCount(0);
+      const play = page.getByTestId("live-play");
+      // 操作バーは触らないと引っ込む (`ControlBar`)。動かして出してから押す
+      await wakeControls(page, "live-frame");
+      await play.click();
+      await expect(play).toHaveAttribute("aria-label", "再生");
+      await wakeControls(page, "live-frame");
+      await play.click();
+      await expect(play).toHaveAttribute("aria-label", "一時停止");
+      const resumed = await shown();
+      await expect
+        .poll(shown, { timeout: 15_000 })
+        .toBeGreaterThan(resumed + 10);
+
+      /*
+       * **エンコードする ffmpeg は起こさない。** 起きるのは字幕だけを描く 1 本で、放送の時刻のまま
+       * 出させる (`-copyts`。`server/captions.ts` の `rawCaptionArgs`)。
+       *
+       * 見るのは**MPEG-2 のままでリクエストしたあと**にエンコードし始めていないこと
+       */
+      const runs = ffmpegRuns(stack.liveArgsFile).slice(before);
+      const captions = runs.findIndex((run) => run.includes("-copyts"));
+      expect(captions).toBeGreaterThanOrEqual(0);
+      const baked = runs
+        .slice(captions)
+        .some((run) => run.includes("libx264") || run.includes("libsvtav1"));
+      expect(baked).toBe(false);
+    } finally {
+      await request.post(`${stack.agentUrl}/__control/captions?on=0`);
+    }
   });
 
   test("局を変えても MPEG-2 のまま、新しい局の映像が出る", async ({ page }) => {

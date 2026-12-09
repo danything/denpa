@@ -35,6 +35,7 @@ import {
   peekPmt,
   PmtPeek,
   pmtVideo,
+  PsiHead,
   rawCaptionArgs,
   textFrame,
   TrackList,
@@ -322,6 +323,92 @@ describe("PMT で字幕の本数を見る", () => {
     const parts = [packetize(VIDEO_PID, new Uint8Array(10)), head([])];
     await peekPmt(chunksOf(parts), SERVICE, 1_000, () => seen++);
     expect(seen).toBe(2);
+  });
+});
+
+/**
+ * **放送のままの経路で、字幕の ffmpeg の入力の先頭に PAT と PMT を置く** (`PsiHead`。#3619)。
+ * ffmpeg は入力を探る間に PMT を読めないと、字幕を持つ局でも `0:p:X:s:0` を指定できずに終了する
+ */
+describe("PsiHead", () => {
+  /** TS をパケットに分けて渡す */
+  function feedAll(psi: PsiHead, ts: Uint8Array): void {
+    for (let at = 0; at + 188 <= ts.length; at += 188)
+      psi.feedPacket(ts.subarray(at, at + 188));
+  }
+
+  /** 字幕の ES を `count` 本並べる */
+  function captionEs(count: number): [number, number, number[]][] {
+    return Array.from({ length: count }, (_, i) => [
+      0x06,
+      0x130 + i,
+      captionDescriptors(0x30 + (i % 8)),
+    ]);
+  }
+
+  test("PAT と PMT を読むまでは何も無い", () => {
+    const psi = new PsiHead(SERVICE);
+    expect(psi.head).toBeNull();
+    expect(psi.captions).toBeNull();
+    // PAT だけでは足りない
+    feedAll(psi, packetize(0x0000, patSection([[SERVICE, PMT_PID]])));
+    feedAll(psi, packetize(VIDEO_PID, new Uint8Array(10)));
+    expect(psi.head).toBeNull();
+    expect(psi.captions).toBeNull();
+  });
+
+  test("先頭は PAT、続いて PMT。読み直すと同じ局と字幕の本数になる", () => {
+    const psi = new PsiHead(SERVICE);
+    feedAll(psi, head(captionEs(1)));
+    expect(psi.captions).toBe(1);
+    const out = psi.head!;
+    // PAT (PID 0) が先頭で、セクションの始まりの印が立っている
+    expect(out[0]).toBe(0x47);
+    expect(((out[1]! & 0x1f) << 8) | out[2]!).toBe(0);
+    expect(out[1]! & 0x40).toBe(0x40);
+    expect(((out[189]! & 0x1f) << 8) | out[190]!).toBe(PMT_PID);
+    const again = new PsiHead(SERVICE);
+    feedAll(again, out);
+    expect(again.captions).toBe(1);
+    expect(again.head).toEqual(out);
+  });
+
+  test("188 バイトに収まらない PMT も、複数のパケットに分けて置く", () => {
+    const psi = new PsiHead(SERVICE);
+    feedAll(psi, head(captionEs(30)));
+    expect(psi.captions).toBe(30);
+    const out = psi.head!;
+    expect(out.length).toBeGreaterThan(188 * 2);
+    expect(out.length % 188).toBe(0);
+    const again = new PsiHead(SERVICE);
+    feedAll(again, out);
+    expect(again.captions).toBe(30);
+  });
+
+  test("字幕の無い PMT なら 0。PMT が変われば新しいほうを置く", () => {
+    const psi = new PsiHead(SERVICE);
+    feedAll(psi, head([]));
+    expect(psi.captions).toBe(0);
+    feedAll(psi, head(captionEs(1)));
+    expect(psi.captions).toBe(1);
+  });
+
+  /** 放送のままの経路が字幕の ffmpeg を起動するか決める (`Session.runRaw`) */
+  test("PMT を読むまで決めず、字幕が無ければ起動しない。番組が替わって字幕が付けば起動する", () => {
+    const psi = new PsiHead(SERVICE);
+    expect(psi.captionStart(0)).toBeNull();
+    feedAll(psi, head([]));
+    expect(psi.captionStart(0)).toBe(false);
+    feedAll(psi, head(captionEs(1)));
+    expect(psi.captionStart(0)).toEqual(psi.head!);
+    // 2 本目は無い
+    expect(psi.captionStart(1)).toBe(false);
+  });
+
+  test("ほかの局の PMT は置かない", () => {
+    const psi = new PsiHead(SERVICE + 1);
+    feedAll(psi, head(captionEs(1)));
+    expect(psi.head).toBeNull();
   });
 });
 
