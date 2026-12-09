@@ -174,9 +174,12 @@ export function autoCodec(o: {
         o.live.includes(format) ||
         (format === "hevc" && o.broadcast === "hevc")),
   );
-  // 外と互換モードは `live` の順 (GPU が先)。放送のまま (互換モードの MPEG-2) は今までどおり最後
-  const rank = (format: LiveFormat) =>
-    format === "raw" ? o.live.length : o.live.indexOf(format);
+  // 外と互換モードは `live` の順 (GPU が先)。`live` に無い形式 (4K の局の H.265 と、互換モードの MPEG-2) は
+  // `live` のあとに、`autoOrder` の順で並べる
+  const rank = (format: LiveFormat) => {
+    const at = format === "raw" ? -1 : o.live.indexOf(format);
+    return at === -1 ? o.live.length + order.indexOf(format) : at;
+  };
   const first = o.indoor
     ? listed[0]
     : [...listed].sort((a, b) => rank(a) - rank(b))[0];
