@@ -299,12 +299,13 @@
    */
   function openRecording(rec: Rec): void {
     const notes: DetailNote[] = [];
-    // error 列に入るのは**録画そのものの失敗だけ**。エンコードの理由は encode_error
-    if (rec.state === "failed" && rec.error) {
+    // error 列に入るのは**録画そのものの失敗だけ** (消しても残る)。削除の理由は deleted_reason、エンコードの理由は encode_error。
+    // 失敗してから消した録画は両方出す
+    if (rec.error) {
       notes.push({ title: "録画に失敗しました", text: rec.error });
     }
-    if (rec.deleted_at !== null && rec.error) {
-      notes.push({ title: "削除された理由", text: rec.error });
+    if (rec.deleted_at !== null && rec.deleted_reason) {
+      notes.push({ title: "削除された理由", text: rec.deleted_reason });
     }
     if (rec.encode_error) {
       notes.push({ title: "エンコードに失敗しました", text: rec.encode_error });

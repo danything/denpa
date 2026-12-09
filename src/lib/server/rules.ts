@@ -10,6 +10,7 @@ import {
   lt,
   ne,
   or,
+  type SQL,
 } from "drizzle-orm";
 
 import { genreMatches } from "#lib/arib.js";
@@ -33,11 +34,13 @@ import {
   type Taken,
 } from "./episode";
 import {
+  deletedRecordings,
   hasVideo,
   HELD_STATES,
   MANUAL_PRIORITY,
   programs as programTable,
   recordedHistory,
+  recordedRecording,
   recordings,
   reservations,
   rules as ruleTable,
@@ -511,23 +514,39 @@ const TAKEN_WINDOW = 30 * 24 * 60 * 60 * 1000;
  * これが無いと、いちばん早い放送を録り終えた途端 (番組表の「これから」から
  * 抜けた途端)、次の再放送が「いちばん早い放送」に繰り上がって録れてしまう。
  *
- * **失敗した録画は数えない。** 再放送は録り直す好機。消したものは数える
- * (観て消したものをまた録っても困る)
+ * **失敗した録画は数えない** (消したあとも)。再放送は録り直す好機。録れてから消したものは数える
+ * (観て消したものをまた録っても困る)。行を消したあとは控え (`deleted_recordings`) から読む
  */
 function recordedEpisodes(at: number): Taken {
   return takenOf(
-    orm()
+    recordedRows(
+      gt(recordings.start_at, at - TAKEN_WINDOW),
+      gt(deletedRecordings.start_at, at - TAKEN_WINDOW),
+    ),
+  );
+}
+
+/**
+ * **録れた録画の行と、消した録画の控えを足して、放送の順に並べる。** 録画の行は録れたもの ({@link recordedRecording}) だけ。
+ * 控えは録れた録画しか持たないので、渡した条件だけで引く。
+ * 並べるのは、`episode.firstAirings` が先に見つけた回を使うため
+ */
+function recordedRows(
+  inRecordings: SQL | undefined,
+  inTombstones: SQL | undefined,
+): TakenRow[] {
+  return [
+    ...orm()
       .select(TAKEN_COLUMNS)
       .from(recordings)
-      .where(
-        and(
-          gt(recordings.start_at, at - TAKEN_WINDOW),
-          ne(recordings.state, "failed"),
-        ),
-      )
-      .orderBy(recordings.start_at)
+      .where(and(inRecordings, recordedRecording()))
       .all(),
-  );
+    ...orm()
+      .select(TOMBSTONE_COLUMNS)
+      .from(deletedRecordings)
+      .where(inTombstones)
+      .all(),
+  ].sort((a, b) => a.start_at - b.start_at);
 }
 
 /** 「録ってある回」として録画から読む列 */
@@ -540,17 +559,28 @@ const TAKEN_COLUMNS = {
   service_name: recordings.service_name,
 };
 
+/** 「録ってある回」として消した録画の控えから読む列 (`TAKEN_COLUMNS` と同じ形) */
+const TOMBSTONE_COLUMNS = {
+  name: deletedRecordings.name,
+  description: deletedRecordings.description,
+  extended: deletedRecordings.extended,
+  series_episode: deletedRecordings.series_episode,
+  start_at: deletedRecordings.start_at,
+  service_name: deletedRecordings.service_name,
+};
+
+/** 「録ってある回」として読む 1 行 (`TAKEN_COLUMNS`・`TOMBSTONE_COLUMNS`) */
+interface TakenRow {
+  name: string;
+  description: string;
+  extended: Record<string, string> | null;
+  series_episode: number | null;
+  start_at: number;
+  service_name: string;
+}
+
 /** 録画の行を回に。番組表の番組と同じ読み方をする (録画は録ったときのタイトル・概要・詳細を持っている) */
-function takenOf(
-  rows: {
-    name: string;
-    description: string;
-    extended: Record<string, string> | null;
-    series_episode: number | null;
-    start_at: number;
-    service_name: string;
-  }[],
-): Taken {
+function takenOf(rows: TakenRow[]): Taken {
   return rows.flatMap(({ start_at, service_name, ...described }) => {
     const episode = episodeOf(described);
     return episode === null ? [] : [{ episode, start_at, service_name }];
@@ -584,7 +614,8 @@ function historyEpisodes(): Taken {
  * **当たった放送と同じシリーズの録画** (「前の回は録らない」の相手。`episode.earlierAirings`)。
  * **期間で切らない。** 1 期を数か月前に録り終え、2 期の頃に別の局で 1 期が流れる、を外したい。
  * 全部の録画を読むと録画の数だけ重くなるので、当たった放送のシリーズ名 (`recordings.series`) で引く (索引 `recordings_series`)。
- * 同じシリーズかは `earlierAirings` が回の読み方で決める。失敗した録画は数えない。消したもの (行が残っている間) は数える。
+ * 同じシリーズかは `earlierAirings` が回の読み方で決める。失敗した録画は数えない。録れてから消したものは、
+ * 行を消したあとも控え (`deleted_recordings`。索引 `deleted_recordings_series`) が残っている間は数える。
  *
  * **列に入りうる名前を全部引く** (`seriesNames`)。列は録ったときの決め方のままで、決め方を変える前の
  * `parseTitle` の名前・枠の名前 (`アニメ　`) を外した名前・そのとき学んでいた先頭で切った名前のどれかが入っている。
@@ -599,18 +630,13 @@ function seriesEpisodes(list: readonly Described[]): Taken {
   // SQLite の引数の数には上限がある。シリーズ名は多くても数百なので、刻んで引く
   const all = [...names];
   for (let i = 0; i < all.length; i += 500) {
+    const chunk = all.slice(i, i + 500);
     taken.push(
       ...takenOf(
-        orm()
-          .select(TAKEN_COLUMNS)
-          .from(recordings)
-          .where(
-            and(
-              inArray(recordings.series, all.slice(i, i + 500)),
-              ne(recordings.state, "failed"),
-            ),
-          )
-          .all(),
+        recordedRows(
+          inArray(recordings.series, chunk),
+          inArray(deletedRecordings.series, chunk),
+        ),
       ),
     );
   }
@@ -883,23 +909,20 @@ export function duplicateAtStart(recordingId: number): string | null {
     if (others.length > 0) return null;
   }
 
-  const rows = orm()
-    .select(TAKEN_COLUMNS)
-    .from(recordings)
-    .where(
-      and(
-        lt(recordings.id, recording.id),
-        gt(recordings.start_at, recording.start_at - TAKEN_WINDOW),
-        ne(recordings.state, "failed"),
-        recording.program_id === null
-          ? undefined
-          : or(
-              isNull(recordings.program_id),
-              ne(recordings.program_id, recording.program_id),
-            ),
-      ),
-    )
-    .all();
+  // 控え (消した録画) は、どれもこの録画より先に録り始めて行まで消したものなので、id と番組では絞らない
+  const rows = recordedRows(
+    and(
+      lt(recordings.id, recording.id),
+      gt(recordings.start_at, recording.start_at - TAKEN_WINDOW),
+      recording.program_id === null
+        ? undefined
+        : or(
+            isNull(recordings.program_id),
+            ne(recordings.program_id, recording.program_id),
+          ),
+    ),
+    gt(deletedRecordings.start_at, recording.start_at - TAKEN_WINDOW),
+  );
   const airing: Airing = {
     id: recording.program_id ?? -recording.id,
     name: recording.name,

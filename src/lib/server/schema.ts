@@ -751,7 +751,8 @@ export const recordings = sqliteTable(
     /** 録り終えた時刻。NULL なら**まだチューナーを使っている**。「録画中かどうか」を文字列で持たないための、ただ一つの事実 */
     finished_at: integer("finished_at"),
     /**
-     * 録画そのものが失敗した理由。消したときは削除の理由も入る。
+     * 録画そのものが失敗した理由。**消しても書き換えない** (削除の理由は `deleted_reason`)。
+     * 入っていない録画が「録れた」録画 ({@link recordedRecording})。
      * **エンコードの失敗はここに書かない** (encode_jobs.error が持っている)
      */
     error: text("error"),
@@ -775,8 +776,10 @@ export const recordings = sqliteTable(
     duration_ms: integer("duration_ms"),
     /** エンコードしたもののコマ数 (30/60。本編の映像から測ったもの)。未エンコード・fps 記録前の古い行は NULL */
     fps: integer("fps"),
-    /** 消した時刻 (denpa から、または外から)。行は履歴として残す */
+    /** 消した時刻 (denpa から、または外から)。行は 14 日残し、消すときに録れた録画は控え (`deleted_recordings`) に写す */
     deleted_at: integer("deleted_at"),
+    /** 消したときの理由 (「手動削除」「端末から削除」「保存先から消えていました」)。`deleted_at` と一緒に立て、一緒に下ろす */
+    deleted_reason: text("deleted_reason"),
     created_at: integer("created_at").notNull(),
     updated_at: integer("updated_at").notNull(),
     /**
@@ -849,6 +852,44 @@ export const recordings = sqliteTable(
     index("recordings_program").on(t.program_id),
     // ルールの「前の回は録らない」は、当たった放送のシリーズ名で期間を切らずに引く (`rules.seriesEpisodes`)
     index("recordings_series").on(t.series),
+  ],
+);
+
+/**
+ * **録れた録画** (録画中も入る)。ルールの「録ってある回」と「denpa の 1 年」の数が使う。
+ * 消したかどうかは見ない (観て消した回をまた録らない)。失敗した録画は、消したあとも入らない。
+ * `rule-list.ts` の生 SQL は同じ条件を `v.error IS NULL` で書いている
+ */
+export function recordedRecording() {
+  return sql`${recordings.error} IS NULL`;
+}
+
+/**
+ * **消した録画の控え**。消した録画の行は 14 日で消す (`files.pruneHistory`) が、ルールの「録ってある回」(30 日) と
+ * 「denpa の 1 年」の数はそれより長く要るので、行を消すときに録れた録画だけをここに写す。
+ * 持つのは回を読む列 (`episode.episodeOf`) と年の数に要る列だけ。
+ * 写すのは行を消すときだけなので、同じ録画が `recordings` と両方に出ることはない。
+ * 放送か観終えた時刻のどちらか新しいほうから 400 日で消す (`files.TOMBSTONE_RETENTION`)
+ */
+export const deletedRecordings = sqliteTable(
+  "deleted_recordings",
+  {
+    /** 元の録画の id (`recordings` は AUTOINCREMENT なので使い回されない) */
+    id: integer("id").primaryKey(),
+    service_name: text("service_name").notNull().default(""),
+    name: text("name").notNull(),
+    series: text("series").notNull().default(""),
+    description: text("description").notNull().default(""),
+    extended: json("extended", record),
+    series_episode: integer("series_episode"),
+    start_at: integer("start_at").notNull(),
+    /** 録れた長さ (ms)。`coalesce(duration_ms, end_at - start_at)` を 0 以上にしたもの */
+    length_ms: integer("length_ms").notNull(),
+    watched_at: integer("watched_at"),
+  },
+  (t) => [
+    index("deleted_recordings_start").on(t.start_at),
+    index("deleted_recordings_series").on(t.series),
   ],
 );
 

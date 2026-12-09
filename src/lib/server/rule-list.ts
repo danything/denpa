@@ -6,12 +6,12 @@ import {
   inArray,
   isNull,
   lte,
-  ne,
   sql,
 } from "drizzle-orm";
 
 import { now, orm } from "./db";
 import {
+  recordedRecording,
   recordings,
   reservations,
   rules as ruleTable,
@@ -90,16 +90,17 @@ export function listRules(): RuleRow[] {
         string | null
       >`(SELECT s.name FROM reservations r JOIN services s ON s.id = r.service_id
                 WHERE r.rule_id = ${RULE} AND ${PENDING} ORDER BY r.start_at LIMIT 1)`,
+      // 録れた録画は `v.error IS NULL` で、`schema.recordedRecording` と同じ条件。別名 `v` の上で書くので、式は使い回せない
       recordings:
         sql<number>`(SELECT COUNT(*) FROM recordings v JOIN reservations r ON r.id = v.reservation_id
-                WHERE r.rule_id = ${RULE} AND v.state != 'failed' AND v.deleted_at IS NULL)`.mapWith(
+                WHERE r.rule_id = ${RULE} AND v.error IS NULL AND v.deleted_at IS NULL)`.mapWith(
           Number,
         ),
       last_recorded_at: sql<
         number | null
       >`(SELECT MAX(v.start_at) FROM recordings v
                 JOIN reservations r ON r.id = v.reservation_id
-                WHERE r.rule_id = ${RULE} AND v.state != 'failed')`,
+                WHERE r.rule_id = ${RULE} AND v.error IS NULL)`,
     })
     .from(ruleTable)
     .orderBy(desc(ruleTable.id))
@@ -140,7 +141,7 @@ export function ruleSummary(at = now()): RuleSummary {
     .from(recordings)
     .where(
       and(
-        ne(recordings.state, "failed"),
+        recordedRecording(),
         gt(recordings.start_at, at - WEEK),
         lte(recordings.start_at, at),
       ),

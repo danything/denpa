@@ -155,13 +155,13 @@ export function nearNewYear(ms: number): boolean {
 export interface YearSummary {
   /** 数えた年 (去年) */
   year: number;
-  /** 録画した本数 (失敗したものは入れない。あとで消したものは入れる) */
+  /** 録画した本数 (失敗したものは、あとで消しても入れない。録れてからあとで消したものは入れる) */
   recorded: number;
   /** 録画した長さの合計 (ms) */
   recordedMs: number;
   /** いちばん録った局。録画が無ければ null */
   topRecorded: string | null;
-  /** 観終えた録画の本数 */
+  /** 観終えた録画の本数 (録画した本数と同じく、失敗したものは入れず、あとで消したものは入れる) */
   watched: number;
   /** 観終えた録画がいちばん多い局。無ければ null */
   topWatched: string | null;

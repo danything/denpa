@@ -128,13 +128,15 @@ describe("0039_agent-channels", () => {
         retimed_at: null,
       })),
     );
-    // 上げたあとの録画には、録ったエージェントの列 (0040) と取り込んだ元の TS の列 (0049) が null で、保存先に置くのを待っている印 (0058) が 0 で足される
+    // 上げたあとの録画には、録ったエージェントの列 (0040)・取り込んだ元の TS の列 (0049)・削除の理由 (0059) が null で、
+    // 保存先に置くのを待っている印 (0058) が 0 で足される
     expect(rows(after, "recordings")).toEqual(
       before.recordings.map((row) => ({
         ...row,
         agent_id: null,
         imported_ts: null,
         place_pending: 0,
+        deleted_reason: null,
       })),
     );
     expect(rows(after, "services")).toEqual(

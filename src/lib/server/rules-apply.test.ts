@@ -23,6 +23,7 @@ const { shareKey } = await import("./agent-channels");
 const { applyRules, keepsReservation, previewSkips, RULE_RETRACT_GRACE } =
   await import("./rules");
 const {
+  deletedRecordings,
   programs,
   recordedHistory,
   recordings,
@@ -36,6 +37,7 @@ const HOUR = 60 * 60 * 1000;
 
 function clear(): void {
   orm().delete(recordings).run();
+  orm().delete(deletedRecordings).run();
   orm().delete(recordedHistory).run();
   orm().delete(reservationTable).run();
   orm().delete(programs).run();
@@ -706,6 +708,49 @@ describe("同じ回は最初の放送だけ録る", () => {
     expect(applyRules()).toMatchObject({ created: 0 });
   });
 
+  test("失敗してから消した回は録ってある回にせず、再放送を録る", () => {
+    withBs();
+    rule(1, "テストアニメ", true, 1, true);
+    orm()
+      .insert(recordings)
+      .values({
+        service_id: SERVICE,
+        service_name: "TOKYO MX1",
+        name: "[新]テストアニメ #1「はじまり」",
+        start_at: base - DAY,
+        end_at: base - DAY + HOUR,
+        finished_at: base - DAY + HOUR,
+        error: "チューナーが切れました",
+        deleted_at: base - HOUR,
+        deleted_reason: "手動削除",
+        created_at: now(),
+        updated_at: now(),
+      })
+      .run();
+    on(BS11, 11, "テストアニメ #1「はじまり」", DAY);
+
+    applyRules();
+    expect(reservations().map((r) => r.program_id)).toEqual([11]);
+  });
+
+  test("録れてから消した回は、行を消したあとも控えから録ってある回として見る", () => {
+    withBs();
+    rule(1, "テストアニメ", true, 1, true);
+    orm()
+      .insert(deletedRecordings)
+      .values({
+        id: 1,
+        service_name: "TOKYO MX1",
+        name: "[新]テストアニメ #1「はじまり」",
+        start_at: base - 20 * DAY,
+        length_ms: HOUR,
+      })
+      .run();
+    on(BS11, 11, "テストアニメ #1「はじまり」", DAY);
+
+    expect(applyRules()).toMatchObject({ created: 0 });
+  });
+
   test("タイトルに話数が無くても、録画の概要の話数で録った回を見つける", () => {
     withBs();
     rule(1, "薬屋のひとりごと", true, 1, true);
@@ -1128,6 +1173,28 @@ describe("前の回は録らない", () => {
 
     applyRules();
     expect(reservations().map((r) => r.program_id)).toEqual([13, 21]);
+  });
+
+  test("行を消した録画も、控えが残っている間は前の回の相手にする", () => {
+    reset();
+    sub(400211, "BS11", "BS09_0", "BS");
+    rule(1, "テストアニメ", true, 1, false, true);
+    orm()
+      .insert(deletedRecordings)
+      .values({
+        id: 1,
+        service_name: "TOKYO MX1",
+        name: "テストアニメ #12",
+        series: "テストアニメ",
+        start_at: base - 90 * DAY,
+        length_ms: HOUR,
+      })
+      .run();
+    on(400211, 5, "テストアニメ #5");
+    program(13, "テストアニメ #13", DAY);
+
+    applyRules();
+    expect(reservations().map((r) => r.program_id)).toEqual([13]);
   });
 
   test("録画の列が決め方を変える前の名前でも引く (枠の名前つき・回のタイトルつき・学んだ先頭)", () => {

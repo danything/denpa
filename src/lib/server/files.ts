@@ -36,7 +36,9 @@ import { removeSidecars, SIDECAR_SUFFIXES } from "./metadata";
 import {
   clips,
   cmMaterials,
+  deletedRecordings,
   encodeJobs,
+  recordedRecording,
   recordings,
   reservations,
 } from "./schema";
@@ -72,7 +74,7 @@ export function deleteRecordingFiles(
 
 /**
  * 録画の行を削除済みにし、字幕のインデックスと切り抜きからの行き先を外す (`deleteRecordingFiles`・`retireMissing`)。
- * 失敗した録画を消したときに理由を上書きすると、なぜ失敗したのかが分からなくなるので、元の理由があるならそちらを残す
+ * 理由は `deleted_reason` に書き、`error` (録画そのものの失敗) には触らない。失敗した録画は、消したあとも「録れた」録画に入らない
  */
 function markDeleted(id: number, reason: string): void {
   orm()
@@ -83,7 +85,7 @@ function markDeleted(id: number, reason: string): void {
       hevc_path: null,
       alt_path: null,
       ts_path: null,
-      error: sql`COALESCE(NULLIF(${recordings.error}, ''), ${reason})`,
+      deleted_reason: reason,
       updated_at: now(),
     })
     .where(eq(recordings.id, id))
@@ -375,7 +377,7 @@ function restoreFound(): number {
         hevc_path: secondary("hevc"),
         alt_path: secondary("h264"),
         deleted_at: null,
-        error: sql`NULLIF(${recordings.error}, ${MISSING})`,
+        deleted_reason: null,
         updated_at: now(),
       })
       .where(eq(recordings.id, row.id))
@@ -576,10 +578,16 @@ function walk(
 }
 
 /**
+ * 消した録画の控え (`deleted_recordings`) を残す間。放送か観終えた時刻のどちらか新しいほうから数える。
+ * ルールの「録ってある回」(30 日) と、1 月 1〜7 日に出す「denpa の 1 年」(前の年の 1 月 1 日まで遡る) の両方に足りる長さ
+ */
+const TOMBSTONE_RETENTION = 400 * 24 * 60 * 60 * 1000;
+
+/**
  * 古い履歴を捨てる。
  *
  * 残すのは「録れたか」を後から確かめるためだけなので、期限を切って消す。
- * 対象は**終わった予約**と**消した録画の行**だけ。ファイルが残っているものには
+ * 対象は**終わった予約**と**消した録画の行**と、消した録画の控えだけ。ファイルが残っているものには
  * 触らない (消すかどうかは人が決める)。
  */
 export function pruneHistory(): {
@@ -618,17 +626,59 @@ export function pruneHistory(): {
       ),
   );
 
-  // 実体はもう無い (deleted_at が立つときに消してある)
-  const droppedRecordings = affected(
-    orm()
-      .delete(recordings)
-      .where(
-        and(
-          isNotNull(recordings.deleted_at),
-          lt(recordings.deleted_at, cutoff),
-        ),
-      ),
+  /*
+   * 実体はもう無い (deleted_at が立つときに消してある)。**録れた録画は、行を消す前に控え (`deleted_recordings`) に写す。**
+   * ルールの「録ってある回」と「denpa の 1 年」の数は 14 日より長く要るため。失敗した録画は写さない。
+   * 写すのと消すのは 1 つのトランザクションでする。途中で落ちても、控えと行の両方にある録画も、どちらにも無い録画も作らない
+   */
+  const expired = and(
+    isNotNull(recordings.deleted_at),
+    lt(recordings.deleted_at, cutoff),
   );
+  const droppedRecordings = orm().transaction((tx) => {
+    tx.insert(deletedRecordings)
+      .select(
+        tx
+          .select({
+            id: recordings.id,
+            service_name: recordings.service_name,
+            name: recordings.name,
+            series: recordings.series,
+            description: recordings.description,
+            extended: recordings.extended,
+            series_episode: recordings.series_episode,
+            start_at: recordings.start_at,
+            length_ms:
+              sql<number>`max(coalesce(${recordings.duration_ms}, ${recordings.end_at} - ${recordings.start_at}), 0)`.as(
+                "length_ms",
+              ),
+            watched_at: recordings.watched_at,
+          })
+          .from(recordings)
+          .where(
+            and(
+              expired,
+              recordedRecording(),
+              // 録画中の行は消さない (`removeRecording` が断り、照合と保存先の切り替えは保存先に置いた録り終えた行だけを見る) ので、
+              // ここで外れる行は無い。「denpa の 1 年」と同じく、録り終えた録画だけを数える印として書いておく
+              isNotNull(recordings.finished_at),
+            ),
+          ),
+      )
+      .run();
+    return affected(tx.delete(recordings).where(expired));
+  });
+
+  // 控えは、放送か観終えた時刻のどちらか新しいほうから期限を切る
+  orm()
+    .delete(deletedRecordings)
+    .where(
+      lt(
+        sql`max(${deletedRecordings.start_at}, coalesce(${deletedRecordings.watched_at}, 0))`,
+        now() - TOMBSTONE_RETENTION,
+      ),
+    )
+    .run();
 
   // 録画の行を消したら、ぶら下がっていたエンコードの記録も要らない
   orm()
