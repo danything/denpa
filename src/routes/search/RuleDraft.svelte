@@ -30,7 +30,7 @@
   };
 
   /** 人が取り消した回で、保存すると引き取って録るときの言葉 (`rule-preview.ts` の `declined`。下見の行と検索の結果の行) */
-  export const DECLINED_LABEL = "録る (保存すると取り消しを戻す)";
+  export const DECLINED_LABEL = "録る (取り消し済み・保存すると戻す)";
 
   /** 条件から外れたのに録る理由 (下見の行に添える。`rule-preview.ts` の `kept`) */
   export const KEPT_LABEL: Record<NonNullable<PreviewRow["kept"]>, string> = {
