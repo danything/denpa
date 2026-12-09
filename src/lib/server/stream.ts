@@ -81,7 +81,7 @@ export function sideOutput(): SideOutput {
   server.on("error", finish);
   server.listen(url);
   /*
-   * **ffmpeg を起こせなかったら閉じる。** 起こしたら同じ流れのまま `read` を呼ぶ決まり (上) なので、
+   * **ffmpeg を起こせなかったら閉じる。** 起こしたら同じストリームのまま `read` を呼ぶ決まり (上) なので、
    * 次の周回までに呼ばれていなければ、起こすところで例外になっている (`Bun.spawn` が ffmpeg を見つけられないなど)。
    * 閉じないと、名前付きパイプが待ち受けたまま残る
    */

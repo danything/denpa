@@ -6,7 +6,7 @@
  *   (どれもリトルエンディアン)。サーバは返したら切る
  * - 「2」の付くコマンドは本文の先頭に `WORD ver` を送り、応答の先頭にも `WORD ver` が付く。サーバはリクエストした ver で書く
  * - 構造体は先頭に `DWORD 全体の長さ` (長さの欄を含む)、配列は `DWORD 全体の長さ` + `DWORD 件数`。**長さで飛ばせるので、
- *   後ろに知らない欄が増えても読める** ({@link Reader})
+ *   後ろに未対応の欄が増えても読める** ({@link Reader})
  * - 文字列は `DWORD 長さ` + UTF-16LE + NUL、時刻は `SYSTEMTIME` (WORD ×8) で日本時間の壁時計
  * - 認証は無い。EpgTimerSrv のアクセス制御 (`TCPAccessControlList`) から外れた IP は、受けてすぐ何も返さずに切られる
  *
@@ -90,7 +90,7 @@ const utf16 = new TextDecoder("utf-16le");
 
 /**
  * 応答を先頭から読む。構造体と配列の中では、その終わりを越えて読まない
- * ({@link struct}・{@link array})。読み終えたら終わりまで飛ばすので、後ろに知らない欄があっても次が読める
+ * ({@link struct}・{@link array})。読み終えたら終わりまで飛ばすので、後ろに未対応の欄があっても次が読める
  */
 export class Reader {
   private pos: number;

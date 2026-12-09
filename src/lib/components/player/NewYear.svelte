@@ -175,7 +175,7 @@
     right: 4rem;
     bottom: calc(var(--stage-bar, 0px) + var(--dp-space-2));
     font-size: 15cqh;
-    font-weight: 700;
+    font-weight: var(--dp-weight-bold);
     line-height: 1;
     font-variant-numeric: tabular-nums;
     color: var(--dp-on-video);
@@ -201,7 +201,7 @@
     border-radius: var(--dp-radius-full);
     background: var(--dp-video-veil);
     font-size: clamp(var(--dp-text-base), 7cqh, 3rem);
-    font-weight: 700;
+    font-weight: var(--dp-weight-bold);
     line-height: 1.3;
     text-align: center;
     color: var(--dp-on-video);
@@ -253,7 +253,7 @@
   .confetti .dot {
     width: 0.5rem;
     height: 0.5rem;
-    border-radius: 50%;
+    border-radius: var(--dp-radius-full);
   }
   /* 紅白と金、映像の上のアクセントの空色 (どれも映像の上の色で、テーマで変えない) */
   .c0 {

@@ -309,7 +309,7 @@
     width: 0.75rem;
     height: 0.75rem;
     margin: -0.375rem 0 0 -0.375rem;
-    border-radius: 50%;
+    border-radius: var(--dp-radius-full);
     background: var(--seek-played);
     box-shadow: 0 0 2px color-mix(in srgb, var(--dp-video) 50%, transparent);
     opacity: 0;

@@ -6,7 +6,7 @@ import { IDLE, JikkyoLive, type LiveDeps } from "./jikkyo-live";
  * hub の購読を局ごとに 1 本だけ受けて、端末に続きを渡す。hub の SSE は偽物 (ReadableStream)
  */
 
-/** 開くたびに新しい流れを作る偽の hub。`send` で流し、`end` で切る */
+/** 開くたびに新しいストリームを作る偽の hub。`send` で流し、`end` で切る */
 function fakeHub(status = 200) {
   const opened: string[] = [];
   let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -121,7 +121,7 @@ describe("JikkyoLive", () => {
     expect(live.size).toBe(0);
   });
 
-  test("hub が局を知らないと言ったら、しばらく繋ぎ直さない", async () => {
+  test("hub が局を扱っていないと答えたら、しばらく繋ぎ直さない", async () => {
     const hub = fakeHub(400);
     const live = new JikkyoLive(hub.deps);
     await live.feed("jk404", null, null);

@@ -83,7 +83,7 @@ const CLOSE = new Set(Object.values(PAIRS));
 const LATIN = /[A-Za-z0-9]/;
 
 /**
- * 名前を切れ端に分ける。区切りは切れ端の頭に付く。
+ * 名前を切れ端に分ける。区切りは切れ端の先頭に付く。
  *
  * - 全角の空白と `【「『＜<` `▽▼◇◆■□★☆～` の前で区切る。括弧の中では区切らない
  * - 全角の空白の両側が英数字なら区切らない (`ＦＮＮ　Ｌｉｖｅ　Ｎｅｗｓ`)
@@ -200,7 +200,7 @@ const node = (): Node => ({
 const steady = (n: Node) => n.titles >= 2;
 
 /** 採った先頭と、どこか 1 つの局で枠だったもの */
-export interface Learned {
+interface Learned {
   heads: Set<string>;
   frames: Set<string>;
 }

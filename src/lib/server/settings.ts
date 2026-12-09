@@ -136,7 +136,7 @@ export function parseCodecs(value: string | undefined): HwCodec[] {
 
 /**
  * `hwChoice`・`liveHwChoice` を読む。コーデックごとに文字列の値 (`{ "av1": "software", "h264": "/dev/dri/renderD128" }`)。
- * 壊れていれば空 (= 全部自動)。知らないコーデックと文字列でない値は捨てる
+ * 壊れていれば空 (= 全部自動)。対応していないコーデックと文字列でない値は捨てる
  */
 function parseHwChoice(value: string | undefined): HwChoice {
   if (value === undefined || value === "") return {};

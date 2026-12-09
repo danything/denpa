@@ -40,7 +40,7 @@ export interface ViewDeps {
   clearTimeout: (id: unknown) => void;
 }
 
-export interface ViewEvents {
+interface ViewEvents {
   /** コメントが来た (重なりを除いたもの) */
   chats: (chats: OfficialChat[]) => void;
   /** 受けられているか */

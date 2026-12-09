@@ -23,13 +23,13 @@ import {
  */
 
 /** 選ぶ場所。`volume` は一覧 (`GET /settings/recording/storage/volumes`) の値で、`default` は選ぶ前 (この機械の `ENCODED_DIR`) に戻す */
-export interface TransferStorageChoice {
+interface TransferStorageChoice {
   volume?: unknown;
   unc?: unknown;
 }
 
 /** テストで差し替えるもの */
-export interface TransferStorageDeps {
+interface TransferStorageDeps {
   platform?: string;
   volumes?: () => Promise<Volume[]>;
   /** UNC の名前を引く (`storage-unc.uncRefusal`) */

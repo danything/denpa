@@ -51,7 +51,7 @@ export function grant(origin: string, now = Date.now()): string {
   return token;
 }
 
-/** トークンの配信元。知らない・切れたトークンは null */
+/** トークンの配信元。発行していない・切れたトークンは null */
 export function originOf(token: string, now = Date.now()): string | null {
   const entry = grants.get(token);
   if (entry === undefined) return null;

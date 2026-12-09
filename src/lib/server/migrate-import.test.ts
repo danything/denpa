@@ -186,7 +186,7 @@ describe("取り込み (v3)", () => {
     expect(second.library_path).toBeNull();
     expect(second.ts_path!.startsWith(config.rawDir)).toBe(true);
     expect(content(second.ts_path)).toEqual(videoContent(21, SIZE_2));
-    // denpa の知らない局は EPGStation の名前を写す
+    // denpa に無い局は EPGStation の名前を写す
     expect(second.service_name).toBe("どこかのテレビ");
     expect(second.service_id).toBe(0);
 

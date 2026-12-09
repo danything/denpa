@@ -535,7 +535,7 @@ function broadcastFilters(smooth: boolean): string[] {
  * ## H.264
  *
  * `-tune zerolatency` で B フレームを作らない (作ると必ず遅れる)。
- * **どの端末でも出る**ので、知らない指示の受け皿 (`parseCommand`)。
+ * **どの端末でも出る**ので、未対応の指示の受け皿 (`parseCommand`)。
  *
  * ## AV1
  *
@@ -892,7 +892,7 @@ export function uhdVideoArgs(
  * 段を下げた変換のコーデックをどこでエンコードできるか (`rungCodec` の `pick`)。GPU ならその経路、ソフトウェアなら `"software"`、
  * 使えなければ null
  */
-export type RungWay = LiveHw | "software" | null;
+type RungWay = LiveHw | "software" | null;
 
 /** 段を下げた変換のコーデックの選び方 (`rungCodec`) */
 export interface RungChoice {
@@ -1434,7 +1434,7 @@ const NO_MEDIA_CHASE =
 const SCRAMBLE_PACKETS = 500;
 /**
  * スクランブルされたまま届くのがこれだけ続いたら、スクランブルされたままと決める (ミリ秒)。エージェントは鍵を受け取れなかった ECM を
- * 2 秒ほど流れてから問い合わせ直す (`Descrambler.RetryPackets`) ので、それより長くする。未契約の局は、たいてい ffmpeg がこれより先に失敗して終了し、
+ * 2 秒ほどたってから問い合わせ直す (`Descrambler.RetryPackets`) ので、それより長くする。未契約の局は、たいてい ffmpeg がこれより先に失敗して終了し、
  * そこで決まる (`SCRAMBLE_LEAST`)。ffmpeg を通さない放送のままの経路では、未契約の局を止めるまでにこの長さがかかる
  */
 const SCRAMBLE_LASTING_MS = 3000;
@@ -2851,7 +2851,7 @@ class Session {
          */
         this.startPts = Number.NaN;
         /*
-         * **映像を変換するなら、エンコーダを測る流れに知らせる** (`measure-signals.ts`)。GPU でエンコードするなら、測っている ffmpeg が
+         * **映像を変換するなら、エンコーダを測る処理に知らせる** (`measure-signals.ts`)。GPU でエンコードするなら、測っている ffmpeg が
          * 終わるのを待ってから開く (GPU のセッションを取り合わない。変換する経路は遅れを詰めない方針なので待ってよい)。
          * 段 0 のライブは、使うデバイスに `live` として 1 本数える (`transcode.ts`)。数えるのは ffmpeg が終わるまで。起こせなかったときはその場で返す。
          * 追っかけと段を下げたライブは、枠 (`holdTranscode`) を取ったときにもう数えているので、数えた場所を実際に使う場所へ移すだけにする
@@ -5124,7 +5124,7 @@ function dropWarm(serviceId: number, by: Session): void {
  * (GPU に載らず、ソフトウェアで流せると測っていない)、`cpu` は CPU かメモリに残りが無い、`record` は録画のエンコードを先にする
  * (`encode-choice.queuePressure`)。端末に合わせて替えたとき (`playable` が分からない・AV1 を再生できる端末が H.265 を求めた) は理由を付けない
  */
-export interface Downgrade {
+interface Downgrade {
   from: LiveCodec;
   why: "unable" | "cpu" | "record";
 }
@@ -5142,7 +5142,7 @@ export function downgradeNote(downgrade: Downgrade): string {
 }
 
 /** `liveCodec` が決めたもの */
-export interface CodecDecision {
+interface CodecDecision {
   codec: LiveCodec;
   /** H.264 に替えたときの理由。替えていないか、端末に合わせて替えたなら null */
   downgraded: Downgrade | null;

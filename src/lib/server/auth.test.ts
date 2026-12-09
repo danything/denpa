@@ -110,7 +110,7 @@ describe("ログイン方法が設定してあるか", () => {
  * **何も聞かずに通す相手。** 家の中のプレイヤーやテレビに資格情報を
  * 入れずに使わせるためのもの。ここに当たると OIDC も掛からない。
  *
- * ここで見るのはアドレスだけ。名前は下の「知っている名前か」で別に見る。
+ * ここで見るのはアドレスだけ。名前は下の「許可した名前か」で別に見る。
  */
 describe("ネットワークの中なら素通しにする", () => {
   const original = config.trustedNetworks;
@@ -153,7 +153,7 @@ describe("ネットワークの中なら素通しにする", () => {
  * **信頼するネットワークから、ログインなしで開いてよい名前か** (DNS リバインディングを防ぐ)。
  * 攻める側が自分の名前として用意できないものと、設定にある自分の名前だけを通す。
  */
-describe("知っている名前か", () => {
+describe("許可した名前か", () => {
   const original = { ...config };
   afterEach(() => {
     config.allowedHosts = original.allowedHosts;
@@ -225,7 +225,7 @@ describe("知っている名前か", () => {
     expect(
       foreignHost(headers({ host: "192.168.1.5:3000" }), "192.168.1.9"),
     ).toBeNull();
-    // Host は変えられないが、同じオリジンのスクリプトは x-forwarded-host を付けられる。どちらが知らない名前でも断る
+    // Host は変えられないが、同じオリジンのスクリプトは x-forwarded-host を付けられる。どちらかが許可していない名前なら断る
     expect(
       foreignHost(
         headers({ host: "evil.example", "x-forwarded-host": "192.168.1.5" }),

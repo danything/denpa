@@ -8,7 +8,7 @@ const MAX_LIMIT = 100;
 
 /**
  * **録画の字幕で探す** (docs/api.md)。読み方は結果の画面 (`/search?q=`) の節「録画の字幕」と同じ (`search.searchCaptions`)。
- * 観る先は denpa の根からの相対 (`watch/12?at=812.0`。ほかの API と同じ)。観られない録画 (ファイルが無い・録画が失敗した) は null
+ * 観る先は denpa のルートからの相対 (`watch/12?at=812.0`。ほかの API と同じ)。観られない録画 (ファイルが無い・録画が失敗した) は null
  */
 export function GET({ url }) {
   const q = searchQuery(url.searchParams.get("q"));

@@ -47,7 +47,7 @@
   import RowMeta from "./RowMeta.svelte";
   import RowTitle from "./RowTitle.svelte";
 
-  /** `nested` はまとめて表示の番組の中の行 (一段下げる) */
+  /** `nested` は、まとめて表示で番組の中に並ぶ行 (一段下げる) */
   let { item, nested = false }: { item: Item; nested?: boolean } = $props();
   const ctx = home();
 

@@ -28,7 +28,7 @@
   /** 名前を変えている行 */
   let renaming = $state<number | null>(null);
 
-  /** エージェントに問い合わせた結果。読み直しの間も前の中身を出したままにする (`held`) */
+  /** エージェントに問い合わせた結果。再読み込みの間も前の中身を出したままにする (`held`) */
   const states = held(() => data.agentStates);
   const stateOf = (id: number): AgentState | undefined =>
     states.value?.find((state) => state.id === id);

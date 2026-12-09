@@ -46,7 +46,7 @@ import {
  *   エンコードすれば隣の `….captions.json` から読む
  * - 1 本終えるたびに、かかった時間と同じだけ (少なくとも 2 秒) 待つ。ffmpeg はいちばん低い優先度で動かす (`lowPriority`)
  * - 字幕の無い録画は `missing` で覚えて読み直さない。時間切れなどで読めなければ `failed` で、6 時間・12 時間・… と間を延ばして
- *   5 回まで読み直す。どちらも、ファイルの列か作り方のバージョンが変わればまた読む
+ *   最初と合わせて 5 回まで読む。どちらも、ファイルの列か作り方のバージョンが変わればまた読む
  */
 
 /**
@@ -466,7 +466,7 @@ export async function indexRecording(
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** `timer` が動く時刻 */
 let dueAt = Infinity;
-/** 読んでいる間に `kickCaptionIndex` で頼まれた時刻 (読み終えたあとに使う) */
+/** 読んでいる間に `kickCaptionIndex` で指定された時刻 (読み終えたあとに使う) */
 let kickedAt = Infinity;
 let busy = false;
 let stopped = true;

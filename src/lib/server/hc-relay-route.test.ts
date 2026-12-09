@@ -84,7 +84,7 @@ describe("Hybridcast の中継", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
-  test("知らないトークンでは取得しない", async () => {
+  test("発行していないトークンでは取得しない", async () => {
     await expect(
       relayAsset("0".repeat(32), "p/index.js", "", fetcher(200)),
     ).rejects.toMatchObject({

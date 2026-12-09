@@ -579,15 +579,8 @@ export async function openChannelStream(
   after: readonly StreamUse[] = [],
   /** デバッグ用の名指し。このチューナーだけで選局し、ほかへ振り替えない (docs/agent.md「デバッグ用の名指し」) */
   pin: string | null = null,
-  /**
-   * 観る局 (放送の service_id)。1 局だけを使うとき (ライブ・録画) に渡す。エージェントは選局の先頭で、この局の PMT と鍵がそろえば
-   * ほかの局を待たずに流し始める (docs/agent.md「B25 の復号もカードリーダーも自前」)。同じチャンネルの局をまとめて確かめる契約の復号テストは渡さない
-   */
-  service: number | null = null,
   /** 答え (レスポンスヘッダ) を待つ上限 (ms)。`openChannel` の `answerWithin` */
   answerWithin: number | null = null,
-  /** 復号して使う局 (`services.id`)。`openChannel` の `keyed` */
-  keyed: number | null = null,
 ): Promise<ReadableStream<Uint8Array>> {
   return (
     await openChannel(
@@ -598,9 +591,8 @@ export async function openChannelStream(
       priority,
       after,
       pin,
-      service,
+      null,
       answerWithin,
-      keyed,
     )
   ).stream;
 }
@@ -749,8 +741,8 @@ function settlePending(agent: number, askedAt: number): void {
       pending.delete(p);
 }
 
-/** 振り分けで一覧を訊くときに答えを待つ上限 (ms)。落ちたエージェントのせいで、ライブの選局を長く待たせない */
-const ROUTE_ASK_WAIT = 3_000;
+/** 振り分けで一覧を訊くときに答えを待つ上限 (ms)。落ちたエージェントのせいで、ライブの選局を長く待たせない。録画の割り振り (`scheduler.ts`) も使う */
+export const ROUTE_ASK_WAIT = 3_000;
 
 /**
  * 送る所を決めて、手元の数え (`pending`) に足す。**局を受けられるエージェントが 1 台だけなら一覧を訊かずにそこへ送る**
