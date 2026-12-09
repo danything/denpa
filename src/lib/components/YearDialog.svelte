@@ -1,5 +1,6 @@
 <script lang="ts">
   import "@sveti/blades/components/modal";
+  import { untrack } from "svelte";
 
   import {
     GREETING,
@@ -42,7 +43,8 @@
     failed = summary === "failed";
     if (summary !== "failed" && summary !== "loading") {
       shown = summary;
-      opened++;
+      // `opened` は追わずに読む。追うと、この effect が自分の書き込みでまた動き、止まらなくなる (effect_update_depth_exceeded)
+      opened = untrack(() => opened) + 1;
     }
     if (!element.open) element.showModal();
   });
@@ -180,7 +182,7 @@
   /* 数字は見出し (`--dp-text-lg`) の 2 倍 (`--dp-text-xl` の 1.5 倍) の太字。ラベルと単位は小さく */
   .value {
     font-size: calc(var(--dp-text-xl) * 1.5);
-    font-weight: 700;
+    font-weight: var(--dp-weight-bold);
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
   }

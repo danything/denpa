@@ -32,7 +32,8 @@ export function storageEta(ms: number | null): string {
   if (ms === null || !Number.isFinite(ms) || ms <= 0) return "";
   const minutes = ms / 60_000;
   if (minutes < 1) return "残り 1 分未満";
-  if (minutes < 60) return `残り約 ${Math.round(minutes)} 分`;
+  // 丸めた値で分か時間かを決める (59.5 分を「残り約 60 分」と出さない)
+  if (Math.round(minutes) < 60) return `残り約 ${Math.round(minutes)} 分`;
   return `残り約 ${Math.round(minutes / 60)} 時間`;
 }
 

@@ -26,6 +26,7 @@ describe("保存先の文言", () => {
     expect(storageBytes(5 * 1024 ** 2)).toBe("5 MB");
     expect(storageEta(30_000)).toBe("残り 1 分未満");
     expect(storageEta(25 * 60_000)).toBe("残り約 25 分");
+    expect(storageEta(59.7 * 60_000)).toBe("残り約 1 時間");
     expect(storageEta(null)).toBe("");
   });
 

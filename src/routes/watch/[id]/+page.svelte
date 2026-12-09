@@ -273,15 +273,17 @@
       settle();
     });
     void detail.open(rec.program_id, facts);
-    if (!ready) return;
     // 指のときは最初から全画面 (観るために置いてある画面)。画面の幅では決めない (幅で決めると狭いウィンドウの PC まで全画面になる)
-    if (window.matchMedia("(pointer: coarse)").matches) fullscreen.enter();
-    // 15 秒おきは再生している間だけ。閉じ際はいつも送る
-    const stopResuming = keepResuming((leaving) => {
-      if (leaving || player.playing) remember(leaving);
-    });
+    if (ready && window.matchMedia("(pointer: coarse)").matches)
+      fullscreen.enter();
+    // 15 秒おきは再生している間だけ。閉じ際はいつも送る。観るものが無い録画でも、上で始めた覆いの外し忘れ止めは下で止める
+    const stopResuming = ready
+      ? keepResuming((leaving) => {
+          if (leaving || player.playing) remember(leaving);
+        })
+      : null;
     return () => {
-      stopResuming();
+      stopResuming?.();
       deleting.fire();
       skipNote.close();
       dataReceive.close();

@@ -286,7 +286,7 @@ export const actions = {
     return {
       success: true,
       done: hidden
-        ? `${target}を非表示にしました。番組表・ライブ・検索に出しません`
+        ? `${target}を非表示にしました。番組表・ライブ・検索・テレビのアプリに出しません`
         : `${target}を再表示しました`,
     };
   },

@@ -59,7 +59,7 @@
     pip = false,
   }: Props = $props();
 
-  // 中のメニュー (`stageMenu`) が「開いている間は操作バーを残せ」と言う先。関数で渡す (props は差し替わりうる)
+  // 中のメニュー (`stageMenu`) が、開いている間は操作バーを残すよう知らせる先。関数で渡す (props は差し替わりうる)
   setContext(PLAYER_CONTROLS, () => controls);
   /** テーブルトップか (`#lib/phone-form.ts` の `TABLETOP`)。並べ方は CSS、ここは光と反射のどちらを置くかだけ */
   const tabletop = new MediaQuery(TABLETOP);
@@ -150,7 +150,7 @@
         if (told !== undefined) aspect = told;
         return;
       }
-      // 観る画面が段を替えるために用意している側 (`data-spare`) は映していない
+      // 段を替えるために用意している側 (`data-spare`。観る画面とライブの `MediaStack`) は映していない
       const video = target.querySelector<HTMLVideoElement>(
         "video:not([data-spare])",
       );
