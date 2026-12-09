@@ -118,7 +118,7 @@ type EncodedCodec = HwCodec;
  * - エンコード済みは小さい順。もうエンコードしてあるので、開く速さはコーデックで変わらない
  * - **4K の局は、放送のまま (MPEG-2) の場所に HEVC (詰め替え) を入れる。** H.265 にエンコードすることはしないので、
  *   エンコードする H.265 は並べない。外で放送のままを選ばないのは MPEG-2 の局と同じ (4K の HEVC は 1 局で約 33 Mbit/s)
- * - 外と互換モードのエンコードする形式は、この順より先にサーバがその場でエンコードできる並び (GPU が先) で選ぶ (`autoCodec`)
+ * - 上の表は GPU の有無を見ない基準の順。外と互換モードのエンコードする形式は、実際にはサーバがその場でエンコードできる並び (GPU が先) で選ぶ (`autoCodec`)
  */
 export function autoOrder(scene: "encoded"): readonly EncodedCodec[];
 export function autoOrder(scene: {
