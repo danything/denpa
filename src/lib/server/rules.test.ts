@@ -1,12 +1,12 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 
+import { globTerms } from "../fold";
 import type { Program, Rule } from "../types";
 import {
   ANY_PAID,
   compile,
   coveringRule,
-  globPatterns,
   matches,
   missOf,
   NO_PAID,
@@ -164,47 +164,39 @@ describe("キーワードを当てる範囲", () => {
   });
 });
 
-describe("下見の SQL 前絞り (globPatterns)", () => {
-  const compiledOf = (keyword: string, search_fields = "name") =>
-    compile(rule({ keyword, search_fields }));
+describe("SQL の前絞りに使う語 (`fold.globTerms`。検索の `search.ts` が使う)", () => {
+  /** ルールの書き方で寄せた語を、前絞りの形式にする。使える語が無ければ null */
+  const patternsOf = (keyword: string) => {
+    const patterns = globTerms(compile(rule({ keyword })).keywords);
+    return patterns.length === 0 ? null : patterns;
+  };
 
   test("空白区切りの語ごとに *語* を作る。英数は全角・大文字も当たる組にする", () => {
-    expect(globPatterns(compiledOf("名探偵 ＮＨＫ"))).toEqual([
+    expect(patternsOf("名探偵 ＮＨＫ")).toEqual([
       "*名探偵*",
       "*[ｎＮnN][ｈＨhH][ｋＫkK]*",
     ]);
-    expect(globPatterns(compiledOf("第#5話"))).toEqual(["*第[＃#][５5]話*"]);
+    expect(patternsOf("第#5話")).toEqual(["*第[＃#][５5]話*"]);
   });
 
   test("GLOB の記号も字そのものとして当てる", () => {
-    expect(globPatterns(compiledOf("名*前?"))).toEqual(["*名[＊*]前[？?]*"]);
-    expect(globPatterns(compiledOf("名]-^前"))).toEqual([
-      "*名[]］][－-][＾^]前*",
-    ]);
+    expect(patternsOf("名*前?")).toEqual(["*名[＊*]前[？?]*"]);
+    expect(patternsOf("名]-^前")).toEqual(["*名[]］][－-][＾^]前*"]);
   });
 
   test("大文字小文字を持つ非 ASCII の語は使わない (組を作れない)", () => {
-    expect(globPatterns(compiledOf("名探偵 Привет"))).toEqual(["*名探偵*"]);
-    expect(globPatterns(compiledOf("Привет"))).toBeNull();
-  });
-
-  test("詳細説明まで検索するときは SQL では当てない", () => {
-    expect(
-      globPatterns(compiledOf("名探偵", "name,description,extended")),
-    ).toBeNull();
-    expect(globPatterns(compiledOf("名探偵", "name,description"))).toEqual([
-      "*名探偵*",
-    ]);
+    expect(patternsOf("名探偵 Привет")).toEqual(["*名探偵*"]);
+    expect(patternsOf("Привет")).toBeNull();
   });
 
   test("語が無ければ null", () => {
-    expect(globPatterns(compiledOf(""))).toBeNull();
+    expect(patternsOf("")).toBeNull();
   });
 
   test("外字に寄せた字が絡む所は抜く (DB には 𠮷 🈟 のまま入っている)", () => {
-    expect(globPatterns(compiledOf("吉野家"))).toEqual(["*野家*"]);
-    expect(globPatterns(compiledOf("[新]アニメ"))).toEqual(["*アニメ*"]);
-    expect(globPatterns(compiledOf("[新]"))).toBeNull();
+    expect(patternsOf("吉野家")).toEqual(["*野家*"]);
+    expect(patternsOf("[新]アニメ")).toEqual(["*アニメ*"]);
+    expect(patternsOf("[新]")).toBeNull();
   });
 
   /** 番組名は放送のとおり全角混じり。半角で打った語で SQLite が実際に当てるか */
@@ -223,7 +215,7 @@ describe("下見の SQL 前絞り (globPatterns)", () => {
     ];
     const hit = (keyword: string) =>
       names.filter((name) =>
-        (globPatterns(compiledOf(keyword)) ?? []).every(
+        (patternsOf(keyword) ?? []).every(
           (pattern) =>
             (
               db.query("SELECT ? GLOB ? AS hit").get(name, pattern) as {

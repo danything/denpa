@@ -39,7 +39,7 @@
     PreviewRow,
     RankingView,
   } from "./+page.server";
-  import RuleDraft, { SKIP_LABEL } from "./RuleDraft.svelte";
+  import RuleDraft, { KEPT_LABEL, SKIP_LABEL } from "./RuleDraft.svelte";
 
   let { data, form } = $props();
   /**
@@ -798,7 +798,7 @@
         {#each preview.programs as row (row.id)}
           <li
             class="hit item"
-            class:dim={row.skip !== null || !row.matched}
+            class:dim={row.skip !== null || (!row.matched && row.kept === null)}
             data-testid="preview-row"
             data-program-id={row.id}
           >
@@ -818,10 +818,13 @@
               <span class="hit-meta small muted">
                 {@render service(row)}<span class="num"
                   >{dateTime(row.start_at)}〜{time(row.end_at)}</span
-                >{#if !row.matched}・録らない (条件から外れました){:else if row.skip !== null}・録らない
-                  ({SKIP_LABEL[
+                >{#if !row.matched}{#if row.kept === null}・録らない
+                    (条件から外れました){:else}・録る ({KEPT_LABEL[
+                      row.kept
+                    ]}){/if}{:else if row.skip !== null}・録らない ({SKIP_LABEL[
                     row.skip.kind
-                  ]}){:else if row.reservation_state === null}・録る{/if}{#if row.conflicts.length > 0 || row.conflict_reason !== null}・<span
+                  ]}){:else if row.declined}・録る
+                  (取り消し済み・保存すると録る){:else if row.reservation_state === null}・録る{/if}{#if row.conflicts.length > 0 || row.conflict_reason !== null}・<span
                     class="text-error"
                     >{row.conflict_reason ??
                       `チューナーの競合 ${row.conflicts.length} 件`}</span
@@ -1024,7 +1027,11 @@
             ranked.votes,
           )}{/if}<!-- 予約が無ければ、書く欄の条件で録るか。事実なので補足の字で (docs/design.md の「印の意味」) -->{#if program.reservation_state === null && verdict !== null}・<span
             data-testid="search-verdict"
-            >{verdict.kind === "record" ? "録る" : "録らない"}</span
+            >{verdict.kind === "record"
+              ? verdict.declined
+                ? "録る (取り消し済み・保存すると録る)"
+                : "録る"
+              : "録らない"}</span
           >
           {#if verdict.kind === "skip"}
             (<span data-testid="search-verdict-reason"

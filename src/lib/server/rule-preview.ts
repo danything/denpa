@@ -1,45 +1,41 @@
-import {
-  and,
-  eq,
-  getTableColumns,
-  gt,
-  inArray,
-  isNull,
-  ne,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 
-import type { Program, Rule } from "../types";
+import type { Rule } from "../types";
 import { shareKey } from "./agent-channels";
 import { config } from "./config";
 import { contentions, type Occupant, settled } from "./conflict";
 import { paidAllowed } from "./contracts";
 import { now, orm } from "./db";
 import {
+  ANY_PAID,
   compile,
-  enabledRuleIds,
-  globPatterns,
+  type CompiledRule,
+  type Fate,
   haystack,
-  keepsReservation,
+  loadPlanState,
   type Miss,
   missOf,
-  oneBroadcast,
-  previewDeclined,
-  previewSkips,
+  type PlanHit,
+  type PlanProgram,
+  planProgramColumns,
+  planRules,
+  ruleWins,
+  upcomingPrograms,
 } from "./rules";
 import { tunerState } from "./scheduler";
 import {
   HELD_STATES,
   programs,
   reservations,
+  rules as ruleTable,
   services as serviceTable,
 } from "./schema";
 
 /**
  * **ルールの下見。** 書きかけの条件で、これからの放送の何を録るか。
  *
- * 判定は予約を立てるときと同じもの (`rules.missOf` と、同じ回をまとめる `rules.previewSkips`)。
+ * 判定は予約を立てるときと同じもの (`rules.planRules`)。書く欄の条件を、保存したときと同じ形で
+ * ほかの有効なルールと並べて渡し、答えから書く欄が当たった番組の行を作る。
  * 呼ぶのは検索の画面の「ルールとして保存」(`?/preview`)。**ここ以外で「録るかどうか」を
  * 組み立てない。** 画面ごとに組むと、片方だけ直したときにずれる
  */
@@ -56,20 +52,40 @@ const stillHeld = () =>
     or(ne(reservations.state, "skipped"), gt(reservations.end_at, now())),
   );
 
+/** 新しいルールの下見で、書く欄の条件に付ける ID。保存したルールの ID は 1 から振られるので重ならない */
+const DRAFT_ID = -1;
+
 /**
  * **録らない理由。**
  * `repeat` は同じ回を別の放送で録る (その放送の局と時刻)、`recorded` はもう録ってある。
  * `earlier` は前の回 (先の回 `number` 話を録った・予約した。`episode.earlierAirings`)。
- * `copy-never` はコピー禁止の番組 (`format.COPY_NEVER_REASON`)。`declined` は保存してあるルールより後に人が取り消した放送
- * (いまは録らない。保存し直すと後勝ちで録る。`rules.previewDeclined`)。`simulcast` は本チャンネルと同じ番組を流している
- * 枝番の局 (本チャンネルのほうを録る。`rules.oneBroadcast`)。`undecodable` は番組表に出ているが復号できない局
- * (`services.decodable`。予約を立てるときも当てない。`rules.applyRules`)
+ * `copy-never` はコピー禁止の番組 (`format.COPY_NEVER_REASON`)。`simulcast` は本チャンネルと同じ番組を流している
+ * 枝番の局 (本チャンネルか予約のあるほうを録る。`rules.oneBroadcast`)。`same-broadcast` は同じ放送をほかの枝番で手動予約している。
+ * `undecodable` は番組表に出ているが復号できない局 (`services.decodable`。予約を立てるときも当てない)。
+ * `canceled` は取り消した行があって予約が立たない (システムの取り消しなど)。`occupied` はほかの予約の行があって立たない。
+ * `paused` は止めてあるルール (保存しても止めたまま)
  */
 type Skip =
   | { kind: "repeat" | "recorded"; service_name: string; start_at: number }
   | { kind: "earlier"; number: number }
-  | { kind: "copy-never" | "declined" | "simulcast" | "undecodable" }
+  | {
+      kind:
+        | "copy-never"
+        | "simulcast"
+        | "same-broadcast"
+        | "undecodable"
+        | "canceled"
+        | "occupied"
+        | "paused";
+    }
   | null;
+
+/**
+ * 条件から外れたのに録る、編集中のルールの予約 (`rules.Fate`)。
+ * `grace` はもうすぐ始まる、`retimed` は録り始めた番組の続き、`unlisted` は番組表から読めない、
+ * `manual` は手動予約に戻る、`moved` はほかのルールが受け持つ
+ */
+type Kept = "grace" | "retimed" | "unlisted" | "manual" | "moved";
 
 /**
  * 「この条件で録れる番組」の 1 行。
@@ -91,8 +107,12 @@ export interface PreviewRow {
   /** 立っている予約。取り消せるように id も持つ */
   reservation_id: number | null;
   reservation_state: string | null;
-  /** いまの条件に当たるか。false なら「条件から外れたが予約は残っている」 */
+  /** いまの条件に当たるか。false なら条件から外れた、編集中のルールの予約 */
   matched: boolean;
+  /** 条件から外れたのに録るなら、その理由。外れて録らないなら null */
+  kept: Kept | null;
+  /** 人が取り消した回。保存すると引き取って録る (いまのルールより後に取り消した回) */
+  declined: boolean;
   /** チューナーを取り合う他の番組。**全部**入れる。取り合わなければ空 */
   conflicts: string[];
   /** スケジューラが既にチューナー不足と判断していれば、その理由 */
@@ -104,13 +124,13 @@ export interface PreviewRow {
 /**
  * **指定した番組 1 つずつの「この条件で録るか」** (検索の結果の行に出す)。
  *
- * - `record` 録る
- * - `reserved` もう予約がある (手動・ほかのルール・この条件のどれでも)。保存しても変わらない
+ * - `record` 録る。`declined` は人が取り消した回で、保存すると引き取って録る
+ * - `reserved` もう予約があり、保存しても残る (手動・ほかのルール・この条件のどれでも)
  * - `skip` 録らない。`reason` は {@link Skip} の kind か、条件に当たらない理由 (`rules.Miss`)、
  *   放送が始まっている (`airing`。ルールはこれから始まる放送にだけ予約を立てる)
  */
 export type Verdict =
-  | { kind: "record" }
+  | { kind: "record"; declined?: true }
   | { kind: "reserved"; state: string }
   | { kind: "skip"; reason: NonNullable<Skip>["kind"] | "airing" | Miss };
 
@@ -121,7 +141,7 @@ export type Verdict =
  */
 export interface Preview {
   total: number;
-  /** 同じ回の 2 回目以降などで、録らないもの (`PreviewRow.skip`) */
+  /** 同じ回の 2 回目以降などで、録らないもの (`PreviewRow.skip` と、外れて録らない行) */
   skipped: number;
   programs: PreviewRow[];
   /** 指定した番組 (`options.ids`) の「録るか」。番組 ID → 結果 */
@@ -141,10 +161,6 @@ interface Pending {
   rule_id: number | null;
   manual: boolean;
   program_id: number;
-  /** ルールが人の決定から引き取った予約の、引き取る前の形 (`reservations.claimed_from`) */
-  claimed_from: "canceled" | "manual" | null;
-  /** 録っている間に放送時刻が動いて移した時刻 (`reservations.retimed_at`)。移した予約は引っ込めない */
-  retimed_at: number | null;
   name: string;
   service_id: number;
   service_name: string;
@@ -160,7 +176,7 @@ interface Pending {
 }
 
 interface PreviewOptions {
-  /** 編集中のルール。条件から外れたのに残っている、そのルールの予約も混ぜる */
+  /** 編集中のルール。条件から外れた、そのルールの予約も混ぜる */
   editing?: Rule | undefined;
   /** 「録るか」を 1 つずつ知りたい番組 (検索の結果の行)。当たらないものは理由も返す */
   ids?: number[];
@@ -169,8 +185,8 @@ interface PreviewOptions {
 /**
  * 条件に当たる番組の下見。**いちばん重い。**
  *
- * これから先の番組を引いて JS で絞る (SQL では候補を減らすだけ。`globPatterns`) ので、実データでは番組表の
- * 24 時間ぶんより重い。画面は書く欄を打ち直すたびに、少し待ってから呼ぶ (`?/preview`)。
+ * 保存したあとの当て直し (`rules.applyRules`) と同じく、有効なルール全部をこれから先の番組全部に当てる。
+ * 画面は書く欄を打ち直すたびに、少し待ってから呼ぶ (`?/preview`)。
  * 同じタブからは 1 つずつしか送らない (送っている間に変わったぶんは、返ってから最後の条件で 1 回)。
  *
  * **失敗しても例外にしない。** 理由を `failed` に入れて返す (画面は「数えられませんでした」と出す)
@@ -193,24 +209,147 @@ export async function previewFor(
   }
 }
 
+/**
+ * **下見の当たりの控え。** 書く欄を打ち直しても、保存してあるルールの当たりは変わらない。打ち直しのたびに
+ * 全部のルール × 全部の番組を当て直すと、実機の量 (ルール 318 本、番組 25,608 件) で 1 回 1 秒近くかかる
+ * (`rule-preview.bench.ts`)。
+ *
+ * - 控えるのは、これから始まる番組の行と、検索範囲ごとの検索用テキストと、ルールごとの当たった番組
+ * - 有料かどうか (契約は `contracts.ts` が変える) と復号できるかでは絞らずに控え、使うときに絞る
+ * - 番組表 (件数・`updated_at` の合計・ID の合計) か局 (下見と判定が読む列) が変わったら、全部を捨てて作り直す。
+ *   番組表の取り込み・p/f での書き換え・時刻の移動 (`recorder.ts`) はどれも `updated_at` を書く。
+ *   局の隠す・種別・復号できるかは局の列を読んで比べる。作り直すのは次の下見のときで、変わったときには何もしない
+ * - ルールの当たりは、条件の列が変わっていれば作り直す (ルール ID ごと)
+ * - 始まった番組は、使うときに落とす
+ */
+interface Generation {
+  key: string;
+  programs: readonly PlanProgram[];
+  /** 検索範囲 → 番組の並びと同じ順の検索用テキスト (要ったときに作る) */
+  texts: Map<string, string[]>;
+  /** ルール ID → 当てた条件と、当たった番組 (`programs` の位置) */
+  matches: Map<number, { conditions: string; indexes: number[] }>;
+}
+
+let generation: Generation | null = null;
+
+/** いまの番組表と局の控え。変わっていれば作り直す */
+function generationOf(): Generation {
+  const fingerprint = orm()
+    .select({
+      count: sql<number>`count(*)`,
+      updated: sql<number>`total(${programs.updated_at})`,
+      ids: sql<number>`total(${programs.id})`,
+    })
+    .from(programs)
+    .get();
+  const lineup = orm()
+    .select({
+      id: serviceTable.id,
+      type: serviceTable.type,
+      service_type: serviceTable.service_type,
+      hidden: serviceTable.hidden,
+      name: serviceTable.name,
+      has_logo: serviceTable.has_logo,
+      decodable: serviceTable.decodable,
+      channel: shareKey(),
+    })
+    .from(serviceTable)
+    .orderBy(serviceTable.id)
+    .all();
+  const key = JSON.stringify([fingerprint, lineup]);
+  if (generation?.key !== key)
+    generation = {
+      key,
+      programs: upcomingPrograms(now()),
+      texts: new Map(),
+      matches: new Map(),
+    };
+  return generation;
+}
+
+/** 当たりを変える、ルールの条件の列 */
+function conditionsKey(rule: Rule): string {
+  return JSON.stringify([
+    rule.keyword,
+    rule.ignore_keyword,
+    rule.search_fields,
+    rule.service_ids,
+    rule.service_types,
+    rule.genres,
+    rule.time_from,
+    rule.time_to,
+    rule.weekdays,
+  ]);
+}
+
+/**
+ * ルールが当たる番組 (控えの `programs` の位置)。有料かどうかと復号できるかは見ない (使うときに絞る)。
+ * `keep` なら控える (保存してあるルール)。書く欄の条件は打ち直すたびに変わるので控えない
+ */
+function matchedIndexes(
+  generation: Generation,
+  compiled: CompiledRule,
+  keep: boolean,
+): number[] {
+  const conditions = conditionsKey(compiled.rule);
+  const kept = keep ? generation.matches.get(compiled.rule.id) : undefined;
+  if (kept?.conditions === conditions) return kept.indexes;
+  const key = compiled.fields.join(",");
+  let texts = generation.texts.get(key);
+  if (texts === undefined) {
+    texts = [];
+    generation.texts.set(key, texts);
+  }
+  const text = texts;
+  const indexes: number[] = [];
+  generation.programs.forEach((p, i) => {
+    if (
+      missOf(
+        compiled,
+        p,
+        p.service_type,
+        ANY_PAID,
+        () => (text[i] ??= haystack(p, compiled.fields)),
+      ) === null
+    )
+      indexes.push(i);
+  });
+  if (keep) generation.matches.set(compiled.rule.id, { conditions, indexes });
+  return indexes;
+}
+
+/** 予約が行き先 (`rules.Fate`) のあとも録るか。録るならその理由 */
+function keptBy(fate: Fate | undefined): Kept | null {
+  switch (fate?.kind) {
+    case "own":
+      return "moved";
+    case "keep":
+      return fate.why === "untitled" ? "unlisted" : fate.why;
+    case "return":
+      return fate.to === "manual" ? "manual" : null;
+    default:
+      return null;
+  }
+}
+
 /** 下見を数える本体。失敗したら例外を送出する (受け止めるのは `previewFor`) */
 async function countPreview(
   conditions: Rule,
   { editing, ids = [] }: PreviewOptions,
 ): Promise<Omit<Preview, "failed">> {
-  // 有料放送は、契約中と確かめた局だけ当てる (`contracts.paidAllowed`。予約を立てるときと同じ)
-  const paidOk = paidAllowed();
-  const at = now();
-  // 猶予の内でも、有効なルールの予約しか残らない (`keepsReservation`。書く欄は有効かを変えないので、保存してある値で見る)
-  const enabledIds = enabledRuleIds();
-  const enabled = (rule: number) => enabledIds.has(rule);
   /*
    * チューナーの台数。**スケジューラと同じところから取る。**
    * 取れなければ空 (= 何も競合として出さない)。エージェントが止まっているときに
-   * 予約表を赤くしても直しようが無いので、スケジューラもそう振る舞う
+   * 予約表を赤くしても直しようが無いので、スケジューラもそう振る舞う。
+   * 受けられる所はカードの契約で絞る (予約の割り振りと同じ。`agent-cards.cardNarrower`)。
+   *
+   * **待つのはここだけ。** ここから下は読んでから答えを出すまで `await` を挟まない (`rules.loadPlanState`)
    */
-  // 受けられる所はカードの契約で絞る (予約の割り振りと同じ。`agent-cards.cardNarrower`)
   const { capacity, busy, narrow } = await tunerState();
+  const at = now();
+  // 有料放送は、契約中と確かめた局だけ当てる (`contracts.paidAllowed`。予約を立てるときと同じ)
+  const paidOk = paidAllowed();
   // 使う区間は前後マージンぶん延びる。スケジューラと同じ物差しで数える
   const margins = { start: config.startMargin, end: config.endMargin };
   /** まだ録っていない予約。重なりの判定と、条件から外れた予約を出すのに使う */
@@ -221,8 +360,6 @@ async function countPreview(
       manual: reservations.manual,
       program_id: reservations.program_id,
       name: reservations.name,
-      claimed_from: reservations.claimed_from,
-      retimed_at: reservations.retimed_at,
       service_id: reservations.service_id,
       start_at: reservations.start_at,
       end_at: reservations.end_at,
@@ -240,148 +377,139 @@ async function countPreview(
     .all();
   const reserved = new Map(pending.map((row) => [row.program_id, row]));
 
-  // 条件は 1 回だけ判定に使う形式に直す (`compile`)。番組ごとにやり直すと、番組の数だけ JSON を読むことになる
-  const compiled = compile(conditions);
   /*
-   * **SQL で候補を減らしてから JS で当てる** (`globPatterns`)。番組名 (と概要) に `GLOB` を掛ければ
-   * 当たった行だけ読めて 33ms (全列を読むと 330〜400ms)。当てるのは `missOf` で、
-   * SQL は「必ず含むはずの語」を含まない行を落とすだけ
+   * **保存したときと同じルールの並びで当てる。** 保存すると `decided_at` は保存した時刻になる (`rule-actions.ts`)。
+   * 保存はいまより後なので、書く欄の条件はいままでの人の決定のどれより新しいとする (`at + 1`)。
+   * 編集中のルールはその位置に、新しいルールは最後に置く (先勝ちの順は ID の順)。
+   * 止めてあるルールは保存しても止めたままなので、当てない
    */
-  const patterns = globPatterns(compiled);
-  const columns = compiled.fields.includes("description")
-    ? [programs.name, programs.description]
-    : [programs.name];
-  const narrowed = (patterns ?? []).map((pattern) =>
-    or(...columns.map((column) => sql`${column} GLOB ${pattern}`)),
-  );
-  /*
-   * **読む列も絞る。** 判定に要らない JSON 列 (音声 106KB、映像) は読まない。
-   * 詳細説明は検索範囲に入っているときと、同じ回を見分けるとき (タイトルに話数・副題が無い局は
-   * 概要・詳細から読む。`episode.episodeOf`) だけ。JSON 列の読み出しが 33,000 行ぶんで
-   * 43ms あった
-   */
-  const {
-    audios: _audios,
-    video_type: _video,
-    video_resolution: _resolution,
-    extended,
-    ...light
-  } = getTableColumns(programs);
-  const select = {
-    ...light,
-    extended:
-      compiled.fields.includes("extended") ||
-      conditions.dedupe ||
-      conditions.skip_earlier
-        ? extended
-        : sql<Program["extended"]>`NULL`,
-    service_type: serviceTable.type,
-    // 映像の無い局は、局を名指ししたルールだけが当てる (`rules.missOf`。予約を立てるときと同じ)
-    arib_service_type: serviceTable.service_type,
-    // 隠した局も同じ (`rules.missOf` の `hidden`)
-    service_hidden: serviceTable.hidden,
-    service_name: serviceTable.name,
-    service_has_logo: serviceTable.has_logo,
-    service_channel: shareKey(),
-    service_decodable: serviceTable.decodable,
+  const paused = editing !== undefined && !editing.enabled;
+  const draft: Rule = {
+    ...conditions,
+    id: editing?.id ?? DRAFT_ID,
+    enabled: true,
+    decided_at: at + 1,
   };
-  const all = orm()
-    .select(select)
-    .from(programs)
-    .innerJoin(serviceTable, eq(serviceTable.id, programs.service_id))
-    .where(and(gt(programs.start_at, at), ...narrowed))
-    .orderBy(programs.start_at)
+  const saved = orm()
+    .select()
+    .from(ruleTable)
+    .where(eq(ruleTable.enabled, true))
+    .orderBy(ruleTable.id)
     .all();
-  // 判定が読むのは局・ジャンル・無料かどうか・始まる時刻・検索範囲の文字だけ (`Matchable`。読まない列は上で外した)
-  const missFor = (program: (typeof all)[number]) =>
+  const rules = paused
+    ? saved
+    : editing !== undefined
+      ? saved.map((rule) => (rule.id === editing.id ? draft : rule))
+      : [...saved, draft];
+
+  const compiled = compile(draft);
+  // 判定が読むのは局・ジャンル・無料かどうか・始まる時刻・検索範囲の文字だけ (`Matchable`。読まない列は外してある)
+  const missFor = (program: PlanProgram) =>
     missOf(compiled, program, program.service_type, paidOk, (fields) =>
       haystack(program, fields),
     );
-  const hits = all.filter((program) => missFor(program) === null);
-  /**
-   * **人の取り消しで録らない放送** (`rules.previewDeclined`)。保存すると、このルールはどの取り消しより新しくなり、
-   * 取り消した回も引き取る (後勝ち)。保存してあるルールを開いたときだけ、そのルールより後に人が取り消した回を
-   * いまは録らないと出す (画面は「取り消し済み・保存すると録る」と出す)
-   */
-  const declined = previewDeclined(at, editing);
-  const isDeclined = (p: (typeof hits)[number]) =>
-    declined({ ...p, channel: p.service_channel });
   /*
-   * **同じ放送が枝番の局 (MX1 の 23608 / 23609) に載っていたら、小さいほうだけ録る** (`rules.oneBroadcast`。
-   * 予約を立てるときと同じく、取り消した放送と復号できない局の番組を除いてから)。もう片方は「録らない」の行に出し、同じ回をまとめる相手にもしない
+   * **当てるのは控え (`generationOf`) から。** 有料かどうか (契約) と復号できるかは控えに入れていないので、ここで絞る
+   * (`missOf` は有料かどうかを最初に見るので、絞る順を入れ替えても答えは同じ)。始まった番組もここで落とす
    */
-  const open = hits.filter((p) => p.service_decodable && !isDeclined(p));
-  const kept = new Set(oneBroadcast(open, (p) => p.service_channel));
+  const generation = generationOf();
+  // 消したルールの当たりは捨てる (番組表と局が変わらないと控えごと作り直さないので、残り続ける)
+  const live = new Set(saved.map((rule) => rule.id));
+  for (const id of generation.matches.keys())
+    if (!live.has(id)) generation.matches.delete(id);
+  const usable = (p: PlanProgram) =>
+    p.start_at > at && (p.is_free || paidOk(p.service_id));
+  // 書く欄が当たる番組 (復号できない局も、行に「録らない」と出すので入れる)
+  const draftIndexes = matchedIndexes(generation, compiled, false);
+  const hits = draftIndexes.map((i) => generation.programs[i]!).filter(usable);
+  /** 番組 ID → 当たったルール (`rules` の順)。予約を立てるとき (`rules.matchRules`) と同じく、復号できない局は当てない */
+  const matched = new Map<number, PlanHit>();
+  for (const rule of rules) {
+    const indexes =
+      rule === draft
+        ? draftIndexes
+        : matchedIndexes(generation, compile(rule), true);
+    for (const i of indexes) {
+      const program = generation.programs[i]!;
+      if (!program.decodable || !usable(program)) continue;
+      const hit = matched.get(program.id);
+      if (hit === undefined)
+        matched.set(program.id, { program, matched: [rule] });
+      else hit.matched.push(rule);
+    }
+  }
+  const state = loadPlanState(at);
+  const plan = planRules({
+    at,
+    rules,
+    hits: [...matched.values()],
+    ...state,
+  });
+  /** 番組 ID → 立っているルールの予約の行き先 */
+  const fates = new Map(
+    [...plan.fates.values()].map(({ reservation, fate }) => [
+      reservation.program_id,
+      fate,
+    ]),
+  );
+  /** いまの (保存してある) ルールより後に人が取り消した回。保存すると引き取る */
+  const declined = (p: PlanProgram) => {
+    if (editing === undefined || paused) return false;
+    const canceledAt = state.declined.at(p);
+    return canceledAt !== null && !ruleWins(editing, canceledAt);
+  };
 
-  /*
-   * **同じ回は最初の放送だけ・前の回は録らない。** 録らないものも行には出す (黙って消すと、
-   * 条件が当たっていないのか、当たったうえで外したのか読めない)。
-   * 選び方は予約を立てるときと同じもの (`rules.previewSkips`)
-   */
-  const once = hits.filter((p) => kept.has(p));
-  const skips = previewSkips(once, at, conditions, editing);
-  const skipOf = (p: (typeof hits)[number]): Skip => {
-    // 復号できない局は録らない。同じ回をまとめる相手にもしない (上の `open`)
-    if (!p.service_decodable) return { kind: "undecodable" };
-    // コピー禁止の番組は録らない (`format.COPY_NEVER_REASON`)。手動でも同じ
+  /** 書く欄が当たった番組を録らない理由。録るなら null */
+  const skipOf = (p: PlanProgram): Skip => {
+    // 復号できない局は録らない。同じ回をまとめる相手にもしない (`rules.matchRules`)
+    if (!p.decodable) return { kind: "undecodable" };
+    // コピー禁止の番組は録らない (`format.COPY_NEVER_REASON`)。予約は立ち、スケジューラが録らないにする。手動でも同じ
     if (p.copy_never) return { kind: "copy-never" };
-    if (isDeclined(p)) return { kind: "declined" };
-    if (!kept.has(p)) return { kind: "simulcast" };
-    const skip = skips.get(p.id);
-    if (skip === undefined) return null;
-    switch (skip.kind) {
+    const wanted = plan.wanted.get(p.id);
+    if (wanted !== undefined && wanted.action !== "blocked") return null;
+    // 手動予約と、外れても残る予約 (猶予の内・手動予約に戻るもの) は録る
+    const held = reserved.get(p.id);
+    if (held !== undefined && held.state !== "skipped") {
+      if (held.manual || keptBy(fates.get(p.id)) !== null) return null;
+    }
+    const fate = fates.get(p.id);
+    if (fate?.kind === "return") return { kind: "canceled" };
+    if (wanted !== undefined)
+      return state.existing.get(p.id)?.state === "canceled"
+        ? { kind: "canceled" }
+        : { kind: "occupied" };
+    if (paused) return { kind: "paused" };
+    const passed = plan.passed.get(p.id);
+    switch (passed?.kind) {
+      case undefined:
+        // 当たって復号できるのに答えが無いことは無いはず。黙って「録る」と言わない
+        console.warn("[rules] 下見の行に答えがありません", p.id);
+        return { kind: "occupied" };
+      case "declined":
+        return { kind: "canceled" };
+      case "simulcast":
+      case "same-broadcast":
+        return { kind: passed.kind };
       case "repeat":
         return {
           kind: "repeat",
-          service_name: skip.first.service_name,
-          start_at: skip.first.start_at,
+          service_name: passed.first.service_name,
+          start_at: passed.first.start_at,
         };
       case "recorded":
         return {
           kind: "recorded",
-          service_name: skip.service_name,
-          start_at: skip.start_at,
+          service_name: passed.service_name,
+          start_at: passed.start_at,
         };
       case "earlier":
-        return { kind: "earlier", number: skip.number };
+        return { kind: "earlier", number: passed.number };
     }
   };
 
-  /*
-   * 重なりを数える相手。**立っている予約と、この条件で録れる番組の両方。**
-   *
-   * 予約としか比べないと、保存前のルールでは重なりが 1 件も
-   * 出ない (比べる相手がまだいない)。同じ番組が両方に出てくるので、
-   * 番組 ID で 1 つにまとめる
-   */
-  const occupants = new Map<number, Occupant>();
-  for (const p of hits) {
-    // 録らないものはチューナーを取り合わない
-    if (skipOf(p) !== null) continue;
-    occupants.set(p.id, {
-      programId: p.id,
-      name: p.name,
-      serviceName: p.service_name,
-      type: p.service_type,
-      channel: narrow(p.service_id, p.service_channel),
-      start_at: p.start_at,
-      end_at: p.end_at,
-    });
-  }
-  for (const row of pending) {
-    if (row.state === "skipped") continue;
-    occupants.set(row.program_id, {
-      programId: row.program_id,
-      name: row.name,
-      serviceName: row.service_name,
-      type: row.type,
-      channel: narrow(row.service_id, row.channel),
-      start_at: row.start_at,
-      end_at: row.end_at,
-    });
-  }
   const rows: PreviewRow[] = hits.map((p) => {
     const held = reserved.get(p.id) ?? null;
+    const skip = skipOf(p);
     return {
       id: p.id,
       name: p.name,
@@ -393,32 +521,25 @@ async function countPreview(
       reservation_id: held?.id ?? null,
       reservation_state: held?.state ?? null,
       matched: true,
+      kept: null,
+      declined: skip === null && declined(p),
       // 重なりは出す 100 件にだけ当てる (下)。スケジューラが既にチューナー
       // 不足と判断していれば、その理由も添える (何台足りないかはスケジューラの理由にしか無い)
       conflicts: [],
       conflict_reason: conflictReason(held),
-      // 引っ込めない予約 (手動・猶予の内) が立っているなら録る。「録らない」とは言わない
-      skip:
-        held !== null && keepsReservation(held, at, enabled) && !p.copy_never
-          ? null
-          : skipOf(p),
+      skip,
     };
   });
 
   /*
-   * 条件から外れたのに残っている予約 (手動・猶予の内。`keepsReservation`) も同じ表に混ぜる
+   * 条件から外れた、編集中のルールの予約も同じ表に混ぜる。録るか (猶予の内・手動予約に戻る) は
+   * 予約の行き先 (`rules.Fate`) のとおり
    */
   if (editing !== undefined) {
     const shown = new Set(rows.map((row) => row.id));
     for (const held of pending) {
       if (shown.has(held.program_id)) continue;
       if (held.rule_id !== editing.id) continue;
-      // 取り消しから引き取った予約は、外れると取り消しに戻る (`rules.applyRules`)。残る予約ではないので混ぜない
-      if (
-        held.claimed_from === "canceled" &&
-        !keepsReservation(held, at, enabled)
-      )
-        continue;
       rows.push({
         id: held.program_id,
         name: held.name,
@@ -430,6 +551,8 @@ async function countPreview(
         reservation_id: held.id,
         reservation_state: held.state,
         matched: false,
+        kept: keptBy(fates.get(held.program_id)),
+        declined: false,
         conflicts: [],
         conflict_reason: conflictReason(held),
         skip: null,
@@ -437,6 +560,45 @@ async function countPreview(
     }
   }
   rows.sort((a, b) => a.start_at - b.start_at);
+  const records = (row: PreviewRow) =>
+    row.skip === null && (row.matched || row.kept !== null);
+
+  /*
+   * 重なりを数える相手。**録る行と、残る予約の両方。**
+   *
+   * 予約としか比べないと、保存前のルールでは重なりが 1 件も
+   * 出ない (比べる相手がまだいない)。同じ番組が両方に出てくるので、
+   * 番組 ID で 1 つにまとめる。保存すると引っ込む予約は数えない
+   */
+  const occupants = new Map<number, Occupant>();
+  const byId = new Map(hits.map((p) => [p.id, p]));
+  for (const row of rows) {
+    const p = byId.get(row.id);
+    if (p === undefined || !records(row)) continue;
+    occupants.set(p.id, {
+      programId: p.id,
+      name: p.name,
+      serviceName: p.service_name,
+      type: p.service_type,
+      channel: narrow(p.service_id, p.channel),
+      start_at: p.start_at,
+      end_at: p.end_at,
+    });
+  }
+  for (const row of pending) {
+    if (row.state === "skipped") continue;
+    const fate = fates.get(row.program_id);
+    if (fate !== undefined && keptBy(fate) === null) continue;
+    occupants.set(row.program_id, {
+      programId: row.program_id,
+      name: row.name,
+      serviceName: row.service_name,
+      type: row.type,
+      channel: narrow(row.service_id, row.channel),
+      start_at: row.start_at,
+      end_at: row.end_at,
+    });
+  }
 
   /*
    * **重なりは、出す 100 件にだけ当てる。**
@@ -453,7 +615,7 @@ async function countPreview(
    */
   const shown = rows.slice(0, 100);
   const mine = shown.flatMap((row) =>
-    row.skip === null ? (occupants.get(row.id) ?? []) : [],
+    records(row) ? (occupants.get(row.id) ?? []) : [],
   );
   const from = settled(
     occupants.values(),
@@ -470,12 +632,12 @@ async function countPreview(
     busy,
   );
   for (const row of shown) {
-    if (row.skip === null) row.conflicts = contended.get(row.id) ?? [];
+    if (records(row)) row.conflicts = contended.get(row.id) ?? [];
   }
 
   return {
     total: rows.length,
-    skipped: rows.filter((row) => row.skip !== null).length,
+    skipped: rows.filter((row) => !records(row)).length,
     programs: shown,
     verdicts: verdictsOf(ids),
   };
@@ -488,13 +650,13 @@ async function countPreview(
   function verdictsOf(wanted: number[]): Record<number, Verdict> {
     const out: Record<number, Verdict> = {};
     if (wanted.length === 0) return out;
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    const rest = wanted.filter((id) => byId.get(id)?.matched !== true);
+    const rowById = new Map(rows.map((row) => [row.id, row]));
+    const rest = wanted.filter((id) => rowById.get(id)?.matched !== true);
     const missed =
       rest.length === 0
         ? []
         : orm()
-            .select(select)
+            .select(planProgramColumns())
             .from(programs)
             .innerJoin(serviceTable, eq(serviceTable.id, programs.service_id))
             .where(inArray(programs.id, rest))
@@ -502,26 +664,26 @@ async function countPreview(
     const missById = new Map(missed.map((program) => [program.id, program]));
     for (const id of wanted) {
       const held = reserved.get(id);
-      const row = byId.get(id);
+      const row = rowById.get(id);
       if (row?.matched) {
         out[id] =
           row.skip !== null
             ? { kind: "skip", reason: row.skip.kind }
             : held !== undefined && held.state !== "skipped"
               ? { kind: "reserved", state: held.state }
-              : { kind: "record" };
+              : row.declined
+                ? { kind: "record", declined: true }
+                : { kind: "record" };
         continue;
       }
       /*
-       * 当たらない番組。**ほかで立っている予約はそのまま残る** (手動・ほかのルール・猶予の内) ので
-       * 「予約済み」。保存すると引っ込む予約 (このルールが立てたもの) は、当たらない理由を出す
+       * 当たらない番組。**保存しても残る予約は「予約済み」** (手動・ほかのルール・猶予の内・手動予約に戻るもの)。
+       * 保存すると引っ込む予約は、当たらない理由を出す
        */
       if (
         held !== undefined &&
         held.state !== "skipped" &&
-        (held.rule_id === null ||
-          held.rule_id !== editing?.id ||
-          keepsReservation(held, at, enabled))
+        (held.manual || keptBy(fates.get(id)) !== null)
       ) {
         out[id] = { kind: "reserved", state: held.state };
         continue;

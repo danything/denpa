@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { Verdict } from "./+page.server";
+  import type { PreviewRow, Verdict } from "./+page.server";
 
   /** 録らない理由の短い言葉 (結果の行に添える) */
   export const SKIP_LABEL: Record<
@@ -10,8 +10,11 @@
     recorded: "録画済み",
     earlier: "前の回",
     "copy-never": "コピー禁止",
-    declined: "取り消し済み・保存すると録る",
     simulcast: "本チャンネルと同じ番組",
+    "same-broadcast": "同じ放送を別の局で予約済み",
+    canceled: "取り消し済み",
+    occupied: "ほかの予約がある",
+    paused: "止めてあるルール",
     undecodable: "復号できない局",
     airing: "放送中",
     ignore: "除外",
@@ -24,6 +27,15 @@
     keyword: "キーワード",
     paid: "契約を確かめていない有料放送",
     empty: "条件なし",
+  };
+
+  /** 条件から外れたのに録る理由 (下見の行に添える。`rule-preview.ts` の `kept`) */
+  export const KEPT_LABEL: Record<NonNullable<PreviewRow["kept"]>, string> = {
+    grace: "条件の外・まもなく始まる",
+    retimed: "条件の外・録り始めた番組の続き",
+    unlisted: "条件の外・番組表から読めない",
+    manual: "条件の外・手動予約に戻す",
+    moved: "条件の外・ほかのルールが録る",
   };
 </script>
 

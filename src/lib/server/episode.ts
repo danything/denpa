@@ -7,7 +7,7 @@
  * ルールの「前の回は録らない」(`earlierAirings`) も、同じ回の読み方 (`episodeOf`) を使うのでここに置く。
  *
  * 判定は DB に触らない純粋な計算にしてある (単体テストで固定する)。
- * DB を読むのは呼ぶ側 (`rules.applyRules`・`rules.duplicateAtStart`・ルールの下見の `rules.previewSkips`)。
+ * DB を読むのは呼ぶ側 (`rules.applyRules`・`rules.duplicateAtStart`・ルールの下見。どちらも `rules.planRules` から)。
  */
 import { toHalfWidth } from "../fold";
 import { origin } from "../types";
@@ -162,6 +162,9 @@ function describedEpisode(
   return null;
 }
 
+/** 読んだ回 (番組の行 → 回)。同じ行を何度も読む下見のため。行は読んだあと書き換えない */
+const read = new WeakMap<Readonly<Described>, Episode | null>();
+
 /**
  * **その回が何か。** 回が分からなければ null。
  *
@@ -183,7 +186,16 @@ function describedEpisode(
  *   時刻をまたいでは束ねない (毎日の「ニュース」が初回しか録れなくなる)。
  *   同じ時刻に流れる、同じ作品名の話数付きの放送か同じタイトルの放送とだけ束ねる (`firstAirings`)
  */
-export function episodeOf(program: Described): Episode | null {
+export function episodeOf(program: Readonly<Described>): Episode | null {
+  const known = read.get(program);
+  if (known !== undefined) return known;
+  const episode = readEpisode(program);
+  read.set(program, episode);
+  return episode;
+}
+
+/** {@link episodeOf} の本体 */
+function readEpisode(program: Readonly<Described>): Episode | null {
   // 番組名は放送のとおり全角混じり。この下の規則 (`SLOT` の英字など) は半角で書いてあるので寄せてから読む
   const parsed = parseTitle(toHalfWidth(program.name));
   let number = program.series_episode ?? parsed.episode;

@@ -24,12 +24,10 @@ import { MANUAL_PRIORITY, reservations, rules as ruleTable } from "./schema";
  * ルールを当て直して、チューナーの取り合いを計算し直す。
  *
  * 番組表は取り直さない。番組表は denpa 自身が持っているので、いまの番組表に当てるだけで足りる。
- *
- * @param rule そのルールだけを当てる。**足したときにしか使えない。**
- *   新しいルールは他の予約を外せないので、範囲を絞れる (`rules.applyRules`)
+ * ルールを 1 本足しただけでも全部を当てる。同じ回の相手が増えて、ほかのルールの予約が外れることがある (`rules.applyRules`)
  */
-export async function reapply(rule?: number): Promise<void> {
-  applyRules(rule === undefined ? {} : { rule });
+export async function reapply(): Promise<void> {
+  applyRules();
   await resolveConflicts();
 }
 
@@ -66,8 +64,7 @@ export async function createRule(
     })
     .returning({ id: ruleTable.id, name: ruleTable.name })
     .get()!;
-  // 足したルールは他の予約を外せないので、そのルールだけ当てれば足りる
-  await reapply(created.id);
+  await reapply();
   return created;
 }
 
