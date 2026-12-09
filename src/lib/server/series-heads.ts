@@ -13,6 +13,7 @@ import { affected, now, orm } from "./db";
 import {
   programs,
   recordedHistory,
+  recordedRecording,
   recordings,
   seriesHeads,
   seriesTitles,
@@ -318,7 +319,7 @@ export async function relearn(): Promise<boolean> {
   for (const row of orm()
     .select({ name: recordings.name, service_name: recordings.service_name })
     .from(recordings)
-    .where(ne(recordings.state, "failed"))
+    .where(recordedRecording())
     .orderBy(asc(recordings.id))
     .all())
     seen(merged, row.service_name, row.name, null);

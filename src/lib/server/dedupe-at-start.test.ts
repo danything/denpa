@@ -3,6 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { eq } from "drizzle-orm";
+
 import type { ChannelType } from "../types";
 
 /**
@@ -19,6 +21,7 @@ const { now, orm } = await import("./db");
 const { placeServices } = await import("./fake-channels");
 const { duplicateAtStart } = await import("./rules");
 const {
+  deletedRecordings,
   programs,
   recordedHistory,
   recordings,
@@ -34,6 +37,7 @@ const DAY = 24 * HOUR;
 
 function clear(): void {
   orm().delete(recordings).run();
+  orm().delete(deletedRecordings).run();
   orm().delete(recordedHistory).run();
   orm().delete(reservations).run();
   orm().delete(programs).run();
@@ -222,6 +226,35 @@ describe("録り始めに同じ回を見直す", () => {
     mx6({ error: "ストリームから 1 バイトも受信できませんでした" });
     bs("第6話　魔法映像普及活動会議");
     expect(duplicateAtStart(2)).toBeNull();
+  });
+
+  test("失敗してから消した録画も数えない", () => {
+    mx6({ error: "ストリームから 1 バイトも受信できませんでした" });
+    orm()
+      .update(recordings)
+      .set({ deleted_at: base - HOUR, deleted_reason: "手動削除" })
+      .where(eq(recordings.id, 1))
+      .run();
+    bs("第6話　魔法映像普及活動会議");
+    expect(duplicateAtStart(2)).toBeNull();
+  });
+
+  test("行を消した録画は、控えから相手にする", () => {
+    orm()
+      .insert(deletedRecordings)
+      .values({
+        // 控えの id は、これから録る録画より大きくてもよい (id では絞らない)
+        id: 99,
+        service_name: "TOKYO MX1",
+        name: "テスト令嬢ミア・リストン　＃６",
+        start_at: base - 20 * DAY,
+        length_ms: HOUR / 2,
+      })
+      .run();
+    bs("第6話　魔法映像普及活動会議");
+    expect(duplicateAtStart(2)).toBe(
+      "同じ回を TOKYO MX1 で録画済みなので録画しません",
+    );
   });
 
   test("引き継いだ履歴の回も相手になる", () => {

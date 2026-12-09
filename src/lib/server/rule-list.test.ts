@@ -167,4 +167,12 @@ describe("ルールの一覧", () => {
     expect(anime?.last_recorded_at).toBeGreaterThan(now() - 2 * DAY);
     expect(ruleSummary().lastWeekRecordings).toBe(2);
   });
+
+  test("失敗してから消した録画は、最後に録れた日にもこの 7 日の本数にも入れない", () => {
+    record(reserve(1, -3 * DAY), -3 * DAY);
+    record(reserve(1, -1 * DAY), -1 * DAY, "failed", true);
+    const anime = listRules().find((r) => r.id === 1);
+    expect(anime?.last_recorded_at).toBeLessThan(now() - 2 * DAY);
+    expect(ruleSummary().lastWeekRecordings).toBe(1);
+  });
 });

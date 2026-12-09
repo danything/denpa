@@ -76,11 +76,13 @@ export function stopRecording(recordingId: number): void {
   active.get(recordingId)?.abort();
 }
 
-function fail(recordingId: number, error: string): void {
+function fail(recordingId: number, reason: string): void {
   /*
-   * 理由を書けば状態は決まる (recordings.state は生成列)。
+   * 理由を書けば状態は決まる (recordings.state は生成列)。空の理由も失敗なので「理由不明」にする
+   * (空のままだと、詳細に失敗の理由が出ない)。
    * チューナーを使うのも終わりなので、録り終えた時刻も同時に埋める
    */
+  const error = reason || "理由不明";
   orm()
     .update(recordings)
     .set({

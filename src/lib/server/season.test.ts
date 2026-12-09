@@ -12,7 +12,7 @@ config.dbPath = join(dir, "denpa.db");
 config.dataDir = dir;
 
 const { orm } = await import("./db");
-const { recordings, settings } = await import("./schema");
+const { deletedRecordings, recordings, settings } = await import("./schema");
 const { greetedYear, markGreeted, yearSummary } = await import("./season");
 const { saveSettings, settings: readSettings } = await import("./settings");
 
@@ -59,6 +59,7 @@ function record(row: {
 
 beforeEach(() => {
   orm().delete(recordings).run();
+  orm().delete(deletedRecordings).run();
   orm().delete(settings).run();
 });
 
@@ -89,9 +90,52 @@ describe("去年の数 (`yearSummary`)", () => {
       finished: false,
     });
     record({ service: "BSでんぱ", start: jst(2026, 3, 3), deleted: true });
+    // 失敗してから消したものは数えない (観終えた本数にも入れない)
+    record({
+      service: "でんぱテレビ",
+      start: jst(2026, 3, 4),
+      error: "失敗",
+      deleted: true,
+      watched: jst(2026, 3, 5),
+    });
     const summary = yearSummary(2026);
     expect(summary.recorded).toBe(1);
     expect(summary.topRecorded).toBe("BSでんぱ");
+    expect(summary.watched).toBe(0);
+  });
+
+  test("行を消したあとの録画は、消した録画の控えから数える", () => {
+    record({ service: "でんぱテレビ", start: jst(2026, 7, 1), hours: 1 });
+    orm()
+      .insert(deletedRecordings)
+      .values([
+        {
+          id: 1001,
+          service_name: "BSでんぱ",
+          name: "消した 1",
+          start_at: jst(2026, 7, 2),
+          length_ms: 2 * HOUR,
+          watched_at: jst(2026, 7, 3),
+        },
+        {
+          id: 1002,
+          service_name: "BSでんぱ",
+          name: "消した 2",
+          start_at: jst(2025, 12, 30),
+          length_ms: HOUR,
+          watched_at: jst(2026, 1, 2),
+        },
+      ])
+      .run();
+    expect(yearSummary(2026)).toEqual({
+      year: 2026,
+      recorded: 2,
+      recordedMs: 3 * HOUR,
+      // 録画の行と控えを足して局ごとに数える
+      topRecorded: "BSでんぱ",
+      watched: 2,
+      topWatched: "BSでんぱ",
+    });
   });
 
   test("長さを測れていない古い行は番組の尺で数える", () => {
