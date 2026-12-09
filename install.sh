@@ -641,7 +641,7 @@ mac_payload() {
     agent="denpa-agent-${1#v}-darwin-$MAC_ARCH.tar.gz"
     say "denpa-agent $1"
     curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$agent" "https://github.com/$REPO/releases/download/$1/$agent" \
-      || die "$1 には Mac ($MAC_ARCH) 用のエージェントがありません。Apple Silicon 用は v1.23.0 から、Intel 用はそれより後のバージョンからです"
+      || die "$1 には Mac ($MAC_ARCH) 用のエージェントがありません。Apple Silicon 用は v1.23.0 から、Intel 用は v2.74.0 からです"
     fetch "https://github.com/$REPO/releases/download/$1/$agent.sha256" "$agent.sha256"
     check "$agent" "$(awk '{print $1}' "$agent.sha256")"
   fi
