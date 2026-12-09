@@ -63,7 +63,7 @@
   import { driveGate } from "#lib/drive-gate.svelte.js";
   import { eewActive, eewScreen } from "#lib/eew-alert.svelte.js";
   import { clock as clockLabel } from "#lib/format.js";
-  import { JikkyoFeed } from "#lib/jikkyo/feed.svelte.js";
+  import { JikkyoFeed, KAKOLOG_REFRESH } from "#lib/jikkyo/feed.svelte.js";
   import { KAKOLOG_LAG } from "#lib/jikkyo/kakolog.js";
   import { jikkyoListSwitch, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
   import { write as remind } from "#lib/keep.js";
@@ -175,7 +175,7 @@
 
   /**
    * 実況のコメント (docs/watch.md の「実況のコメント」)。古いところ (10 分より前) は過去ログ API から
-   * 開いたときに 1 回、その後は 5 分おきに取り足し、新しいところは NX-Jikkyo の WebSocket から受ける
+   * 開いたときに 1 回、その後は `KAKOLOG_REFRESH` ごとに取り足し、新しいところはライブと同じく denpa のサーバから受ける (`JikkyoFeed`)
    */
   const jikkyoOn = jikkyoSwitch();
   const jikkyo = new JikkyoFeed(true);
@@ -186,7 +186,11 @@
     jikkyo.set(target?.channel ?? null, jikkyoActive);
     if (target !== null && jikkyoActive)
       untrack(() =>
-        jikkyo.kakolog(target.head, () => Date.now() - KAKOLOG_LAG, 5 * 60_000),
+        jikkyo.kakolog(
+          target.head,
+          () => Date.now() - KAKOLOG_LAG,
+          KAKOLOG_REFRESH,
+        ),
       );
   });
   onMount(() => () => jikkyo.close());
