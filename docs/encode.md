@@ -494,6 +494,11 @@ GPU の一覧を ffmpeg に問い合わせる方法も無いので、`hwenc.prob
 - NVENC は `-gpu 0` から順に、H.264 を 1 コマエンコードして確かめます。落ちた番号で止め、通った番号は AV1・H.265 も試して `nvidia0 (NVIDIA)` のような行にします
 - QSV は Direct3D 11 のアダプタの番号 0〜3 を順に (`qsv0 (Intel)`)、AMF も同じく (`amf0 (AMD)`)。Intel でも AMD でもない
   アダプタ (NVIDIA・ソフトウェア) が先頭にあるので、落ちても 3 番まで試します
+- **QSV・AMF は、無いアダプタの番号を行にしません** (`hwenc.missingAdapter`)。FFmpeg は番号のアダプタを `EnumAdapters` で取れないと、
+  既定のハードウェアのアダプタでデバイスを開きます (hwcontext_d3d11va.c の `d3d11va_device_create`)。試しのエンコードが通るかだけで見ていたときは、
+  N100 1 枚の機械で同じ GPU が `qsv0`・`qsv2`・`qsv3` の 3 行に出て、その場の変換の本数を 3 倍に数えていました (#3615)。
+  FFmpeg はアダプタを取れたときだけ `Using device <ベンダー>:<デバイス> (<名前>).` を出すので、番号を選んだ行 (`Selecting d3d11va adapter <番号>`) が
+  あるのにこの行が無い番号を外します。同じ型の GPU を 2 枚挿したときは、どちらの番号もアダプタを取れるので 2 行のままです
 - **どの番号も落ちれば行は出ず、録画もライブもソフトウェアでエンコードします** (設定の「エンコード」にそう出ます)。
   落ちる理由は、ドライバが無い・GPU が無い・その世代がコーデックを持たないのどれかで、見分けずに使えないものとして外します
 
@@ -553,7 +558,7 @@ GPU の一覧を ffmpeg に問い合わせる方法も無いので、`hwenc.prob
 `ffmpeg -encoders` に h264・hevc・av1 の `_nvenc`・`_qsv`・`_amf` の 9 つが出ること、denpa が渡すオプションを各エンコーダが持つこと
 (AMF は `-usage`・`-quality`・`-rc` に渡す値が選択肢にあることも)、ライブでデコードから QSV に載せる `mpeg2_qsv` と `vpp_qsv` (`deinterlace`・`rate`・`w`・`h`) があること、試しのエンコードが全部落ちて GPU の方式が 0 になること
 (録画もライブもソフトウェアに戻る)。単体テストは `hwenc-probe.test.ts` が Windows の探し方 (GPU 無し・NVIDIA と Intel の 2 枚・
-高画質の指定だけ落ちる AMD・デコードから GPU で通せる QSV) を偽の ffmpeg の返事で流します。
+高画質の指定だけ落ちる AMD・デコードから GPU で通せる QSV・無いアダプタの番号も通る N100) を偽の ffmpeg の返事で流します。
 
 **実機で確かめていないこと** (手元の Windows に NVIDIA・Intel・AMD の GPU がありません): どの GPU でも試しのエンコードが通るか、上の値で見た目が今の
 H.264 と揃うか・どれだけ小さくなるか、同梱の libvpl の DLL が Intel のランタイムを見つけるか、2 枚挿しや Intel + NVIDIA の

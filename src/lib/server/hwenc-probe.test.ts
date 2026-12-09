@@ -24,6 +24,8 @@ const calls: string[][] = [];
 let answer: ((argv: string[]) => number) | null = null;
 /** 落ちたときに ffmpeg が標準エラーに出すもの */
 let failText = "";
+/** 通っても落ちても ffmpeg が標準エラーに出すもの。null なら `failText` だけ */
+let logText: ((argv: string[]) => string) | null = null;
 mock.module("./stream", () => ({
   ...real,
   run: async (argv: string[], options?: Parameters<typeof realRun>[1]) => {
@@ -33,7 +35,7 @@ mock.module("./stream", () => ({
     return {
       code,
       stdout: new Uint8Array(),
-      stderr: code === 0 ? "" : failText,
+      stderr: logText?.(argv) ?? (code === 0 ? "" : failText),
     };
   },
 }));
@@ -587,6 +589,60 @@ test("Windows で GPU が無ければ、行は 0 でソフトウェアにする"
   expect(lines.filter((l) => l.includes("_qsv"))).toHaveLength(8);
   expect(lines.filter((l) => l.includes("_amf"))).toHaveLength(8);
   expect(lines.some((l) => l.includes("_vaapi"))).toBe(false);
+});
+
+test("Windows の QSV・AMF は、無いアダプタの番号 (既定のアダプタで開いて通ったもの) を行にしない", async () => {
+  // N100 1 枚の機械 (#3615)。アダプタ 0 が Intel、1 が Microsoft Basic Render Driver で、2・3 は無い。
+  // FFmpeg は無い番号を既定のアダプタ (Intel) で開くので、2・3 も試しのエンコードは通る
+  const adapters = [
+    "8086:46d1 (Intel(R) UHD Graphics)",
+    "1414:008c (Microsoft Basic Render Driver)",
+  ];
+  const indexOf = (line: string) =>
+    Number(
+      /child_device=(\d+)|d3d11va=d3d:(\d+)/.exec(line)?.slice(1).find(Boolean),
+    );
+  answer = (argv) => {
+    const line = argv.join(" ");
+    if (!line.includes("_qsv") || line.includes("av1_")) return 1;
+    return indexOf(line) === 1 ? 1 : 0;
+  };
+  logText = (argv) => {
+    const n = indexOf(argv.join(" "));
+    if (Number.isNaN(n)) return ""; // NVENC は Direct3D 11 のアダプタを選ばない
+    const adapter = adapters[n];
+    return [
+      `[AVHWDeviceContext @ 0000020] [verbose] Selecting d3d11va adapter ${n}`,
+      ...(adapter === undefined
+        ? []
+        : [`[AVHWDeviceContext @ 0000020] [info] Using device ${adapter}.`]),
+    ].join("\r\n");
+  };
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  calls.length = 0;
+  try {
+    const { devices } = await onWindows(() => probe());
+    expect(devices.map((d) => d.path)).toEqual(["qsv0"]);
+    expect(devices[0]).toMatchObject({ qsv: ["hevc", "h264"], qsvSystem: [] });
+    // 無い番号は H.264 を 1 回だけ試し、CPU のメモリから渡す形・ほかのコーデックでは試し直さない
+    const lines = calls.map((argv) => argv.join(" "));
+    for (const n of [2, 3]) {
+      expect(
+        lines.filter((l) => l.includes(`child_device=${n},`)),
+      ).toHaveLength(1);
+      expect(lines.filter((l) => l.includes(`d3d11va=d3d:${n}`))).toHaveLength(
+        1,
+      );
+    }
+    expect(log.mock.calls.map((args) => String(args[0]))).toContain(
+      "[hwenc] h264_qsv (qsv2) は使いません。Direct3D 11 のアダプタ 2 番が無く、ffmpeg が既定のアダプタで開いたためです",
+    );
+  } finally {
+    warn.mockRestore();
+    log.mockRestore();
+    logText = null;
+  }
 });
 
 test("Windows は NVENC・QSV・AMF を番号ごとに試し、通った番号だけを行にする", async () => {
