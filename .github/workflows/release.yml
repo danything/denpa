@@ -264,7 +264,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: "11.0.100"
+          dotnet-version: "11.0.101"
 
       # 名前はタグから `v` を落としたバージョンで (denpa-agent-1.2.3-darwin-arm64.tar.gz・denpa-agent-1.2.3-darwin-x64.tar.gz)。
       # 中身はエージェントとメニューバーのアプリ (tray/mac。ad-hoc で署名する) の実行ファイル 2 個と、エージェントに埋め込んだ Siano と DiB0700 のファームウェアの許諾の文面 (LICENCE.siano・LICENSE.dib0700)、
