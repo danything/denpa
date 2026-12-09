@@ -17,6 +17,7 @@ import {
   pickStream,
   playableAbility,
   type PlaybackInfo,
+  type Realtime,
   STREAM_RETRIES,
   streamForAudio,
   streamOrigin,
@@ -265,6 +266,11 @@ const iphone = browser(
   [H264_MP4, H264_LIVE],
 );
 
+/** どれもその場でエンコードできるサーバ (GPU で AV1・H.265・H.264 を出せる) */
+const ANY: Realtime = { live: ["av1", "hevc", "h264"], uhd: ["av1", "h264"] };
+/** Intel N100 (QSV で H.265・H.264 を出せて AV1 は出せない。ソフトウェアの SVT-AV1 は段 0 で間に合う) */
+const N100: Realtime = { live: ["hevc", "h264", "av1"], uhd: ["h264"] };
+
 describe("どれで観るか (pickOffer)", () => {
   test("そのまま読めるファイルがあれば、それ", () => {
     expect(pickOffer(h264Only, chrome)).toEqual({
@@ -282,7 +288,7 @@ describe("どれで観るか (pickOffer)", () => {
     });
   });
 
-  test("元の TS だけの録画は、ライブ・追っかけと同じ「その場でエンコード」の順。外なら AV1 → H.264", () => {
+  test("元の TS だけの録画は、ライブ・追っかけと同じ「その場でエンコード」の順。外ならサーバがその場でエンコードできる並びの順 (どれも出せれば AV1 → H.264)", () => {
     expect(pickOffer(tsOnly, chrome)).toEqual({
       way: "stream",
       codec: "av1",
@@ -312,6 +318,35 @@ describe("どれで観るか (pickOffer)", () => {
       type: H264_LIVE,
     });
     expect(pickOffer(tsOnly, browser([], [AV1_MP4]), "auto", true)).toEqual({
+      way: "stream",
+      codec: "av1",
+      type: AV1_MP4,
+    });
+  });
+
+  test("外で変換するときは、ライブと同じくサーバがその場でエンコードできる並び (GPU が先) の順。N100 は QSV の H.264", () => {
+    expect(pickOffer(tsOnly, chrome, "auto", false, N100)).toEqual({
+      way: "stream",
+      codec: "h264",
+      type: H264_LIVE,
+    });
+    // H.264 を受け取れない端末は、ソフトウェアの AV1
+    expect(
+      pickOffer(tsOnly, browser([], [AV1_MP4]), "auto", false, N100),
+    ).toEqual({ way: "stream", codec: "av1", type: AV1_MP4 });
+    // 家の中は今までどおり MPEG-2 → H.264
+    expect(
+      pickOffer(tsOnly, { ...chrome, mpeg2: true }, "auto", true, N100),
+    ).toEqual({ way: "raw", codec: "mpeg2" });
+    expect(pickOffer(tsOnly, chrome, "auto", true, N100)?.codec).toBe("h264");
+    // エンコード済みのファイルがあれば、並びに関わらずそのまま
+    expect(pickOffer(av1Only, chrome, "auto", false, N100)).toEqual({
+      way: "file",
+      codec: "av1",
+      source: "encoded",
+    });
+    // ファイルを読めずに流すときも、詰め替え (AV1) を変換 (H.264) より先に
+    expect(pickStream(av1Only, chrome, false, N100)).toEqual({
       way: "stream",
       codec: "av1",
       type: AV1_MP4,
@@ -643,6 +678,8 @@ describe("互換モード (canvasChoices / pickCanvas)", () => {
     expect(pickCanvas(h264Only, { ...all, h264: false })).toBe("av1");
     // エンコード済みが無ければ、変換は AV1 を先にする
     expect(pickCanvas(tsOnly, all)).toBe("av1");
+    // 変換は、サーバがその場でエンコードできる並び (GPU が先) の順。N100 は QSV の H.264
+    expect(pickCanvas(tsOnly, all, "auto", [], N100)).toBe("h264");
     expect(pickCanvas(withTs, { ...all, av1: false })).toBe("h264");
     expect(pickCanvas(withTs, { h264: false, av1: false, mpeg2: true })).toBe(
       "mpeg2",
@@ -766,9 +803,12 @@ describe("エンコード済みがあるときの変換の順 (pickOffer)", () =
   };
   const mseOnly = browser([], [H264_LIVE, AV1_MP4]);
 
-  test("ライブと同じ「その場でエンコード」の順。家の中なら H.264 → AV1、外なら AV1 → H.264", () => {
+  test("ライブと同じ「その場でエンコード」の順。家の中なら H.264 → AV1、外ならサーバがその場でエンコードできる並びの順 (GPU が先)", () => {
     expect(pickOffer(hevcOnly, mseOnly, "auto", true)?.codec).toBe("h264");
     expect(pickOffer(hevcOnly, mseOnly, "auto", false)?.codec).toBe("av1");
+    expect(pickOffer(hevcOnly, mseOnly, "auto", false, N100)?.codec).toBe(
+      "h264",
+    );
   });
 });
 
@@ -791,7 +831,7 @@ describe("サーバが選ぶ観方 (autoPick。playback?playable=)", () => {
   });
 
   test("エンコード済みのファイルを、再生できればそのまま。家の中でも MPEG-2 は選ばない", () => {
-    expect(autoPick(withTs, ["raw", "av1", "h264"], true)).toEqual({
+    expect(autoPick(withTs, ["raw", "av1", "h264"], true, ANY)).toEqual({
       way: "file",
       codec: "av1",
       source: "encoded",
@@ -799,22 +839,26 @@ describe("サーバが選ぶ観方 (autoPick。playback?playable=)", () => {
   });
 
   test("ファイルのコーデックを再生できなければ変換", () => {
-    expect(autoPick(av1Only, ["h264"], false)).toEqual({
+    expect(autoPick(av1Only, ["h264"], false, ANY)).toEqual({
       way: "stream",
       codec: "h264",
     });
   });
 
-  test("元の TS だけなら、家の中は MPEG-2 から。外は AV1 → H.264", () => {
-    expect(autoPick(tsOnly, ["raw", "h264", "av1"], true)).toEqual({
+  test("元の TS だけなら、家の中は MPEG-2 から。外はサーバがその場でエンコードできる並びの順 (GPU が先)", () => {
+    expect(autoPick(tsOnly, ["raw", "h264", "av1"], true, ANY)).toEqual({
       way: "raw",
       codec: "mpeg2",
     });
-    expect(autoPick(tsOnly, ["raw", "h264", "av1"], false)).toEqual({
+    expect(autoPick(tsOnly, ["raw", "h264", "av1"], false, ANY)).toEqual({
       way: "stream",
       codec: "av1",
     });
-    expect(autoPick(tsOnly, ["raw"], false)).toBeNull();
+    expect(autoPick(tsOnly, ["raw"], false, ANY)).toBeNull();
+    expect(autoPick(tsOnly, ["raw", "h264", "av1"], false, N100)).toEqual({
+      way: "stream",
+      codec: "h264",
+    });
   });
 
   test("中身が分からないファイルは、コーデックが並びにあるときだけ渡す", () => {
@@ -822,12 +866,12 @@ describe("サーバが選ぶ観方 (autoPick。playback?playable=)", () => {
       ...h264Only,
       offers: [{ codec: "av1", way: "file", source: "encoded" }],
     };
-    expect(autoPick(unknown, ["av1"], false)).toEqual({
+    expect(autoPick(unknown, ["av1"], false, ANY)).toEqual({
       way: "file",
       codec: "av1",
       source: "encoded",
     });
-    expect(autoPick(unknown, ["h264"], false)).toBeNull();
+    expect(autoPick(unknown, ["h264"], false, ANY)).toBeNull();
   });
 });
 
@@ -854,7 +898,7 @@ describe("映像の無い録画 (ラジオ・データ放送の局)", () => {
   });
 
   test("テレビのアプリが映像のコーデックしか言わなくても選ぶ", () => {
-    expect(autoPick(radio, ["av1"], false)).toEqual({
+    expect(autoPick(radio, ["av1"], false, ANY)).toEqual({
       way: "stream",
       codec: "h264",
     });

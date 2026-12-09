@@ -100,6 +100,7 @@ import {
   pickStream,
   type PlaybackInfo,
   type PlayCodec,
+  type Realtime,
   STREAM_RETRIES,
   streamForAudio,
   StreamRetry,
@@ -158,6 +159,8 @@ export interface RecordingPlaybackOptions {
   ready: () => boolean;
   /** 開いた名前が家の中か (サーバが決める)。「自動」の形式を決めるのに使う */
   indoor: () => boolean;
+  /** サーバがその場でエンコードできる並び (サーバが決める。GPU が先)。外と互換モードで変換するストリームの「自動」を決めるのに使う */
+  realtime: () => Realtime;
   /** 保存先に繋がっているかと、その場所 (`watch/[id]/+page.server.ts`)。繋がらない間に再生できなかったときの理由に使う */
   storage: () => { reachable: boolean; path: string };
   /** この録画にデータ放送の変化ログがあるか */
@@ -327,7 +330,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       }
     }
     const codec =
-      got === null ? null : pickCanvas(got, canvasAbility, choiceNow());
+      got === null
+        ? null
+        : pickCanvas(got, canvasAbility, choiceNow(), [], options.realtime());
     if (codec === null) {
       canvasProblem = "再生できる形式がありません";
       return;
@@ -633,7 +638,13 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       // 互換モードで端末に保存したものをやめた。サーバから流すものを、開いたときと同じ決め方で選ぶ
       next =
         info !== null && canvasAbility !== null
-          ? pickCanvas(info, canvasAbility, choiceNow(), canvasGaveUp)
+          ? pickCanvas(
+              info,
+              canvasAbility,
+              choiceNow(),
+              canvasGaveUp,
+              options.realtime(),
+            )
           : null;
     } else {
       // 端末に保存したものを描いていた (`<video>` が読めなかったあと。`recover`)。MPEG-2 は外さない
@@ -651,8 +662,14 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
         info === null
           ? null
           : fileFailed
-            ? pickStream(info, ability(), options.indoor())
-            : pickOffer(info, ability(), "auto", options.indoor());
+            ? pickStream(info, ability(), options.indoor(), options.realtime())
+            : pickOffer(
+                info,
+                ability(),
+                "auto",
+                options.indoor(),
+                options.realtime(),
+              );
       note(
         fresh === null
           ? reason
@@ -808,7 +825,13 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
        */
       picked =
         got !== null
-          ? pickOffer(got, ability(), choiceNow(), options.indoor())
+          ? pickOffer(
+              got,
+              ability(),
+              choiceNow(),
+              options.indoor(),
+              options.realtime(),
+            )
           : rec.library_path?.endsWith(".mkv") === true ||
               localCopy?.video !== undefined
             ? { way: "file", codec: "av1", source: "encoded" }
@@ -1487,7 +1510,13 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       chooseCanvas(next);
       return;
     }
-    const fresh = pickOffer(info, ability(), next, options.indoor());
+    const fresh = pickOffer(
+      info,
+      ability(),
+      next,
+      options.indoor(),
+      options.realtime(),
+    );
     // 端末のコピーで観ているファイルのままなら、通信しないので下げない (開いたときと同じ)
     const start =
       localSrc !== null && fresh?.way === "file" && next === "auto"
@@ -1584,6 +1613,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       canvasAbility,
       next,
       next === "auto" ? canvasGaveUp : [],
+      options.realtime(),
     );
     // 描きはじめる段 (`canvasStartStep`)
     const first = capped() && localMkv === null ? LOWEST_RUNG : 0;
@@ -1658,7 +1688,13 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     }
     const can = ability();
     return codecChoices(info, can).filter((codec) => {
-      const way = pickOffer(info as PlaybackInfo, can, codec);
+      const way = pickOffer(
+        info as PlaybackInfo,
+        can,
+        codec,
+        options.indoor(),
+        options.realtime(),
+      );
       return (
         way !== null &&
         way.codec === codec &&
@@ -2156,7 +2192,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     console.warn(`[watch] ファイルのままでは再生できませんでした: ${why}`);
     const position = video?.currentTime ?? 0;
     const fresh =
-      info === null ? null : pickStream(info, ability(), options.indoor());
+      info === null
+        ? null
+        : pickStream(info, ability(), options.indoor(), options.realtime());
     if (fresh !== null) {
       note(
         `ファイルのままでは再生できないため、${codecLabel(fresh.codec)} に切り替えました`,

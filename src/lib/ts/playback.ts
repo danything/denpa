@@ -9,6 +9,7 @@
 import { CODEC_LABEL } from "../hw";
 import { codecsFor, type LiveCodec } from "../live";
 import {
+  autoFormats,
   autoOrder,
   type BroadcastCodec,
   type LiveFormat,
@@ -340,6 +341,19 @@ function asPicked(offer: PlayOffer): Picked | null {
  */
 export const ENCODED_ORDER = autoOrder("encoded");
 
+/**
+ * **サーバがその場でエンコードできる並び** (GPU に載るものが先。`server/viewing.ts` の `viewingOptions` の `liveCodecs`・`uhdCodecs`)。
+ * 変換するストリームの「自動」は、ライブと同じくこの順に選ぶ (`#lib/live-choice.ts` の `autoFormats`)。
+ * 4K の局の録画 (`broadcast` が `hevc`) は `uhd` を使う
+ */
+export interface Realtime {
+  live: readonly LiveCodec[];
+  uhd: readonly LiveCodec[];
+}
+
+/** 並びを渡さないときは、どれもその場でエンコードできるとみる (外の順は AV1 → H.265 → H.264) */
+const ALL_REALTIME: Realtime = { live: ENCODED_ORDER, uhd: ENCODED_ORDER };
+
 /** `autoOrder` の形式をコーデックの名前に (放送のままは MPEG-2) */
 function asCodecs(order: readonly LiveFormat[]): PlayCodec[] {
   return order.map((format) => (format === "raw" ? "mpeg2" : format));
@@ -358,28 +372,71 @@ function byOrder(
 }
 
 /**
+ * **変換するストリームを選ぶ順。** ライブ・追っかけの「自動」と同じ関数で並べる (`autoFormats`)。家の中は
+ * MPEG-2 → H.264 → AV1、外と互換モードはサーバがその場でエンコードできる並び (`realtime`。GPU が先) の順。
+ * `streams` はこの端末が受け取れる (互換モードなら描ける) ストリーム、`raw` は元の TS をデコードできるか。
+ * `broadcast` は 4K の局の録画で、放送の HEVC の詰め替えを MPEG-2 の場所に入れるときだけ渡す
+ */
+function transcodeOrder(
+  streams: readonly PlayOffer[],
+  o: {
+    raw: boolean;
+    indoor: boolean;
+    compat: boolean;
+    live: readonly LiveCodec[];
+    broadcast?: BroadcastCodec;
+  },
+): PlayCodec[] {
+  const has = (codec: PlayCodec) =>
+    streams.some((offer) => offer.codec === codec);
+  return asCodecs(
+    autoFormats({
+      indoor: o.indoor,
+      compat: o.compat,
+      rawOk: o.raw,
+      av1: has("av1"),
+      hevc: has("hevc"),
+      h264: has("h264"),
+      live: o.live,
+      ...(o.broadcast === undefined ? {} : { broadcast: o.broadcast }),
+    }),
+  );
+}
+
+/** その録画を変換するときに使う、サーバがその場でエンコードできる並び (`Realtime`) */
+function realtimeOf(
+  info: PlaybackInfo,
+  realtime: Realtime,
+): readonly LiveCodec[] {
+  return info.broadcast === "hevc" ? realtime.uhd : realtime.live;
+}
+
+/**
  * **どれで観るか。** 人が選んだコーデックがあれば、それを観られる方法 (ファイルそのまま → その場で流す。MPEG-2 は元の TS)。
  * 観られなければ、または `auto` なら端末に合わせる。
  *
- * **録画しか無い (エンコード済みが無い) ときは、ライブ・追っかけと同じ「その場でエンコード」の順** (`autoOrder`。家の中なら
- * MPEG-2 → H.264 → AV1、外なら AV1 → H.264。`autoOrder` の H.265 は、サーバが H.265 に変換しないので選ばれない)。4K の局の録画
- * (`broadcast` が `hevc`) は MPEG-2 の場所に放送の HEVC の詰め替えが入る (家の中なら HEVC → H.264 → AV1)。エンコード済みがあるときは次の順。
+ * **録画しか無い (エンコード済みが無い) ときは、ライブ・追っかけと同じ「その場でエンコード」の順** (`transcodeOrder`。家の中なら
+ * MPEG-2 → H.264 → AV1、外ならサーバがその場でエンコードできる並びの順で GPU に載るものが先。サーバは H.265 に変換しないので、
+ * H.265 は選ばれない)。4K の局の録画 (`broadcast` が `hevc`) は MPEG-2 の場所に放送の HEVC の詰め替えが入る (家の中なら HEVC → H.264 → AV1)。
+ * エンコード済みがあるときは次の順。
  *
  * 1. **そのまま読めるファイル** (AV1 → H.265 → H.264。小さいほうが先。同じ画質なら回線もディスクも使わない)
  * 2. MSE が受け取れる**詰め替え** (エンコード済みと同じコーデック。サーバは軽い。並びは 1 と同じ)
- * 3. MSE が受け取れる**変換** (ライブ・追っかけと同じ「その場でエンコード」の順。家の中なら H.264 → AV1、外なら AV1 → H.264。
- *    サーバはその場でエンコードする。H.265 のストリームは詰め替えだけなので 2 に入る)
+ * 3. MSE が受け取れる**変換** (ライブ・追っかけと同じ「その場でエンコード」の順。家の中なら H.264 → AV1、外ならサーバがその場で
+ *    エンコードできる並びの順。サーバはその場でエンコードする。H.265 のストリームは詰め替えだけなので 2 に入る)
  * 4. 中身が分からないファイル (ffprobe が読めなかった) をそのまま渡す。読めなければ観る画面が観られる先を案内する
  *
  * エンコード済みがあるときの自動は MPEG-2 を選ばない (元の TS が残っていれば、選べば観られる)。何も無ければ null
  *
- * @param indoor 開いた名前が家の中か (`#lib/host.ts` の `indoorHost`)。録画しか無いときの順に効く
+ * @param indoor 開いた名前が家の中か (`#lib/host.ts` の `indoorHost`)。変換するストリームの順に効く
+ * @param realtime サーバがその場でエンコードできる並び。外で変換するストリームの順に効く
  */
 export function pickOffer(
   info: PlaybackInfo,
   can: MediaAbility,
   choice: CodecChoice | "mpeg2" = "auto",
   indoor = false,
+  realtime: Realtime = ALL_REALTIME,
 ): Picked | null {
   /*
    * 映像の無い録画は音声だけの fMP4 1 つ。AAC を受け取れない端末は無い (ライブの音声だけと同じ) ので、端末には聞かない。
@@ -410,25 +467,22 @@ export function pickOffer(
     if (chosen !== undefined) return asPicked(chosen);
   }
   if (files.length === 0) {
-    for (const format of autoOrder({
+    const playable = streams.filter((offer) => playsStream(offer, can));
+    const first = transcodeOrder(playable, {
+      raw,
       indoor,
       compat: false,
+      live: realtimeOf(info, realtime),
       ...(info.broadcast === undefined ? {} : { broadcast: info.broadcast }),
-    })) {
-      if (format === "raw") {
-        if (raw) return RAW;
-        continue;
-      }
-      const stream = streams.find(
-        (offer) => offer.codec === format && playsStream(offer, can),
-      );
-      if (stream !== undefined) return asPicked(stream);
-    }
-    return null;
+    })[0];
+    if (first === undefined) return null;
+    if (first === "mpeg2") return RAW;
+    const stream = playable.find((offer) => offer.codec === first);
+    return stream === undefined ? null : asPicked(stream);
   }
   const order = [
     ...files.filter((offer) => playsFile(offer, can)),
-    ...streamOrder(info, can, indoor),
+    ...streamOrder(info, can, indoor, realtime),
     ...files,
   ];
   const first = order[0];
@@ -437,12 +491,13 @@ export function pickOffer(
 
 /**
  * MSE が受け取れるストリームを選ぶ順。**詰め替え** (エンコード済みと同じコーデック。AV1 → H.265 → H.264) を先に、
- * そのあと**変換** (ライブ・追っかけと同じ「その場でエンコード」の順)
+ * そのあと**変換** (ライブ・追っかけと同じ「その場でエンコード」の順。`transcodeOrder`)
  */
 function streamOrder(
   info: PlaybackInfo,
   can: MediaAbility,
   indoor: boolean,
+  realtime: Realtime,
 ): PlayOffer[] {
   const streams = info.offers.filter((offer) => playsStream(offer, can));
   return [
@@ -450,7 +505,15 @@ function streamOrder(
       streams.filter((offer) => hasFile(info, offer.codec)),
       ENCODED_ORDER,
     ),
-    ...byOrder(streams, asCodecs(autoOrder({ indoor, compat: false }))),
+    ...byOrder(
+      streams,
+      transcodeOrder(streams, {
+        raw: false,
+        indoor,
+        compat: false,
+        live: realtimeOf(info, realtime),
+      }),
+    ),
   ];
 }
 
@@ -464,8 +527,9 @@ export function pickStream(
   info: PlaybackInfo,
   can: MediaAbility,
   indoor = false,
+  realtime: Realtime = ALL_REALTIME,
 ): Picked | null {
-  const first = streamOrder(info, can, indoor)[0];
+  const first = streamOrder(info, can, indoor, realtime)[0];
   if (first !== undefined) return asPicked(first);
   return playsRaw(info, can) ? RAW : null;
 }
@@ -617,8 +681,15 @@ export function autoPick(
   info: PlaybackInfo,
   formats: readonly LiveFormat[],
   indoor: boolean,
+  realtime: Realtime,
 ): AutoPick | null {
-  const picked = pickOffer(info, playableAbility(formats), "auto", indoor);
+  const picked = pickOffer(
+    info,
+    playableAbility(formats),
+    "auto",
+    indoor,
+    realtime,
+  );
   if (picked === null) return null;
   if (picked.way === "raw") return picked;
   // 映像の無い録画は音声だけ。映像のコーデックを再生できるかは問わない (`pickOffer`)
@@ -718,7 +789,8 @@ export function canvasChoices(
  * **互換モードでどれで観るか。** 選んだものが描ければそれ。`auto` か、選んだものが描けなければ次の順。
  *
  * 1. エンコード済みと同じ形式の fMP4 (詰め替え。サーバは軽い)
- * 2. ライブの互換モードと同じ順 (`autoOrder`。変換する AV1 → H.264 → 元の TS の MPEG-2)
+ * 2. ライブの互換モードと同じ順 (`autoFormats`)。変換する AV1・H.264 を、サーバがその場でエンコードできる並び (`realtime`。GPU が先) の順に。
+ *    そのあと元の TS の MPEG-2
  *
  * `avoid` は打ち切った形式 (描いている途中で間に合わなくなった)。何も描けなければ null
  */
@@ -727,6 +799,7 @@ export function pickCanvas(
   can: CanvasAbility,
   choice: CodecChoice | "mpeg2" = "auto",
   avoid: readonly CanvasCodec[] = [],
+  realtime: Realtime = ALL_REALTIME,
 ): CanvasCodec | null {
   const usable = canvasChoices(info, can)
     .filter((item) => item.drawable && !avoid.includes(item.codec))
@@ -735,10 +808,17 @@ export function pickCanvas(
     return choice;
   const light = usable.filter((c) => c !== "mpeg2" && hasFile(info, c));
   // 互換モードの順は家の中か外かで変わらない
-  const order = asCodecs(autoOrder({ indoor: false, compat: true }));
-  const rest = order.filter((c): c is CanvasCodec =>
-    usable.includes(c as CanvasCodec),
-  );
+  const rest = asCodecs(
+    autoFormats({
+      indoor: false,
+      compat: true,
+      rawOk: usable.includes("mpeg2"),
+      av1: usable.includes("av1"),
+      hevc: false,
+      h264: usable.includes("h264"),
+      live: realtimeOf(info, realtime),
+    }),
+  ).filter((c): c is CanvasCodec => c !== "hevc");
   return [...light, ...rest][0] ?? null;
 }
 

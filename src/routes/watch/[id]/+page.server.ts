@@ -101,8 +101,14 @@ export async function load({ params, url }) {
     scene,
     /** この録画の切り抜きの数 (右の列の「この録画の切り抜き」) */
     clips: countClips({ recording: id }),
-    /** 開いた名前が家の中か (`#lib/host.ts` の `indoorHost`)。録画しか無いときの「自動」の順に効く (`ts/playback.ts` の `pickOffer`) */
+    /** 開いた名前が家の中か (`#lib/host.ts` の `indoorHost`)。変換するストリームの「自動」の順に効く (`ts/playback.ts` の `pickOffer`) */
     indoor: viewing.indoor,
+    /**
+     * その場でエンコードできるコーデック (`viewing.viewingOptions`。GPU が先)。外と互換モードで変換するストリームの「自動」を、
+     * ライブと同じくこの順に選ぶ (`ts/playback.ts` の `Realtime`)。4K の局の録画は `uhdCodecs`
+     */
+    liveCodecs: viewing.liveCodecs,
+    uhdCodecs: viewing.uhdCodecs,
     /**
      * 保存先に繋がっているか (`storage.reachable`) と、その場所。繋がらない間は、再生できなかったときの理由を
      * 「保存先 (<場所>) に繋がりません」にする (`player/core-recording.svelte.ts`)。
