@@ -693,7 +693,7 @@ describe("ダイアログに出す契約の状態", () => {
     ]);
   });
 
-  test("復号できない局 (SKY など) は、有料の番組があっても一覧に出さない", () => {
+  test("復号できない局 (SKY など) は、有料の番組や前に確かめた行があっても一覧に出さない", () => {
     for (const [id, type, decodable] of [
       [1, "CS", true],
       [2, "SKY", false],
@@ -712,6 +712,17 @@ describe("ダイアログに出す契約の状態", () => {
         .run();
     airing(1);
     airing(2);
+    // 復号できる局かを持つ前に、カードに問い合わせて書いた行
+    orm()
+      .insert(cardContracts)
+      .values({
+        card_id: "0000111122223333",
+        service_id: 2,
+        state: "unsubscribed",
+        code: 0,
+        checked_at: Date.now(),
+      })
+      .run();
     const rows = getContractRows("0000111122223333");
     expect(rows.map((row) => row.serviceId)).toEqual([1]);
   });
