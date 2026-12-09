@@ -118,7 +118,7 @@ export function orphanedRules(): Orphan[] {
 
 /**
  * ルールの局を付け替える。**付け替え先は、そのルールの候補に出ているものだけ** (画面の外から別の局を入れさせない)。
- * 付け替えたらそのルールを当て直す。付け替えられなければ理由の文を返す
+ * 付け替えたらルールを当て直す (全部のルール。`rule-actions.reapply`)。付け替えられなければ理由の文を返す
  */
 export async function remapRule(
   ruleId: number,
@@ -143,7 +143,6 @@ export async function remapRule(
     .set({ service_ids: [...new Set(ids)] })
     .where(eq(ruleTable.id, ruleId))
     .run();
-  // 外した局はもう選局できないので、引っ込める予約は気にしなくてよい。足すだけなので、そのルールだけ当てれば足りる
-  await reapply(ruleId);
+  await reapply();
   return null;
 }

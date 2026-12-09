@@ -402,7 +402,7 @@ describe("録画・番組から作るときの元", () => {
 
 /*
  * 人の取り消しとルールは後勝ち (`rules.applyRules`)。下見は「この条件で保存したら」なので、新しいルールは
- * 取り消した回も録る。保存してあるルールを開いたときは、そのルールより後の取り消しをいまは録らないと出す
+ * 取り消した回も録る。保存してあるルールも保存すると新しくなるので録る。そのルールより後の取り消しには、取り消し済みの印を付ける
  */
 describe("人が取り消した放送", () => {
   /** 番組 1 を人が取り消した (`decided_at` が取り消した時刻) */
@@ -442,7 +442,7 @@ describe("人が取り消した放送", () => {
     });
   });
 
-  test("保存してあるルールより後の取り消しは「録らない」(取り消し済み)。前の取り消しは「録る」", async () => {
+  test("保存してあるルールより後の取り消しも、保存すると引き取るので「録る」(取り消し済みの印つき)。前の取り消しは印なし", async () => {
     program(1, "テスト魔法 #1", 5 * HOUR);
     program(2, "テスト魔法 #2", 8 * HOUR);
     const saved = now();
@@ -464,11 +464,12 @@ describe("人が取り消した放送", () => {
       .get()!;
     const draft = draftRule(form({ keyword: "テスト魔法", dedupe: "0" }))!;
 
-    canceled(saved + 1);
+    // ルールと同じ時刻の取り消しは人が勝つ (ルールより後の取り消しと同じ)。未来の時刻は下見の時刻より新しくなるので使わない
+    canceled(saved);
     expect(
       (await previewFor(draft, { editing, ids: [1, 2] })).verdicts,
     ).toEqual({
-      1: { kind: "skip", reason: "declined" },
+      1: { kind: "record", declined: true },
       2: { kind: "record" },
     });
 
@@ -521,9 +522,8 @@ describe("枝番の局で同じ放送", () => {
     });
   });
 
-  // 取り消しは物理チャンネルとタイトルと時刻で当てるので、片方を取り消すと両方とも録らない (`applyRules` と同じ)。
-  // 保存してあるルールより後の取り消しのとき
-  test("本チャンネルのほうを取り消したら、枝番のほうも「取り消し済み」", async () => {
+  // 取り消しは物理チャンネルとタイトルと時刻で当てる。保存するとルールが取り消しを引き取り、枝番のほうは立てない (`applyRules` と同じ)
+  test("本チャンネルのほうを取り消しても、保存すると本チャンネルを引き取って録る", async () => {
     orm()
       .insert(services)
       .values({
@@ -576,10 +576,10 @@ describe("枝番の局で同じ放送", () => {
     expect(
       (await previewFor(draft, { editing, ids: [1, 2] })).verdicts,
     ).toEqual({
-      1: { kind: "skip", reason: "declined" },
-      2: { kind: "skip", reason: "declined" },
+      1: { kind: "record", declined: true },
+      2: { kind: "skip", reason: "simulcast" },
     });
-    // 新しいルールなら、本チャンネルのほうを引き取って録る
+    // 新しいルールも同じ。取り消しより新しいので、取り消し済みの印は付けない
     expect((await previewFor(draft, { ids: [1, 2] })).verdicts).toEqual({
       1: { kind: "record" },
       2: { kind: "skip", reason: "simulcast" },

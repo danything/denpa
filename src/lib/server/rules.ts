@@ -14,7 +14,7 @@ import {
 
 import { genreMatches } from "#lib/arib.js";
 
-import { globTerms, toHalfWidth } from "../fold";
+import { toHalfWidth } from "../fold";
 import { duplicateReason } from "../format";
 import { hasTime, inTime, jstOf } from "../rule-time";
 import { parseSearchFields, type SearchField } from "../search";
@@ -107,7 +107,7 @@ function parseGenreDetail(program: Matchable): Genre[] {
  * 1 回**にするために分けてある。判定のたびにやると、実機では
  * 有効なルール 318 × これから放送される番組 25,608 = **810 万回**になり、ルールを 1 つ足すだけで十数秒掛かった。
  */
-interface CompiledRule {
+export interface CompiledRule {
   rule: Rule;
   services: number[] | null;
   types: string[] | null;
@@ -139,32 +139,6 @@ export function compile(rule: Rule): CompiledRule {
     // 除外キーワードは OR。1 つでも当たれば落とす
     ignores: searchable(rule.ignore_keyword).split(/\s+/).filter(Boolean),
   };
-}
-
-/**
- * SQL の `GLOB` で候補を減らすための形式。**減らすだけで、当てるのは `matchesCompiled`。**
- *
- * 下見 (`rule-preview.ts`) がこれから放送される番組を全部引いて JS で絞ると、
- * 実データ相当 (33,000 件) で全列を読むだけで 330〜400ms、条件が 1 語でも同じだけ
- * かかる。番組名に `GLOB '*語*'` を掛ければ当たった行だけ読める。
- *
- * **必ず含むはずの語だけ使う。** キーワードは空白区切りの AND なので、1 語でも
- * 含まない番組は当たらない。SQL で落としても結果は変わらない。ただし
- *
- * - `extended` (詳細説明) は JSON のまま入っているので、検索範囲がそこまで及ぶときは
- *   SQL では当てない (null を返す)
- * - 番組名と概要は放送のとおり全角混じりで、語は半角に寄せてある。英数・記号は 1 字ごとに
- *   全角と大文字も並べた組 (`[ｖＶvV]`) にして当てる (`fold.globTerms`)。組を作れない
- *   大文字小文字を持つ非 ASCII の字 (キリル文字など) を含む語は使わない
- * - 外字は規格の字 (𠮷 🈟) のまま入っていて、語のほうは昔の書き方 (吉 [新]) に
- *   寄せてある (`fold.ts`)。寄せた字が絡む所は抜き、残りの切れ端を当てる
- *
- * @returns `GLOB` に渡す形式 (`*語*`)。使えなければ null
- */
-export function globPatterns(compiled: CompiledRule): string[] | null {
-  if (compiled.fields.includes("extended")) return null;
-  const patterns = globTerms(compiled.keywords);
-  return patterns.length === 0 ? null : patterns;
 }
 
 /**
@@ -212,7 +186,7 @@ export type Miss =
  * 局やジャンルで落ちる番組にはそもそも作らせない。
  * 同じ番組に何本ものルールを当てるときは、呼ぶ側が作ったものを使い回せる。
  *
- * **当てるのはここ 1 つ。** 予約を立てる (`applyRules`)・下見 (`rule-preview.ts`)・検索の
+ * **当てるのはここ 1 つ。** 予約を立てる (`applyRules`)・下見 (`rule-preview.ts`。どちらも `matchRules`)・検索の
  * 「これからの放送」(`search.ts`) はどれもここを通る (`matchesCompiled` はその真偽)
  */
 export function missOf(
@@ -327,7 +301,9 @@ export function matches(
  * 番組 1 つぶんの検索用テキストを、対象範囲ごとに 1 度だけ作って使い回す。
  * ほとんどのルールは同じ範囲 (番組名だけ) を見るので、実際にはほぼ 1 回で済む。
  */
-function textCache(program: Program): (fields: SearchField[]) => string {
+function textCache(
+  program: Pick<Program, "name" | "description" | "extended">,
+): (fields: SearchField[]) => string {
   const cache = new Map<string, string>();
   return (fields) => {
     const key = fields.join(",");
@@ -413,7 +389,7 @@ export function coveringRule(
 }
 
 /** 人が取り消した放送に、番組が当たるか */
-interface Declined {
+export interface Declined {
   /** 当たる取り消しのうち、いちばん新しいものの時刻 (`reservations.decided_at`)。当たらなければ null */
   at(
     program: Pick<Program, "name" | "start_at"> & { channel: string },
@@ -495,7 +471,10 @@ export function canceledBroadcasts(at: number): Declined {
  * (`reservations.decided_at`) より新しいときだけ勝つ。同じ時刻なら人が勝つ。
  * 列を足す前のルールと予約はどちらも 0 なので、上げただけでは今までどおり人が勝ち、ルールを保存し直すと効く
  */
-function ruleWins(rule: Pick<Rule, "decided_at">, decidedAt: number): boolean {
+export function ruleWins(
+  rule: Pick<Rule, "decided_at">,
+  decidedAt: number,
+): boolean {
   return rule.decided_at > decidedAt;
 }
 
@@ -660,11 +639,14 @@ type Candidate = Omit<Airing, "type"> & {
   copy_never: boolean;
 };
 
+/** 番組の行 → 局の種別を添えたもの ({@link episodeSkips}) */
+const typedAirings = new WeakMap<object, Airing>();
+
 /**
  * **同じ回の読み方で決める「録らない」。** ルールの「同じ回は最初の放送だけ」(`dedupe`。
  * `episode.firstAirings`) と「前の回は録らない」(`skip_earlier`。`episode.earlierAirings`)。
  * それぞれ、そのスイッチを入れたルールが当たった放送を渡す。録らない番組 → 理由。
- * 予約を立てるとき (`applyRules`) と下見 (`rule-preview.ts`) で同じものを使う
+ * 呼ぶのは {@link planRules} だけ (予約を立てるときと下見の両方がそこを通る)
  */
 function episodeSkips<T extends Candidate>(
   lists: { dedupe: T[]; earlier: T[] },
@@ -677,8 +659,15 @@ function episodeSkips<T extends Candidate>(
     return { dedupe: new Map(), earlier: new Map() };
   // 録画は、同じ回は直近だけ (`recordedEpisodes`)、前の回は同じシリーズを期間で切らずに (`seriesEpisodes`)
   const history = historyEpisodes();
+  // 同じ番組には同じものを渡す (`episode.episodeOf` が読んだ回を番組ごとに覚えておける。下見は同じ番組の行を使い回す)
   const typed = (list: T[]) =>
-    list.map((program) => ({ ...program, type: program.service_type }));
+    list.map((program) => {
+      const known = typedAirings.get(program);
+      if (known !== undefined) return known as T & Airing;
+      const airing = { ...program, type: program.service_type };
+      typedAirings.set(program, airing);
+      return airing;
+    });
   /*
    * **コピー禁止の放送も弾かれているのと同じ。** 録らないので、同じ回の次の放送 (禁止でない局) を録る
    * (`format.COPY_NEVER_REASON`)。前の回の相手にもしない (録らない 6 話のせいで、別の局の 5 話まで外さない)
@@ -712,7 +701,7 @@ function episodeSkips<T extends Candidate>(
 /**
  * **同じ放送は 1 本だけ。** 同じ物理チャンネルの中で、同じ時刻に同じ番組名が
  * 流れていたら同じ放送とみなし、いちばん小さい局だけを残す (並びはそのまま)。
- * 予約を立てるとき (`applyRules`) と下見 (`rule-preview.ts`) で同じものを使う。
+ * 呼ぶのは {@link planRules} だけ (予約を立てるときと下見の両方がそこを通る)。
  *
  * 局は分割放送のために枝番を持っていて (TOKYO MX なら 23608 / 23609、
  * どちらも名前は「TOKYO MX1」)、**分割していない間は同じ番組が両方に載る**。
@@ -729,7 +718,7 @@ function episodeSkips<T extends Candidate>(
  * ルールがそちらに別の予約を立て、同じ放送を 2 本録る (`applyRules`)。どちらにも予約があるか、どちらにも無ければ小さい局を残す。
  *
  * @param channelOf 放送の物理チャンネル
- * @param preferred 予約のある番組か。下見は渡さない (条件だけで、どの局を録るかを出す)
+ * @param preferred 予約のある番組か
  */
 export function oneBroadcast<
   T extends { service_id: number; start_at: number; name: string },
@@ -760,50 +749,6 @@ function broadcastKey(
   channel: string,
 ): string {
   return `${channel} ${item.start_at} ${item.name}`;
-}
-
-/**
- * **下見で、人の取り消しで録らない放送** (`rule-preview.ts`)。下見は「この条件で保存したら」の答えで、保存すると
- * そのルールはどの取り消しより新しくなり、取り消した回も引き取る ({@link ruleWins})。なので新しいルール (`editing` が無い) では
- * どれも録らないにしない。保存してあるルールを開いたときは、そのルールより後に人が取り消した回だけを
- * いまは録らないとする (画面は「取り消し済み・保存すると録る」と出す)
- */
-export function previewDeclined(
-  at: number,
-  editing: Pick<Rule, "decided_at"> | undefined,
-): (
-  program: Pick<Program, "name" | "start_at"> & { channel: string },
-) => boolean {
-  if (editing === undefined) return () => false;
-  const declined = canceledBroadcasts(at);
-  return (program) => {
-    const canceledAt = declined.at(program);
-    return canceledAt !== null && !ruleWins(editing, canceledAt);
-  };
-}
-
-/**
- * 下見 (`rule-preview.ts`) の「録らない」({@link episodeSkips})。人の取り消しで録らない放送 ({@link previewDeclined}) は
- * `applyRules` も立てないので、「最初の放送」の候補に入れない。両方当たるなら同じ回のほう (`repeat` / `recorded`) を返す
- */
-export function previewSkips<T extends Candidate & { service_channel: string }>(
-  hits: T[],
-  at: number,
-  rule: Pick<Rule, "dedupe" | "skip_earlier">,
-  editing?: Pick<Rule, "decided_at">,
-): Map<number, Skip<T & Airing>> {
-  const declined = previewDeclined(at, editing);
-  const list = hits.filter(
-    (p) => !declined({ ...p, channel: p.service_channel }),
-  );
-  const { dedupe, earlier } = episodeSkips(
-    {
-      dedupe: rule.dedupe ? list : [],
-      earlier: rule.skip_earlier ? list : [],
-    },
-    at,
-  );
-  return new Map([...earlier, ...dedupe]);
 }
 
 /**
@@ -923,7 +868,7 @@ export function duplicateAtStart(recordingId: number): string | null {
 export const RULE_RETRACT_GRACE = 60 * 60_000;
 
 /**
- * 外れても引っ込めない予約か (`applyRules` と下見が同じ決まりで見る)。手動のものと、**有効なルール** (`enabled`) の予約で
+ * 外れても引っ込めない予約か (`planRules` が予約の行き先を決めるときに見る)。手動のものと、**有効なルール** (`enabled`) の予約で
  * もうすぐ始まる (猶予の内) もの。ルールごと消された・止められた予約は、直前でも引っ込める (人が押した結果なので)。
  * 録り始めたものは予約の候補 (`started_at` が空) に入らないので、ここには来ない。
  *
@@ -948,26 +893,14 @@ export function keepsReservation(
   );
 }
 
-/** 有効なルールの ID (`keepsReservation` に渡す) */
-export function enabledRuleIds(): Set<number> {
-  return new Set(
-    orm()
-      .select({ id: ruleTable.id })
-      .from(ruleTable)
-      .where(eq(ruleTable.enabled, true))
-      .all()
-      .map((row) => row.id),
-  );
-}
-
 /**
- * 人が決めた予約がある番組で、当たったルールを並べ直す (後勝ち。`applyRules`)。人の決定より後に保存したルールを先に
+ * 人が決めた予約がある番組で、当たったルールを並べ直す (後勝ち。`planRules`)。人の決定より後に保存したルールを先に
  * (中の順は先勝ちのまま)。前に保存したルールは、取り消し (と取り消しから引き取ったもの) なら外す。
  * 手動予約 (と手動予約から引き取ったもの) なら後ろに残す。その番組を「同じ回は最初の放送だけ」の候補に入れたままにするため
  * (外すと同じ回の再放送が「最初の放送」に繰り上がり、二重に録る)
  */
 function afterDecision(
-  matched: Rule[],
+  matched: readonly Rule[],
   decision: { kind: "canceled" | "manual"; decided_at: number },
 ): Rule[] {
   const later = matched.filter((rule) => ruleWins(rule, decision.decided_at));
@@ -975,117 +908,142 @@ function afterDecision(
   return [...later, ...matched.filter((rule) => !later.includes(rule))];
 }
 
-interface RuleSync {
-  /** 新しく立てた予約 */
-  created: number;
-  /** どのルールにも当たらなくなって消した予約 */
-  dropped: number;
-  /** 別のルールが引き取った予約 */
-  moved: number;
-  /** ルールの優先度が変わって、付け替えた予約 */
-  repriced: number;
-  /** 人の取り消し・手動予約から、あとに保存したルールが引き取った予約 */
-  claimed: number;
-  /** 引き取ったルールが外れて、引き取る前の形 (取り消し・手動予約) に戻した予約 */
-  returned: number;
+/** 当て直しが番組表から読む列。判定に要らない JSON 列 (音声 106KB、映像) は読まない */
+const {
+  audios: _audios,
+  video_type: _video,
+  video_resolution: _resolution,
+  ...programColumns
+} = getTableColumns(programTable);
+
+/** 当て直しと下見が読む番組の列。番組表の行に局のことを添える */
+export function planProgramColumns() {
+  return {
+    ...programColumns,
+    service_type: services.type,
+    // 映像の無い局・隠した局は、局を名指ししたルールだけが当てる (`missOf`)
+    arib_service_type: services.service_type,
+    service_hidden: services.hidden,
+    service_name: services.name,
+    service_has_logo: services.has_logo,
+    channel: shareKey(),
+    // 復号できない局の番組は当てない (`matchRules`)。番組そのものは引き、残った予約を外れたものとして引っ込める
+    decodable: services.decodable,
+  };
 }
 
-/**
- * ルールを番組表に当て直して、予約をそろえる。
- *
- * **足すだけでなく、外れたものは消す。** 足すだけだと、番組表が書き換わって
- * 条件から外れた予約がそのまま残り、消すには画面で取り消すしか無い。
- *
- * - 当たるのに予約が無い → **作る**
- * - 予約があるのに、どのルールにも当たらなくなった → **消す**
- * - 当てているルールが変わった (別のルールが引き取った) → **付け替える**
- *
- * **消すのであって「取り消し」にはしない。** 取り消しは*人が押したこと*の記録で、
- * それより前に保存したルールは作り直さない (放送単位で当てる `canceledBroadcasts`)。番組表が動いただけのものを
- * 取り消しにすると、条件に戻ってきてもルールを保存し直すまで予約が立たなくなる。
- *
- * ### 人の決定とルールは後勝ち
- *
- * 人の取り消し・手動予約 (`reservations.decided_at`) と、ルールを保存した時刻 (`rules.decided_at`) を比べ、
- * 新しいほうを採る ({@link ruleWins})。比べるのは保存してある時刻どうしなので、番組表が動いただけでは答えが変わらない。
- *
- * - 取り消しより後に保存したルールは、取り消しの行をそのルールの予約に書き換える (引き取る。`claimed_from = canceled`)。
- *   前に保存したルールは、今までどおりその放送に立てない
- * - 手動予約より後に保存したルールは、手動予約をそのルールの予約に切り替える (`claimed_from = manual`)
- * - 引き取った予約を受け持つルールが無くなったら (消した・止めた・外れた)、消さずに引き取る前の形に戻す。
- *   消すと人の決定の記録が無くなり、取り消しより前のルールが立て直したり、人が録ると決めた回が録れなくなったりする。
- *   受け持てるのは、人の決定より新しいルールだけ (古いルールが受け持つと、人が決めたことを覆す)
- * - 録り始めたものは触らない (番組表はこれから始まる番組だけを読み、書き換えるのは `started_at` が空の行だけ)
- *
- * ### 引っ込めないもの
- *
- * 手違いで消すほうが、余分に録るより高くつく。次のどれかに当たるものは残す。
- *
- * - **手動の予約と、録り始めたもの** (`manual` / `started_at`)
- * - **人が取り消したもの** (あとに保存したルールが引き取るまで)。取り消しの記録はそのまま残す
- * - **番組表からその番組ごと消えているとき。** 「条件から外れた」のか
- *   「まだ読めていない」のか区別が付かない
- * - **タイトルが空の番組。** 放送が名前を出していないのではなく、こちらがまだ
- *   読めていないだけのことがある (実機で 23,000 件のうち 11,000 件がそうだった)
- * - **もうすぐ始まるもの** (`RULE_RETRACT_GRACE`)。番組表は放送直前まで
- *   書き換わるので、そこで条件を外れても手遅れになるより録っておく。
- *   ただし**ルールごと消された/止められたぶんは、直前でも引っ込める。**
- *   そちらは人が押した結果なので残す理由が無い
- *
- * @param options.rule そのルールだけを当てる。**足すことしかしない。**
- *   ルールを足した直後用。新しいルールは他の予約を外せないので、
- *   全ルール × 全番組 (実機で 318 × 25,608) を回し直さずに済む
- */
-export function applyRules(options: { rule?: number } = {}): RuleSync {
-  const result: RuleSync = {
-    created: 0,
-    dropped: 0,
-    moved: 0,
-    repriced: 0,
-    claimed: 0,
-    returned: 0,
-  };
-  const rules = orm()
-    .select()
-    .from(ruleTable)
-    .where(eq(ruleTable.enabled, true))
-    .all();
-  const adding = options.rule !== undefined;
-  if (rules.length === 0 && adding) return result;
-
-  const at = now();
-  // 録画のしかたは全体で 1 つ。ルールごとに持たせるとどこで決まったか分からなくなる
-  const recording = settings();
-  // 種別でも絞り込めるよう、番組に局の種別と物理チャンネルを添えて取る。
-  // 復号できるか (`services.decodable`) も添える。当てないのは下のループで、番組そのものは引く (下の `listed`。
-  // 局が復号できなくなったあとに残った予約を、条件から外れたものとして引っ込める)
-  const programs = orm()
-    .select({
-      ...getTableColumns(programTable),
-      service_type: services.type,
-      // 映像の無い局は、局を名指ししたルールだけが当てる (`missOf`)
-      arib_service_type: services.service_type,
-      // 隠した局も、局を名指ししたルールだけが当てる (`missOf`)
-      service_hidden: services.hidden,
-      channel: shareKey(),
-      decodable: services.decodable,
-    })
+/** これから始まる番組 (当て直しと下見が当てる相手) */
+export function upcomingPrograms(at: number) {
+  return orm()
+    .select(planProgramColumns())
     .from(programTable)
     .innerJoin(services, eq(services.id, programTable.service_id))
     .where(gt(programTable.start_at, at))
-    .orderBy(programTable.start_at)
+    .orderBy(programTable.start_at, programTable.id)
     .all();
+}
 
-  const compiled = rules.map(compile);
-  const searching = adding
-    ? compiled.filter((c) => c.rule.id === options.rule)
-    : compiled;
+/** 当て直しに渡す番組 ({@link upcomingPrograms}) */
+export type PlanProgram = ReturnType<typeof upcomingPrograms>[number];
 
+/** 当たった番組と、当たったルール (渡したルールの順。人の取り消しで絞る前) */
+export interface PlanHit {
+  program: PlanProgram;
+  matched: Rule[];
+}
+
+/**
+ * ルールを番組に当てる。**復号できない局の番組は当てない** (`services.decodable`)。番組表を読めて番組表に出ている局でも、
+ * 録ってもスクランブルのままで観られない
+ */
+export function matchRules(
+  compiled: readonly CompiledRule[],
+  programs: readonly PlanProgram[],
+  paidOk: PaidAllowed,
+): PlanHit[] {
+  const hits: PlanHit[] = [];
+  for (const program of programs) {
+    if (!program.decodable) continue;
+    const textOf = textCache(program);
+    const matched = compiled
+      .filter((candidate) =>
+        matchesCompiled(
+          candidate,
+          program,
+          program.service_type,
+          paidOk,
+          textOf,
+        ),
+      )
+      .map((candidate) => candidate.rule);
+    if (matched.length > 0) hits.push({ program, matched });
+  }
+  return hits;
+}
+
+/**
+ * 番組ごとの、人が決めた予約 (取り消し・手動予約と、ルールが人の決定から引き取った予約)。
+ * `kind` は引き取ったものなら引き取る前の形
+ */
+export interface Decision {
+  id: number;
+  program_id: number;
+  state: string;
+  manual: boolean;
+  claimed_from: "canceled" | "manual" | null;
+  decided_at: number;
+  kind: "canceled" | "manual";
+}
+
+/** いまルールが立てている予約。手動と、録り始めたものは入らない */
+export interface HeldReservation {
+  id: number;
+  program_id: number;
+  rule_id: number | null;
+  priority: number;
+  start_at: number;
+  decided_at: number;
+  claimed_from: "canceled" | "manual" | null;
+  retimed_at: number | null;
+}
+
+/** 番組の予約の行 (状態を問わない)。同じ番組に行は 1 つ (`program_id` が一意) */
+export interface ExistingRow {
+  id: number;
+  state: string;
+  manual: boolean;
+  started_at: number | null;
+}
+
+/** 当て直しが DB から読む、ルールと番組のほかのもの ({@link loadPlanState}) */
+export interface PlanState {
+  declined: Declined;
+  decisions: ReadonlyMap<number, Decision>;
+  held: readonly HeldReservation[];
+  existing: ReadonlyMap<number, ExistingRow>;
+  /** 予約の番組が番組表にあるか。タイトルが空なら `untitled` */
+  listed: (programId: number) => "listed" | "untitled" | "unlisted";
+  /** 手動予約 (と手動予約から引き取ったもの) のある放送 (`broadcastKey`) */
+  manualKeys: ReadonlySet<string>;
+}
+
+/** SQLite の引数の数には上限があるので、刻んで引く */
+function chunked<T>(
+  ids: readonly number[],
+  read: (part: number[]) => T[],
+): T[] {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 500)
+    out.push(...read(ids.slice(i, i + 500)));
+  return out;
+}
+
+/**
+ * **当て直しが読むものを 1 か所で読む。** 当て直し (`applyRules`) と下見 (`rule-preview.ts`) が同じものを呼ぶ。
+ * 読んでから {@link planRules} に渡すまでに `await` を挟まない (間に予約が動くと、読んだものと食い違う)
+ */
+export function loadPlanState(at: number): PlanState {
   const declined = canceledBroadcasts(at);
-  /**
-   * 番組ごとの、人が決めた予約 (取り消し・手動予約と、ルールが人の決定から引き取った予約)。
-   * 後に保存したルールが引き取るか (下の書き込み)、引き取った予約を戻すか (下の `held`) を決める。録り始めたものは入らない
-   */
   const decisions = new Map(
     orm()
       .select({
@@ -1119,65 +1077,182 @@ export function applyRules(options: { rule?: number } = {}): RuleSync {
         ),
       )
       .all()
-      .map((row) => [
+      .map((row): [number, Decision] => [
         row.program_id,
         {
           ...row,
           kind:
             row.state === "canceled"
-              ? ("canceled" as const)
+              ? "canceled"
               : row.manual
-                ? ("manual" as const)
+                ? "manual"
                 : row.claimed_from!,
         },
       ]),
   );
+  const held = orm()
+    .select({
+      id: reservations.id,
+      program_id: reservations.program_id,
+      rule_id: reservations.rule_id,
+      priority: reservations.priority,
+      start_at: reservations.start_at,
+      decided_at: reservations.decided_at,
+      claimed_from: reservations.claimed_from,
+      retimed_at: reservations.retimed_at,
+    })
+    .from(reservations)
+    .where(
+      and(
+        eq(reservations.manual, false),
+        isNull(reservations.started_at),
+        inArray(reservations.state, HELD_STATES),
+      ),
+    )
+    .all();
+  const existing = new Map(
+    orm()
+      .select({
+        id: reservations.id,
+        program_id: reservations.program_id,
+        state: reservations.state,
+        manual: reservations.manual,
+        started_at: reservations.started_at,
+      })
+      .from(reservations)
+      .all()
+      .map(({ program_id, ...row }) => [program_id, row]),
+  );
+  /** 予約の番組のうち、番組表にまだ載っているもの (これから始まるもの) */
+  const upcoming = (ids: number[]) =>
+    chunked(ids, (part) =>
+      orm()
+        .select({
+          id: programTable.id,
+          name: programTable.name,
+          start_at: programTable.start_at,
+          channel: shareKey(),
+        })
+        .from(programTable)
+        .innerJoin(services, eq(services.id, programTable.service_id))
+        .where(
+          and(inArray(programTable.id, part), gt(programTable.start_at, at)),
+        )
+        .all(),
+    );
+  const names = new Map(
+    upcoming([...new Set(held.map((row) => row.program_id))]).map((row) => [
+      row.id,
+      row.name,
+    ]),
+  );
+  const manualKeys = new Set(
+    upcoming(
+      [...decisions.values()]
+        .filter((decision) => decision.kind === "manual")
+        .map((decision) => decision.program_id),
+    ).map((program) => broadcastKey(program, program.channel)),
+  );
+  return {
+    declined,
+    decisions,
+    held,
+    existing,
+    listed: (id) => {
+      const name = names.get(id);
+      return name === undefined
+        ? "unlisted"
+        : name === ""
+          ? "untitled"
+          : "listed";
+    },
+    manualKeys,
+  };
+}
 
-  /**
-   * 番組 → 受け持つルール。同じ番組に何本当たっても予約は 1 つで、**先勝ち**。
-   * `matched` は当たったルールすべて (当たった順)。下の「同じ回は最初の放送だけ」「前の回は録らない」で
-   * 外れたとき、そのスイッチを入れていないルールが受け持つ
+/**
+ * 受け持つルールが決まった番組ですること。
+ *
+ * - `create` 予約の行が無いので立てる
+ * - `claim` 人の取り消し・手動予約を、あとに保存したルールが引き取る
+ * - `own` ルールの予約がもうある。付け替えと優先度の当て直しは予約の行き先 (`Fate` の `own`) で決める
+ * - `blocked` ほかの行があって立たない (システムの取り消し、前に保存したルールと手動予約、録り逃しなど)。
+ *   INSERT OR IGNORE が何もしない行
+ */
+export type PlanAction = "create" | "claim" | "own" | "blocked";
+
+/** 番組を受け持つルール */
+export interface Wanted {
+  rule: Rule;
+  program: PlanProgram;
+  /** 当たったルール (人の決定で並べ直したあと) */
+  matched: Rule[];
+  action: PlanAction;
+}
+
+/**
+ * 当たったのに受け持つルールが無い理由。
+ * `declined` は取り消しより前に保存したルールしか当たらない、`simulcast` は同じ放送のほかの枝番 (本チャンネルか予約のあるほう) を録る、
+ * `same-broadcast` は同じ放送のほかの枝番に手動予約がある。ほかは同じ回・前の回 (`episode.firstAirings` / `earlierAirings`)
+ */
+export type PlanSkip =
+  | { kind: "declined" | "simulcast" | "same-broadcast" }
+  | Skip<PlanProgram & Airing>;
+
+/**
+ * 立っているルールの予約の行き先。決める順もこのとおり。
+ *
+ * 1. `own` 受け持つルールがある (付け替え・優先度の当て直し)。人の決定から引き取った予約は、その決定より後に保存したルールだけが受け持てる
+ * 2. `keep` 番組表から消えている (`unlisted`)・タイトルが空 (`untitled`)。「条件から外れた」のか「まだ読めていない」のか区別が付かない
+ * 3. `keep` 引っ込めない予約 ({@link keepsReservation}。猶予の内 `grace`・時刻を移した `retimed`)
+ * 4. `return` 人の決定から引き取った予約は、引き取る前の形に戻す
+ * 5. `drop` 消す
+ */
+export type Fate =
+  | { kind: "own"; rule: Rule }
+  | { kind: "keep"; why: "unlisted" | "untitled" | "grace" | "retimed" }
+  | { kind: "return"; to: "canceled" | "manual" }
+  | { kind: "drop" };
+
+/** 当て直しの答え ({@link planRules}) */
+export interface RulePlan {
+  /** 番組 ID → 受け持つルール */
+  wanted: Map<number, Wanted>;
+  /** 番組 ID → 当たったのに受け持つルールが無い理由 */
+  passed: Map<number, PlanSkip>;
+  /** 予約 ID → 立っているルールの予約と行き先 */
+  fates: Map<number, { reservation: HeldReservation; fate: Fate }>;
+}
+
+/**
+ * **ルールを当てた結果から、何を立てて何を引っ込めるかを決める。書き込まない。**
+ * 当て直し (`applyRules`) と下見 (`rule-preview.ts`) がこれを呼ぶ。下見は書く欄の条件を `rules` に差し替えて渡す。
+ * どちらも、ここ以外で「録るかどうか」を組み立てない (片方だけ直したときにずれる)。
+ *
+ * - `rules` は渡した順が先勝ちの順。ここでは並べ替えない
+ * - `hits` の並び順には依らない (始まる時刻と番組 ID の順に並べ直してから決める)
+ * - 同じ回・前の回を見るのに、録画と予約を読む (`episodeSkips`)。書くことはしない
+ */
+export function planRules(
+  input: PlanState & {
+    at: number;
+    rules: readonly Rule[];
+    hits: readonly PlanHit[];
+  },
+): RulePlan {
+  const { at, declined, decisions, held, existing, listed, manualKeys } = input;
+  const passed = new Map<number, PlanSkip>();
+  const hits = [...input.hits].sort(
+    (a, b) =>
+      a.program.start_at - b.program.start_at || a.program.id - b.program.id,
+  );
+  /*
+   * **人の決定より後に保存したルールだけが、その放送を受け持てる** (後勝ち。`ruleWins`)。
+   * 人の取り消しは放送単位で当てる。取り消しの記録は番組の id (局 + event_id) に付いているので、
+   * `INSERT OR IGNORE` だけに頼ると枝番違いや event_id の変更ですり抜ける (`canceledBroadcasts`)
    */
-  const wanted = new Map<
-    number,
-    {
-      rule: Rule;
-      program: (typeof programs)[number];
-      matched: Rule[];
-    }
-  >();
-  /** 当たった放送。この中から同じ放送を 1 本にまとめる (`oneBroadcast`) */
-  const hits: {
-    owner: Rule;
-    program: (typeof programs)[number];
-    matched: Rule[];
-  }[] = [];
-  // 有料放送は契約中と確かめた局だけ当てる (`contracts.paidAllowed`)。当てはめ 1 回につき 1 回読む
-  const paidOk = paidAllowed();
-  for (const program of programs) {
-    /*
-     * **復号できない局の番組は当てない** (`services.decodable`)。番組表を読めて番組表に出ている局でも、
-     * 録ってもスクランブルのままで観られない
-     */
-    if (!program.decodable) continue;
-    const textOf = textCache(program);
-    // 先勝ちの持ち主のほかに、当たったルールを全部見る (下の dedupe / skip_earlier の対象)
-    const matched = searching
-      .filter((candidate) =>
-        matchesCompiled(
-          candidate,
-          program,
-          program.service_type,
-          paidOk,
-          textOf,
-        ),
-      )
-      .map((candidate) => candidate.rule);
-    /*
-     * **人の決定より後に保存したルールだけが、その放送を受け持てる** (後勝ち。`ruleWins`)。
-     * 人の取り消しは放送単位で当てる。取り消しの記録は番組の id (局 + event_id) に付いているので、
-     * `INSERT OR IGNORE` だけに頼ると枝番違いや event_id の変更ですり抜ける (上の `canceledBroadcasts`)
-     */
+  const owned: Omit<Wanted, "action">[] = [];
+  for (const { program, matched } of hits) {
     const canceledAt = declined.at(program);
     const ruled =
       canceledAt === null
@@ -1187,8 +1262,8 @@ export function applyRules(options: { rule?: number } = {}): RuleSync {
     const ordered =
       decision === undefined ? ruled : afterDecision(ruled, decision);
     const owner = ordered[0];
-    if (owner === undefined) continue;
-    hits.push({ owner, program, matched: ordered });
+    if (owner === undefined) passed.set(program.id, { kind: "declined" });
+    else owned.push({ rule: owner, program, matched: ordered });
   }
   /*
    * **同じ放送が枝番の局に載っていたら、予約のある番組を残す** (`oneBroadcast` の `preferred`)。
@@ -1203,39 +1278,26 @@ export function applyRules(options: { rule?: number } = {}): RuleSync {
    */
   const reserved = new Set([
     ...decisions.keys(),
-    ...orm()
-      .select({ program_id: reservations.program_id })
-      .from(reservations)
-      .where(
-        and(
-          eq(reservations.manual, false),
-          isNull(reservations.started_at),
-          inArray(reservations.state, HELD_STATES),
-        ),
-      )
-      .all()
-      .map((row) => row.program_id),
+    ...held.map((row) => row.program_id),
   ]);
-  const manualBroadcasts = new Set(
-    programs
-      .filter((program) => decisions.get(program.id)?.kind === "manual")
-      .map((program) => broadcastKey(program, program.channel)),
-  );
-  const hitPrograms = hits.map((hit) => hit.program);
   const kept = new Set(
     oneBroadcast(
-      hitPrograms,
+      owned.map((entry) => entry.program),
       (p) => p.channel,
       (p) => reserved.has(p.id),
     ),
   );
-  for (const { owner, program, matched } of hits)
-    if (
-      kept.has(program) &&
-      (decisions.get(program.id)?.kind === "manual" ||
-        !manualBroadcasts.has(broadcastKey(program, program.channel)))
+  const wanted = new Map<number, Wanted>();
+  for (const entry of owned) {
+    const { program } = entry;
+    if (!kept.has(program)) passed.set(program.id, { kind: "simulcast" });
+    else if (
+      decisions.get(program.id)?.kind !== "manual" &&
+      manualKeys.has(broadcastKey(program, program.channel))
     )
-      wanted.set(program.id, { rule: owner, program, matched });
+      passed.set(program.id, { kind: "same-broadcast" });
+    else wanted.set(program.id, { ...entry, action: "create" });
+  }
 
   /*
    * **同じ回は最初の放送だけ** (ルールの `dedupe`) と **前の回は録らない** (`skip_earlier`)。
@@ -1264,77 +1326,191 @@ export function applyRules(options: { rule?: number } = {}): RuleSync {
         !(rule.dedupe && skips.dedupe.has(id)) &&
         !(rule.skip_earlier && skips.earlier.has(id)),
     );
-    if (keeper === undefined) wanted.delete(id);
-    else entry.rule = keeper;
+    if (keeper !== undefined) {
+      entry.rule = keeper;
+      continue;
+    }
+    wanted.delete(id);
+    // 両方に当たるなら同じ回のほう (`repeat` / `recorded`) を理由にする
+    passed.set(id, skips.dedupe.get(id) ?? skips.earlier.get(id)!);
   }
 
-  /** いまルールが立てている予約。手動と、録り始めたものは入らない */
-  const held = adding
-    ? []
-    : orm()
-        .select({
-          id: reservations.id,
-          program_id: reservations.program_id,
-          rule_id: reservations.rule_id,
-          priority: reservations.priority,
-          start_at: reservations.start_at,
-          decided_at: reservations.decided_at,
-          claimed_from: reservations.claimed_from,
-          retimed_at: reservations.retimed_at,
-        })
-        .from(reservations)
-        .where(
-          and(
-            eq(reservations.manual, false),
-            isNull(reservations.started_at),
-            inArray(reservations.state, HELD_STATES),
-          ),
-        )
-        .all();
-  /** 番組表にまだ載っている番組。読めていないだけのものと区別する */
-  const listed = new Map(programs.map((program) => [program.id, program]));
+  // INSERT OR IGNORE で何が起きるか。予約の行が無ければ立ち、人の決定はあとのルールが引き取り、ほかの行があれば何もしない
+  const heldBy = new Map(held.map((row) => [row.program_id, row]));
+  for (const entry of wanted.values()) {
+    const id = entry.program.id;
+    const mine = heldBy.get(id);
+    const decision = decisions.get(id);
+    entry.action = !existing.has(id)
+      ? "create"
+      : mine !== undefined
+        ? mine.claimed_from === null || ruleWins(entry.rule, mine.decided_at)
+          ? "own"
+          : "blocked"
+        : decision !== undefined &&
+            decision.claimed_from === null &&
+            ruleWins(entry.rule, decision.decided_at)
+          ? "claim"
+          : "blocked";
+  }
+
   /** 有効なルール。消された/止められたぶんは猶予を置かずに引っ込める */
-  const enabled = new Set(rules.map((rule) => rule.id));
+  const enabled = new Set(input.rules.map((rule) => rule.id));
+  const fates: RulePlan["fates"] = new Map();
+  for (const reservation of held) {
+    fates.set(reservation.id, {
+      reservation,
+      fate: fateOf(reservation),
+    });
+  }
+  return { wanted, passed, fates };
+
+  function fateOf(reservation: HeldReservation): Fate {
+    const entry = wanted.get(reservation.program_id);
+    if (entry?.action === "own") return { kind: "own", rule: entry.rule };
+    // 番組表から消えているだけかもしれない。タイトルが空のものも判断材料にならない
+    const state = listed(reservation.program_id);
+    if (state !== "listed") return { kind: "keep", why: state };
+    // ルールが有効なのに外れた = 番組表が動いた。直前なら録っておく
+    if (
+      keepsReservation({ ...reservation, manual: false }, at, (id) =>
+        enabled.has(id),
+      )
+    )
+      return {
+        kind: "keep",
+        why: reservation.retimed_at === null ? "grace" : "retimed",
+      };
+    if (reservation.claimed_from !== null)
+      return { kind: "return", to: reservation.claimed_from };
+    return { kind: "drop" };
+  }
+}
+
+interface RuleSync {
+  /** 新しく立てた予約 */
+  created: number;
+  /** どのルールにも当たらなくなって消した予約 */
+  dropped: number;
+  /** 別のルールが引き取った予約 */
+  moved: number;
+  /** ルールの優先度が変わって、付け替えた予約 */
+  repriced: number;
+  /** 人の取り消し・手動予約から、あとに保存したルールが引き取った予約 */
+  claimed: number;
+  /** 引き取ったルールが外れて、引き取る前の形 (取り消し・手動予約) に戻した予約 */
+  returned: number;
+}
+
+/**
+ * ルールを番組表に当て直して、予約をそろえる。何をするかは {@link planRules} が決め、ここは書くだけ。
+ *
+ * **足すだけでなく、外れたものは消す。** 足すだけだと、番組表が書き換わって
+ * 条件から外れた予約がそのまま残り、消すには画面で取り消すしか無い。
+ *
+ * - 当たるのに予約が無い → **作る**
+ * - 予約があるのに、どのルールにも当たらなくなった → **消す**
+ * - 当てているルールが変わった (別のルールが引き取った) → **付け替える**
+ *
+ * **いつも全部のルールを当てる。** ルールを 1 本足しただけでも、同じ回の相手が増えてほかのルールの予約が外れることがある
+ * (先に流れる同じ回を新しいルールが当てると、ほかのルールの再放送が 2 回目になる)。
+ *
+ * **消すのであって「取り消し」にはしない。** 取り消しは*人が押したこと*の記録で、
+ * それより前に保存したルールは作り直さない (放送単位で当てる `canceledBroadcasts`)。番組表が動いただけのものを
+ * 取り消しにすると、条件に戻ってきてもルールを保存し直すまで予約が立たなくなる。
+ *
+ * **同期のまま書く。** 読んでから書き終えるまでに `await` を挟まない。挟むと、その間に動いた予約を読んだ前の答えで書き換える
+ *
+ * ### 人の決定とルールは後勝ち
+ *
+ * 人の取り消し・手動予約 (`reservations.decided_at`) と、ルールを保存した時刻 (`rules.decided_at`) を比べ、
+ * 新しいほうを採る ({@link ruleWins})。比べるのは保存してある時刻どうしなので、番組表が動いただけでは答えが変わらない。
+ *
+ * - 取り消しより後に保存したルールは、取り消しの行をそのルールの予約に書き換える (引き取る。`claimed_from = canceled`)。
+ *   前に保存したルールは、今までどおりその放送に立てない
+ * - 手動予約より後に保存したルールは、手動予約をそのルールの予約に切り替える (`claimed_from = manual`)
+ * - 引き取った予約を受け持つルールが無くなったら (消した・止めた・外れた)、消さずに引き取る前の形に戻す。
+ *   消すと人の決定の記録が無くなり、取り消しより前のルールが立て直したり、人が録ると決めた回が録れなくなったりする。
+ *   受け持てるのは、人の決定より新しいルールだけ (古いルールが受け持つと、人が決めたことを覆す)
+ * - 録り始めたものは触らない (番組表はこれから始まる番組だけを読み、書き換えるのは `started_at` が空の行だけ)
+ *
+ * ### 引っ込めないもの
+ *
+ * 手違いで消すほうが、余分に録るより高くつく。次のどれかに当たるものは残す。
+ *
+ * - **手動の予約と、録り始めたもの** (`manual` / `started_at`)
+ * - **人が取り消したもの** (あとに保存したルールが引き取るまで)。取り消しの記録はそのまま残す
+ * - **番組表からその番組ごと消えているとき。** 「条件から外れた」のか
+ *   「まだ読めていない」のか区別が付かない
+ * - **タイトルが空の番組。** 放送が名前を出していないのではなく、こちらがまだ
+ *   読めていないだけのことがある (実機で 23,000 件のうち 11,000 件がそうだった)
+ * - **もうすぐ始まるもの** (`RULE_RETRACT_GRACE`)。番組表は放送直前まで
+ *   書き換わるので、そこで条件を外れても手遅れになるより録っておく。
+ *   ただし**ルールごと消された/止められたぶんは、直前でも引っ込める。**
+ *   そちらは人が押した結果なので残す理由が無い
+ */
+export function applyRules(): RuleSync {
+  const result: RuleSync = {
+    created: 0,
+    dropped: 0,
+    moved: 0,
+    repriced: 0,
+    claimed: 0,
+    returned: 0,
+  };
+  // 先勝ちの順は ID の順 (先に作ったルール)
+  const rules = orm()
+    .select()
+    .from(ruleTable)
+    .where(eq(ruleTable.enabled, true))
+    .orderBy(ruleTable.id)
+    .all();
+  const at = now();
+  // 録画のしかたは全体で 1 つ。ルールごとに持たせるとどこで決まったか分からなくなる
+  const recording = settings();
+  // 有料放送は契約中と確かめた局だけ当てる (`contracts.paidAllowed`)。当てはめ 1 回につき 1 回読む
+  const hits = matchRules(
+    rules.map(compile),
+    upcomingPrograms(at),
+    paidAllowed(),
+  );
+  const state = loadPlanState(at);
+  const plan = planRules({ at, rules, hits, ...state });
 
   orm().transaction((tx) => {
-    for (const { rule, program } of wanted.values()) {
-      // 同じ番組の予約が既にあれば何もしない (INSERT OR IGNORE)。作れたときだけ行が返る
-      const made = tx
-        .insert(reservations)
-        .values({
-          program_id: program.id,
-          rule_id: rule.id,
-          service_id: program.service_id,
-          name: program.name,
-          description: program.description,
-          start_at: program.start_at,
-          end_at: program.end_at,
-          priority: rule.priority,
-          manual: false,
-          encode: recording.encode,
-          state: "scheduled",
-          created_at: at,
-          updated_at: at,
-        })
-        .onConflictDoNothing()
-        .returning({ id: reservations.id })
-        .get();
-      if (made !== undefined) {
-        result.created++;
+    for (const { rule, program, action } of plan.wanted.values()) {
+      if (action === "create") {
+        // 読んだあとに同じ番組の行ができていれば何もしない (INSERT OR IGNORE)。作れたときだけ行が返る
+        const made = tx
+          .insert(reservations)
+          .values({
+            program_id: program.id,
+            rule_id: rule.id,
+            service_id: program.service_id,
+            name: program.name,
+            description: program.description,
+            start_at: program.start_at,
+            end_at: program.end_at,
+            priority: rule.priority,
+            manual: false,
+            encode: recording.encode,
+            state: "scheduled",
+            created_at: at,
+            updated_at: at,
+          })
+          .onConflictDoNothing()
+          .returning({ id: reservations.id })
+          .get();
+        if (made !== undefined) result.created++;
         continue;
       }
+      if (action !== "claim") continue;
       /*
        * **人の取り消し・手動予約より後に保存したルールは、その行を自分の予約に書き換える** (後勝ち)。
        * 引き取る前の形を `claimed_from` に残し、人が決めた時刻 (`decided_at`) はそのままにする
        * (受け持つルールが無くなったら、下でこの形に戻す)
        */
-      const decided = decisions.get(program.id);
-      if (
-        decided === undefined ||
-        decided.claimed_from !== null ||
-        !ruleWins(rule, decided.decided_at)
-      )
-        continue;
+      const decided = state.decisions.get(program.id)!;
       const fromCancel = decided.state === "canceled";
       tx.update(reservations)
         .set({
@@ -1361,79 +1537,65 @@ export function applyRules(options: { rule?: number } = {}): RuleSync {
       result.claimed++;
     }
 
-    for (const reservation of held) {
-      const wantedBy = wanted.get(reservation.program_id);
-      /*
-       * 人の決定から引き取った予約を受け持てるのは、その決定より後に保存したルールだけ。
-       * 「同じ回は最初の放送だけ」などで前のルールに受け持ちが移ったときは、受け持つルールが無いのと同じ
-       */
-      const owner =
-        wantedBy === undefined ||
-        (reservation.claimed_from !== null &&
-          !ruleWins(wantedBy.rule, reservation.decided_at))
-          ? undefined
-          : wantedBy;
-      if (owner !== undefined) {
-        /*
-         * 別のルールが引き取ったなら付け替えるだけで、録るものは変わらない。
-         *
-         * **同じルールでも、優先度は当て直す。** 予約は `INSERT OR IGNORE` で立てるので、
-         * もう立っているぶんは作った日の優先度のまま残る。当て直さないと、ルールの優先度を
-         * 上げても、いま競合している予約は負けたままになる。優先度はルールが持つものなので、ルールの値を写す
-         */
-        const moved = owner.rule.id !== reservation.rule_id;
-        if (moved || owner.rule.priority !== reservation.priority) {
+    for (const { reservation, fate } of plan.fates.values()) {
+      switch (fate.kind) {
+        case "own": {
+          /*
+           * 別のルールが引き取ったなら付け替えるだけで、録るものは変わらない。
+           *
+           * **同じルールでも、優先度は当て直す。** 予約は `INSERT OR IGNORE` で立てるので、
+           * もう立っているぶんは作った日の優先度のまま残る。当て直さないと、ルールの優先度を
+           * 上げても、いま競合している予約は負けたままになる。優先度はルールが持つものなので、ルールの値を写す
+           */
+          const moved = fate.rule.id !== reservation.rule_id;
+          if (moved || fate.rule.priority !== reservation.priority) {
+            tx.update(reservations)
+              .set({
+                rule_id: fate.rule.id,
+                priority: fate.rule.priority,
+                updated_at: at,
+              })
+              .where(eq(reservations.id, reservation.id))
+              .run();
+            if (moved) result.moved++;
+            else result.repriced++;
+          }
+          break;
+        }
+        case "keep":
+          break;
+        case "return":
+          /*
+           * **人の決定から引き取った予約は、消さずに引き取る前の形に戻す。** 消すと人の決定の記録が無くなり、
+           * 取り消しより前に保存したルールがその放送に立て直したり、人が録ると決めた回が録れなくなったりする。
+           * どのルールの予約だったかは持っていないので、どちらも手動予約 (の取り消し) にする (「戻す」で手動予約として録れる)
+           */
           tx.update(reservations)
             .set({
-              rule_id: owner.rule.id,
-              priority: owner.rule.priority,
+              manual: true,
+              rule_id: null,
+              priority: MANUAL_PRIORITY,
+              claimed_from: null,
+              ...(fate.to === "canceled"
+                ? {
+                    state: "canceled" as const,
+                    canceled_by: "user" as const,
+                    conflict_reason: null,
+                  }
+                : {}),
               updated_at: at,
             })
             .where(eq(reservations.id, reservation.id))
             .run();
-          if (moved) result.moved++;
-          else result.repriced++;
-        }
-        continue;
+          result.returned++;
+          break;
+        case "drop":
+          tx.delete(reservations)
+            .where(eq(reservations.id, reservation.id))
+            .run();
+          result.dropped++;
+          break;
       }
-      const program = listed.get(reservation.program_id);
-      // 番組表から消えているだけかもしれない。タイトルが空のものも判断材料にならない
-      if (program === undefined || program.name === "") continue;
-      // ルールが有効なのに外れた = 番組表が動いた。直前なら録っておく (`keepsReservation`)
-      const kept = keepsReservation(
-        { ...reservation, manual: false },
-        at,
-        (id) => enabled.has(id),
-      );
-      if (kept) continue;
-      /*
-       * **人の決定から引き取った予約は、消さずに引き取る前の形に戻す。** 消すと人の決定の記録が無くなり、
-       * 取り消しより前に保存したルールがその放送に立て直したり、人が録ると決めた回が録れなくなったりする。
-       * どのルールの予約だったかは持っていないので、どちらも手動予約 (の取り消し) にする (「戻す」で手動予約として録れる)
-       */
-      if (reservation.claimed_from !== null) {
-        tx.update(reservations)
-          .set({
-            manual: true,
-            rule_id: null,
-            priority: MANUAL_PRIORITY,
-            claimed_from: null,
-            ...(reservation.claimed_from === "canceled"
-              ? {
-                  state: "canceled" as const,
-                  canceled_by: "user" as const,
-                  conflict_reason: null,
-                }
-              : {}),
-            updated_at: at,
-          })
-          .where(eq(reservations.id, reservation.id))
-          .run();
-        result.returned++;
-        continue;
-      }
-      tx.delete(reservations).where(eq(reservations.id, reservation.id)).run();
-      result.dropped++;
     }
   });
   return result;
