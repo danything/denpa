@@ -15,7 +15,7 @@ PX-S1UD は Linux DVB では動きますが、DVB を使わずにエージェン
 
 ### Mac や Windows でも動きますか
 
-Mac (Apple Silicon と Intel) と x64 の Windows で動きます。Intel の Mac は実機で確かめていません。どちらも denpa 本体とエージェントが OS の上で直接動きます (コンテナは使わない)。
+Mac (Apple Silicon と Intel、macOS 14 以降) と x64 の Windows で動きます。Intel の Mac は実機で確かめていません。どちらも denpa 本体とエージェントが OS の上で直接動きます (コンテナは使わない)。
 使えるチューナーは IT930x の機材 (PX-MLT5 系・PX-Q3U4 など。エージェントが USB を直に持つ)・PX-S1UD・Sony CECH-ZD1 J・PIXELA PIX-DT295・Xbox One Digital TV Tuner (ケーブルだけ) です (DVB は Linux だけ)。
 [install-mac.md](install-mac.md)・[install-windows.md](install-windows.md)。
 
