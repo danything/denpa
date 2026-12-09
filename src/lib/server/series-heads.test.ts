@@ -194,6 +194,41 @@ describe("relearn (失敗したとき)", () => {
   });
 });
 
+describe("relearn (控えを組に分けて書く途中で失敗したとき)", () => {
+  test("書き終えた組の変化は、次に学び直す", async () => {
+    const { sql } = await import("drizzle-orm");
+    const { LEARN_STEP, strictSeries } = await import("./series");
+    program(1, "ぽかぽか日和");
+    expect(await relearn()).toBe(true);
+    // 新しい番組で 1 つ目の組を埋め、前から控えにある番組を 2 つ目の組に回す。
+    // 名前の数字は話数として外れるので、かなで別の番組にする (シリーズ名が重なるものは数えない)
+    const KANA =
+      "あいうえおかきくけこさしすせそたちつてとなにぬねはひふへほまみむめ";
+    const kana = (i: number) =>
+      [...i.toString(36)].map((c) => KANA[parseInt(c, 36)]).join("");
+    const names = new Set<string>();
+    for (let i = 0; names.size < LEARN_STEP; i++) {
+      const name = `番組${kana(i)}`;
+      if (names.has(strictSeries(name))) continue;
+      names.add(strictSeries(name));
+      program(1, name);
+    }
+    program(1, "ぽかぽか日和");
+    orm().run(
+      sql`CREATE TRIGGER fail_second BEFORE UPDATE OF last_seen ON series_titles WHEN NEW.series LIKE '%ぽかぽか%' BEGIN SELECT RAISE(ABORT, 'fail'); END`,
+    );
+    try {
+      await expect(relearn()).rejects.toThrow();
+    } finally {
+      orm().run(sql`DROP TRIGGER fail_second`);
+    }
+    // 1 つ目の組は書き終えている
+    expect(orm().select().from(seriesTitles).all().length).toBe(LEARN_STEP + 1);
+    // 2 回目は 1 つ目の組の行がもうあり、2 つ目の組も変わらない。それでも 1 回目に足した行で学ぶ
+    expect(await relearn()).toBe(true);
+  });
+});
+
 describe("relearn (控えを書いたあとに失敗したとき)", () => {
   test("前に学び終えていても、控えの変わったぶんを次に学ぶ", async () => {
     const { sql } = await import("drizzle-orm");

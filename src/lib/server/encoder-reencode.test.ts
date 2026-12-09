@@ -18,13 +18,15 @@ import { eq } from "drizzle-orm";
  */
 const root = mkdtempSync(join(tmpdir(), "denpa-reencode-"));
 const failFile = join(root, "fail");
+/** 置いてあれば、偽 ffmpeg は何も出さずに失敗する */
+const silentFile = join(root, "silent");
 /*
  * 偽 ffmpeg に失敗の目印 (`FAKE_FFMPEG_FAIL_FILE`) を渡す包み。Bun.spawn は、テストの中で足した `process.env` を子に渡さない
  */
 const ffmpeg = join(root, "ffmpeg.sh");
 writeFileSync(
   ffmpeg,
-  `#!/bin/sh\nFAKE_FFMPEG_FAIL_FILE='${failFile}' exec '${join(process.cwd(), "tests/fake/ffmpeg.sh")}' "$@"\n`,
+  `#!/bin/sh\n[ -f '${silentFile}' ] && exit 1\nFAKE_FFMPEG_FAIL_FILE='${failFile}' exec '${join(process.cwd(), "tests/fake/ffmpeg.sh")}' "$@"\n`,
   { mode: 0o755 },
 );
 const { config } = await import("./config");
@@ -118,6 +120,7 @@ async function reencode() {
 
 afterEach(() => {
   rmSync(failFile, { force: true });
+  rmSync(silentFile, { force: true });
   saveSettings({ codecs: ["av1"], keepOriginal: true });
 }, 60_000);
 saveSettings({ codecs: ["av1"], keepOriginal: true });
@@ -147,6 +150,15 @@ test("エンコードが失敗したら、前のものと行をそのまま残�
   expect(job.error).toContain("Error initializing the encoder");
   expect(readFileSync(av1, "utf8")).toBe(PREVIOUS);
   expect(row().library_path).toBe(av1);
+}, 60_000);
+
+test("ffmpeg が何も出さずに失敗しても、失敗の理由を空にしない", async () => {
+  seed();
+  writeFileSync(silentFile, "1");
+  const job = await reencode();
+  expect(job.state).toBe("failed");
+  expect(job.error).toBe("エンコードできませんでした");
+  expect(readFileSync(av1, "utf8")).toBe(PREVIOUS);
 }, 60_000);
 
 test("元の TS が見つからなければ始めず、前のものを残す", async () => {
