@@ -52,7 +52,7 @@ interface IssueFields {
 
 export const ISSUE_NEW = "https://github.com/danything/denpa/issues/new";
 const ISSUE_TEMPLATE = "bug_report.yml";
-/** URL 全体の上限。GitHub は 8KB を超える URL を断る */
+/** URL 全体の上限。GitHub は 8 KB を超える URL を断る */
 export const URL_LIMIT = 8000;
 /** 1 行の上限。長い 1 行 (例外の中身を詰めたものなど) が枠を全部使わないように */
 const LINE_LIMIT = 400;
