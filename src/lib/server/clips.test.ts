@@ -615,7 +615,7 @@ describe("字幕・コメントを分けて受ける", () => {
     expect(status(() => checkParts({ frame, captions: big }))).toBe(413);
   });
 
-  test("multipart から読む。映像が無い・文字の部分は 400、知らない名前は読み捨てる", async () => {
+  test("multipart から読む。映像が無い・文字の部分は 400、決まっていない名前は読み捨てる", async () => {
     const form = new FormData();
     form.append("frame", new Blob([png(1920, 1080)]), "frame.png");
     form.append("comments", new Blob([png(1920, 1080, "c")]), "comments.png");

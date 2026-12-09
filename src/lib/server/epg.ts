@@ -212,7 +212,7 @@ export const SERVICE_ORDER =
   "remote_control_key IS NULL, remote_control_key, service_id";
 /** 種別ごとの順 (SQL)。地上波 → BS → CS → CATV → SKY (`ALL_CHANNEL_TYPES` の順。`typeRank` と同じ)。テレビの切り替えもこの順 */
 export const SERVICE_TYPE_ORDER = `CASE type ${ALL_CHANNEL_TYPES.map((type, rank) => `WHEN '${type}' THEN ${rank}`).join(" ")} ELSE ${ALL_CHANNEL_TYPES.length} END`;
-/** 地上波 → BS → CS → CATV → SKY を JS で並べるときのキー。知らない種別は後ろ */
+/** 地上波 → BS → CS → CATV → SKY を JS で並べるときのキー。`ALL_CHANNEL_TYPES` に無い種別は後ろ */
 export function typeRank(type: string): number {
   const at = (ALL_CHANNEL_TYPES as readonly string[]).indexOf(type);
   return at === -1 ? ALL_CHANNEL_TYPES.length : at;
@@ -906,7 +906,7 @@ export function followOnAir(
       (event.name !== "" && row.name !== event.name)
     );
   });
-  // 知らない局 (チャンネル設定に無い) のぶんは書かれない。書けなければ知らせない
+  // 局の表に無い局 (チャンネル設定に無い) のぶんは書かれない。書けなければ知らせない
   if (!differs || savePrograms([...events], { type, onAir: true }) === 0)
     return false;
   emit("programs");

@@ -60,6 +60,10 @@ export const FAR = 50;
  */
 const AIM = 0.5;
 
+/** 時刻 `at` のキーフレームから始めるときに `-ss` へ渡す時刻 (秒)。`next` は次のキーフレームの時刻 */
+const aimAt = (at: number, next: number): number =>
+  Math.ceil((at + Math.min(AIM, (next - at) / 2)) * 1000) / 1000;
+
 /** Matroska の CodecID から、始めてよいコマを見分けられるコーデックへ */
 function nalCodec(codecId: string): NalCodec | null {
   if (codecId === "V_MPEG4/ISO/AVC") return "h264";
@@ -68,7 +72,7 @@ function nalCodec(codecId: string): NalCodec | null {
 }
 
 /** 印を直すのに要るもの (`ts/fmp4-marks.ts` の `SyncMarks` に渡す) */
-export interface Marks {
+interface Marks {
   codec: NalCodec;
   lengthSize: number;
 }
@@ -180,9 +184,7 @@ export async function cleanFrom(
       if (!startable(index.codec, index.lengthSize, key)) continue;
       if (i === last) return { from, marks, missing: false };
       const next = cues[i + 1]?.time ?? Number.POSITIVE_INFINITY;
-      const start =
-        Math.ceil((cue.time + Math.min(AIM, (next - cue.time) / 2)) * 1000) /
-        1000;
+      const start = aimAt(cue.time, next);
       console.log(
         `詰め替えを ${from.toFixed(3)} 秒の手前の始められるキーフレーム (${cue.time.toFixed(3)} 秒) から始めます`,
       );
@@ -193,14 +195,7 @@ export async function cleanFrom(
     const decodeFrom =
       before === undefined
         ? from
-        : Math.min(
-            from,
-            Math.ceil(
-              (before.time +
-                Math.min(AIM, (cues[last]!.time - before.time) / 2)) *
-                1000,
-            ) / 1000,
-          );
+        : Math.min(from, aimAt(before.time, cues[last]!.time));
     return { from, marks, missing: true, decodeFrom };
   } catch {
     return asIs;

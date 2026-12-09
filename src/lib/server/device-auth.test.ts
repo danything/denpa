@@ -145,7 +145,7 @@ describe("ペアリングの流れ", () => {
     expect(viewCode(userCode, later)).toBeNull();
   });
 
-  test("知らない秘密には invalid_grant", () => {
+  test("発行していない秘密には invalid_grant", () => {
     expect(poll("nope", 7_000_000)).toEqual({ error: "invalid_grant" });
   });
 

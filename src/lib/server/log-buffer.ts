@@ -91,7 +91,7 @@ export function stamped(
     try {
       ring.push(level, format(...args), at);
     } catch {
-      // 文字列にできない引数 (`toString` が投げるオブジェクトなど) は写さない
+      // 文字列にできない引数 (`toString` が例外を送出するオブジェクトなど) は写さない
     }
   };
 }

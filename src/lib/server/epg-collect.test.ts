@@ -94,7 +94,7 @@ describe("どこまで埋まっているか", () => {
     expect(reachOf(reach, channel("T16", [23608, 23611]))).toBe(WEEK);
   });
 
-  test("1 局も知らないチャンネルはまっさら扱い", () => {
+  test("局が 1 つも登録されていないチャンネルはまっさら扱い", () => {
     expect(reachOf(new Map(), channel("T16", [23608]))).toBe(0);
   });
 });

@@ -246,7 +246,8 @@ export function retryableChannel(
  * **NIT に載っているのにロックしなかった TS を、NIT の service_list_descriptor からチャンネルにする。** 作るのは `unlocked` (ロックしなかった、かつ局が見つかっていないチャンネル) だけ。ロックしたのに局が無かったチャンネルは作らない。
  * 局は service_list_descriptor の service_id と種別で、残す種別は `keep` (`psi.SERVICE_TYPES`)。局名は NIT に無いので、
  * 前の控えの名前 (`known`。`${original_network_id}:${service_id}`) か、無ければ仮の名前 (`unnamed`)。
- * 番組表の取得がその TS の SDT[actual] を受信したら、仮の名前を放送の局名にする (`tlv-names.ts`)。局が 1 つも無い TS は作らない
+ * 番組表の取得がその TS の SDT[actual] を受信したら、仮の名前を放送の局名にする (`tlv-names.ts`)。局が 1 つも無い TS は作らない。
+ * TSMF の搬送波の何本目 (`名前:N`) がどの TS かは NIT に無いので、ここでは NIT の並び順と仮に決める。ロックして読んだ回の結果で置き換わる
  */
 export function listedEntries(
   lineups: readonly CableLineup[],

@@ -16,7 +16,7 @@
 - **保存先を切り替えている間は、`/api/health` のほかの `/api/*` とページが `503` (本文は「保存先を切り替えています」、`Retry-After: 10`) を返します。**
   Windows・Mac・Android で設定から録画の保存先を移したとき、再起動したあとの起動の最初に、前の保存先と突き合わせ直す間です
   (数秒から数分。[library.md](library.md#置き場を別のディスクに移す))。少し置いて送り直してください
-- **URL は denpa の根からの相対で返します** (`api/services/…`)。denpa を開いている URL に足して使います。
+- **URL は denpa のルートからの相対で返します** (`api/services/…`)。denpa を開いている URL に足して使います。
   前段の接頭辞 (`/denpa/` など) の下で動かしていても、そのまま解決できます
 - パスやクエリの ID (`<id>`) は 10 進の整数で書きます。小数・指数 (`1e3`)・16 進・空白付きは `400` です。
   読み方は画面のフォームと同じです (`#lib/id.ts` の `parseId`)
@@ -1000,7 +1000,7 @@ CM 飛ばしの行き先です。観る画面とテレビのアプリが使っ�
 
 - `hits` は録画ごとに時刻の順で先頭の 3 か所、`hits_total` はその録画で当たった数。10 秒より近い当たりは 1 つにまとめて数えます
 - `at` は番組の始めからの秒で、観る画面の `?at=` と同じです (切り抜きの「この場面から観る」と同じ)。`marks` は `text` の中の当たった所 (`[始め, 終わり)`。UTF-16 の位置)。`before`・`after` は同じ言語の 1 つ前と 1 つ後の 1 枚 (無ければ空)。`language` は字幕の第何言語か
-- `watch` は観る画面 (denpa の根からの相対)。ファイルが無い・録画が失敗した録画は `null`
+- `watch` は観る画面 (denpa のルートからの相対)。ファイルが無い・録画が失敗した録画は `null`
 - `pending` は、いますぐ字幕を読める録画のうち、まだ読み終えていない数 ([library.md](library.md#字幕で探す))
 - 言葉がどれも 1 文字なら探さず、`short` が `true` で `rows` は空です (字幕は 2 文字ずつ区切って入れているため)
 - `total` は当たった録画の数で、`limit` を超えたら `limit` のまま `more` が `true` になります。よく出る言葉は、字幕のインデックスを 2 万行読んだところで止め、そのときも `more` が `true` です (最後の録画の `hits_total` は目安になります)
@@ -1266,7 +1266,7 @@ event: encode
 data: {"recordingId":12,"percent":0.425,"etaMs":600000,"log":"…"}
 ```
 
-- 名前: `recordings` `reservations` `services` `programs` `tuners` `encode` ほか (画面向けのもの)。知らない名前は読み捨ててください
+- 名前: `recordings` `reservations` `services` `programs` `tuners` `encode` ほか (画面向けのもの)。許可していない名前は読み捨ててください
 - `reservations` は予約が変わったとき (予約した・取り消した・チューナーの割り振りを数え直した)、`recordings` は録画が始まった・終わったときに来ます。
   どちらも [番組表](#番組表-get-apiprogramstypegrbscscatvskyfromunix-mstounix-ms) を読み直すと `reservation`・`recordingId` が追いつきます
 - `programs` は番組表を集めたときのほか、**ライブで開いている局の番組が放送で替わった・延びた**ときにも来ます
@@ -1319,7 +1319,7 @@ data: {"recordingId":12,"percent":0.425,"etaMs":600000,"log":"…"}
 
 | 相手                                           | 認証                                                                                                                            |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| 信頼するネットワーク (`TRUSTED_NETWORKS`) の中 | 何も要りません (IP の直書きなど知っている名前で来たとき。[auth.md](auth.md#ログインなしで開ける名前-allowed_hosts))             |
+| 信頼するネットワーク (`TRUSTED_NETWORKS`) の中 | 何も要りません (IP の直書きなど許可した名前で来たとき。[auth.md](auth.md#ログインなしで開ける名前-allowed_hosts))               |
 | アプリ (テレビなど)                            | `Authorization: Bearer denpa_…` (下のペアリングで受け取るアクセストークン)。どこから来ても通ります                              |
 | アプリの WebView                               | Cookie `denpa_app` ([下記](#webview-の-cookie-post-apideviceweb)。アクセストークンと引き換えに受け取る)。どこから来ても通ります |
 | ブラウザ                                       | OIDC のログイン (Cookie)                                                                                                        |
@@ -1327,7 +1327,7 @@ data: {"recordingId":12,"percent":0.425,"etaMs":600000,"log":"…"}
 **資格の無い API の呼び出しには、いつも同じ 401 の JSON を返します** (`{"error":"unauthorized"}`、
 `WWW-Authenticate: Bearer realm="denpa"`)。ログイン画面の HTML へは回しません。アプリはアクセストークンなしでまず API を呼び、
 これが返ったときだけペアリングに進めばよい (信頼するネットワークの中なら通るので、ペアリングは要らない)。
-無効にした・知らないアクセストークンを出したときは `{"error":"invalid_token"}` の 401 (`WWW-Authenticate: Bearer error="invalid_token"`) で、
+無効にした・発行していないアクセストークンを出したときは `{"error":"invalid_token"}` の 401 (`WWW-Authenticate: Bearer error="invalid_token"`) で、
 信頼するネットワークの中でも通しません (ペアリングし直しの合図)。仕組みと守りは [auth.md](auth.md#アプリのペアリング)。
 
 ログイン方法を何も設定していない denpa は 403 で断ります ([auth.md](auth.md#ログイン方法が無ければ全部断る))。ペアリングコードは出しますが、
@@ -1350,7 +1350,7 @@ OAuth のデバイス認可 (RFC 8628) と同じ方式です。どちらも資�
 }
 ```
 
-- **QR にするのは `verificationUriComplete`** (denpa の根からの相対) です。`userCode`・`verificationUri` は
+- **QR にするのは `verificationUriComplete`** (denpa のルートからの相対) です。`userCode`・`verificationUri` は
   RFC の形式に合わせて返すだけで、コードを打ち込む画面はありません。スマホで開くと、
   いつものログイン方法 (信頼するネットワークか OIDC のログイン) を通ったうえで端末の名前と `userCode` が出て、
   「ペアリング」を押すと済みます。**端末は `userCode` を QR のそばに出してください** (見比べてから押してもらうため)
@@ -1362,7 +1362,7 @@ OAuth のデバイス認可 (RFC 8628) と同じ方式です。どちらも資�
 - 済んでいれば `200 { "token": "denpa_…", "tokenType": "Bearer" }`。**1 度だけ**返します
 - まだなら `400 {"error":"authorization_pending"}`、急ぎすぎなら `400 {"error":"slow_down"}`
   (間隔を延ばす)、切れたら `400 {"error":"expired_token"}` (コードの発行からやり直す)、
-  知らない・使い終えたコードなら `400 {"error":"invalid_grant"}`。断る手順は無いので `access_denied` は返しません
+  発行していない・使い終えたコードなら `400 {"error":"invalid_grant"}`。断る手順は無いので `access_denied` は返しません
 
 ## アクセストークンを無効にする `POST /api/device/logout`
 

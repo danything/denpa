@@ -52,7 +52,7 @@ function joined(): boolean {
   );
 }
 
-/** 地上波・BS・CS の局か。ケーブルは元の放送が地上波・BS・CS のもの (パススルー・再送信) だけ (`ranking.ts` と同じ) */
+/** 地上波・BS・CS の局か。ケーブルは元の放送が地上波・BS・CS のもの (パススルー・再送信) だけ (`ranking.ts` も使う) */
 export function countedService(type: string, networkId: number): boolean {
   if (type === "SKY") return false;
   const from = origin(networkId);

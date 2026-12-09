@@ -31,7 +31,7 @@ const READ_ONLY_MAC = "macOS から書き込めないため使えません";
 const READ_ONLY = "読み取り専用のため使えません";
 
 /** 保存先のフォルダ名。ボリュームの直下 (Android はアプリだけの置き場の下) に作る */
-export const FOLDER = "denpa";
+const FOLDER = "denpa";
 
 // ---- Windows ----
 
@@ -83,6 +83,10 @@ export function windowsVolumes(
     }));
 }
 
+/** FAT32 のディスクを選んだとき・4 GB を超えるファイルを書けなかった (EFBIG) ときの断り (`storage-check`・`storage-move`) */
+export const fat32Message = () =>
+  `FAT32 のディスクには 4 GB を超える録画を置けないため、使えません。${process.platform === "darwin" ? "exFAT か APFS" : "exFAT か NTFS"} でフォーマットしてから選んでください`;
+
 /** FAT32 (と FAT) か。4 GB を超えるファイルを置けない */
 export function isFat32(fs: string): boolean {
   return /^(?:fat|fat32|ms-dos.*|msdos)$/i.test(fs.trim()) || /fat32/i.test(fs);
@@ -96,7 +100,7 @@ const unwide = (buffer: Buffer) => {
 };
 
 /** kernel32 でドライブを読む (Windows だけ)。読めなければ空 */
-export async function readWindowsDrives(): Promise<WindowsDrive[]> {
+async function readWindowsDrives(): Promise<WindowsDrive[]> {
   const { dlopen, FFIType } = await import("bun:ffi");
   const kernel32 = dlopen("kernel32.dll", {
     GetLogicalDrives: { args: [], returns: FFIType.u32 },
@@ -124,7 +128,6 @@ export async function readWindowsDrives(): Promise<WindowsDrive[]> {
     },
   });
   const k = kernel32.symbols;
-  // ドライブがまだ読めない (挿したばかり・BitLocker でロック) ときにダイアログを出させない
   const mask = k.GetLogicalDrives();
   const drives: WindowsDrive[] = [];
   try {
@@ -175,7 +178,7 @@ export async function readWindowsDrives(): Promise<WindowsDrive[]> {
 // ---- Mac ----
 
 /** `diskutil info -plist` から読むもの */
-export interface MacDisk {
+interface MacDisk {
   mount: string;
   name: string;
   fs: string;
@@ -189,7 +192,7 @@ export interface MacDisk {
 const NETWORK_FS = /^(?:smbfs|nfs|afpfs|webdav|cifs)$/i;
 
 /** `diskutil info -plist` の XML から、1 段目の値だけを読む (入れ子の dict は見ない) */
-export function parsePlist(xml: string): Record<string, string | boolean> {
+function parsePlist(xml: string): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
   const body = /<dict>([\s\S]*)<\/dict>/.exec(xml)?.[1] ?? "";
   const pattern =
@@ -260,7 +263,7 @@ export function macVolumes(disks: MacDisk[]): Volume[] {
 }
 
 /** `/Volumes/` の下を並べ、1 つずつ `diskutil info -plist` で読む (Mac だけ) */
-export function readMacDisks(volumes = "/Volumes"): MacDisk[] {
+function readMacDisks(volumes = "/Volumes"): MacDisk[] {
   let names: string[];
   try {
     names = readdirSync(volumes);

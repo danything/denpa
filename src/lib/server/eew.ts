@@ -44,7 +44,7 @@ const STALE_MS = 60_000;
 const BODY_MAX = 300;
 
 /** 切り替えなかった理由。並びは `tune` を決めるときに見る順 */
-export type EewReason = "repeat" | "no-service" | "stale" | "unmatched";
+type EewReason = "repeat" | "no-service" | "stale" | "unmatched";
 
 /** 画面へ送る `eew` の中身 (docs/api.md の「変化の通知」) */
 export interface EewNotice {
@@ -179,7 +179,7 @@ export function nhkServices(at: number): number[] {
 }
 
 /** 受けた本文を読んだ結果。`400` は形式に合わないもの */
-export type EewOutcome = { status: 204 } | { status: 400; message: string };
+type EewOutcome = { status: 204 } | { status: 400; message: string };
 
 /** sonae の `event` のうち、警報を決めるのに要るもの */
 interface EewEvent {
