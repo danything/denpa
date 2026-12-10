@@ -119,6 +119,18 @@ public class TunerPoolTests
             _paused = true;
         }
 
+        /// <summary>前の利用者が読まなかった TS を捨てた回数 (<see cref="ITuneDevice.DiscardBuffered"/>)</summary>
+        public int Discards;
+
+        /// <summary>流し直したあとに捨てた回数 (捨てるのは流し直す前)</summary>
+        public int DiscardsAfterResume;
+
+        public void DiscardBuffered()
+        {
+            Interlocked.Increment(ref Discards);
+            if (!_paused) Interlocked.Increment(ref DiscardsAfterResume);
+        }
+
         public void Resume()
         {
             Interlocked.Increment(ref Resumes);
@@ -968,7 +980,8 @@ public class TunerPoolTests
     }
 
     /// <summary>
-    /// **誰も読まなくなって選局を終えたら、読み出しが止まりきってから TS を止める。** 同じチャンネルの次の選局は、選局し直さずに読み出しの前に流し直す (#3522)
+    /// **誰も読まなくなって選局を終えたら、読み出しが止まりきってから TS を止める。** 同じチャンネルの次の選局は、選局し直さずに読み出しの前に流し直す (#3522)。
+    /// 流し直す前に、前の利用者が読まなかった TS を捨てる
     /// </summary>
     [Test]
     public async Task 余韻のあとに選局を終えたら_読み出しが止まってから_TS_を止め_使い回すときは流し直す(CancellationToken cancel)
@@ -987,11 +1000,17 @@ public class TunerPoolTests
             await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
             await Assert.That(a.Pauses).IsEqualTo(1);
 
+            // 選局したときは、前の利用者の TS が無いので捨てない
+            await Assert.That(a.Discards).IsEqualTo(0);
+
             var again = rig.Pool.Open("GR", "T27", 3, "epg T27");
             await FirstChunk(again, cancel);
             await Assert.That(a.Tunes).IsEqualTo(1);
             await Assert.That(a.Resumes).IsEqualTo(1);
             await Assert.That(a.Paused).IsFalse();
+            // 使い回すときは、流し直す前に前の利用者が読まなかった TS を捨てる
+            await Assert.That(a.Discards).IsEqualTo(1);
+            await Assert.That(a.DiscardsAfterResume).IsEqualTo(0);
             // 止めたのは読み出しが止まりきったあとで、止めている間に読んだことは無い
             await Assert.That(a.ReadWhilePaused).IsEqualTo(0);
             again.Leave();

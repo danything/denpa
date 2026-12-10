@@ -70,6 +70,22 @@ public interface ITuneDevice : IDisposable
     }
 
     /// <summary>
+    /// **選局し直さずに使い回すとき、前の利用者が読まなかった TS を捨てる。** TunerPool が、<see cref="Resume"/> の前に呼ぶ。
+    /// Pipe で受ける機材 (<see cref="TsBuffer"/>) は、読む側が止まってから溜まったぶん (最大 <see cref="TsBuffer.Depth"/>) をそのまま持っている。
+    /// 捨てずに次の利用者に読ませると、前の利用者のころの TS から流し始め、溢れていた間のぶんが抜けて連続性が飛ぶ。
+    /// 選局し直したときは呼ばない (新しい選局の TS しか無い)。既定は、読み出し側が Pipe のときに捨てる (<see cref="DeviceStream.DiscardBuffered"/>)
+    /// </summary>
+    void DiscardBuffered()
+    {
+        if (Output is DeviceStream stream) stream.DiscardBuffered(DiscardWait);
+    }
+
+    /// <summary>
+    /// <see cref="DiscardBuffered"/> が、前の利用者の読み出しが抜けるのを待つ上限。TunerPool が読み出しの止まるのを待つ上限 (2 秒) にそろえる
+    /// </summary>
+    private static TimeSpan DiscardWait => TimeSpan.FromSeconds(2);
+
+    /// <summary>
     /// 最後の選局で受信の確認が通ると完了する。<see cref="Tune"/> の中で確認を済ませる機材は、戻った時点で完了している。
     /// PIX-DT295 の地上波は確認の前に TS を出し始めるので、<see cref="Tune"/> のあとで完了し、通らなければ完了しない
     /// </summary>
@@ -439,6 +455,39 @@ internal sealed unsafe class DeviceStream(SafeFileHandle handle, Func<string?>? 
         }
 
         /// <summary>
+        /// **いま溜まっているぶんを捨てる。待たない。** 前の読む側がまだ中にいれば、抜けるまで長くても <paramref name="most"/> 待ち、
+        /// 抜けなければ何もしない (同時に触ると PipeReader が例外を送出する)。
+        /// 前の読む側が待っていた読み出しが済んでいれば、その中身も捨てる。済んでいなければ、そのときバッファは空なので次の読む側に引き継ぐ
+        /// </summary>
+        /// <returns>捨てたバイト数。触れなかったときは null</returns>
+        public long? Discard(TimeSpan most)
+        {
+            if (!_gate.TryEnter(most)) return null;
+            try
+            {
+                long dropped = 0;
+                if (_waiting)
+                {
+                    if (!_pending.IsCompleted) return 0;
+                    _waiting = false;
+                    var pending = _pending.GetAwaiter().GetResult().Buffer;
+                    dropped += pending.Length;
+                    _reader.AdvanceTo(pending.End);
+                }
+                if (_reader.TryRead(out var result))
+                {
+                    dropped += result.Buffer.Length;
+                    _reader.AdvanceTo(result.Buffer.End);
+                }
+                return dropped;
+            }
+            finally
+            {
+                _gate.Exit();
+            }
+        }
+
+        /// <summary>
         /// 読むのをやめる。書く側はもう終わっている (AsicenStream などが先に閉じる) ので、待っている読み出しも戻っている。
         /// **読む側がまだ中にいれば触らない** (同時に触ると PipeReader が例外を送出する。バッファは GC が回収する)
         /// </summary>
@@ -553,6 +602,13 @@ internal sealed unsafe class DeviceStream(SafeFileHandle handle, Func<string?>? 
             if (failure != EIntr && failure != EOverflow) return dropped;
         }
     }
+
+    /// <summary>
+    /// **Pipe に詰めた TS のうち、まだ読まれていないぶんを捨てる** (<see cref="ITuneDevice.DiscardBuffered"/>)。
+    /// 前の読む側が抜けるまで長くても <paramref name="most"/> 待つ。fd から読む読み出し側 (DVB の dvr) では何もしない
+    /// </summary>
+    /// <returns>捨てたバイト数。前の読む側が抜けず触れなかったときは null</returns>
+    public long? DiscardBuffered(TimeSpan most) => _piped is { } piped ? piped.Discard(most) : 0;
 
     /// <summary>
     /// **その選局のぶんだけ数えはじめる** (読み始めるところで。<c>Lease.StartNative</c>)。持ち越すと、

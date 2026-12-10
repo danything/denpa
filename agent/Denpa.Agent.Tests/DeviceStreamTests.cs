@@ -281,6 +281,54 @@ public class DeviceStreamPipedTests
         await Assert.That(buffer[..3]).IsEquivalentTo([(byte)0x47, (byte)0x01, (byte)0x02]);
     }
 
+    /*
+     * **使い回す前に捨てると、前の利用者が読まなかったぶんは次の利用者に渡らない** (ITuneDevice.DiscardBuffered)。
+     * 前の利用者が待っていた読み出しに届いたぶんも捨て、捨てたあとに来たものは読める
+     */
+    [Test]
+    public async Task 溜まっていたぶんを捨てると_次の読む側は捨てたあとに来たものから読む(CancellationToken cancel)
+    {
+        var pipe = new Pipe(new System.IO.Pipelines.PipeOptions(readerScheduler: PipeScheduler.Inline, writerScheduler: PipeScheduler.Inline, useSynchronizationContext: false));
+        using var stream = new DeviceStream(pipe.Reader);
+        var buffer = new byte[188];
+
+        // 前の利用者: 待っている間に抜け、そのあとで届いたぶんが待っていた読み出しに残る
+        var clock = Stopwatch.StartNew();
+        await Assert.That(stream.Read(buffer, 0, buffer.Length, () => clock.ElapsedMilliseconds > 300)).IsEqualTo(0);
+        await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x01, 0x02 }, cancel);
+        await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x03 }, cancel);
+
+        await Assert.That(stream.DiscardBuffered(TimeSpan.FromSeconds(2))).IsEqualTo(5);
+        // 何も残っていなければ 0
+        await Assert.That(stream.DiscardBuffered(TimeSpan.FromSeconds(2))).IsEqualTo(0);
+
+        await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x04 }, cancel);
+        await Assert.That(stream.Read(buffer, 0, buffer.Length, () => false)).IsEqualTo(2);
+        await Assert.That(buffer[..2]).IsEquivalentTo([(byte)0x47, (byte)0x04]);
+    }
+
+    /// <summary>**前の読む側が中で待っている間は触らず、抜けたら捨てる** (PipeReader は同時に 1 つしか読めない)</summary>
+    [Test]
+    public async Task 前の読む側が抜けるまで待ってから捨てる(CancellationToken cancel)
+    {
+        var pipe = new Pipe(new System.IO.Pipelines.PipeOptions(readerScheduler: PipeScheduler.Inline, writerScheduler: PipeScheduler.Inline, useSynchronizationContext: false));
+        using var stream = new DeviceStream(pipe.Reader);
+        var leave = false;
+        // 前の読む側は、読めるものが来ても抜ける合図が立つまで中で待つ (読み出しの途中で選局を終えられた)
+        var reading = Task.Factory.StartNew(
+            () => stream.Read(new byte[188], 0, 188, () => Volatile.Read(ref leave)),
+            cancel, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        while (!stream.Waiting) await Task.Delay(5, cancel);
+
+        // 中にいる間は捨てられない
+        await Assert.That(stream.DiscardBuffered(TimeSpan.FromMilliseconds(50))).IsNull();
+
+        Volatile.Write(ref leave, true);
+        await Assert.That(await reading.WaitAsync(TimeSpan.FromSeconds(5), cancel)).IsEqualTo(0);
+        await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x05, 0x06 }, cancel);
+        await Assert.That(stream.DiscardBuffered(TimeSpan.FromSeconds(2))).IsEqualTo(3);
+    }
+
     [Test]
     public async Task 尽きたら理由を添えて例外を送出する()
     {
