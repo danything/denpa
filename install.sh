@@ -82,7 +82,7 @@ version() {
     || die "最新のリリースが分かりません"
   echo "${tag##*/}"
 }
-image_tag() { printf '%s' "${1#v}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' && echo "${1#v}" || echo latest; }
+image_tag() { grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"${1#v}" && echo "${1#v}" || echo latest; }
 
 # Docker が使えるか (Linux)。駄目なら理由と入れ方を言って 1 を返す (止めるかは呼ぶ側)
 docker_ready() {
@@ -91,7 +91,7 @@ docker_ready() {
     return 1
   fi
   if docker info >/dev/null 2>&1; then return 0; fi
-  if [ "$(id -u)" != 0 ] && ! id -nG | grep -qw docker; then
+  if [ "$(id -u)" != 0 ] && ! grep -qw docker <<<"$(id -nG)"; then
     say "Docker に触る権限がありません。sudo usermod -aG docker $(id -un) のあとログインし直して、もう一度流してください"
   else
     say "Docker が動いていません。$2"
@@ -105,7 +105,7 @@ docker_ready() {
 genkan_installed() { docker network inspect genkan >/dev/null 2>&1; }
 # 動いているか (genkan ネットワークに Caddy がいるか)
 genkan_running() {
-  genkan_installed && docker ps --filter network=genkan --format '{{.Image}}' | grep -q caddy-docker-proxy
+  genkan_installed && grep -q caddy-docker-proxy <<<"$(docker ps --filter network=genkan --format '{{.Image}}')"
 }
 # そのポートで誰かが待ち受けているか。bash の /dev/tcp で繋いでみる (ss / lsof の違いを気にしない)
 port_used() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
@@ -165,8 +165,8 @@ genkan_override() {
 # genkan のネットワークごと信頼すると、genkan 越しの人が全員当たってしまう (docs/auth.md)。
 # ネットワークの範囲は Docker が決めるので、ここで調べて書く。読めなければ何も書かず、画面にそう出す
 genkan_env() {
-  net=$(docker network inspect genkan -f '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{println}}{{end}}' 2>/dev/null \
-    | grep -m1 '^[0-9.]*/[0-9]* [0-9.]*$' || true)
+  net=$(grep -m1 '^[0-9.]*/[0-9]* [0-9.]*$' \
+    <<<"$(docker network inspect genkan -f '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{println}}{{end}}' 2>/dev/null)" || true)
   if [ -z "$net" ]; then
     say "genkan のネットワークの範囲が読めず、TRUSTED_PROXIES を書けませんでした。genkan 越しに入れなければ docs/auth.md を見て compose.override.yml に足してください" >&2
     return 0
@@ -217,7 +217,7 @@ start_denpa() {
     || die "$2 に $1 がありません"
   # 手で置いたもの・手を入れたものは黙って上書きせず、compose.yml.bak に退けてそう言う。
   # install.sh が書いたものは 1 行目が印で、残りは前に書いた控え (.compose.yml.orig) と同じはず
-  if [ -f "$DENPA_DIR/compose.yml" ] && ! { head -1 "$DENPA_DIR/compose.yml" | grep -q "^$MARK" \
+  if [ -f "$DENPA_DIR/compose.yml" ] && ! { grep -q "^$MARK" <<<"$(head -1 "$DENPA_DIR/compose.yml")" \
     && tail -n +2 "$DENPA_DIR/compose.yml" | cmp -s - "$DENPA_DIR/.compose.yml.orig"; }; then
     mv "$DENPA_DIR/compose.yml" "$DENPA_DIR/compose.yml.bak"
     say "手を入れた $DENPA_DIR/compose.yml を compose.yml.bak に退避しました。変更は compose.override.yml に移してください"
@@ -285,7 +285,7 @@ wait_and_open() {
       url=$URL
       # Linux の Docker は localhost への接続を中継し、送信元が Docker のゲートウェイに見える (既定の
       # TRUSTED_NETWORKS に入らない)。このマシンのブラウザでも LAN の IP で開く
-      if printf '%s' "$1" | grep -Eq '^[0-9.]+$'; then url="http://$1:3000"; fi
+      if grep -Eq '^[0-9.]+$' <<<"$1"; then url="http://$1:3000"; fi
       # genkan 越しにも答えれば、そちらを開く (Caddy がラベルを読むまで少し掛かる)
       if [ "$2" = yes ]; then
         for _ in $(seq 15); do
@@ -391,7 +391,7 @@ mac_pair_token() {
 }
 
 # 前のバージョン (本体が Docker) の compose.yml が残っているか (1 行目が install.sh の印)
-docker_era() { [ -f "$DENPA_DIR/compose.yml" ] && head -1 "$DENPA_DIR/compose.yml" | grep -q "^$MARK"; }
+docker_era() { [ -f "$DENPA_DIR/compose.yml" ] && grep -q "^$MARK" <<<"$(head -1 "$DENPA_DIR/compose.yml")"; }
 
 # **前のバージョンは Mac で denpa 本体を Docker (Docker Desktop / OrbStack) で動かしていた** (~/denpa/compose.yml の 1 行目が印)。
 # コンテナを止め (録画中なら stop_grace_period で終わるまで待つ)、DB の入ったボリュームの中身を $DATA へ写し、
@@ -568,7 +568,7 @@ mac_register_server() {
     chmod 600 "$env_file"
   fi
   version=${1#v}
-  if printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then version="v$version"; else version=dev; fi
+  if grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version"; then version="v$version"; else version=dev; fi
   server="$PREFIX/server"
   # 一重引用符の中の $ は denpa.sh が展開する (ここでは展開しない)
   # shellcheck disable=SC2016
