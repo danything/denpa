@@ -1640,7 +1640,7 @@ public sealed class It930xDevice
     /// 流し始める前に溢れを読み、立っていれば記録に出す (<see cref="WatchOverflow"/>)。入力を開けられなければ、出口を付けずに <see cref="IOException"/>
     /// </summary>
     /// <param name="locked">
-    /// その受信機がロックしているかを読む方法 (読めなければ null を返す)。NULL パケットを落とす設定の確かめで、パケットが 1 つも来なかったときに使う (<see cref="CheckLocked"/>)。
+    /// その受信機がロックしているかを読む方法 (読めなければ null を返す)。NULL パケットを落とす設定を確かめるとき、パケットが 1 つも来なかったら使う (<see cref="CheckLocked"/>)。
     /// 渡さなければ、何も来なかったときは戻さない
     /// </param>
     internal void Attach(int receiver, It930xTsOutput output, Func<bool?>? locked = null)
@@ -2526,7 +2526,7 @@ public sealed class It930xTuner : ITuneDevice
     /// </summary>
     private TsCheck Watch(It930xDevice device, It930xTsOutput output, long before, bool countLoss)
     {
-        // 数え始めてから届いたパケットだけを数える (前の確かめの数を持ち越さない)。確かめ終えたら、流している間は数えない
+        // 数え始めてから届いたパケットだけを数える (前に数えた数を持ち越さない)。確かめ終えたら、流している間は数えない
         var restarts = device.Restarts;
         var loss = countLoss ? output.WatchLoss() : null;
         try
