@@ -316,6 +316,9 @@ public class AsicenChildTests
             var error = Assert.Throws<AsicenError>(() => AsicenChild.Open("asicen 9-9", AsicenEnclosure.Arguments(["9-9"], firmware, false)));
             await Assert.That(error!.Message).DoesNotContain("argument error");
             await Assert.That(error.Code).IsNotEqualTo(AsicenChild.InvalidArgument);
+            // --instance を足すラッパーを挟んでいても、重ねて渡さない
+            var wrapped = Assert.Throws<AsicenError>(() => AsicenChild.Open("asicen 9-9", ["--instance", "9-9", .. AsicenEnclosure.Arguments(["9-9"], firmware, false)]));
+            await Assert.That(wrapped!.Message).DoesNotContain("argument error");
         }
         finally
         {
