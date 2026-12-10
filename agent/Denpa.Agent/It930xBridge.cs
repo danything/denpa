@@ -602,6 +602,82 @@ public sealed class It930xBridge
         WriteRegister(Mp2Reset, 0);
     }
 
+    // PID の表 (IT930x の仕様書 6.2)。共通の欄は全入力で 1 組、ほかは入力 0〜4 ごと
+    /// <summary>共通の欄の有効の印 (bit 0)</summary>
+    public const uint PidEntryEnable = 0xDA14;
+    /// <summary>共通の欄の PID の bit7〜0</summary>
+    public const uint PidEntryLow = 0xDA16;
+    /// <summary>共通の欄の PID の bit12〜8 (bit4〜0)</summary>
+    public const uint PidEntryHigh = 0xDA17;
+    /// <summary>入力ごとの欄の番号 (6 ビット)。書くと、共通の欄の中身がその入力の表に入る</summary>
+    public static readonly IReadOnlyList<uint> PidIndex = [0xDA15, 0xDA26, 0xDA2A, 0xDA2E, 0xDA80];
+    /// <summary>入力ごとのモード (2 ビット)</summary>
+    public static readonly IReadOnlyList<uint> PidMode = [0xDA13, 0xDA25, 0xDA29, 0xDA2D, 0xDA7F];
+    /// <summary>入力ごとの PID のずらしの bit7〜0</summary>
+    public static readonly IReadOnlyList<uint> PidOffsetLow = [0xDA81, 0xDA83, 0xDA85, 0xDA87, 0xDA89];
+    /// <summary>入力ごとの PID のずらしの bit12〜8</summary>
+    public static readonly IReadOnlyList<uint> PidOffsetHigh = [0xDA82, 0xDA84, 0xDA86, 0xDA88, 0xDA8A];
+    /// <summary>PID の表の欄の数</summary>
+    public const int PidEntries = 64;
+    /// <summary>NULL パケットの PID</summary>
+    public const int NullPid = 0x1FFF;
+
+    /// <summary>
+    /// PID の表の共通の欄を書く間に持つロック (IT930x の仕様書 6.2)。共通の欄は全入力で 1 組なので、入力ごとに表を書き終えるまで、
+    /// ほかの入力の表の書き込みを交ぜない。ブリッジ (USB デバイス) ごとに 1 つ
+    /// </summary>
+    private readonly Lock _pidTableGate = new();
+
+    /// <summary>
+    /// 入力 <paramref name="input"/> で NULL パケット (PID 0x1FFF) を PID の表で落とす (IT930x の仕様書 6.2 の「落とす手順」の 1〜3)。
+    /// 表を空にし、1 つの欄に 0x1FFF を入れ、モードを「落とす」(0) にしてまとめる設定に 0x03 を書く。
+    /// まとめる設定を書いたあと (<see cref="ConfigureTs"/>) に呼ぶ。先に書くと、<see cref="ConfigureTs"/> の 0x01 で表が使われなくなる。
+    /// **モード 0 で表の PID が落ちるかは実機で確かめていない** (仕様書 6.2 の食い違い)。落ちたかは受け取った TS を数えて確かめる (<see cref="It930xNullCheck"/>)
+    /// </summary>
+    public void DropNull(int input)
+    {
+        lock (_pidTableGate)
+        {
+            // 1. 表を空にする。欄の番号は 0x00〜0x3F をそのまま書く (表を空にする関数の形)。どの欄も PID 0x1FFF・無効になる
+            WriteRegister(PidEntryEnable, 0);
+            WriteRegister(PidEntryHigh, NullPid >> 8);
+            WriteRegister(PidEntryLow, NullPid & 0xFF);
+            for (var entry = 0; entry < PidEntries; entry++) WriteRegister(PidIndex[input], (byte)entry);
+            // 2. 欄 0 に 0x1FFF を有効で入れる。欄の番号は「番号 + 1」を書く (欄を足す関数の形。どの欄に入っても、ほかは無効なので結果は同じ)
+            WriteRegister(PidEntryHigh, NullPid >> 8);
+            WriteRegister(PidEntryLow, NullPid & 0xFF);
+            WriteRegister(PidEntryEnable, 1);
+            WriteRegister(PidIndex[input], 1);
+        }
+        ResumeDropNull(input);
+    }
+
+    /// <summary>
+    /// 落とす手順の 3 だけを書く (IT930x の仕様書 6.2)。モード ← 0、まとめる設定 ← 0x03、PID のずらしの bit12〜8 ← 0、bit7〜0 ← 0 の順。
+    /// 表を書いてある入力で、<see cref="KeepNull"/> のあとにもう一度落とすときに使う
+    /// </summary>
+    public void ResumeDropNull(int input)
+    {
+        WriteRegister(PidMode[input], 0);
+        WriteRegister(TsAggregateMode + (uint)input, 0x03);
+        WriteRegister(PidOffsetHigh[input], 0);
+        WriteRegister(PidOffsetLow[input], 0);
+    }
+
+    /// <summary>
+    /// 入力 <paramref name="input"/> で NULL パケットを落とすのをやめる (IT930x の仕様書 6.2 の「元に戻す手順」)。モード ← 0、まとめる設定を読んで bit0 だけを残して書く。
+    /// 表の中身は残す (仕様書 11.3 で選んだ形。bit1 が 0 の間は表が TS に効かない)。読んでから書くまでの間に、ほかのスレッドのコマンドを入れない
+    /// </summary>
+    public void KeepNull(int input)
+    {
+        WriteRegister(PidMode[input], 0);
+        lock (_gate)
+        {
+            var current = ReadRegister(TsAggregateMode + (uint)input);
+            WriteRegister(TsAggregateMode + (uint)input, (byte)(current & 0x01));
+        }
+    }
+
     /// <summary>
     /// TS の経路の状態を読む (<c>--tune</c> の記録に出す)。読むだけで書かない。SDK が読むのは 0xF53A と 0xDA98・0xDA99 だけで、
     /// ほかの値が何を表すかは brRegister.h の名前からの推定

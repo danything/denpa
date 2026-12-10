@@ -87,6 +87,8 @@ public class Tc90522BoardTests
             {
                 "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA58=00", "W DA59=00",
                 "W DA74=01", "W DA79=17", "W DA75=01", "W DA7A=27", "W DA76=01", "W DA7B=37", "W DA77=01", "W DA7C=47",
+                // そのあと入力 1〜4 で NULL パケットを PID の表で落とす (IT930x の仕様書 6.2。入力 4 のモードは 0xDA7F)
+                "W DA74=03", "W DA75=03", "W DA76=03", "W DA7F=00", "W DA77=03",
             }, CollectionOrdering.Matching);
             // GPIO (IT930x の仕様書 7.2): GPIOH7 = 1、GPIOH2 = 0、GPIOH11 = 0 にしてから、電源を入れる (GPIOH7 ← 0、80 ms、GPIOH2 ← 1、20 ms)
             await Assert.That(Lines(usb, line => Starts(line, "W D8B", "W D8C", "W D8D"))).IsEquivalentTo(new[]
@@ -743,6 +745,8 @@ public class Tc90522BoardTests
             await Assert.That(Lines(usb, line => Starts(line, "W DA7", "W DA4", "W DA50", "W DA58"))).IsEquivalentTo(new[]
             {
                 "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA58=00", "W DA73=01", "W DA78=47",
+                // そのあと入力 0 で NULL パケットを PID の表で落とす (IT930x の仕様書 6.2)
+                "W DA73=03",
             }, CollectionOrdering.Matching);
             // GPIOH3 = 1 (電源を切った状態)、GPIOH2 = 0。GPIOH11 (LNB) は設定も操作もしない
             await Assert.That(Lines(usb, line => Starts(line, "W D8B", "W D8C", "W D8D"))).IsEquivalentTo(new[]
@@ -918,7 +922,8 @@ public class Tc90522BoardTests
             await Assert.That(Lines(usb, line => Starts(line, "W 4975", "W 4974", "W 4973", "W 4972", "W 4964", "W 4971", "W 4970", "W 496F", "W 496E", "W 4963"))).IsEquivalentTo(new[] { "W 4975=30", "W 4971=03" }, CollectionOrdering.Matching);
             await Assert.That(Lines(usb, line => Starts(line, "W DA7", "W DA4", "W DA50"))).IsEquivalentTo(new[]
             {
-                "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA77=01", "W DA7C=47", "W DA50=01",
+                // 入力 4 で NULL パケットを PID の表で落とす (IT930x の仕様書 6.2。モードは 0xDA7F) のは、入力を開ける前
+                "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA77=01", "W DA7C=47", "W DA7F=00", "W DA77=03", "W DA50=01",
             }, CollectionOrdering.Matching);
             await Assert.That(bus.Log).IsEquivalentTo((string[])
             [
