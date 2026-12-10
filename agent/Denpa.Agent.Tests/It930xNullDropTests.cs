@@ -222,29 +222,32 @@ public class It930xNullDropTests
     }
 
     [Test]
-    public async Task パケットが_1_つも届かなければ判定せずに戻さず_次に流し始めたときに数え直す()
+    [Arguments(false, "41-4")]
+    [Arguments(null, "41-8")]
+    public async Task ロックしていないか読めないときにパケットが_1_つも届かなければ判定せずに戻さず_次に流し始めたときに数え直す(bool? locked, string port)
     {
         await Task.Yield();
         var (usb, _, _) = Fake();
         var clock = new FakeClock();
-        var device = Open(usb, "41-4", clock);
+        var device = Open(usb, port, clock);
         try
         {
             // 信号が途切れた・復調器が TS を出していないときと同じ形 (落とす設定と関係なく何も来ない)
-            It930xDeviceTests.Stream(device, 0);
+            Stream(device, 0, () => locked);
             var from = Lines(usb);
             Elapse(clock);
             var deadline = DateTime.UtcNow.AddSeconds(5);
-            while (!Logged("41-4").Any(line => line.Contains("判定できませんでした")) && DateTime.UtcNow < deadline) Thread.Sleep(10);
-            await Assert.That(Logged("41-4").Count(line => line.Contains("判定できませんでした。次に流し始めたときに数え直します"))).IsEqualTo(1);
+            while (!Logged(port).Any(line => line.Contains("判定できませんでした")) && DateTime.UtcNow < deadline) Thread.Sleep(10);
+            var state = locked is null ? "ロックの状態を読めない" : "ロックしていない";
+            await Assert.That(Logged(port).Count(line => line.Contains($"受信機が{state}ので、ブリッジで NULL パケットを落とせているかを判定できませんでした。次に流し始めたときに数え直します"))).IsEqualTo(1);
             Thread.Sleep(200);
             await Assert.That(PidLines(usb, from)).IsEmpty();
-            await Assert.That(Logged("41-4").Any(line => line.Contains("元に戻しました"))).IsFalse();
+            await Assert.That(Logged(port).Any(line => line.Contains("元に戻しました"))).IsFalse();
 
             // 次に流し始めたときは数え直し、NULL パケットが来続ければ戻す (判定できなかったあとも使い続けている)
             usb.TsSource = Input0(nulls: true);
             device.Detach(0);
-            It930xDeviceTests.Stream(device, 0);
+            Stream(device, 0, () => locked);
             from = Lines(usb);
             Elapse(clock);
             var expected = Enumerable.Range(0, It930xBridge.TsInputs).SelectMany(KeepWrites).ToArray();
@@ -252,8 +255,46 @@ public class It930xNullDropTests
         }
         finally
         {
-            Close(device, "41-4");
+            Close(device, port);
         }
+    }
+
+    [Test]
+    public async Task ロックしているのにパケットが_1_つも届かなければ_NULL_以外まで落としたとして全部の入力で戻す()
+    {
+        await Task.Yield();
+        var (usb, _, _) = Fake();
+        var clock = new FakeClock();
+        var device = Open(usb, "41-7", clock);
+        try
+        {
+            var reads = 0;
+            Stream(device, 0, () =>
+            {
+                Interlocked.Increment(ref reads);
+                return true;
+            });
+            var from = Lines(usb);
+            Elapse(clock);
+            var expected = Enumerable.Range(0, It930xBridge.TsInputs).SelectMany(KeepWrites).ToArray();
+            await Assert.That(WaitPidLines(usb, from, expected.Length)).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(reads).IsEqualTo(1);
+            await Assert.That(Logged("41-7").Count(line => line.Contains("受信機 0 がロックしているのに、パケットが 1 つも届かなかったため、ブリッジで NULL パケットを落とす設定を元に戻しました"))).IsEqualTo(1);
+            await Assert.That(Logged("41-7").Any(line => line.Contains("判定できませんでした"))).IsFalse();
+        }
+        finally
+        {
+            Close(device, "41-7");
+        }
+    }
+
+    /// <summary>受信機を開いて出口を付ける (<see cref="It930xDeviceTests.Stream"/> と同じで、ロックを読む方法を渡す)</summary>
+    private static It930xTsOutput Stream(It930xDevice device, int receiver, Func<bool?> locked)
+    {
+        device.Frontend(receiver);
+        var output = new It930xTsOutput();
+        device.Attach(receiver, output, locked);
+        return output;
     }
 
     [Test]
