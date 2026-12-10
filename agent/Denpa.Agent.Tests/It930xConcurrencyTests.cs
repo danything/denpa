@@ -196,7 +196,7 @@ public partial class It930xConcurrencyTests
         for (var round = 0; round < 10; round++)
         {
             var (usb, _, _) = Fake();
-            // TS を流す (Signal を読むのがテストだけになるように。五つの受信機を同時に地上波で選局しても〜 と同じ)
+            // 上のテストと同じ理由で TS を流し、受信機の Signal を読むのをテストだけにする
             usb.TsSource = AllInputs();
             var clock = new SharedClock();
             var port = $"11-2-{round}";
