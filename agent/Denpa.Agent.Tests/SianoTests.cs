@@ -461,11 +461,11 @@ public class SianoTests
     {
         var usb = new FakeSianoUsb();
         usb.Mute.Add(SianoMessage.Version);
-        using var device = SianoFake.Device(usb);
+        using var device = SianoFake.Device(usb, timings: SianoFake.Silent);
         var started = Stopwatch.StartNew();
         var error = Assert.Throws<SianoSilentException>(() => device.Start());
         await Assert.That(error.Message).Contains("バージョンの問い合わせ");
-        await Assert.That(started.ElapsedMilliseconds).IsGreaterThanOrEqualTo(SianoFake.Fast.VersionRetryMs + SianoFake.Fast.ResponseMs - 20);
+        await Assert.That(started.ElapsedMilliseconds).IsGreaterThanOrEqualTo(SianoFake.Silent.VersionRetryMs + SianoFake.Silent.ResponseMs - 20);
         await Assert.That(usb.Numbers()).IsEqualTo("668 668");
     }
 
@@ -475,7 +475,7 @@ public class SianoTests
         // issue #2755: 開き直したあと、1 回目のバージョンの問い合わせに応答が無かった
         var usb = new FakeSianoUsb { Mode = 6, Modes = 0x40 };
         usb.DropFirst.Add(SianoMessage.Version);
-        using var device = SianoFake.Device(usb);
+        using var device = SianoFake.Device(usb, timings: SianoFake.Silent);
         device.Start();
         await Assert.That(device.Version!.Ready).IsTrue();
         await Assert.That(usb.Numbers()).IsEqualTo("668 668");
@@ -505,7 +505,7 @@ public class SianoTests
     public async Task ファームウェアの書き込みの途中で応答が無くなったら_その場で止めて挿し直しを求める()
     {
         var usb = new FakeSianoUsb { Mode = 255, DataWritesAnswered = 3 };
-        using var device = SianoFake.Device(usb);
+        using var device = SianoFake.Device(usb, timings: SianoFake.Silent);
         var error = Assert.Throws<SianoSilentException>(() => device.Start());
         await Assert.That(error.Message).Contains("4/358 個目");
         await Assert.That(error.Message).Contains("挿し直してください");
@@ -518,7 +518,7 @@ public class SianoTests
     {
         var usb = new FakeSianoUsb { Mode = 255 };
         usb.Mute.Add(SianoMessage.DataCheck);
-        using (var device = SianoFake.Device(usb))
+        using (var device = SianoFake.Device(usb, timings: SianoFake.Silent))
         {
             Assert.Throws<SianoSilentException>(() => device.Start());
             await Assert.That(usb.SentOf(SianoMessage.Run).Count).IsEqualTo(0);
@@ -526,7 +526,7 @@ public class SianoTests
         usb = new FakeSianoUsb { Mode = 255 };
         usb.Mute.Add(SianoMessage.Run);
         var sleeps = new List<int>();
-        using (var device = SianoFake.Device(usb, sleeps))
+        using (var device = SianoFake.Device(usb, sleeps, timings: SianoFake.Silent))
         {
             Assert.Throws<SianoSilentException>(() => device.Start());
             await Assert.That(sleeps.Count).IsEqualTo(0);
@@ -537,7 +537,7 @@ public class SianoTests
     public async Task 応答は番号だけで対応を取り_送る前に届いていた同じ番号は数えない()
     {
         var usb = new FakeSianoUsb { Mode = 6 };
-        using var device = SianoFake.Started(usb);
+        using var device = SianoFake.Started(usb, timings: SianoFake.Silent);
         // 前の要求の遅れた応答 (777) が先に届いている。次の選局は、自分の応答が届かなければ時間切れになる
         usb.Deliver(SianoMessage.TuneDone);
         await Task.Delay(50);
@@ -640,7 +640,7 @@ public class SianoTests
     {
         var usb = new FakeSianoUsb { Mode = 6 };
         usb.Mute.Add(SianoMessage.Tune);
-        using var device = SianoFake.Started(usb);
+        using var device = SianoFake.Started(usb, timings: SianoFake.Silent);
         var error = Assert.Throws<SianoSilentException>(() => device.Tune(473_142_857));
         await Assert.That(error.Message).Contains("選局に機材が応答しません");
         // ロック待ちに進んでいない
@@ -651,7 +651,7 @@ public class SianoTests
     public async Task 受信中の統計は届いた値をそのまま使い_応答が無ければ_null()
     {
         var usb = new FakeSianoUsb { Mode = 6, Level = (21, -63) };
-        using var device = SianoFake.Started(usb);
+        using var device = SianoFake.Started(usb, timings: SianoFake.Silent);
         await Assert.That(device.Tune(473_142_857)).IsTrue();
         await Assert.That(device.ReadStats()).IsEqualTo(new SianoStats(true, 21, -63, 288));
         // 受信中にロックが外れたら、統計の値のとおり「ロックしていない」
@@ -843,7 +843,7 @@ public class SianoTests
     public async Task チューナーの信号の状態は_統計の_SNR_と受信電力から()
     {
         var usb = new FakeSianoUsb { Mode = 6, Level = (22, -57) };
-        using var tuner = new SianoTuner("PLEX PX-S1UD 1-2", () => SianoFake.Started(usb));
+        using var tuner = new SianoTuner("PLEX PX-S1UD 1-2", () => SianoFake.Started(usb, timings: SianoFake.Silent));
         await Assert.That(((ITuneDevice)tuner).Signal()).IsNull();
         tuner.Tune(T27);
         await Assert.That(((ITuneDevice)tuner).Signal()).IsEqualTo(new TunerSignal(true, 22, TunerSignal.Db, StrengthDbm: -57));
@@ -859,7 +859,7 @@ public class SianoTests
         using var tuner = new SianoTuner("PLEX PX-S1UD 1-2", () =>
         {
             opened++;
-            return SianoFake.Started(usb);
+            return SianoFake.Started(usb, timings: SianoFake.Silent);
         });
         var error = Assert.Throws<IOException>(() => tuner.Tune(T27));
         await Assert.That(error.Message).IsEqualTo(ITuneDevice.SyncFailed);
