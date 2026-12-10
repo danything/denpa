@@ -196,9 +196,9 @@ internal sealed class Dt295NativeStream
     /// <summary>
     /// 機材のプログラムの状態を戻し、取り込みを始めて、読み出しと要求を動かす。TS はここから出る (<see cref="Prepare"/> のあと)。
     /// <paramref name="deadline"/> (<see cref="Environment.TickCount64"/>) があれば、地上波の受信の確認をまだ待っている。確認を続けて、通ってから
-    /// <see cref="PostConfirmTeiDrop"/> まで TEI=1 のパケットを捨て、期限までに通らなければ <see cref="ITuneDevice.SyncFailed"/> で終える
+    /// <paramref name="teiDrop"/> (ふだんは <see cref="PostConfirmTeiDrop"/>) まで TEI=1 のパケットを捨て、期限までに通らなければ <see cref="ITuneDevice.SyncFailed"/> で終える
     /// </summary>
-    public void Begin(long? deadline = null)
+    public void Begin(long? deadline, TimeSpan teiDrop)
     {
         // 失敗したら呼んだ側が Abort する (Dt295NativeTuner.Tune)
         _dropTei = deadline is not null;
@@ -223,7 +223,7 @@ internal sealed class Dt295NativeStream
             _confirmed.SetResult();
             return;
         }
-        _watcher = new Thread(() => WatchLock(until)) { IsBackground = true, Name = "dt295-lock" };
+        _watcher = new Thread(() => WatchLock(until, teiDrop)) { IsBackground = true, Name = "dt295-lock" };
         _watcher.Start();
     }
 
@@ -417,8 +417,8 @@ internal sealed class Dt295NativeStream
         Log.Write($"[{_name}] {reason}");
     }
 
-    /// <summary>地上波の受信の確認を <paramref name="deadline"/> まで続ける (<see cref="Begin"/>)。通れば <see cref="PostConfirmTeiDrop"/> のあと TEI=1 を捨てるのをやめる</summary>
-    private void WatchLock(long deadline)
+    /// <summary>地上波の受信の確認を <paramref name="deadline"/> まで続ける (<see cref="Begin"/>)。通れば <paramref name="teiDrop"/> のあと TEI=1 を捨てるのをやめる</summary>
+    private void WatchLock(long deadline, TimeSpan teiDrop)
     {
         try
         {
@@ -428,7 +428,7 @@ internal sealed class Dt295NativeStream
                 {
                     _confirmed.SetResult();
                     var confirmedAt = Stopwatch.GetTimestamp();
-                    while (!_stopped && !_ended && Stopwatch.GetElapsedTime(confirmedAt) < PostConfirmTeiDrop) Thread.Sleep(10);
+                    while (!_stopped && !_ended && Stopwatch.GetElapsedTime(confirmedAt) < teiDrop) Thread.Sleep(10);
                     _dropTei = false;
                     return;
                 }
@@ -499,6 +499,9 @@ public sealed class Dt295NativeTuner : ITuneDevice
 
     /// <summary><see cref="LockWait"/>。テストだけが短くする</summary>
     internal TimeSpan LockTimeout { get; set; } = LockWait;
+
+    /// <summary><see cref="Dt295NativeStream.PostConfirmTeiDrop"/>。テストだけが変える</summary>
+    internal TimeSpan TeiDropAfterConfirm { get; set; } = Dt295NativeStream.PostConfirmTeiDrop;
 
     private readonly string _name;
     private readonly Func<Dt295NativeDevice> _acquire;
@@ -638,7 +641,7 @@ public sealed class Dt295NativeTuner : ITuneDevice
                         if (start == Dt295NativeFrontend.TerrestrialStart.LayerB) deadline = until;
                     }
                 }
-                prepared.Begin(deadline);
+                prepared.Begin(deadline, TeiDropAfterConfirm);
                 _stream = prepared;
                 prepared = null;
                 _last = (device, tuning, streamId);
