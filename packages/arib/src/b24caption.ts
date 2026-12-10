@@ -707,7 +707,7 @@ export class B24CaptionDecoder {
       if (set !== undefined) this.gx[byte - 0x28] = set;
       return 2;
     }
-    // 知らない ESC は、ESC 1 バイトだけ読んだことにする (libaribcaption と同じ)
+    // 未知の ESC は、ESC 1 バイトだけ読んだことにする (libaribcaption と同じ)
     return 0;
   }
 
