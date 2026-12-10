@@ -155,6 +155,12 @@ public partial class It930xConcurrencyTests
     {
         await Task.Yield();
         var (usb, _, _) = Fake();
+        /*
+         * どの受信機も TS を流す。パケットが 1 つも届かないと、機材は NULL パケットを落とせているかを判定できず、別のスレッドで受信機の Signal を呼んでロックを読む
+         * (It930xDevice.CheckLocked)。時計はほかの受信機の待ちでも進むので、判定は選局の途中でも終わる。
+         * その Signal がチューナーのロックを持っている間にテストが Signal を呼ぶと null が返り、ロックしていないとみなして時々落ちていた
+         */
+        usb.TsSource = AllInputs();
         var clock = new SharedClock();
         var tuners = Pe.Receivers.Select(receiver => Tuner(usb, "11-1", clock, receiver.Index)).ToArray();
         try
@@ -190,6 +196,8 @@ public partial class It930xConcurrencyTests
         for (var round = 0; round < 10; round++)
         {
             var (usb, _, _) = Fake();
+            // 上のテストと同じ理由で TS を流し、受信機の Signal を読むのをテストだけにする
+            usb.TsSource = AllInputs();
             var clock = new SharedClock();
             var port = $"11-2-{round}";
             var tuners = Pe.Receivers.Select(receiver => Tuner(usb, port, clock, receiver.Index)).ToArray();
