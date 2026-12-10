@@ -769,6 +769,7 @@ public sealed class It930xDevice
         SetupGpio(Bridge, Model, _sleep);
         // 受信機の TS 入力はどれもシリアル (IT930x の仕様書 5・6.1)。同期バイトが 0 の入力は使わないので、開けない (IT930x の仕様書 5)
         Bridge.ConfigureTs(new bool[It930xBridge.TsInputs], Model.SyncBytes);
+        SetupNullDrop();
         RecoverOverflow(rebooted);
         if (Model.PowerWhileOpen) Power(true);
         try
@@ -1037,6 +1038,188 @@ public sealed class It930xDevice
     internal long InputPackets(int receiver) => _demux.PacketsOf(Wiring(receiver).TsInput);
 
     /// <summary>
+    /// NULL パケットを落とす設定を戻したポート (<see cref="RevertNullDrop"/>)。このプロセスでは、開き直しても落とす設定を書かない。
+    /// プロセスで 1 つなので、テストは機材ごとに別のポートの名前を使う
+    /// </summary>
+    private static readonly HashSet<string> NullDropReverted = [];
+
+    /// <summary>NULL パケットを落とせていると記録に出したポート (1 回だけ出す)</summary>
+    private static readonly HashSet<string> NullDropConfirmed = [];
+
+    /// <summary>パケットが 1 つも届かず判定できなかったと記録に出したポート (1 回だけ出す)</summary>
+    private static readonly HashSet<string> NullDropUnknown = [];
+
+    /// <summary>NULL パケットを落とす設定を使っているか (1 なら使っている)。戻すと決めたら 0 にし、そのあとは数えない (<see cref="StopNullDrop"/>)</summary>
+    private int _nullDropOn;
+
+    private bool NullDropping => Volatile.Read(ref _nullDropOn) == 1;
+
+    /// <summary>戻すと決める。ほかのスレッドが先に決めていれば false (戻すのを 1 回だけにする)</summary>
+    private bool StopNullDrop()
+    {
+        if (Interlocked.CompareExchange(ref _nullDropOn, 0, 1) != 1) return false;
+        _nullCheck.Clear();
+        return true;
+    }
+
+    /// <summary>
+    /// 入力ごとの、その入力の受信機がロックしているかを読む方法 (<see cref="Attach"/> で受け取る。チューナーの <see cref="It930xTuner.Signal"/>)。
+    /// 読めなければ null を返す。パケットが 1 つも来なかったときに、落とす設定のせいかを分けるために使う
+    /// </summary>
+    private readonly Func<bool?>?[] _lockProbes = new Func<bool?>?[It930xBridge.TsInputs];
+
+    /// <summary>入力ごとに、いま NULL パケットを落とす設定にしてあるか (ISDB-C の受信機の入力は外す)。<see cref="_nullGate"/> の中で読み書きする</summary>
+    private readonly bool[] _nullDropped = new bool[It930xBridge.TsInputs];
+
+    /// <summary>NULL パケットを落とす設定の書き込みを 1 つずつ通す</summary>
+    private readonly Lock _nullGate = new();
+
+    private readonly It930xNullCheck _nullCheck = new();
+
+    /// <summary>
+    /// 機種が使う入力 (同期バイトが 0 でない入力) ごとに、NULL パケットをブリッジの PID の表で落とす (IT930x の仕様書 6.2。<see cref="It930xBridge.DropNull"/>)。
+    /// USB の転送量を減らすため (PX-MLT5PE で受信機を全部同時に使うと、EP 0x84 の転送が溢れた記録がある)。
+    /// TS の入力の設定 (<see cref="It930xBridge.ConfigureTs"/>) のあと、受信を始める前に 1 回書く。このプロセスで前に戻したポートでは書かない
+    /// </summary>
+    private void SetupNullDrop()
+    {
+        lock (NullDropReverted)
+        {
+            if (NullDropReverted.Contains(Port)) return;
+        }
+        lock (_nullGate)
+        {
+            var sync = Model.SyncBytes;
+            for (var input = 0; input < It930xBridge.TsInputs; input++)
+            {
+                if (sync[input] == 0) continue;
+                Bridge.DropNull(input);
+                _nullDropped[input] = true;
+            }
+            Volatile.Write(ref _nullDropOn, 1);
+        }
+    }
+
+    /// <summary>
+    /// 受信機 <paramref name="receiver"/> を選局する前に、その入力の NULL パケットを落とす設定を、選局する方式に合わせる (IT930x の仕様書 6.2 の「ISDB-C の入力」)。
+    /// ISDB-C なら元に戻す手順 (<see cref="It930xBridge.KeepNull"/>)、ほかの方式なら落とす手順の 3 (<see cref="It930xBridge.ResumeDropNull"/>) を書く。
+    /// TSMF はヘッダーからの位置で TS を選ぶので、途中のパケットを落とすと位置がずれるため。入力の状態が変わらないときと、落とす設定を使っていないときは書かない。
+    /// ISDB-C を受けられるのは CXD2856ER の機種だけなので、TC90522 の機種では書き換えない
+    /// </summary>
+    internal void MatchNullDrop(int receiver, bool isdbc)
+    {
+        var input = Wiring(receiver).TsInput;
+        lock (_nullGate)
+        {
+            if (!NullDropping || _nullDropped[input] == !isdbc) return;
+            if (isdbc) Bridge.KeepNull(input);
+            else Bridge.ResumeDropNull(input);
+            _nullDropped[input] = !isdbc;
+        }
+    }
+
+    /// <summary>受信機が TS を流し始めたときに、その入力で NULL パケットを落とせているかを数え始める (<see cref="It930xNullCheck"/>)。落とす設定にしていない入力は数えない</summary>
+    private void StartNullCheck(int receiver, int input)
+    {
+        if (!NullDropping) return;
+        lock (_nullGate)
+        {
+            if (!_nullDropped[input]) return;
+        }
+        _nullCheck.Start(input, receiver, _nowMs(), Restarts);
+    }
+
+    /// <summary>
+    /// 数え終えた入力があれば判定する (EP 0x84 を読むスレッドから、読み出しのたびに呼ぶ)。NULL パケットが来ていれば、別のスレッドで戻す (<see cref="RevertNullDrop"/>)。
+    /// 読み出しのスレッドでブリッジに書かないのは、書いている間に EP 0x84 の読み出しを止めないため。
+    /// パケットが 1 つも来なければ、別のスレッドでその受信機のロックを読む (<see cref="CheckLocked"/>)
+    /// </summary>
+    private void CheckNullDrop()
+    {
+        if (!NullDropping) return;
+        if (_nullCheck.Tick(_nowMs(), Restarts, _demux.NullsOf, _demux.PacketsOf) is not { } verdict) return;
+        if (verdict.Kind == It930xNullResult.Unknown)
+        {
+            // ロックを読むのは I2C なので、読み出しのスレッドでは読まない
+            var probe = Volatile.Read(ref _lockProbes[verdict.Input]);
+            ThreadPool.QueueUserWorkItem(_ => CheckLocked(verdict, probe));
+            return;
+        }
+        if (!verdict.Bad)
+        {
+            bool first;
+            lock (NullDropConfirmed) first = NullDropConfirmed.Add(Port);
+            if (first) Log.Write($"[{Label}] ブリッジで NULL パケットを落とせています ({verdict.Describe()})");
+            return;
+        }
+        if (StopNullDrop()) ThreadPool.QueueUserWorkItem(_ => RevertNullDrop(verdict, "PID 0x1FFF のパケットが届き続けた"));
+    }
+
+    /// <summary>
+    /// パケットが 1 つも来なかった入力の受信機が、ロックしているかを読む。ロックしているなら、受けられているはずの TS が来ないので、
+    /// 落とすモードが NULL 以外まで落としたとみなして戻す (戻さないと、その機材は TS を出さないままになる)。
+    /// ロックしていない・読めないときは、信号が途切れた・復調器が TS を出していないなど、落とす設定と関係なく何も来ないことがあるので戻さず、
+    /// 記録に 1 回だけ出して、次に流し始めたときに数え直す
+    /// </summary>
+    private void CheckLocked(It930xNullVerdict verdict, Func<bool?>? probe)
+    {
+        bool? locked;
+        try
+        {
+            locked = probe?.Invoke();
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException)
+        {
+            locked = null;
+        }
+        if (locked == true)
+        {
+            if (StopNullDrop()) RevertNullDrop(verdict, $"受信機 {verdict.Receiver} がロックしているのに、パケットが 1 つも届かなかった");
+            return;
+        }
+        bool first;
+        lock (NullDropUnknown) first = NullDropUnknown.Add(Port);
+        var state = locked is null ? "ロックの状態を読めない" : "ロックしていない";
+        if (first) Log.Write($"[{Label}] パケットが 1 つも届かず、受信機が{state}ので、ブリッジで NULL パケットを落とせているかを判定できませんでした。次に流し始めたときに数え直します ({verdict.Describe()})");
+    }
+
+    /// <summary>
+    /// NULL パケットを落とす設定を、落とす設定にしてある入力の全部で戻し (<see cref="It930xBridge.KeepNull"/>)、このプロセスではこのポートで使わない。
+    /// 記録に 1 行出す。閉じた機材・使えなくなった機材には書かない (次に開くときは書かないので、戻したのと同じになる)
+    /// </summary>
+    /// <param name="why">戻す理由 (記録に「…ため」で出す)</param>
+    private void RevertNullDrop(It930xNullVerdict verdict, string why)
+    {
+        lock (NullDropReverted) NullDropReverted.Add(Port);
+        string result;
+        try
+        {
+            lock (_nullGate)
+            {
+                if (_closed || _faulted || _closing)
+                {
+                    result = "戻しませんでした (機材を閉じていたため)";
+                }
+                else
+                {
+                    for (var input = 0; input < It930xBridge.TsInputs; input++)
+                    {
+                        if (!_nullDropped[input]) continue;
+                        Bridge.KeepNull(input);
+                        _nullDropped[input] = false;
+                    }
+                    result = "元に戻しました";
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException)
+        {
+            result = $"戻せませんでした ({error.Message})";
+        }
+        Log.Write($"[{Label}] {why}ため、ブリッジで NULL パケットを落とす設定を{result}。このプロセスでは、この機材で使いません ({verdict.Describe()})");
+    }
+
+    /// <summary>
     /// 全体の溢れが立ったままの機材で、受信機 <paramref name="receiver"/> がロックしたあとに TS が欠けずに届いたか (<paramref name="flowing"/>) を記録に出し、覚える。
     /// 届かないか欠けて届けば、閉じるまでどの受信機の選局も断る (<see cref="Jammed"/>)。
     /// 並べて選局した受信機が前後して確かめても食い違わないよう、<c>_gate</c> の中で読み書きする
@@ -1202,10 +1385,14 @@ public sealed class It930xDevice
                 if (returned != 0) RecordAway(Environment.TickCount64 - returned);
                 var got = input.Read(buffer, TsReadTimeoutMs);
                 Interlocked.Exchange(ref _awaySince, Environment.TickCount64);
-                if (got <= 0) continue;
-                Interlocked.Add(ref _tsBytes, got);
-                Interlocked.Increment(ref _tsReads);
-                _demux.Push(buffer.AsSpan(0, got));
+                if (got > 0)
+                {
+                    Interlocked.Add(ref _tsBytes, got);
+                    Interlocked.Increment(ref _tsReads);
+                    _demux.Push(buffer.AsSpan(0, got));
+                }
+                // 何も届かなかった読み出しでも判定する (TS が来ないときも数え終え、判定できなかったとする)
+                CheckNullDrop();
             }
         }
         catch (Exception error)
@@ -1392,12 +1579,18 @@ public sealed class It930xDevice
     /// </summary>
     public void Pause(int receiver)
     {
+        // 止めている間は数えない (流し直すときに数え直す。Resume)
+        _nullCheck.Stop(Wiring(receiver).TsInput);
         Unflow(receiver, $"受信機 {receiver} を使い終え、TS の入力を閉じたとき", out var failed);
         if (failed is not null) Fail(failed);
     }
 
     /// <summary><see cref="Pause"/> で止めた受信機の TS を流し直す。TS を流している受信機が 0 から 1 になるときに入力を開ける。開けられなければ <see cref="IOException"/></summary>
-    public void Resume(int receiver) => Flow(receiver);
+    public void Resume(int receiver)
+    {
+        Flow(receiver);
+        StartNullCheck(receiver, Wiring(receiver).TsInput);
+    }
 
     /// <summary>
     /// 初期化の失敗のあと、電源を入れ直してよいか。この機材で開いている受信機が無く、使っている側がいまの 1 つだけのとき
@@ -1446,12 +1639,18 @@ public sealed class It930xDevice
     /// 5 つの入力は 1 つの経路にまとまるので、ほかの受信機が流している間にブリッジの TS の経路を書き換えないため。
     /// 流し始める前に溢れを読み、立っていれば記録に出す (<see cref="WatchOverflow"/>)。入力を開けられなければ、出口を付けずに <see cref="IOException"/>
     /// </summary>
-    internal void Attach(int receiver, It930xTsOutput output)
+    /// <param name="locked">
+    /// その受信機がロックしているかを読む方法 (読めなければ null を返す)。NULL パケットを落とす設定を確かめるとき、パケットが 1 つも来なかったら使う (<see cref="CheckLocked"/>)。
+    /// 渡さなければ、何も来なかったときは戻さない
+    /// </param>
+    internal void Attach(int receiver, It930xTsOutput output, Func<bool?>? locked = null)
     {
         var input = Wiring(receiver).TsInput;
         WatchOverflow($"受信機 {receiver} の TS を流し始めるとき");
         Flow(receiver);
+        Volatile.Write(ref _lockProbes[input], locked);
         _demux.Attach(input, output)?.Complete();
+        StartNullCheck(receiver, input);
     }
 
     /// <summary>
@@ -1461,6 +1660,8 @@ public sealed class It930xDevice
     public void Detach(int receiver)
     {
         var input = Wiring(receiver).TsInput;
+        _nullCheck.Stop(input);
+        Volatile.Write(ref _lockProbes[input], null);
         var closed = Unflow(receiver, $"受信機 {receiver} の TS を止め、TS の入力を閉じたとき", out var failed);
         if (_demux.Detach(input) is { } output)
         {
@@ -2146,6 +2347,8 @@ public sealed class It930xTuner : ITuneDevice
             _frontend = _device.Frontend(_receiver);
             // 給電を入れてから選局する (順は IT930x の仕様書 8。LNB が出力を出すまでの待ちは仕様書に無く、ロックの待ち (3 秒) に含める)
             _device.Lnb(_receiver, tuning.Satellite && _lnb == Lnb15v);
+            // ISDB-C の入力ではブリッジで NULL パケットを落とさない。選局の前に切り替える (IT930x の仕様書 6.2)
+            _device.MatchNullDrop(_receiver, tuning.IsdbC);
             _attempted = true;
             var locked = _frontend.Tune(tuning);
             if (tuning.IsdbC) IsdbcLocked = locked;
@@ -2163,7 +2366,8 @@ public sealed class It930xTuner : ITuneDevice
             Tlv = tlv;
             var output = new It930xTsOutput(tsmf, tlv);
             var before = _device.InputPackets(_receiver);
-            _device.Attach(_receiver, output);
+            // ロックの状態は、流している間に読むのと同じ Signal で読む (選局の最中は読まずに null)
+            _device.Attach(_receiver, output, () => Signal()?.Locked);
             _output = output;
             // 受信を始めるときに、復調器の TS の端子を出す (TC90522 の仕様書 9.1)
             _frontend.Stream(true);
@@ -2322,7 +2526,7 @@ public sealed class It930xTuner : ITuneDevice
     /// </summary>
     private TsCheck Watch(It930xDevice device, It930xTsOutput output, long before, bool countLoss)
     {
-        // 数え始めてから届いたパケットだけを数える (前の確かめの数を持ち越さない)。確かめ終えたら、流している間は数えない
+        // 数え始めてから届いたパケットだけを数える (前に数えた数を持ち越さない)。確かめ終えたら、流している間は数えない
         var restarts = device.Restarts;
         var loss = countLoss ? output.WatchLoss() : null;
         try

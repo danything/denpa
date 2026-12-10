@@ -266,7 +266,8 @@ public class It930xDeviceTests
         lock (usb.Log) log = [.. usb.Log];
         device.Release();
         It930xDevice.CloseIfIdle("9-40", TimeSpan.Zero);
-        var configured = log.IndexOf("W DA7C=67");
+        // TS の入力の設定と、NULL パケットを落とす表 (最後は入力 4 の PID のオフセット。IT930x の仕様書 6.2) を書いたあと
+        var configured = log.IndexOf("W DA89=00");
         string[] overflow = ["R DA39 1", "R DA57 1", "R DA8B 4"];
         // 溢れを読み、記録に添える TS の経路の状態を読む (読むだけ)
         await Assert.That(log.Skip(configured + 1).Take(overflow.Length)).IsEquivalentTo(overflow);
@@ -399,7 +400,8 @@ public class It930xDeviceTests
         lock (usb.Log) log = [.. usb.Log];
         device.Release();
         It930xDevice.CloseIfIdle("9-41", TimeSpan.Zero);
-        var configured = log.IndexOf("W DA7C=67");
+        // TS の入力の設定と、NULL パケットを落とす表 (最後は入力 4 の PID のオフセット。IT930x の仕様書 6.2) を書いたあと
+        var configured = log.IndexOf("W DA89=00");
         await Assert.That(log.Skip(configured + 1).Take(4)).IsEquivalentTo(new[] { "R DA39 1", "R DA57 1", "R DA8B 4", "W D8C3=00" });
     }
 

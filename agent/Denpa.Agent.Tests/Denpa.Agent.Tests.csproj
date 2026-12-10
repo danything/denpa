@@ -97,6 +97,7 @@
         <Compile Include="../Denpa.Agent/It930xBridge.cs" />
         <Compile Include="../Denpa.Agent/It930xProbe.cs" />
         <Compile Include="../Denpa.Agent/It930xTs.cs" />
+        <Compile Include="../Denpa.Agent/It930xNullCheck.cs" />
         <Compile Include="../Denpa.Agent/It930xDevice.cs" />
         <Compile Include="../Denpa.Agent/It930xCard.cs" />
         <Compile Include="../Denpa.Agent/It930xSteps.cs" />
