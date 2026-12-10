@@ -306,6 +306,24 @@ public class AsicenChildTests
     }
 
     [Test]
+    public async Task エージェントが組む開く引数を子プロセスが受け付け_機材が無いことで失敗する()
+    {
+        if (!Ready()) return;
+        var firmware = Path.GetTempFileName();
+        try
+        {
+            // 上流の引数の読み方は --device に --instance を求める。エージェントは渡さないので、子プロセスが補う (#3653)
+            var error = Assert.Throws<AsicenError>(() => AsicenChild.Open("asicen 9-9", AsicenEnclosure.Arguments(["9-9"], firmware, false)));
+            await Assert.That(error!.Message).DoesNotContain("argument error");
+            await Assert.That(error.Code).IsNotEqualTo(AsicenChild.InvalidArgument);
+        }
+        finally
+        {
+            File.Delete(firmware);
+        }
+    }
+
+    [Test]
     public async Task 開いて受信機を問い合わせ_選局して_TS_を受け取り_選局し直す(CancellationToken cancel)
     {
         if (!Ready()) return;
