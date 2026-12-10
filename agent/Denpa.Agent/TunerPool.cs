@@ -421,7 +421,13 @@ public sealed class TunerPool(
                         }
                         else
                         {
-                            // 選局し直さずに使い回す。前の選局が読み終えたときに止めた TS を流し直す (ITuneDevice.Resume)
+                            /*
+                             * 選局し直さずに使い回す。前の利用者が読まなかった TS を捨ててから (ITuneDevice.DiscardBuffered)、
+                             * 前の選局が読み終えたときに止めた TS を流し直す (ITuneDevice.Resume)。捨てないと、次の利用者は
+                             * 前の利用者のころの TS から読み始め、そのあとで連続性が飛ぶ。IT930x の機材は、同じブリッジのほかの受信機が流している間は
+                             * 止めた受信機の TS も出口に詰め続ける (It930xDevice.Pause)
+                             */
+                            held.Device.DiscardBuffered();
                             held.Device.Resume();
                         }
                     }
