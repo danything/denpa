@@ -686,12 +686,19 @@ int denpa_asicen_open(const char* const* args, int count, denpa_asicen_enclosure
         return denpa_asicen::code(Error::INVALID_ARGUMENT);
     *enclosure = nullptr;
     // 上流の引数の読み方を使う (先頭はプログラム名)。上流は --device に --instance を求める。
-    // instance は asicend が作業ディレクトリとソケットを分ける名前で、このプロセスは使わないので、決まった名前を先に置く
+    // instance は asicend が作業ディレクトリとソケットを分ける名前で、このプロセスは使わないので、渡されていなければ決まった名前を置く
+    // (渡されたものを残すのは、2.75.0 までの不具合を避けるために --instance を足すラッパーを使っている人がいるため)
     std::vector<const char*> argv;
     argv.push_back("asicend");
-    argv.push_back("--instance");
-    argv.push_back("default");
-    for (int index = 0; index < count; ++index) argv.push_back(args[index]);
+    bool instance = false;
+    for (int index = 0; index < count; ++index) {
+        argv.push_back(args[index]);
+        instance = instance || std::strcmp(args[index], "--instance") == 0;
+    }
+    if (!instance) {
+        argv.push_back("--instance");
+        argv.push_back("default");
+    }
     auto options = asicen::cli::parse_daemon_arguments(static_cast<int>(argv.size()), argv.data());
     if (!options.valid || options.help || options.version || options.list_json || options.models) {
         message.write("argument error: %.*s", static_cast<int>(options.error.size()), options.error.data());
