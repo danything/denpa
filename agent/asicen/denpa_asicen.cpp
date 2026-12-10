@@ -685,9 +685,12 @@ int denpa_asicen_open(const char* const* args, int count, denpa_asicen_enclosure
     if (enclosure == nullptr || count < 0 || (count > 0 && args == nullptr))
         return denpa_asicen::code(Error::INVALID_ARGUMENT);
     *enclosure = nullptr;
-    // 上流の引数の読み方を使う (先頭はプログラム名)
+    // 上流の引数の読み方を使う (先頭はプログラム名)。上流は --device に --instance を求める。
+    // instance は asicend が作業ディレクトリとソケットを分ける名前で、このプロセスは使わないので、決まった名前を先に置く
     std::vector<const char*> argv;
     argv.push_back("asicend");
+    argv.push_back("--instance");
+    argv.push_back("default");
     for (int index = 0; index < count; ++index) argv.push_back(args[index]);
     auto options = asicen::cli::parse_daemon_arguments(static_cast<int>(argv.size()), argv.data());
     if (!options.valid || options.help || options.version || options.list_json || options.models) {
