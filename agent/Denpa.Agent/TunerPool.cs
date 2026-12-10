@@ -543,15 +543,16 @@ public sealed class TunerPool(
             if (!_leases.TryGetValue(lease.Tuner, out var current) || current != lease || !lease.Starve(reason)) return;
             Forget(lease);
             _unsynced[(lease.Tuner, lease.Type, lease.Channel)] = Environment.TickCount64;
+            // 合っている印は、利用者に理由を返す前に消す。返してから消すと、すぐ選局した利用者が消す前の印を見て、選局し直さずに読み始める
+            lock (_deviceGate)
+            {
+                if (_held.TryGetValue(lease.Tuner, out var held)) held.Channel = null;
+            }
             lease.Dismiss(reason);
         }
         lease.Stop();
         // 読み始めていれば、止まりきってから TS を止める (選局の途中なら、選局した側が止める)
         PauseAfter(lease);
-        lock (_deviceGate)
-        {
-            if (_held.TryGetValue(lease.Tuner, out var held)) held.Channel = null;
-        }
         Log.Write($"[{lease.Name}] {lease.Channel}: {reason}。この選局を終えます");
         onChange();
     }
@@ -730,19 +731,23 @@ public sealed class TunerPool(
         lock (_gate)
         {
             if (!Forget(lease)) return;
-            if (unsynced) _unsynced[(lease.Tuner, lease.Type, lease.Channel)] = Environment.TickCount64;
+            if (unsynced)
+            {
+                _unsynced[(lease.Tuner, lease.Type, lease.Channel)] = Environment.TickCount64;
+                /*
+                 * **同期しなかったチューナーの合っている印は、一覧から外したのと同じロックの中で、利用者に失敗を伝える前に消す。**
+                 * 伝えてから消すと、失敗を受け取ってすぐ同じチューナーで選局した利用者が、消す前の印を見て選局し直さずに読み始めていた
+                 */
+                lock (_deviceGate)
+                {
+                    if (_held.TryGetValue(lease.Tuner, out var held) && held.Channel == lease.Channel) held.Channel = null;
+                }
+            }
             // 選局が落ちた。利用者には失敗として伝える (失敗を伝えずに終わると空ファイルになる)
             lease.Dismiss($"選局が終了しました{(lease.Error is null ? "" : $" ({lease.Error})")}");
         }
         // 読み出しが終わった選局の TS を止める (次の選局で流し直す)
         PauseAfter(lease);
-        if (unsynced)
-        {
-            lock (_deviceGate)
-            {
-                if (_held.TryGetValue(lease.Tuner, out var held) && held.Channel == lease.Channel) held.Channel = null;
-            }
-        }
         onChange();
     }
 
