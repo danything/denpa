@@ -853,49 +853,62 @@ public class Dt295NativeTests
         await Assert.That(Dt295NativeStream.SelectKickPackets(cardBusy: true, cardProgram: false, window - TimeSpan.FromMilliseconds(1))).IsEqualTo(card);
     }
 
-    [Test]
-    public async Task 地上波で_B_階層だけがロックしたら_15ms_待って取り込みを始め_確認後まで_TEI_を捨ててそのあとは通す()
+    /// <summary>取り込みのリングの 1 レコード (192 バイト。先頭の 188 バイトが TS パケット)。PID の下位を <paramref name="pidLow"/> にする</summary>
+    private static byte[] TeiRecord(int index, byte pidLow, bool tei)
     {
-        static byte[] Packet(int index, byte pidLow, bool tei)
-        {
-            var record = new byte[192];
-            record[0] = 0x47;
-            record[1] = (byte)((tei ? 0x80 : 0x00) | 0x01);
-            record[2] = pidLow;
-            record[3] = (byte)(0x10 | (index & 0xF));
-            return record;
-        }
-        static byte[] ReadPacket(DeviceStream ring)
-        {
-            var buf = new byte[188];
-            var got = 0;
-            var deadline = System.Diagnostics.Stopwatch.StartNew();
-            while (got < 188 && deadline.Elapsed < TimeSpan.FromSeconds(5))
-            {
-                var n = ring.Read(buf, got, 188 - got, () => deadline.Elapsed >= TimeSpan.FromSeconds(5));
-                if (n <= 0) break;
-                got += n;
-            }
-            if (got != 188) throw new TimeoutException($"188 バイト読めませんでした ({got})");
-            return buf;
-        }
+        var record = new byte[192];
+        record[0] = 0x47;
+        record[1] = (byte)((tei ? 0x80 : 0x00) | 0x01);
+        record[2] = pidLow;
+        record[3] = (byte)(0x10 | (index & 0xF));
+        return record;
+    }
 
+    /// <summary><paramref name="count"/> 個のレコード。<paramref name="allTei"/> でなければ、偶数番目だけ TEI=1 にする</summary>
+    private static List<byte> TeiRecords(int count, byte pidLow, bool allTei = false)
+    {
+        var records = new List<byte>();
+        for (var i = 0; i < count; i++) records.AddRange(TeiRecord(i, pidLow, tei: allTei || (i & 1) == 0));
+        return records;
+    }
+
+    private static byte[] ReadTsPacket(DeviceStream ring)
+    {
+        var buf = new byte[188];
+        var got = 0;
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (got < 188 && deadline.Elapsed < TimeSpan.FromSeconds(5))
+        {
+            var n = ring.Read(buf, got, 188 - got, () => deadline.Elapsed >= TimeSpan.FromSeconds(5));
+            if (n <= 0) break;
+            got += n;
+        }
+        if (got != 188) throw new TimeoutException($"188 バイト読めませんでした ({got})");
+        return buf;
+    }
+
+    [Test]
+    public async Task 地上波で_B_階層だけがロックしたら_15ms_待って取り込みを始め_確認の前と確認後の決まった時間は_TEI_を捨てる()
+    {
         var fake = new Dt295Fake();
         fake.Terrestrial.Regs[0x81] = 0x10;
         fake.Terrestrial.Regs[0x96] = 0x40; // B 階層だけロック
-        var initial = new List<byte>();
-        for (var i = 0; i < 24; i++) initial.AddRange(Packet(i, 0x21, tei: (i & 1) == 0));
-        var duringConfirm = new List<byte>();
-        for (var i = 0; i < 16; i++) duringConfirm.AddRange(Packet(i, 0x22, tei: (i & 1) == 0));
-        var afterConfirm = new List<byte>();
-        for (var i = 0; i < 16; i++) afterConfirm.AddRange(Packet(i, 0x23, tei: true));
-        fake.PutRing(0, [.. initial, .. duringConfirm, .. afterConfirm]);
+        var initial = TeiRecords(24, 0x21);
+        var beforeConfirm = TeiRecords(16, 0x22);
+        var afterConfirm = TeiRecords(16, 0x23);
+        fake.PutRing(0, [.. initial, .. beforeConfirm, .. afterConfirm]);
         fake.WpOnStart = (uint)initial.Count;
 
         var waits = new List<int>();
         var port = $"test-{Guid.NewGuid():N}";
         var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, waits.Add, 2000),
-            () => Dt295NativeDevice.CloseIfIdle(port));
+            () => Dt295NativeDevice.CloseIfIdle(port))
+        {
+            // 偽物の機材は、取り込みのリングからの転送を機材のプログラムの模擬で動かすので遅い。テストを並べて動かすと、
+            // 確認のあとにリングへ書いたパケットが届くまでに PostConfirmTeiDrop (実機の余裕) より長くかかることがある。
+            // このテストのあいだは捨てる時間が終わらないようにする
+            TeiDropAfterConfirm = TimeSpan.FromMinutes(1),
+        };
         try
         {
             tuner.Tune(ChannelTable.Parse("T25")!);
@@ -905,32 +918,71 @@ public class Dt295NativeTests
             var ring = (DeviceStream)tuner.Output;
             for (var i = 0; i < 4; i++)
             {
-                var pkt = ReadPacket(ring);
+                var pkt = ReadTsPacket(ring);
                 await Assert.That((pkt[1] & 0x80) == 0).IsTrue();
             }
 
-            // 受信の確認が通る前後に届いた TEI=1 も捨てる
-            fake.Wp = (uint)(initial.Count + duringConfirm.Count);
-            fake.Terrestrial.Regs[0x96] = 0xE0;
-            var seenPhase2 = 0;
-            while (seenPhase2 < 2)
+            // 受信の確認の前に届いた TEI=1 は捨てる。機材のプログラムは 512 バイトずつ送るので、リングの最後の 2 個 (TEI=1 と TEI=0) は
+            // 次にリングへ書くまで届かない。それより前の TEI=0 の 7 個を読むまで、確認は通さない
+            fake.Wp = (uint)(initial.Count + beforeConfirm.Count);
+            var seen = 0;
+            while (seen < 7)
             {
-                var pkt = ReadPacket(ring);
+                var pkt = ReadTsPacket(ring);
                 await Assert.That((pkt[1] & 0x80) == 0).IsTrue();
-                if (pkt[2] == 0x22) seenPhase2++;
+                if (pkt[2] == 0x22) seen++;
             }
+            await Assert.That(tuner.Confirmed.IsCompleted).IsFalse();
 
-            // 確認のあと PostConfirmTeiDrop を過ぎたら TEI=1 もそのまま通す
+            // 確認が通ったあとも、捨てる時間のうちに届いた TEI=1 は捨てる (確認の前に届かなかった 2 個もここで届く)
+            fake.Terrestrial.Regs[0x96] = 0xE0;
+            await tuner.Confirmed.WaitAsync(TimeSpan.FromSeconds(5));
+            fake.Wp = (uint)(initial.Count + beforeConfirm.Count + afterConfirm.Count);
+            seen = 0;
+            while (seen < 7)
+            {
+                var pkt = ReadTsPacket(ring);
+                await Assert.That((pkt[1] & 0x80) == 0).IsTrue();
+                if (pkt[2] == 0x23) seen++;
+            }
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [Test]
+    public async Task B_階層のロックから始めても_確認から_PostConfirmTeiDrop_が過ぎたら_TEI_も通す()
+    {
+        var fake = new Dt295Fake();
+        fake.Terrestrial.Regs[0x81] = 0x10;
+        fake.Terrestrial.Regs[0x96] = 0x40; // B 階層だけロック
+        var initial = TeiRecords(8, 0x21);
+        var afterConfirm = TeiRecords(16, 0x23, allTei: true);
+        fake.PutRing(0, [.. initial, .. afterConfirm]);
+        fake.WpOnStart = (uint)initial.Count;
+
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000),
+            () => Dt295NativeDevice.CloseIfIdle(port));
+        try
+        {
+            tuner.Tune(ChannelTable.Parse("T25")!);
+            var ring = (DeviceStream)tuner.Output;
+            await Assert.That((ReadTsPacket(ring)[1] & 0x80) == 0).IsTrue();
+
+            fake.Terrestrial.Regs[0x96] = 0xE0;
             await tuner.Confirmed.WaitAsync(TimeSpan.FromSeconds(5));
             await Task.Delay(Dt295NativeStream.PostConfirmTeiDrop * 2);
-            fake.Wp = (uint)(initial.Count + duringConfirm.Count + afterConfirm.Count);
-            byte[] phase3;
+            fake.Wp = (uint)(initial.Count + afterConfirm.Count);
+            byte[] pkt;
             do
             {
-                phase3 = ReadPacket(ring);
+                pkt = ReadTsPacket(ring);
             }
-            while (phase3[2] != 0x23);
-            await Assert.That((phase3[1] & 0x80) != 0).IsTrue();
+            while (pkt[2] != 0x23);
+            await Assert.That((pkt[1] & 0x80) != 0).IsTrue();
         }
         finally
         {
