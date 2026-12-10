@@ -603,7 +603,7 @@ public sealed class It930xBridge
     }
 
     // PID の表 (IT930x の仕様書 6.2)。共通の欄は全入力で 1 組、ほかは入力 0〜4 ごと
-    /// <summary>共通の欄の有効の印 (bit 0)</summary>
+    /// <summary>共通の欄の有効フラグ (bit 0)</summary>
     public const uint PidEntryEnable = 0xDA14;
     /// <summary>共通の欄の PID の bit7〜0</summary>
     public const uint PidEntryLow = 0xDA16;
@@ -613,9 +613,9 @@ public sealed class It930xBridge
     public static readonly IReadOnlyList<uint> PidIndex = [0xDA15, 0xDA26, 0xDA2A, 0xDA2E, 0xDA80];
     /// <summary>入力ごとのモード (2 ビット)</summary>
     public static readonly IReadOnlyList<uint> PidMode = [0xDA13, 0xDA25, 0xDA29, 0xDA2D, 0xDA7F];
-    /// <summary>入力ごとの PID のずらしの bit7〜0</summary>
+    /// <summary>入力ごとの PID のオフセットの bit7〜0</summary>
     public static readonly IReadOnlyList<uint> PidOffsetLow = [0xDA81, 0xDA83, 0xDA85, 0xDA87, 0xDA89];
-    /// <summary>入力ごとの PID のずらしの bit12〜8</summary>
+    /// <summary>入力ごとの PID のオフセットの bit12〜8</summary>
     public static readonly IReadOnlyList<uint> PidOffsetHigh = [0xDA82, 0xDA84, 0xDA86, 0xDA88, 0xDA8A];
     /// <summary>PID の表の欄の数</summary>
     public const int PidEntries = 64;
@@ -653,7 +653,7 @@ public sealed class It930xBridge
     }
 
     /// <summary>
-    /// 落とす手順の 3 だけを書く (IT930x の仕様書 6.2)。モード ← 0、まとめる設定 ← 0x03、PID のずらしの bit12〜8 ← 0、bit7〜0 ← 0 の順。
+    /// 落とす手順の 3 だけを書く (IT930x の仕様書 6.2)。モード ← 0、まとめる設定 ← 0x03、PID のオフセットの bit12〜8 ← 0、bit7〜0 ← 0 の順。
     /// 表を書いてある入力で、<see cref="KeepNull"/> のあとにもう一度落とすときに使う
     /// </summary>
     public void ResumeDropNull(int input)

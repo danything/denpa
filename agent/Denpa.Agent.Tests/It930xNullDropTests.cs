@@ -31,7 +31,7 @@ public class It930xNullDropTests
         It930xDevice.CloseIfIdle(port, TimeSpan.Zero);
     }
 
-    /// <summary>落とす手順の 3 (仕様書 6.2)。モード ← 0、まとめる設定 ← 0x03、PID のずらしの bit12〜8 ← 0、bit7〜0 ← 0</summary>
+    /// <summary>落とす手順の 3 (仕様書 6.2)。モード ← 0、まとめる設定 ← 0x03、PID のオフセットの bit12〜8 ← 0、bit7〜0 ← 0</summary>
     private static string[] ResumeWrites(int input) =>
     [
         $"W {It930xBridge.PidMode[input]:X4}=00", $"W {It930xBridge.TsAggregateMode + (uint)input:X4}=03",
@@ -222,7 +222,7 @@ public class It930xNullDropTests
     }
 
     [Test]
-    public async Task ロックしていても_NULL_以外のパケットまで届かなければ_落としすぎとして元に戻す()
+    public async Task パケットが_1_つも届かなければ判定せずに戻さず_次に流し始めたときに数え直す()
     {
         await Task.Yield();
         var (usb, _, _) = Fake();
@@ -230,12 +230,25 @@ public class It930xNullDropTests
         var device = Open(usb, "41-4", clock);
         try
         {
+            // 信号が途切れた・復調器が TS を出していないときと同じ形 (落とす設定と関係なく何も来ない)
             It930xDeviceTests.Stream(device, 0);
             var from = Lines(usb);
             Elapse(clock);
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (!Logged("41-4").Any(line => line.Contains("判定できませんでした")) && DateTime.UtcNow < deadline) Thread.Sleep(10);
+            await Assert.That(Logged("41-4").Count(line => line.Contains("判定できませんでした。次に流し始めたときに数え直します"))).IsEqualTo(1);
+            Thread.Sleep(200);
+            await Assert.That(PidLines(usb, from)).IsEmpty();
+            await Assert.That(Logged("41-4").Any(line => line.Contains("元に戻しました"))).IsFalse();
+
+            // 次に流し始めたときは数え直し、NULL パケットが来続ければ戻す (判定できなかったあとも使い続けている)
+            usb.TsSource = Input0(nulls: true);
+            device.Detach(0);
+            It930xDeviceTests.Stream(device, 0);
+            from = Lines(usb);
+            Elapse(clock);
             var expected = Enumerable.Range(0, It930xBridge.TsInputs).SelectMany(KeepWrites).ToArray();
             await Assert.That(WaitPidLines(usb, from, expected.Length)).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
-            await Assert.That(Logged("41-4").Any(line => line.Contains("NULL 以外のパケットも届かなくなったため"))).IsTrue();
         }
         finally
         {
@@ -294,13 +307,15 @@ public class It930xNullDropTests
         var check = new It930xNullCheck();
         check.Start(3, 1, 0, 0);
         await Assert.That(check.Tick(It930xNullCheck.GraceMs, 0, _ => 0, _ => 0)).IsNull();
-        // やり直しの間は TS が来ないので、落としすぎとは決めない。やり直しに気づいた時刻 (1000) から数え直す
+        // やり直しの間は TS が来ないので、そこまでの分では決めない。やり直しに気づいた時刻 (1000) から数え直す
         const long restarted = 1000;
         await Assert.That(check.Tick(restarted, 1, _ => 0, _ => 0)).IsNull();
         await Assert.That(check.Tick(It930xNullCheck.GraceMs + It930xNullCheck.SpanMs, 1, _ => 0, _ => 0)).IsNull();
         await Assert.That(check.Tick(restarted + It930xNullCheck.GraceMs + It930xNullCheck.SpanMs - 1, 1, _ => 0, _ => 0)).IsNull();
         var verdict = check.Tick(restarted + It930xNullCheck.GraceMs + It930xNullCheck.SpanMs, 1, _ => 0, _ => 0);
-        await Assert.That(verdict!.Kind).IsEqualTo(It930xNullResult.TooMuch);
+        // 何も来なければ判定できない (戻す判定ではない)
+        await Assert.That(verdict!.Kind).IsEqualTo(It930xNullResult.Unknown);
+        await Assert.That(verdict.Bad).IsFalse();
         await Assert.That(verdict.Receiver).IsEqualTo(1);
         await Assert.That(verdict.Input).IsEqualTo(3);
     }

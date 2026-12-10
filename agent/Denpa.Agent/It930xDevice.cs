@@ -1046,6 +1046,9 @@ public sealed class It930xDevice
     /// <summary>NULL パケットを落とせていると記録に出したポート (1 回だけ出す)</summary>
     private static readonly HashSet<string> NullDropConfirmed = [];
 
+    /// <summary>パケットが 1 つも届かず判定できなかったと記録に出したポート (1 回だけ出す)</summary>
+    private static readonly HashSet<string> NullDropUnknown = [];
+
     /// <summary>NULL パケットを落とす設定を使っているか。戻したら false にし、そのあとは数えない</summary>
     private volatile bool _nullDrop;
 
@@ -1111,13 +1114,22 @@ public sealed class It930xDevice
     }
 
     /// <summary>
-    /// 数え終えた入力があれば判定する (EP 0x84 を読むスレッドから、読み出しのたびに呼ぶ)。落ちていないか落としすぎなら、別のスレッドで戻す (<see cref="RevertNullDrop"/>)。
-    /// 読み出しのスレッドでブリッジに書かないのは、書いている間に EP 0x84 の読み出しを止めないため
+    /// 数え終えた入力があれば判定する (EP 0x84 を読むスレッドから、読み出しのたびに呼ぶ)。NULL パケットが来ていれば、別のスレッドで戻す (<see cref="RevertNullDrop"/>)。
+    /// 読み出しのスレッドでブリッジに書かないのは、書いている間に EP 0x84 の読み出しを止めないため。
+    /// パケットが 1 つも来なければ判定せず、戻さない。次に流し始めたときに数え直す
     /// </summary>
     private void CheckNullDrop()
     {
         if (!_nullDrop) return;
         if (_nullCheck.Tick(_nowMs(), Restarts, _demux.NullsOf, _demux.PacketsOf) is not { } verdict) return;
+        if (verdict.Kind == It930xNullResult.Unknown)
+        {
+            // 落とす設定と関係なく何も来ないことがある (信号が途切れた・復調器が TS を出していない) ので、ポートごとに 1 回だけ記録に出す
+            bool first;
+            lock (NullDropUnknown) first = NullDropUnknown.Add(Port);
+            if (first) Log.Write($"[{Label}] パケットが 1 つも届かなかったので、ブリッジで NULL パケットを落とせているかを判定できませんでした。次に流し始めたときに数え直します ({verdict.Describe()})");
+            return;
+        }
         if (!verdict.Bad)
         {
             bool first;
@@ -1137,7 +1149,7 @@ public sealed class It930xDevice
     private void RevertNullDrop(It930xNullVerdict verdict)
     {
         lock (NullDropReverted) NullDropReverted.Add(Port);
-        var why = verdict.Kind == It930xNullResult.NotDropped ? "PID 0x1FFF のパケットが届き続けた" : "NULL 以外のパケットも届かなくなった";
+        const string why = "PID 0x1FFF のパケットが届き続けた";
         string result;
         try
         {
@@ -1338,7 +1350,7 @@ public sealed class It930xDevice
                     Interlocked.Increment(ref _tsReads);
                     _demux.Push(buffer.AsSpan(0, got));
                 }
-                // 何も届かなかった読み出しでも判定する (落としすぎで TS が来ないときも、数え終える)
+                // 何も届かなかった読み出しでも判定する (TS が来ないときも数え終え、判定できなかったとする)
                 CheckNullDrop();
             }
         }

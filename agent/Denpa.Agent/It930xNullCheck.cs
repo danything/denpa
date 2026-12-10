@@ -9,7 +9,8 @@ namespace Denpa.Agent;
 /// </para>
 /// <list type="bullet">
 /// <item>NULL パケットが 1 つでも来たら、落ちていない (<see cref="It930xNullResult.NotDropped"/>)</item>
-/// <item>NULL 以外のパケットが 1 つも来なければ、落としすぎ (<see cref="It930xNullResult.TooMuch"/>)。ロックした受信機は PAT などを出し続けるため</item>
+/// <item>パケットが 1 つも来なければ、判定できない (<see cref="It930xNullResult.Unknown"/>)。
+/// 信号が途切れた・復調器が TS を出していないなど、落とす設定と関係なく何も来ないことがあるため、落としすぎとは決めない。次に流し始めたときに数え直す</item>
 /// <item>どちらでもなければ、落とせている (<see cref="It930xNullResult.Good"/>)。NULL パケットの無い TS でもこうなるので、そのあとも流し始めるたびに数える</item>
 /// </list>
 /// <para>
@@ -89,7 +90,7 @@ internal sealed class It930xNullCheck
                 _windows[input] = null;
                 var seenNulls = nullCount - start.Nulls;
                 var seenOthers = others - start.Others;
-                var kind = seenNulls > 0 ? It930xNullResult.NotDropped : seenOthers == 0 ? It930xNullResult.TooMuch : It930xNullResult.Good;
+                var kind = seenNulls > 0 ? It930xNullResult.NotDropped : seenOthers == 0 ? It930xNullResult.Unknown : It930xNullResult.Good;
                 return new It930xNullVerdict(kind, window.Receiver, input, seenNulls, seenOthers);
             }
             return null;
@@ -100,7 +101,8 @@ internal sealed class It930xNullCheck
 /// <summary>NULL パケットを落とせているかの判定 (<see cref="It930xNullCheck"/>)。数は <see cref="It930xNullCheck.SpanMs"/> の間に来たもの</summary>
 internal sealed record It930xNullVerdict(It930xNullResult Kind, int Receiver, int Input, long Nulls, long Others)
 {
-    public bool Bad => Kind != It930xNullResult.Good;
+    /// <summary>戻す判定か (NULL パケットが来た)</summary>
+    public bool Bad => Kind == It930xNullResult.NotDropped;
 
     /// <summary>記録に出す中身 (「受信機 0 の入力 0 に、1000 ms で PID 0x1FFF のパケットが 120 個、ほかのパケットが 3,000 個」)</summary>
     public string Describe() =>
@@ -116,6 +118,6 @@ internal enum It930xNullResult
     /// <summary>NULL パケットが来た (落ちていない)</summary>
     NotDropped,
 
-    /// <summary>NULL 以外のパケットも来なかった (落としすぎ)</summary>
-    TooMuch,
+    /// <summary>パケットが 1 つも来なかった (判定できない。戻さない)</summary>
+    Unknown,
 }
