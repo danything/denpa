@@ -32,7 +32,8 @@ services:
     stop_grace_period: 6h5m
     # チューナーとカードリーダーに触るため。PX-Q3U4・PX-S1UD・CECH-ZD1 J などの USB の機材は
     # ホストにドライバを入れず、/dev/bus/usb が見えればエージェントが扱う (docs/tuners.md「要るもの」)。
-    # **privileged にはしない。** 要るのは USB と DVB のデバイスだけ
+    # **privileged にはしない。**
+    # devices: ["/dev/cpu_dma_latency:/dev/cpu_dma_latency:rw"]  # IT930x で CPU の復帰遅延を抑えるときは compose.override.yml で渡す
     # USB (189) と DVB (212) の文字デバイスを開いてよい。**挿し直しで増えるノードも。**
     # `devices:` だけだと起こした時点のノードしか開けず、挿し直すと再起動まで使えない
     device_cgroup_rules:
