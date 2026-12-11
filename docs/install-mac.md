@@ -211,7 +211,7 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   エージェントは組んで起こし、`--status` が答えるところまで。install.sh で入れる流れは arm64 だけで流す
 - **Mac の実機でチューナーとカードを繋いで確かめたのは、以前の方式 (ファームウェアを入れる方式) の PIX-DT295 と、CECH-ZD1 J の報告だけです**。PIX-DT295 (#2218、[tuners.md](tuners.md#pixela-pix-dt295)) は前のバージョン
   (エージェントがユーザーの LaunchAgent) のときのものです。CECH-ZD1 J ([#3679](https://github.com/danything/denpa/issues/3679)) は、root の LaunchDaemon で動くエージェントから内蔵の差し込み口のカードで復号し、VideoToolbox の H.265 でライブを観るところまで動いた
-- **まだ確かめていないこと**: root の LaunchDaemon で動くエージェントから CECH-ZD1 J のほかの USB の機材とカードリーダー (PC/SC) を使えるか、VideoToolbox で
+- **まだ確かめていないこと**: root の LaunchDaemon で動くエージェントから、CECH-ZD1 J 以外の USB の機材と、カードリーダー (PC/SC) を使えるか、VideoToolbox で
   エンコードした録画の画質と大きさ、スリープから起こす予約で録画が始まるか、実機の Docker からの移行、メニューバーのアプリの見た目と、
   そこからターミナルで更新する流れ。実機で当てるのは
   `sudo "/Library/Application Support/denpa/bin/denpa-agent" --card` など (下の手順でエージェントを止めてから)
@@ -249,7 +249,7 @@ Apple のドライバには速さの設定 (`AllowAlternativeFiDi`。`man SmartC
 **CECH-ZD1 J の差し込み口は PC/SC も CCID ドライバも通りません。** エージェントが IOKit で CECH-ZD1 J を開き、
 中の USB ブリッジを通してカードと通信します ([tuners.md](tuners.md#sony-cech-zd1-j))。上のドライバの切り替えは関係ありません。
 カードを読む前にチューナーと同じく CECH-ZD1 J を開くので、**映像も映らないなら、カードより先に開くところで止まっています。**
-Mac の実機で動いた報告があります ([#3679](https://github.com/danything/denpa/issues/3679))。
+Mac の実機で、差し込み口のカードで復号できた報告があります ([#3679](https://github.com/danything/denpa/issues/3679))。
 
 切り分けは `denpa-agent --card` で。動いているエージェントが CECH-ZD1 J を開いたままにしているので、先に止め、終わったら戻します。
 

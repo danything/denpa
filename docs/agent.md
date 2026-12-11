@@ -820,7 +820,7 @@ TunerPool ── Zd1jTuner (選局・TS)      CardLinks ── Zd1jCard (T=1 は
   溜めるのは、ほかの OS と同じく転送要求の数ぶんまでにし、越えたぶんは捨てます。IOUSBLib では interrupt の転送要求に時間切れが効かないので、
   コア 1 の応答の EP 0x83 は時間切れの無い `ReadPipe` を専用のスレッドで出し続け、届いた応答を自前の時間切れで待ちます (`UsbReadPump`)。
   device の名前は Windows ならホストコントローラーの並び + ハブのポート、macOS なら `locationID` から、Linux の sysfs と同じ形式 (`2-3.2`) に作ります。
-  Windows と macOS は実機ではまだ確かめていません
+  Windows ([#3676](https://github.com/danything/denpa/issues/3676)) と macOS ([#3679](https://github.com/danything/denpa/issues/3679)) の実機で動いた報告があります
 - 実機での確かめ方 (`--tune zd1j:<ポート>`・`--card zd1j:<ポート>`) は [tuners.md](tuners.md#sony-cech-zd1-j)。テストは偽の USB (`Zd1jFakes.cs`) の上で、
   書く順番と値を仕様書と照らします (`Dib8096Tests.cs`・`Zd1jTests.cs`・`Mb86h47ProgramsTests.cs`)。選局を縮める工夫は `Dib8096FastTests.cs`、`zd1j-locks.json` は `Zd1jLocksTests.cs`、USB の層は `UsbDeviceTests.cs`
 

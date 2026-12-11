@@ -292,7 +292,7 @@ LNB の給電と同時に受けられる数は、上流が未確認・未解明�
 
 PS3 の torne の地デジチューナー (USB `054c:04b2`)。**外のデーモンもファームウェアも要らず、エージェントが USB を直に持ちます**
 (Linux は usbfs、Windows は WinUSB、Mac は IOKit。Windows はドライバを WinUSB に替えます。[install-windows.md](install-windows.md#チューナーのドライバを-winusb-に替える))。
-Windows は実機で動いた報告があります ([#3676](https://github.com/danything/denpa/issues/3676))。Mac も実機で動いた報告があります ([#3679](https://github.com/danything/denpa/issues/3679))。
+Windows ([#3676](https://github.com/danything/denpa/issues/3676)) と Mac ([#3679](https://github.com/danything/denpa/issues/3679)) の実機で動いた報告があります。
 
 - **設定の `device` は `zd1j:<USB のポート>`** (`zd1j:4-12.1`)。シリアルが無いので、ポートで見分けます。**設定に CECH-ZD1 J が 1 台だけなら、
   挿すポートを変えても付いていきます** (設定のポートに見当たらず、ほかに 1 台だけ挿さっていればそれを使い、記録に 1 行出す)。2 台以上なら、挿すポートを変えると別のチューナーになります。
