@@ -403,7 +403,7 @@ async function collectChannel(
     let sdtBytes = 0;
     /*
      * **データ放送の局の PMT も読み、Gガイドの局かを決める** (`data-services.ts`・`epg.markGGuide`)。PMT は 1 秒足らずで
-     * 全部来るので、読めたら手放す。来ないまま `SDT_LIMIT` を過ぎても手放し、読めた局だけ決める
+     * 全部来るので、読めたら読むのをやめる。来ないまま `SDT_LIMIT` を過ぎてもやめ、読めた局だけ決める。上限は SDT と同じにしている (どちらも数秒で来る表で、来ないときに読み続ける量の目安が同じため)
      */
     const dataServices = tlv
       ? []
@@ -415,7 +415,7 @@ async function collectChannel(
           .map((service) => service.serviceId);
     if (dataServices.length > 0)
       pmts = new DataServiceWatch(channel.transportStreamId, dataServices);
-    /** 読んでいる間の `pmts`。手放したら null */
+    /** 読んでいる間の `pmts`。読むのをやめたら null */
     let pmtReading: DataServiceWatch | null = pmts;
     let pmtBytes = 0;
     /*

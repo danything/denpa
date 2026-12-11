@@ -23,6 +23,6 @@ INSERT INTO `__new_services`("id", "service_id", "network_id", "name", "type", "
 DROP TABLE `services`;--> statement-breakpoint
 ALTER TABLE `__new_services` RENAME TO `services`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
--- 上げる前は、人が選んでいない局も `hidden` が 0 だった。人が「再表示」を押した局と見分けられないので、0 はどれも選んでいない (NULL) にする。
--- 人が「非表示」を押した局 (1) はそのまま。上げたあとは、選んでいない局のうち Gガイドの局だけを隠す (`schema.hiddenService`)
+-- 0060 を当てる前は、人が選んでいない局も `hidden` が 0 だった。人が「再表示」を押した局と見分けられないので、0 はどれも選んでいない (NULL) にする。
+-- 人が「非表示」を押した局 (1) はそのまま。当てたあとは、選んでいない局のうち Gガイドの局だけを隠す (`schema.hiddenService`)
 UPDATE `services` SET `hidden` = NULL WHERE `hidden` = 0;
