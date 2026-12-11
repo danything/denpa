@@ -184,7 +184,7 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
 
 - **チューナーは IT930x の機材 (PX-MLT5 系・PX-Q3U4 など)・PX-S1UD・Sony CECH-ZD1 J・PIXELA PIX-DT295・Xbox One Digital TV Tuner (ケーブルだけ)・PX-W3U3 などの ASICEN 系 (試験的) だけ。** macOS には DVB が無いので、
   PT2/PT3 のような PCI の機材は使えません。IT930x の機材 ([tuner-it930x.md](tuner-it930x.md)) と PX-S1UD ([tuner-px-s1ud.md](tuner-px-s1ud.md)) と CECH-ZD1 J と PIX-DT295 と Xbox One Digital TV Tuner ([tuner-xbox-one.md](tuner-xbox-one.md)) はエージェントが IOKit で USB を直に持ちます (カーネルの拡張は要りません)。
-  この方式で Mac の実機の報告があるのは、CECH-ZD1 J と PX-S1UD (初めて開いたときの受信まで) だけです。
+  この方式で Mac の実機で動いた報告があるのは、CECH-ZD1 J と PX-S1UD (初めて開いたときの受信まで) だけです。
   ASICEN 系は、エージェントの隣の子プロセス (`bin/asicen/denpa-asicen`。asicen-userland を組み込んだもの) が IOKit の経路の libusb で開きます。
   ファームウェア (`asicen-loader.bin`) は配布物に入っていないので、`~/denpa/config/firmware/` に置きます。実機では確かめていません
   ([tuners.md](tuners.md#px-w3u3-など-asicen-userland試験的))
@@ -209,9 +209,9 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   LaunchAgent に載ること・上げ直すと動いているものを止めること・外すと消えることまで
 - **Intel の Mac** (CI の `macos-26-intel`。test.yml の `server-macos (x64)`・`agent-macos-x64`): 配布物の ffmpeg と `bun server.js` は arm64 と同じことを見る。
   エージェントは組んで起こし、`--status` が答えるところまで。install.sh で入れる流れは arm64 だけで流す
-- **Mac の実機でチューナーとカードを繋いで動いた報告は、PIX-DT295 (以前の、ファームウェアを入れる方式) と CECH-ZD1 J だけです。** PIX-DT295 (#2218、[tuners.md](tuners.md#pixela-pix-dt295)) は、
+- **Mac の実機でチューナーとカードを繋いで動いた報告は、PIX-DT295 (ファームウェアを入れる以前の方式) と CECH-ZD1 J だけです。** PIX-DT295 (#2218、[tuners.md](tuners.md#pixela-pix-dt295)) は、
   エージェントがユーザーの LaunchAgent だった前のバージョンの報告です。CECH-ZD1 J ([#3679](https://github.com/danything/denpa/issues/3679)) は、root の LaunchDaemon で動くエージェントで、内蔵の差し込み口に挿したカードで復号でき、VideoToolbox の H.265 でライブを観られました
-- **まだ確かめていないこと**: root の LaunchDaemon で動くエージェントから、CECH-ZD1 J 以外の USB の機材 (PX-S1UD は、初めて開いたときの受信までは報告がある) と、カードリーダー (PC/SC) を使えるか、VideoToolbox で
+- **まだ確かめていないこと**: root の LaunchDaemon で動くエージェントから CECH-ZD1 J 以外の USB の機材とカードリーダー (PC/SC) を使えるか (PX-S1UD は初めて開いたときの受信まで報告がある)、VideoToolbox で
   エンコードした録画の画質と大きさ、スリープから起こす予約で録画が始まるか、実機の Docker からの移行、メニューバーのアプリの見た目と、
   そこからターミナルで更新する流れ。実機で当てるのは
   `sudo "/Library/Application Support/denpa/bin/denpa-agent" --card` など (下の手順でエージェントを止めてから)
