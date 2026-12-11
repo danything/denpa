@@ -542,6 +542,9 @@ RUN --mount=type=bind,from=distroless,target=/distroless \
 # 中を見たいときはシェルのあるコンテナを横に付ける (docs/install.md「うまくいかないとき」)
 # ---------------------------------------------------------------------------
 FROM distroless AS runtime
+# 上の説明のとおり root で動かすので、Trivy の DS-0002 (root で動く) は無視する
+# trivy:ignore:DS-0002
+USER root
 WORKDIR /app
 # BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 は、bun が動いている間にコンテナの中 (/root/.bun) へ書く変換のキャッシュを切る
 # (bun の公式イメージと同じ。コンテナを作り直せば消えるので、溜めても得が無い)

@@ -97,6 +97,9 @@ RUN ["/usr/local/bin/denpa-agent", "--version"]
 RUN ["/usr/local/bin/denpa-agent", "--asicen-check"]
 
 FROM runtime
+# 上の runtime 段の説明のとおり root で動かすので、Trivy の DS-0002 (root で動く) は無視する
+# trivy:ignore:DS-0002
+USER root
 
 COPY --from=loaded /opt/asicen-userland /opt/asicen-userland
 
