@@ -10,5 +10,8 @@
 # 設定の「その他」の「バージョンと環境」が denpa とずれていないかを見る
 ARG BASE
 FROM ${BASE}
+# 土台 (denpa・エージェント) と同じく root で動かす。Trivy の DS-0002 は無視する
+# trivy:ignore:DS-0002
+USER root
 ARG DENPA_VERSION
 ENV DENPA_VERSION=${DENPA_VERSION}
