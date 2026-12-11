@@ -3,7 +3,7 @@
 日本のデジタル放送 (ISDB-T / ISDB-S / ISDB-C、ARIB 規格) の MPEG-TS と、4K の放送の MMT/TLV を TypeScript で読んで扱うライブラリです。
 録画サーバ [denpa](https://github.com/danything/denpa) の中で使っているものを切り出しました。
 
-- PSI (`psi`): パケットの切り出し、セクションの組み立て、PAT / PMT / SDT / NIT。衛星は、ネットワークにある全部の TS を載せた NIT と、ほかの TS の SDT もそろえて読む。ケーブルは SDT だけで局をそろえる
+- PSI (`psi`): パケットの切り出し、セクションの組み立て、PAT / PMT / SDT / NIT。衛星は、ネットワークにある全部の TS を載せた NIT と、ほかの TS の SDT もそろえて読む。ケーブルは SDT だけで局をそろえる。PMT の ES の data_component_id を並べる `pmtDataComponentIds`、Gガイドの値 `G_GUIDE_COMPONENT_ID` (0x000A)、PAT の transport_stream_id を読む `patTransportStreamId` もここ
 - 映像・音声の PES と ADTS を取り出す (`pes`)
 - 番組表の EIT[p/f] と EIT[schedule] を、ジャンル・音声・拡張形式イベント・シリーズ記述子まで読む。放送の時刻 (TDT / TOT) もここ (`eit`)
 - ARIB STD-B24 の 8 単位符号 (JIS X 0213 の 1 面・2 面まで) と ARIB 外字を文字列にする (`aribtext`、`aribtext-gaiji`)
@@ -163,7 +163,7 @@ ffmpeg.on("close", (code) => {
   `line` は `Duration:` を読むので、ログの段は `info` 以上にします
 - 時刻 (`times`・`silences`) はフィルタの並びの中の時刻で、入力の前の `-ss` で捨てたぶんを引いた値です。コンテナの先頭からの秒に直すのは使う側です。`-copyts` を付けると物差しが変わります
 - `logoFrames` は標準出力から届いたロゴの枠の数です。`times.length` と違えば読み落としがあります
-- `warnings` は書き出しのうち読めなかったものです (時刻の無いコマ・コマの行の無い点・1 コマも読めない)。知らない行は飛ばして読むので、ffmpeg を上げて形が変わったときはここに出ます。ログに出してください
+- `warnings` は書き出しのうち読めなかったものです (時刻の無いコマ・コマの行の無い点・1 コマも読めない)。読み方の決まっていない行は飛ばすので、ffmpeg を上げて形が変わったときはここに出ます。ログに出してください
 - `framer` が渡すコマは毎回同じ置き場で、呼び返しのあとに上書きされます。持っておくなら写します
 
 ### ロゴ
@@ -182,7 +182,6 @@ ffmpeg.on("close", (code) => {
 - denpa のイメージの FFmpeg 9.1 で動かしています (docs/cm.md の実測は 9.0.2)。それより前のバージョンは確かめていません
 - 使う機能が入ったバージョンは、`-fps_mode` が 5.1、`scdet` が 4.3、`metadata`・`ametadata` が 3.0 です (FFmpeg の Changelog と文書から)。これより前では動きません
 - 要るフィルタは `scdet`・`metadata`・`silencedetect`・`ametadata`・`crop`・`scale`・`fps`・`split`・`vstack`・`format` です。どれも FFmpeg の標準のフィルタで、GPL の部品は要りません
-- 読み取りは知らない行を飛ばし、知っている行だけを拾います
 
 ## バージョン
 

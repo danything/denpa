@@ -21,9 +21,11 @@ import { max } from "drizzle-orm";
 import { isSatellite } from "../types";
 import type { Place } from "./agent-order";
 import { config } from "./config";
+import { DataServiceWatch } from "./data-services";
 import { orm } from "./db";
 import {
   currentServices,
+  markGGuide,
   readChannels,
   savePrograms,
   settle,
@@ -35,7 +37,7 @@ import { alertGround, forgetGround, GroundWatch } from "./ground-watch";
 import { LineupWatch } from "./lineup-follow";
 import { checkedAt, recordFailed } from "./reception";
 import { resolveConflicts } from "./scheduler";
-import { programs, services } from "./schema";
+import { DIGITAL_DATA, importedService, programs, services } from "./schema";
 import { chunks } from "./stream";
 import { testTiming } from "./test-timing";
 import { hasUnnamed, nameUnnamed } from "./tlv-names";
@@ -348,6 +350,8 @@ async function collectChannel(
     streamId: number;
     services: readonly { serviceId: number; name: string }[];
   } | null = null;
+  /** データ放送の局の PMT (Gガイドの局かを決める)。TS でデータ放送の局があるチャンネルを開けたときだけ */
+  let pmts: DataServiceWatch | null = null;
   /*
    * **読みながら少しずつ保存する。** 揃うまで待ってからまとめて書くと、全局読みの
    * 数分のあいだ画面に何も出ない。今日・明日の番組は先に流れてくるので、開いて
@@ -398,6 +402,23 @@ async function collectChannel(
     let sdt: ServiceReader | null = tlv ? null : new ServiceReader();
     let sdtBytes = 0;
     /*
+     * **データ放送の局の PMT も読み、Gガイドの局かを決める** (`data-services.ts`・`epg.markGGuide`)。PMT は 1 秒足らずで
+     * 全部来るので、読めたら読むのをやめる。来ないまま `SDT_LIMIT` を過ぎてもやめ、読めた局だけ決める。上限は SDT と同じにしている (どちらも数秒で来る表で、来ないときに読み続ける量の目安が同じため)
+     */
+    const dataServices = tlv
+      ? []
+      : channel.services
+          .filter(
+            (service) =>
+              service.serviceType === DIGITAL_DATA && importedService(service),
+          )
+          .map((service) => service.serviceId);
+    if (dataServices.length > 0)
+      pmts = new DataServiceWatch(channel.transportStreamId, dataServices);
+    /** 読んでいる間の `pmts`。読むのをやめたら null */
+    let pmtReading: DataServiceWatch | null = pmts;
+    let pmtBytes = 0;
+    /*
      * **スキャンで局名を受信できなかった TLV の局は、MH-SDT[actual] も読む** (`tlv-names.ts`)。何秒おきに来るか分からないので、
      * 来るまで読み続ける (表を 2 度パースするのは、仮の名前の局があるチャンネルだけ)
      */
@@ -407,6 +428,11 @@ async function collectChannel(
       received ||= chunk.length > 0;
       lineup?.feed(chunk);
       ground?.feed(chunk);
+      if (pmtReading !== null) {
+        pmtReading.feed(chunk);
+        pmtBytes += chunk.length;
+        if (pmtReading.done || pmtBytes > SDT_LIMIT) pmtReading = null;
+      }
       if (names !== null) {
         names.feed(chunk);
         const table = names.transport;
@@ -497,6 +523,17 @@ async function collectChannel(
         );
     } catch (error) {
       console.warn(`[epg] ${label} の局名を書けませんでした: ${error}`);
+    }
+  }
+
+  // 読めた PMT から、データ放送の局が Gガイドの局かを書く (`epg.markGGuide`)。PMT が来なかった局は決めない
+  if (pmts !== null) {
+    try {
+      markGGuide(label, channel.networkId, channel.type, pmts.found());
+    } catch (error) {
+      console.warn(
+        `[epg] ${label} のデータ放送の局が Gガイドの局かを書けませんでした: ${error}`,
+      );
     }
   }
 

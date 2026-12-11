@@ -27,6 +27,7 @@ import {
 } from "@danything/arib/ait";
 import { pmtAudios } from "@danything/arib/bml";
 import type { ResponseMessage } from "@danything/arib/bml-protocol";
+import { concatBytes } from "@danything/arib/bytes";
 import {
   CAPTION_TEXT_VERSION,
   type CaptionLanguage,
@@ -105,6 +106,7 @@ import {
   peekPmt,
   PMT_WAIT,
   programSpec,
+  PsiHead,
   rawCaptionArgs,
   textFrame,
   TrackList,
@@ -1926,6 +1928,8 @@ class Session {
    * 番組表には載っていない副音声の ES が、PMT にだけあることがある。読むまでは null
    */
   private audioWatch: PmtAudioWatch | null = null;
+  /** いまの PAT と PMT (`tap`。放送のままの経路だけ)。字幕を写す ffmpeg の入力の先頭に置く (`runRaw`) */
+  private psi: PsiHead | null = null;
   /** ffmpeg が入力で 0 に寄せたぶん (秒)。`start:` から読み取る */
   private startPts = Number.NaN;
   /** 最後に時計を配った時刻 (`tellClock`) */
@@ -3338,6 +3342,7 @@ class Session {
       filter === null || scramble === null ? null : mediaPids(filter.streams);
     for (const packet of this.packets.feed(out)) {
       if (media !== null) scramble?.feed(packet, media, receivedAt);
+      this.psi?.feedPacket(packet);
       data?.feedPacket(packet);
       this.clock.feedPacket(packet, receivedAt);
       ait?.feedPacket(packet, found);
@@ -3907,12 +3912,14 @@ class Session {
         this.toldClockAt = 0;
       }
       // 字幕が無い放送。**映像ごと落ちる**ので、字幕なしで再エンコードする (`runEncode`)
-      if (NO_SUBTITLE.test(line)) this.noSubtitle = true;
+      const noSubtitle = NO_SUBTITLE.test(line);
+      if (noSubtitle) this.noSubtitle = true;
       // 局の映像か音声が無い。字幕なしで起こし直しても同じところで失敗する (`runEncode`)
       this.noMedia ??= missingMedia(line);
       // NVENC の同時に開ける数を超えた。GPU からソフトウェアに切り替えても方式は覚えない (`runEncode`・`blameGpu`)
       if (nvencBusy(line)) this.busy = true;
-      if (worthLogging(line)) {
+      // 字幕を指定できなかった行も残す。字幕なしで起動し直した理由 (`runEncode`・`captions`) をログから追えるように
+      if (worthLogging(line) || noSubtitle) {
         console.warn(
           `[live] ${this.channelType}:${this.channel} ffmpeg: ${line.trim()}`,
         );
@@ -4008,8 +4015,9 @@ class Session {
    * CPU (350〜470%) も消える。**起こすのは字幕を写す ffmpeg だけ** (`rawCaptionArgs`)。
    * 字幕は denpa がデコードして文字の配置にする (エンコードの経路と同じ)。
    *
+   * **字幕の ffmpeg は PAT と PMT を読んでから起こす** (`PsiHead`)。PMT に字幕が無ければ起こさない。
    * **字幕の ffmpeg が失敗しても映像は止めない。** エンコードの経路と違って、映像はそもそも
-   * ffmpeg を通っていない。字幕を持たない放送で失敗したら、覚えておいて (`captionless`)
+   * ffmpeg を通っていない。字幕を見つけられずに失敗したら、覚えておいて (`captionless`)
    * 次からは起こさない
    *
    * **追っかけも同じ** (`source`。録画中のファイルを読む)。違うのは終わり方だけで、読み切ったら `ended` を伝えて閉じる
@@ -4056,9 +4064,20 @@ class Session {
         }
       }
       this.formatKnown();
-      if (!remembered(captionless, this.serviceId)) captioner = this.captions();
       const filter = this.program > 0 ? new ServiceFilter(this.program) : null;
       const streams = new StreamsWatch();
+      /*
+       * **字幕を写す ffmpeg は、PAT と PMT を読んでから起こす** (`PsiHead`)。入力の先頭にその 2 つを置くので、ffmpeg は
+       * ストリームのどこから受け取っても局の字幕を指定できる。PMT に字幕が無ければ起こさない。
+       * 局の番号が分からない (0 以下) なら絞らないので、初めから起こす
+       */
+      this.psi = filter === null ? null : new PsiHead(this.program);
+      /** 字幕を写す ffmpeg をまだ起こしていないか。PMT を読んで決めたら false。番組が替わったら決め直す */
+      let undecided = !remembered(captionless, this.serviceId);
+      if (undecided && this.psi === null) {
+        captioner = this.captions(null);
+        undecided = false;
+      }
       try {
         for await (const chunk of timedInput(input, this.input)) {
           if (this.stopped) break;
@@ -4076,12 +4095,28 @@ class Session {
               `[live] ${this.id}: 番組が替わって音声・字幕の構成が変わったので、字幕を写し直します`,
             );
             captioner?.stop();
+            captioner = null;
             captionless.delete(this.serviceId);
             // 選べる字幕は新しい ffmpeg の見出しから数え直す。前の番組の字幕は残さない
             this.showing.clear();
             this.languages = [];
             for (const viewer of this.viewers) this.tellCaptions(viewer, []);
-            captioner = this.captions();
+            undecided = true;
+          }
+          /*
+           * 並びが変わった PMT は、`tap` が同じ `out` のパケットとして `psi` にも渡し終えている (`ServiceFilter` が通した PMT のパケットが `out` に入る)。
+           * なので決めるのはいつも新しい PMT で
+           */
+          const start = undecided
+            ? (this.psi?.captionStart(this.track) ?? null)
+            : null;
+          if (start !== null) {
+            undecided = false;
+            if (start !== false) captioner = this.captions(start);
+            else
+              console.log(
+                `[live] ${this.id}: PMT に ${this.track + 1} 本目の字幕が無いので、字幕を写す ffmpeg を起動しません`,
+              );
           }
           if (out.length === 0) continue;
           if (this.opening.sent === undefined) {
@@ -4197,7 +4232,7 @@ class Session {
    * 放送そのままの経路の字幕の ffmpeg を起こす (`rawCaptionArgs`)。**字幕のパイプと見出しを汲み続ける。**
    * 選べる字幕と「字幕が無い」もここの見出しから読み取る。**起こし直したら数え直す** (`runRaw`。番組が替わった)
    */
-  private captions(): RawCaptions {
+  private captions(head: Uint8Array | null): RawCaptions {
     this.list = new TrackList(this.program);
     this.noSubtitle = false;
     const { proc, pipe } = spawnCaptioner(this.program, this.track);
@@ -4205,12 +4240,15 @@ class Session {
     void this.watch(proc)
       .then(() => {
         // 起こし直されたあとの古いものは、「字幕が無い」を覚えさせない
-        if (list === this.list && this.noSubtitle)
-          captionless.set(this.serviceId, Date.now());
+        if (list !== this.list || !this.noSubtitle) return;
+        console.warn(
+          `[live] ${this.id}: 字幕を写す ffmpeg が局の字幕を見つけられずに終了したので、この局の字幕は ${FORGET / 60_000} 分写しません (番組が替われば起動し直します。映像は止めません)`,
+        );
+        captionless.set(this.serviceId, Date.now());
       })
       .catch(() => undefined);
     void this.subtitles(pipe).catch(() => undefined);
-    return new RawCaptions(proc, this.program);
+    return new RawCaptions(proc, this.program, head);
   }
 }
 
@@ -4228,18 +4266,25 @@ class RawCaptions {
   /** 字幕を押し出すものを足す (`CaptionFlush`)。書かずに捨てる塊も通して、PES の切れ目を数え続ける */
   private readonly flush: CaptionFlush;
 
+  /**
+   * @param head 最初の塊の前に書く PAT と PMT (`PsiHead`)。ffmpeg が入力を探る間に読めるように、ストリームのどこから渡しても先頭に置く
+   */
   constructor(
     private readonly proc: ReturnType<typeof Bun.spawn>,
     program: number,
+    private head: Uint8Array | null,
   ) {
     this.flush = new CaptionFlush(program);
   }
 
   feed(chunk: Uint8Array): void {
     if (this.dead) return;
-    const data = this.flush.feed(chunk);
+    const flushed = this.flush.feed(chunk);
     if (this.busy) return;
     this.busy = true;
+    const data =
+      this.head === null ? flushed : concatBytes([this.head, flushed]);
+    this.head = null;
     const writer = this.proc.stdin as import("bun").FileSink;
     // **返りは必ず受ける** (捨てた Promise が reject されると bun ごと落ちる。`Session.pump`)
     Promise.resolve()

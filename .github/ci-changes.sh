@@ -5,7 +5,7 @@
 # PR で飛ばしたものが壊れていれば、main で気づいて直す。
 #
 # e2e (n) は飛ばすときも走らせ、中身の段を飛ばして成功で終え、飛ばした理由をジョブの注記に出す (test.yml)。
-# ほかのジョブ (agent-windows・agent-windows-install・agent-macos・tray-macos・agent-android・server-*) は、
+# ほかのジョブ (agent-windows・agent-windows-install・agent-macos・agent-macos-x64・tray-macos・agent-android・server-*) は、
 # ジョブごと飛ばす。必須チェックのジョブも、if で飛ばしたものは成功として数えられる。
 #
 # 使い方 (GH_TOKEN と GITHUB_REPOSITORY が要る):
@@ -20,7 +20,7 @@
 # | ------- | ------------------------------------------------------------------------- | -------------------------------------------------------- |
 # | e2e     | e2e (1)〜(14)                                                             | 下の「E2E と関係ないもの」以外の全部                     |
 # | windows | agent-windows・agent-windows-install・agent-asicen-windows                 | エージェント・Windows の通知領域のアプリ・install.ps1    |
-# | macos   | agent-macos・tray-macos                                                   | エージェント・Mac のメニューバーのアプリ・install.sh     |
+# | macos   | agent-macos・agent-macos-x64・tray-macos                                  | エージェント・Mac のメニューバーのアプリ・install.sh     |
 # | android | agent-android                                                             | エージェント・Android のアプリ・組んで確かめる部品・ffmpeg |
 # | bundle  | server-windows-bundle・server-windows・server-macos-bundle・server-macos | 配布物の組み方・ffmpeg・入れ方・native-smoke が使うもの |
 #

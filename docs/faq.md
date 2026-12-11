@@ -15,7 +15,7 @@ PX-S1UD は Linux DVB では動きますが、DVB を使わずにエージェン
 
 ### Mac や Windows でも動きますか
 
-Apple Silicon の Mac と x64 の Windows で動きます。どちらも denpa 本体とエージェントが OS の上で直接動きます (コンテナは使わない)。
+Mac (Apple Silicon と Intel、macOS 14 以降) と x64 の Windows で動きます。Intel の Mac は実機で確かめていません。どちらも denpa 本体とエージェントが OS の上で直接動きます (コンテナは使わない)。
 使えるチューナーは IT930x の機材 (PX-MLT5 系・PX-Q3U4 など。エージェントが USB を直に持つ)・PX-S1UD・Sony CECH-ZD1 J・PIXELA PIX-DT295・Xbox One Digital TV Tuner (ケーブルだけ) です (DVB は Linux だけ)。
 [install-mac.md](install-mac.md)・[install-windows.md](install-windows.md)。
 
@@ -94,6 +94,7 @@ Android TV と Fire TV は、専用のアプリ [denpa-tv](https://github.com/da
 
 設定の「受信」の「チャンネル」の表で、局名の後ろの「非表示」を押します。番組表・ライブ・検索・テレビのアプリに出なくなり、スキャンし直しても非表示のままです。
 同じ表の「再表示」で戻せます。録画と手で入れた予約は消えず、その局を名指ししたルールも録り続けます (名指ししていないルールは、その局では録らなくなります)。
+Gガイドの局は、番組表を取得するときに見分けて、はじめから非表示にしています。出したいときは「再表示」を押します。
 [data.md](data.md#局を隠す)。
 
 ### 録画はどこに置かれますか

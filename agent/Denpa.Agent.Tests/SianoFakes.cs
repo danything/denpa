@@ -228,8 +228,16 @@ internal sealed class FakeSianoUsb : IUsbDevice
 /// <summary>テストで使う組み立て</summary>
 internal static class SianoFake
 {
-    /// <summary>短い待ち (どれも仕様書 11 の値を縮めたもの)</summary>
-    public static readonly SianoTimings Fast = new(SendMs: 1_000, ResponseMs: 300, RunSettleMs: 400, LockMs: 400, StatsEveryMs: 20, StatsResponseMs: 200, ReadMs: 10, VersionRetryMs: 100);
+    /// <summary>
+    /// 短い待ち (仕様書 11 の値を縮めたもの)。偽の機材は要求を受けたその場で応答を IN に置くので、応答を待つ上限 (ResponseMs・StatsResponseMs・
+    /// VersionRetryMs) は時間切れにならない限り待ち時間に効かない。CI の混んだランナーでは読み出しのスレッドに数百 ms CPU が回らないことがあり、
+    /// 上限が短いと、届くはずの応答を待ち切れずに時間切れになる (macOS で、0.3 秒の上限で選局の応答を待ち切れなかった)。
+    /// そのため上限は 5 秒にし、応答が無いことを確かめるテストだけ <see cref="Silent"/> を使う
+    /// </summary>
+    public static readonly SianoTimings Fast = new(SendMs: 1_000, ResponseMs: 5_000, RunSettleMs: 400, LockMs: 400, StatsEveryMs: 20, StatsResponseMs: 5_000, ReadMs: 10, VersionRetryMs: 5_000);
+
+    /// <summary>応答が無いことを確かめるテストの待ち。時間切れまで待つので、応答を待つ上限を短くする</summary>
+    public static readonly SianoTimings Silent = Fast with { ResponseMs = 300, StatsResponseMs = 200, VersionRetryMs = 100 };
 
     /// <summary>ファームウェアのファイル (仕様書 1.3 と同じ 85,840 バイト。中身は作り物)</summary>
     public static byte[] FirmwareFile(int size = 85_840, uint address = 0x0040_0000, uint? length = null)

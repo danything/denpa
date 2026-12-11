@@ -29,7 +29,7 @@
   (設定の「その他」→「ログ」の「Issue にする」から作れます。[tuner-pt3.md](tuner-pt3.md#動いたか教えてください))
 
 - **B-CAS カード** と USB のカードリーダー (IT930x の機材・CECH-ZD1 J・PIX-DT295 は内蔵リーダーでもよい。asicen-userland の機材の内蔵リーダーは使えない。[下記](#カードリーダー))
-- **OS**: Linux (amd64 / arm64)、Mac (Apple Silicon)、Windows (x64)。Talos Linux の 1 台に OS ごと入れるなら [install-talos.md](install-talos.md) (amd64・PT3。実機で確かめていない)。
+- **OS**: Linux (amd64 / arm64)、Mac (Apple Silicon・Intel。Intel は実機で確かめていない)、Windows (x64)。Talos Linux の 1 台に OS ごと入れるなら [install-talos.md](install-talos.md) (amd64・PT3。実機で確かめていない)。
   Android (10 以上、arm64) の端末は、1 台で denpa 本体とチューナーエージェントを動かせ、別の機械の denpa のエージェントにもできます。挿せるのはエージェントが USB を直に持つ機材、ASICEN 系 (試験的)、USB のカードリーダーです
   (どれも Android の実機で確かめていない。[install-android.md](install-android.md))
 - **Docker** (Linux。Compose 込み)。Mac と Windows は要らない (denpa 本体もエージェントも OS の上でそのまま動かす)。
@@ -191,7 +191,7 @@ ASICEN 系 (PLEX の USB チューナー) のユーザー空間ドライバで�
 
 **ASICEN の機材は、asicen-userland を組み込んだ子プロセス (`denpa-asicen`) が扱います。** エージェントが筐体ごとに起動し、選局の要求・状態・TS だけをやりとりします。
 上流のプレリリース **v1.0.0-beta** (2026-11-05) のソースから組み (`agent/asicen/build.sh`)、エージェントのイメージ (Linux の amd64 と arm64)、
-Windows (x64) と Mac (Apple Silicon) のエージェントの配布物、Android のアプリに入れています。
+Windows (x64) と Mac (Apple Silicon・Intel) のエージェントの配布物、Android のアプリに入れています。
 子プロセスは GPL-2.0-only の別のプログラムで、エージェントは MPL-2.0 のままです ([licenses.md](licenses.md#asicen-の子プロセス))。
 
 - **バージョンを固定します。** 子プロセスが asicen-userland 1.0.0 でなければ、エージェントは ASICEN の機材を挙げず、理由を記録に出力します。
@@ -291,8 +291,8 @@ LNB の給電と同時に受けられる数は、上流が未確認・未解明�
 ## Sony CECH-ZD1 J
 
 PS3 の torne の地デジチューナー (USB `054c:04b2`)。**外のデーモンもファームウェアも要らず、エージェントが USB を直に持ちます**
-(Linux は usbfs、Windows は WinUSB、Mac は IOKit。Windows はドライバを WinUSB に替えます。[install-windows.md](install-windows.md#チューナーのドライバを-winusb-に替える)。
-Windows と Mac は実機ではまだ確かめていません)。
+(Linux は usbfs、Windows は WinUSB、Mac は IOKit。Windows はドライバを WinUSB に替えます。[install-windows.md](install-windows.md#チューナーのドライバを-winusb-に替える))。
+Windows ([#3676](https://github.com/danything/denpa/issues/3676)) と Mac ([#3679](https://github.com/danything/denpa/issues/3679)) の実機で動いた報告があります。
 
 - **設定の `device` は `zd1j:<USB のポート>`** (`zd1j:4-12.1`)。シリアルが無いので、ポートで見分けます。**設定に CECH-ZD1 J が 1 台だけなら、
   挿すポートを変えても付いていきます** (設定のポートに見当たらず、ほかに 1 台だけ挿さっていればそれを使い、記録に 1 行出す)。2 台以上なら、挿すポートを変えると別のチューナーになります。

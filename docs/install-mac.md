@@ -1,6 +1,6 @@
 # Mac に入れる
 
-**Apple Silicon の Mac なら、ターミナルの 1 行で denpa ごと立ち上がってブラウザが開きます** (入口の `install.sh` は Linux と同じで、OS を見て振り分ける)。
+**Mac なら、ターミナルの 1 行で denpa ごと立ち上がってブラウザが開きます** (入口の `install.sh` は Linux と同じで、OS を見て振り分ける)。
 Mac は管理者で流すので `sudo` を付け、パスワードを聞かれたら入れます。
 
 ```sh
@@ -10,8 +10,9 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 引数は `… | sudo bash -s -- --uninstall` のように渡します (`--no-open` ブラウザを開かない / `--uninstall` 止めて外す / `--agent-only` エージェントだけ)。
 
 **denpa 本体もエージェントも、Mac の上でそのまま動かします。** Docker Desktop・OrbStack・コンテナは使いません。
-本体はリリースに添えた `denpa-<バージョン>-darwin-arm64.tar.gz` (bun・アプリ・ffmpeg・フォント・ブラウザへ配るデコーダ) で、
-エージェントは `denpa-agent-<バージョン>-darwin-arm64.tar.gz` (.NET の実行ファイル。[メニューバーのアプリ](#メニューバーのアプリ)も入っている) です。どちらも同じバージョンを入れます。
+本体はリリースに添えた `denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz` (bun・アプリ・ffmpeg・フォント・ブラウザへ配るデコーダ) で、
+エージェントは `denpa-agent-<バージョン>-darwin-<arm64 | x64>.tar.gz` (.NET の実行ファイル。[メニューバーのアプリ](#メニューバーのアプリ)も入っている) です。どちらも同じバージョンを入れます。
+`install.sh` は Apple Silicon の Mac に `arm64` を、Intel の Mac に `x64` を入れます。
 
 1. **エージェント**: LaunchDaemon (`/Library/LaunchDaemons/io.github.danything.denpa-agent.plist`) に root で載せます。
    Mac の起動時に起動し、落ちたら起動し直し、止めるときは録画の終わりを待ちます (launchd に強制終了されないよう、待ちの上限を 6 時間より長くしてある)
@@ -21,7 +22,9 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 **LaunchDaemon は root で動くので、誰もログインしていなくても録画でき、外から観られます。** そのために sudo で流します
 (sudo を付けなければ、install.sh がそう表示して止まる)。
 
-- **要るのは macOS だけです。** Homebrew も要りません。エージェントは USB を OS の IOKit で直に扱い、
+- **要るのは macOS 14 (Sonoma) 以降だけです。** Apple Silicon・Intel の Mac のどちらも同じです。
+  エージェントとメニューバーのアプリは .NET 11 の Native AOT で作っていて、その既定の最低バージョンが macOS 14 です。
+  それより古い macOS では install.sh が止まります。Homebrew も要りません。エージェントは USB を OS の IOKit で直に扱い、
   同梱の ffmpeg も macOS に最初からあるものにしか繋ぎません
 - **Developer ID の署名と公証はしていません。** curl で取ったファイルには「インターネットから来た」印 (隔離) が付かないので、
   Gatekeeper に止められません。ブラウザでダウンロードした tar.gz を手で渡したとき (`DENPA_AGENT_TARBALL` など) は、install.sh が印を外します。
@@ -180,8 +183,8 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
 ## Linux と違うところ
 
 - **チューナーは IT930x の機材 (PX-MLT5 系・PX-Q3U4 など)・PX-S1UD・Sony CECH-ZD1 J・PIXELA PIX-DT295・Xbox One Digital TV Tuner (ケーブルだけ)・PX-W3U3 などの ASICEN 系 (試験的) だけ。** macOS には DVB が無いので、
-  PT2/PT3 のような PCI の機材は使えません。IT930x の機材 ([tuner-it930x.md](tuner-it930x.md)) と PX-S1UD ([tuner-px-s1ud.md](tuner-px-s1ud.md)) と CECH-ZD1 J と PIX-DT295 と Xbox One Digital TV Tuner ([tuner-xbox-one.md](tuner-xbox-one.md)) はエージェントが IOKit で USB を直に持ちます (カーネルの拡張は要りません。
-  Mac の実機ではまだ確かめていません)。
+  PT2/PT3 のような PCI の機材は使えません。IT930x の機材 ([tuner-it930x.md](tuner-it930x.md)) と PX-S1UD ([tuner-px-s1ud.md](tuner-px-s1ud.md)) と CECH-ZD1 J と PIX-DT295 と Xbox One Digital TV Tuner ([tuner-xbox-one.md](tuner-xbox-one.md)) はエージェントが IOKit で USB を直に持ちます (カーネルの拡張は要りません)。
+  この方式で Mac の実機で動いた報告があるのは、CECH-ZD1 J と PX-S1UD (初めて開いたときの受信まで) だけです。
   ASICEN 系は、エージェントの隣の子プロセス (`bin/asicen/denpa-asicen`。asicen-userland を組み込んだもの) が IOKit の経路の libusb で開きます。
   ファームウェア (`asicen-loader.bin`) は配布物に入っていないので、`~/denpa/config/firmware/` に置きます。実機では確かめていません
   ([tuners.md](tuners.md#px-w3u3-など-asicen-userland試験的))
@@ -193,7 +196,7 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   VideoToolbox が使えるかは起動時の試しのエンコードで確かめ ([encode.md](encode.md#mac-でエンコードする))、どれを使うかは測った結果で選びます ([encode.md](encode.md#エンコーダの選び方))。AV1 はソフトウェアだけです
 - エンコードの進み具合は、エンコードできたコマ数から出します。Linux のように ffmpeg の読み位置 (`/proc`) は読めないので、
   尺が測れなかった録画は割合が動きません (出来上がりは変わらない)
-- **Apple Silicon だけ** (配布物は `darwin-arm64` だけ)
+- **Apple Silicon (`darwin-arm64`) と Intel (`darwin-x64`) の Mac で動きます。** Intel の Mac は実機で確かめていません ([確かめたこと](#確かめたこと))
 
 ## 確かめたこと
 
@@ -204,9 +207,11 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   本体を `bun server.js` で起こして画面・フォント・デコーダが返ることを見る。install.sh で本体ごと入れて root の LaunchDaemon で動き、
   本体がエージェントと組むところまで。Docker の本体からの移行は偽の docker で流す (`tests/install-mac-migrate.sh`)。メニューバーのアプリは、組んで起こして落ちないこと・
   LaunchAgent に載ること・上げ直すと動いているものを止めること・外すと消えることまで
-- **Mac の実機でチューナーとカードを繋いで確かめたのは、以前の方式 (ファームウェアを入れる方式) の PIX-DT295 の報告 (#2218) だけです** ([tuners.md](tuners.md#pixela-pix-dt295))。それも前のバージョン
-  (エージェントがユーザーの LaunchAgent) のときのものです
-- **まだ確かめていないこと**: root の LaunchDaemon で動くエージェントから USB の機材とカードリーダー (PC/SC) を使えるか、VideoToolbox で
+- **Intel の Mac** (CI の `macos-26-intel`。test.yml の `server-macos (x64)`・`agent-macos-x64`): 配布物の ffmpeg と `bun server.js` は arm64 と同じことを見る。
+  エージェントは組んで起こし、`--status` が答えるところまで。install.sh で入れる流れは arm64 だけで流す
+- **Mac の実機でチューナーとカードを繋いで動いた報告は、PIX-DT295 (ファームウェアを入れる以前の方式) と CECH-ZD1 J だけです。** PIX-DT295 (#2218、[tuners.md](tuners.md#pixela-pix-dt295)) は、
+  エージェントがユーザーの LaunchAgent だった前のバージョンの報告です。CECH-ZD1 J ([#3679](https://github.com/danything/denpa/issues/3679)) は、root の LaunchDaemon で動くエージェントで、内蔵の差し込み口に挿したカードで復号でき、VideoToolbox の H.265 でライブを観られました
+- **まだ確かめていないこと**: root の LaunchDaemon で動くエージェントから CECH-ZD1 J 以外の USB の機材とカードリーダー (PC/SC) を使えるか (PX-S1UD は初めて開いたときの受信まで報告がある)、VideoToolbox で
   エンコードした録画の画質と大きさ、スリープから起こす予約で録画が始まるか、実機の Docker からの移行、メニューバーのアプリの見た目と、
   そこからターミナルで更新する流れ。実機で当てるのは
   `sudo "/Library/Application Support/denpa/bin/denpa-agent" --card` など (下の手順でエージェントを止めてから)
@@ -244,7 +249,7 @@ Apple のドライバには速さの設定 (`AllowAlternativeFiDi`。`man SmartC
 **CECH-ZD1 J の差し込み口は PC/SC も CCID ドライバも通りません。** エージェントが IOKit で CECH-ZD1 J を開き、
 中の USB ブリッジを通してカードと通信します ([tuners.md](tuners.md#sony-cech-zd1-j))。上のドライバの切り替えは関係ありません。
 カードを読む前にチューナーと同じく CECH-ZD1 J を開くので、**映像も映らないなら、カードより先に開くところで止まっています。**
-Mac の実機ではまだ確かめていません。
+Mac の実機で復号できた報告があります ([#3679](https://github.com/danything/denpa/issues/3679))。
 
 切り分けは `denpa-agent --card` で。動いているエージェントが CECH-ZD1 J を開いたままにしているので、先に止め、終わったら戻します。
 

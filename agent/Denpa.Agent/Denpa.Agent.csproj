@@ -82,4 +82,13 @@
         <Error Condition="'$(OPENSSL_ROOT_DIR)' == '' or !Exists('$(OPENSSL_ROOT_DIR)/lib/libssl.a')" Text="OPENSSL_ROOT_DIR に、NDK で組んだ OpenSSL の置き場 (lib/libssl.a と include/) を渡してください" />
     </Target>
 
+    <!--
+        Intel の Mac 向け (`-r osx-x64`)。実行時パックの libSystem.Net.Security.Native.a に 2 バイト境界の定数があり、
+        Xcode 16 の ld は chained fixups のままだと「unaligned pointer(s)」で止まる。chained fixups を切ってリンクする
+        (dotnet/runtime#136007 の回避策。直ったらこの指定を外す)
+    -->
+    <ItemGroup Condition="'$(RuntimeIdentifier)' == 'osx-x64'">
+        <LinkerArg Include="-Wl,-no_fixup_chains" />
+    </ItemGroup>
+
 </Project>

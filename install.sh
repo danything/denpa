@@ -11,8 +11,8 @@
 # Windows は install.ps1 (同じ作りを PowerShell で。docs/install-windows.md)
 #
 # **Linux** は全部 Docker Compose (compose.prod.yml をそのまま置く)。
-# **Mac (Apple Silicon)** は、denpa 本体もエージェントも Mac の上でそのまま動かす (コンテナは使わない)。本体は配布物の bun と
-# ffmpeg (`denpa-<バージョン>-darwin-arm64.tar.gz`)、エージェントは .NET の実行ファイル。どちらも **root の LaunchDaemon** に
+# **Mac** は、denpa 本体もエージェントも Mac の上でそのまま動かす (コンテナは使わない)。本体は配布物の bun と
+# ffmpeg (`denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz`)、エージェントは .NET の実行ファイル。どちらも **root の LaunchDaemon** に
 # 載せるので、誰もログインしていなくても録画でき、外から観られる。そのために sudo で流す。
 #
 # **Docker は勝手に入れない** (Linux)。無い・起きていない・触る権限が無いときは、入れ方を案内して止まる。
@@ -82,7 +82,7 @@ version() {
     || die "最新のリリースが分かりません"
   echo "${tag##*/}"
 }
-image_tag() { printf '%s' "${1#v}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' && echo "${1#v}" || echo latest; }
+image_tag() { grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"${1#v}" && echo "${1#v}" || echo latest; }
 
 # Docker が使えるか (Linux)。駄目なら理由と入れ方を言って 1 を返す (止めるかは呼ぶ側)
 docker_ready() {
@@ -91,7 +91,7 @@ docker_ready() {
     return 1
   fi
   if docker info >/dev/null 2>&1; then return 0; fi
-  if [ "$(id -u)" != 0 ] && ! id -nG | grep -qw docker; then
+  if [ "$(id -u)" != 0 ] && ! grep -qw docker <<<"$(id -nG)"; then
     say "Docker に触る権限がありません。sudo usermod -aG docker $(id -un) のあとログインし直して、もう一度流してください"
   else
     say "Docker が動いていません。$2"
@@ -105,7 +105,7 @@ docker_ready() {
 genkan_installed() { docker network inspect genkan >/dev/null 2>&1; }
 # 動いているか (genkan ネットワークに Caddy がいるか)
 genkan_running() {
-  genkan_installed && docker ps --filter network=genkan --format '{{.Image}}' | grep -q caddy-docker-proxy
+  genkan_installed && grep -q caddy-docker-proxy <<<"$(docker ps --filter network=genkan --format '{{.Image}}')"
 }
 # そのポートで誰かが待ち受けているか。bash の /dev/tcp で繋いでみる (ss / lsof の違いを気にしない)
 port_used() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
@@ -165,8 +165,8 @@ genkan_override() {
 # genkan のネットワークごと信頼すると、genkan 越しの人が全員当たってしまう (docs/auth.md)。
 # ネットワークの範囲は Docker が決めるので、ここで調べて書く。読めなければ何も書かず、画面にそう出す
 genkan_env() {
-  net=$(docker network inspect genkan -f '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{println}}{{end}}' 2>/dev/null \
-    | grep -m1 '^[0-9.]*/[0-9]* [0-9.]*$' || true)
+  net=$(grep -m1 '^[0-9.]*/[0-9]* [0-9.]*$' \
+    <<<"$(docker network inspect genkan -f '{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}}{{println}}{{end}}' 2>/dev/null)" || true)
   if [ -z "$net" ]; then
     say "genkan のネットワークの範囲が読めず、TRUSTED_PROXIES を書けませんでした。genkan 越しに入れなければ docs/auth.md を見て compose.override.yml に足してください" >&2
     return 0
@@ -217,7 +217,7 @@ start_denpa() {
     || die "$2 に $1 がありません"
   # 手で置いたもの・手を入れたものは黙って上書きせず、compose.yml.bak に退けてそう言う。
   # install.sh が書いたものは 1 行目が印で、残りは前に書いた控え (.compose.yml.orig) と同じはず
-  if [ -f "$DENPA_DIR/compose.yml" ] && ! { head -1 "$DENPA_DIR/compose.yml" | grep -q "^$MARK" \
+  if [ -f "$DENPA_DIR/compose.yml" ] && ! { grep -q "^$MARK" <<<"$(head -1 "$DENPA_DIR/compose.yml")" \
     && tail -n +2 "$DENPA_DIR/compose.yml" | cmp -s - "$DENPA_DIR/.compose.yml.orig"; }; then
     mv "$DENPA_DIR/compose.yml" "$DENPA_DIR/compose.yml.bak"
     say "手を入れた $DENPA_DIR/compose.yml を compose.yml.bak に退避しました。変更は compose.override.yml に移してください"
@@ -285,7 +285,7 @@ wait_and_open() {
       url=$URL
       # Linux の Docker は localhost への接続を中継し、送信元が Docker のゲートウェイに見える (既定の
       # TRUSTED_NETWORKS に入らない)。このマシンのブラウザでも LAN の IP で開く
-      if printf '%s' "$1" | grep -Eq '^[0-9.]+$'; then url="http://$1:3000"; fi
+      if grep -Eq '^[0-9.]+$' <<<"$1"; then url="http://$1:3000"; fi
       # genkan 越しにも答えれば、そちらを開く (Caddy がラベルを読むまで少し掛かる)
       if [ "$2" = yes ]; then
         for _ in $(seq 15); do
@@ -391,7 +391,7 @@ mac_pair_token() {
 }
 
 # 前のバージョン (本体が Docker) の compose.yml が残っているか (1 行目が install.sh の印)
-docker_era() { [ -f "$DENPA_DIR/compose.yml" ] && head -1 "$DENPA_DIR/compose.yml" | grep -q "^$MARK"; }
+docker_era() { [ -f "$DENPA_DIR/compose.yml" ] && grep -q "^$MARK" <<<"$(head -1 "$DENPA_DIR/compose.yml")"; }
 
 # **前のバージョンは Mac で denpa 本体を Docker (Docker Desktop / OrbStack) で動かしていた** (~/denpa/compose.yml の 1 行目が印)。
 # コンテナを止め (録画中なら stop_grace_period で終わるまで待つ)、DB の入ったボリュームの中身を $DATA へ写し、
@@ -568,7 +568,7 @@ mac_register_server() {
     chmod 600 "$env_file"
   fi
   version=${1#v}
-  if printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then version="v$version"; else version=dev; fi
+  if grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version"; then version="v$version"; else version=dev; fi
   server="$PREFIX/server"
   # 一重引用符の中の $ は denpa.sh が展開する (ここでは展開しない)
   # shellcheck disable=SC2016
@@ -638,10 +638,10 @@ mac_payload() {
   # --- エージェント本体 (GitHub のリリース) -------------------------------
   agent="${DENPA_AGENT_TARBALL:-}"
   if [ -n "$1" ]; then
-    agent="denpa-agent-${1#v}-darwin-arm64.tar.gz"
+    agent="denpa-agent-${1#v}-darwin-$MAC_ARCH.tar.gz"
     say "denpa-agent $1"
     curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$agent" "https://github.com/$REPO/releases/download/$1/$agent" \
-      || die "$1 には Mac 用のエージェントがありません。Mac 用は v1.23.0 からなので、それより前のバージョンは Mac に入れられません"
+      || die "$1 には Mac ($MAC_ARCH) 用のエージェントがありません。Apple Silicon 用は v1.23.0 から、Intel 用は v2.74.0 からです"
     fetch "https://github.com/$REPO/releases/download/$1/$agent.sha256" "$agent.sha256"
     check "$agent" "$(awk '{print $1}' "$agent.sha256")"
   fi
@@ -655,7 +655,7 @@ mac_payload() {
     if [ -z "$server" ]; then
       v=${1:-$(version)}
       server_version=$v
-      server="denpa-${v#v}-darwin-arm64.tar.gz"
+      server="denpa-${v#v}-darwin-$MAC_ARCH.tar.gz"
       say "denpa $v"
       curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$server" "https://github.com/$REPO/releases/download/$v/$server" \
         || die "$v には Mac でそのまま動かす denpa 本体がありません。新しいバージョンを入れてください"
@@ -701,7 +701,15 @@ mac_main() {
     return 0
   fi
 
-  [ "$(uname -m)" = arm64 ] || die "対応しているのは Apple Silicon (arm64) の Mac だけです (エージェントの配布物が arm64 用だけです)"
+  # Apple Silicon でも Rosetta の下から流すと uname -m は x86_64 を返すので、sysctl で元の CPU を見る
+  case "$(uname -m)" in
+    arm64) MAC_ARCH=arm64 ;;
+    x86_64) if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then MAC_ARCH=arm64; else MAC_ARCH=x64; fi ;;
+    *) die "対応しているのは Apple Silicon (arm64) と Intel (x86_64) の Mac です (この Mac は $(uname -m))" ;;
+  esac
+  # エージェントとトレイは .NET 11 の Native AOT で、既定の最低バージョンが macOS 14 (bun と同梱の ffmpeg は 13 から動く)
+  mac_ver=$(sw_vers -productVersion)
+  [ "${mac_ver%%.*}" -ge 14 ] 2>/dev/null || die "macOS 14 (Sonoma) 以降が要ります (この Mac は $mac_ver)"
 
   # 作業場所は /tmp の下に、その人も入れるように作る (sudo -u で docker を呼ぶとき、今いる場所を読めないと sh が警告を出す)
   work=$(mktemp -d /tmp/denpa-install.XXXXXX)

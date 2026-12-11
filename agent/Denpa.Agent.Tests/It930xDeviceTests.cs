@@ -266,7 +266,8 @@ public class It930xDeviceTests
         lock (usb.Log) log = [.. usb.Log];
         device.Release();
         It930xDevice.CloseIfIdle("9-40", TimeSpan.Zero);
-        var configured = log.IndexOf("W DA7C=67");
+        // TS の入力の設定と、NULL パケットを落とす表 (最後は入力 4 の PID のオフセット。IT930x の仕様書 6.2) を書いたあと
+        var configured = log.IndexOf("W DA89=00");
         string[] overflow = ["R DA39 1", "R DA57 1", "R DA8B 4"];
         // 溢れを読み、記録に添える TS の経路の状態を読む (読むだけ)
         await Assert.That(log.Skip(configured + 1).Take(overflow.Length)).IsEquivalentTo(overflow);
@@ -399,7 +400,8 @@ public class It930xDeviceTests
         lock (usb.Log) log = [.. usb.Log];
         device.Release();
         It930xDevice.CloseIfIdle("9-41", TimeSpan.Zero);
-        var configured = log.IndexOf("W DA7C=67");
+        // TS の入力の設定と、NULL パケットを落とす表 (最後は入力 4 の PID のオフセット。IT930x の仕様書 6.2) を書いたあと
+        var configured = log.IndexOf("W DA89=00");
         await Assert.That(log.Skip(configured + 1).Take(4)).IsEquivalentTo(new[] { "R DA39 1", "R DA57 1", "R DA8B 4", "W D8C3=00" });
     }
 
@@ -1530,6 +1532,9 @@ public class It930xDeviceTests
     /// そのあとの数秒は開き直さずに、前の失敗を返す (電源のオン/オフを続けない)
     /// </summary>
     [Test]
+    // 断る期限と止まった時刻はプロセスで 1 つの表にあり、ファームウェアが止まったと確かめた機材は、自分の時計で期限を過ぎたほかのポートの項目を消す。
+    // 偽の時計はテストごとに進み方が違うので、並べて流すと、ほかのテストがこのテストの期限を消すことがある。ほかのテストと並べない
+    [NotInParallel]
     public async Task 開き直しても起動しなければ_1_回の選局で開くのは_1_回で_しばらくは開き直さない()
     {
         var port = Port();
@@ -1645,6 +1650,8 @@ public class It930xDeviceTests
     /// **開き直した機材のファームウェアが、前に止まってから 30 秒のうちにまた止まったら、開き直さずに断る。** 30 秒たてば開き直す
     /// </summary>
     [Test]
+    // 断る期限と止まった時刻を、ほかのテストが自分の時計で消さないように並べない (開き直しても起動しなければ〜 と同じ)
+    [NotInParallel]
     public async Task ファームウェアが_30_秒のうちにまた止まったら開き直さない()
     {
         var port = Port();

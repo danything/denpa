@@ -359,7 +359,10 @@ export async function probeLiveAudio(
         "json",
       ]),
     );
-  } catch {
+  } catch (error) {
+    console.warn(
+      `[encode] 先頭の探りで音声を読めませんでした。中身の無い音声を外さず、全部の音声でエンコードします: ${error}`,
+    );
     return [];
   }
 }

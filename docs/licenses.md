@@ -167,18 +167,18 @@ Xbox One Digital TV Tuner をエージェントが USB で直に動かす層 (`X
 
 ### Mac に入れるもの (`install.sh`)
 
-リリースに添えた `denpa-agent-<バージョン>-darwin-arm64.tar.gz` (上と同じ .NET の Native AOT のバイナリと、メニューバーのアプリ `denpa-tray`。
+リリースに添えた `denpa-agent-<バージョン>-darwin-<arm64 | x64>.tar.gz` (上と同じ .NET の Native AOT のバイナリと、メニューバーのアプリ `denpa-tray`。
 `denpa-tray` は denpa 本体と同じ AGPL-3.0 で、Swift で書き、OS の AppKit だけを使う) を入れます。
 ファームウェア (IT930x・Siano・DiB0700) はエージェントに埋め込んであり、Siano と DiB0700 の許諾の文面 (`LICENCE.siano`・`LICENSE.dib0700`) を tar.gz に添えています。ASICEN 系の機材の子プロセス (`asicen/denpa-asicen`。GPL-2.0-only の別のプログラム。ad-hoc で署名する) と、そのライセンスの文書・対応するソースの入手先 (`asicen/licenses/`) も入れます ([上](#asicen-の子プロセス))。ASICEN のファームウェアは入れません (利用者が置く。[上](#asicen-のファームウェア))。
 USB のカードリーダーは macOS の PCSC.framework (OS の一部) を呼びます。
 
-**denpa 本体は、リリースに添えた `denpa-<バージョン>-darwin-arm64.tar.gz` を入れます** ([.github/workflows/macos-server.yml](../.github/workflows/macos-server.yml))。
+**denpa 本体は、リリースに添えた `denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz` を入れます** ([.github/workflows/macos-server.yml](../.github/workflows/macos-server.yml))。
 Windows (下) と同じく、上のコンテナイメージ `denpa` と同じものを Mac 用にしたものです。アプリ・Denpa Font・ブラウザへ配るデコーダは
 イメージと同じ段から写します。ライセンスの文書は tar.gz の `licenses/` と `ffmpeg/licenses/` に置きます。
 
 | 名前                                                                                                  | 何に                                                                       | 出どころ                                                                                                                    | ライセンス                                                       |
 | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Bun (`bun`。公式のリリースの `bun-darwin-aarch64.zip`)                                                | denpa 本体を動かす                                                         | <https://github.com/oven-sh/bun>                                                                                            | MIT (中の JavaScriptCore は LGPL-2.1)。`licenses/bun-LICENSE.md` |
+| Bun (`bun`。公式のリリースの `bun-darwin-aarch64.zip`・`bun-darwin-x64.zip`)                          | denpa 本体を動かす                                                         | <https://github.com/oven-sh/bun>                                                                                            | MIT (中の JavaScriptCore は LGPL-2.1)。`licenses/bun-LICENSE.md` |
 | FFmpeg (`ffmpeg/`。CI の Mac のランナーで組み、libav* は静的リンク。ffprobe は読む部品だけで別に組む) | 上のイメージの ffmpeg と同じ。x265 は入らない                              | <https://ffmpeg.org>                                                                                                        | イメージと同じく `--enable-gpl --enable-version3` で GPL-3.0+    |
 | SVT-AV1・Opus (ソースから組み、静的リンク)                                                            | イメージと同じ                                                             | 上の表のとおり                                                                                                              | 上の表のとおり                                                   |
 | x264・dav1d・zimg (ソースから組み、静的リンク。Debian trixie と同じバージョン)                        | H.264 のエンコード・AV1 のデコード・4K の局の HLG を SDR に直す (`zscale`) | <https://code.videolan.org/videolan/x264>・<https://code.videolan.org/videolan/dav1d>・<https://github.com/sekrit-twc/zimg> | GPL-2.0+・BSD-2-Clause・WTFPL。`ffmpeg/licenses/` に文書         |

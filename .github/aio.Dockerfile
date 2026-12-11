@@ -31,6 +31,9 @@ COPY --from=agent /var/lib/dpkg/status.d/libzstd1 /var/lib/dpkg/status.d/libzstd
 COPY --from=agent /usr/share/doc/libzstd1/copyright /usr/share/doc/libzstd1/copyright
 
 FROM ${DENPA}
+# 土台の denpa とエージェントと同じく root で動かす (Dockerfile・agent/Dockerfile)。Trivy の DS-0002 は無視する
+# trivy:ignore:DS-0002
+USER root
 COPY --from=ssl / /
 COPY --from=agent /usr/local/bin/denpa-agent /usr/local/bin/denpa-agent
 # エージェントに埋め込んだ Siano と DiB0700 のファームウェアの許諾の文面 (agent/Dockerfile と同じ場所に置く)。

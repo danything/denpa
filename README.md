@@ -66,7 +66,7 @@ denpa は、**自分の B-CAS カードで、自分の世帯の中で、私的�
 ```sh
 # Linux
 curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | bash
-# Mac (Apple Silicon。管理者のパスワードを聞かれる)
+# Mac (管理者のパスワードを聞かれる)
 curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash
 ```
 

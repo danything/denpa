@@ -12,6 +12,8 @@ import { run } from "./stream";
  */
 
 interface ScanOptions extends ScanWant {
+  /** 無音を測る音声 (`-map` の指定)。省けば 1 本目の音声 (`@danything/arib/cm-scan` の `ScanOptions`) */
+  audioStream?: string | undefined;
   signal?: AbortSignal | undefined;
   timeoutMs: number;
   /** 入力の前に置く引数。エンコードと同じだけ先頭を捨てる (`-ss`) ときに */
@@ -46,7 +48,12 @@ export async function scan(
   input: string,
   options: ScanOptions & { onTime?: (seconds: number) => void },
 ): Promise<Scan> {
-  const reader = scanReader(options);
+  const reader = scanReader(
+    options,
+    options.audioStream === undefined
+      ? {}
+      : { audioStream: options.audioStream },
+  );
   const other: string[] = [];
   const result = await run(scanArgs(input, reader.outputs, options.before), {
     signal: options.signal,

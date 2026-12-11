@@ -29,6 +29,7 @@ internal sealed class It930xTsDemux
     private readonly int[] _input = new int[256];
     private readonly It930xTsOutput?[] _outputs;
     private readonly long[] _packets;
+    private readonly long[] _nulls;
     private readonly It930xTsOutput?[] _targets;
     private byte[] _store = new byte[It930xBridge.TsRequestSize + 2 * PacketSize];
     private int _used;
@@ -50,6 +51,7 @@ internal sealed class It930xTsDemux
         }
         _outputs = new It930xTsOutput?[syncBytes.Count];
         _packets = new long[syncBytes.Count];
+        _nulls = new long[syncBytes.Count];
         _targets = new It930xTsOutput?[syncBytes.Count];
     }
 
@@ -58,6 +60,9 @@ internal sealed class It930xTsDemux
 
     /// <summary>入力 <paramref name="input"/> に分けたパケットの数。<see cref="Push"/> と別のスレッドから読む</summary>
     public long PacketsOf(int input) => Volatile.Read(ref _packets[input]);
+
+    /// <summary>入力 <paramref name="input"/> に分けたパケットのうち、NULL パケット (PID 0x1FFF。transport_error_indicator が 0 のもの) の数</summary>
+    public long NullsOf(int input) => Volatile.Read(ref _nulls[input]);
 
     /// <summary>揃っていない間に飛ばしたバイトの数。EP からのバイト列が 188 バイトの並びから外れたときに増える。原因は USB の取りこぼしか、ブリッジの問題</summary>
     public long Skipped { get; private set; }
@@ -98,6 +103,8 @@ internal sealed class It930xTsDemux
                 {
                     _store[at] = 0x47;
                     _packets[input]++;
+                    // NULL パケット (PID 0x1FFF) を数える。transport_error_indicator が 1 のパケットは、PID が崩れていることがあるので数えない
+                    if ((_store[at + 1] & 0x9F) == 0x1F && _store[at + 2] == 0xFF) _nulls[input]++;
                     if (targets[input] is { } output)
                     {
                         output.Write(_store.AsSpan(at, PacketSize));

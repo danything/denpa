@@ -143,10 +143,23 @@ describe("トラックの名前", () => {
     expect(picked).toContain("0:a:0");
     expect(picked).toContain("0:a:2");
     expect(picked).not.toContain("0:a:1");
+  });
 
-    expect(
-      buildArgs("/in.m2ts", "/out.mkv", 1, null, "av1", { audioStreams: [] }),
-    ).toContain("0:a");
+  /** 先頭の探りの範囲で中身のある音声が 1 本も無い (#3618)。中身の無い音声を map すると ffmpeg が書き出さずに溜め続ける */
+  test("使う音声が空なら音声を map しない", () => {
+    // 2 はデュアルモノ (`arib.DUAL_MONO`)
+    for (const type of [1, 2]) {
+      const args = buildArgs("/in.m2ts", "/out.mkv", type, null, "av1", {
+        audioStreams: [],
+        audioTitles: ["主音声"],
+      });
+      expect(args.some((arg) => arg.startsWith("0:a"))).toBe(false);
+      expect(args).not.toContain("-filter_complex");
+      expect(args).not.toContain("-c:a");
+      expect(args).not.toContain("-disposition:a:0");
+      expect(args).not.toContain("-metadata:s:a:0");
+      expect(args).toContain("0:v?");
+    }
   });
 
   /** 字幕には「字幕」と日本語の名前 */

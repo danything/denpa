@@ -27,7 +27,7 @@ export const overrides: Record<string, PageOverride> = {
   "install-mac": {
     title: "Mac でテレビ録画サーバを立てる",
     description:
-      "Apple Silicon の Mac に、テレビ録画サーバ denpa を 1 行で入れる方法。Docker は要らず、denpa 本体もエージェントも Mac の上でそのまま動かします。",
+      "Mac (Apple Silicon・Intel) に、テレビ録画サーバ denpa を 1 行で入れる方法。Docker は要らず、denpa 本体もエージェントも Mac の上でそのまま動かします。",
   },
   "install-windows": {
     title: "Windows でテレビ録画サーバを立てる",
@@ -47,7 +47,7 @@ export const overrides: Record<string, PageOverride> = {
   "tuner-px-s1ud": {
     title: "PX-S1UD で録画サーバを立てる",
     description:
-      "PX-S1UD を録画サーバで使う方法。エージェントが USB を直に持つ実装 (実機では確かめていない) と、カーネルのドライバ (smsusb) との使い分け。",
+      "PX-S1UD を録画サーバで使う方法。エージェントが USB を直に持つ実装 (実機の報告は Mac の 1 件だけ) と、カーネルのドライバ (smsusb) との使い分け。",
   },
   migrate: {
     title: "EPGStation から denpa に乗り換える",

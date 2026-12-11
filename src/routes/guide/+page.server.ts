@@ -40,7 +40,7 @@ export function load({ url, cookies }) {
   /*
    * 局の数 (種別ごと)。選んでいる種別に局が無ければ、表の真ん中にスキャンの案内を出す。
    * そのときは上の案内 (`Shell.svelte`) を出さない。同じことを 2 度言わない。
-   * その種別の局を全部隠しただけなら (`services.hidden`)、スキャンではなく設定の「チャンネル」で戻せることを言う (`typeHidden`)
+   * その種別の局を全部隠しただけなら (`schema.hiddenService`)、スキャンではなく設定の「チャンネル」で戻せることを言う (`typeHidden`)
    */
   const counts = serviceCounts();
   const all = serviceCounts(true);

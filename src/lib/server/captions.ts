@@ -38,7 +38,17 @@ import {
 } from "@danything/arib/caption-text";
 import { LANGUAGE } from "@danything/arib/language";
 import { CLOCK } from "@danything/arib/pes";
-import { componentTagOf, PacketStream, pmtStreams } from "@danything/arib/psi";
+import {
+  componentTagOf,
+  packetPid,
+  PacketStream,
+  PID_PAT,
+  pmtStreams,
+  PmtTracker,
+  SectionAssembler,
+  TABLE_PAT,
+  TABLE_PMT,
+} from "@danything/arib/psi";
 
 import { type CaptionTrack, CHANNEL, type Notice } from "#lib/live.js";
 import { type MkvFrame, MkvSplitter } from "#lib/ts/mkv.js";
@@ -361,10 +371,11 @@ function flushPacket(pid: number, counter: number, pts: number): Uint8Array {
  * `0:p:X:s:0` を要求すると、ffmpeg は**組み立ての時点で終了する**。つまり
  * **映像も出ない**。そうと分かったら字幕なしで起動し直す (`Session.runEncode`)。
  *
- * ffmpeg は `Stream map '' matches no streams.` と出力する。**この行は記録に残らない** (`worthLogging` の
- * 言葉を含まない)。残るのはそのあとの `Failed to set value '0:p:X:s:0' for option 'map': Invalid argument`
+ * ffmpeg は `Stream map '' matches no streams.` と出力し、そのあとに `Failed to set value '0:p:X:s:0' for option 'map': Invalid argument`
+ * が続く。前の行は `worthLogging` の言葉を含まないので、ライブはこれに当たる行も別に記録に残す (`live.ts` の `Session.watch`)。
+ * 字幕を持つ局でも、ffmpeg が入力を探る間に PMT を読めないと同じ行で終了する (`PsiHead`)
  *
- * 起動する前に PMT を読んで、字幕が無ければ初めから要求しない (`peekPmt`)。これは PMT を読めなかった
+ * 起動する前に PMT を読んで、字幕が無ければ初めから要求しない (`peekPmt`・`PsiHead`)。これは PMT を読めなかった
  * ときと、ffmpeg と見立てが食い違ったときの備え
  */
 export const NO_SUBTITLE = /matches no streams/;
@@ -461,6 +472,92 @@ export class PmtPeek {
       return read.count;
     }
     return null;
+  }
+}
+
+/** セクション 1 本を TS パケットに詰める。最初のパケットに pointer_field (0) を付け、余りは 0xFF で詰める */
+function sectionPackets(pid: number, section: Uint8Array): Uint8Array {
+  const payload = concatBytes([Uint8Array.of(0), section]);
+  const room = PACKET_SIZE - 4;
+  const count = Math.ceil(payload.length / room);
+  const out = new Uint8Array(count * PACKET_SIZE).fill(0xff);
+  for (let i = 0; i < count; i++) {
+    const at = i * PACKET_SIZE;
+    out[at] = SYNC_BYTE;
+    out[at + 1] = (i === 0 ? 0x40 : 0) | ((pid >> 8) & 0x1f);
+    out[at + 2] = pid & 0xff;
+    out[at + 3] = 0x10 | (i & 0x0f);
+    out.set(payload.subarray(i * room, (i + 1) * room), at + 4);
+  }
+  return out;
+}
+
+/**
+ * **1 局に絞った TS から、いまの PAT と PMT を持っておく。** 放送のままの経路で、字幕を写す ffmpeg の入力の先頭に置く
+ * (`live.ts` の `Session.runRaw`)。
+ *
+ * ffmpeg は入力を探る間 (`-probesize` の 100 KB) に PAT と PMT を読めないと、局の字幕を指定できずに終了する
+ * (`Failed to set value '0:p:X:s:0' for option 'map'`)。字幕を持つ局でも同じ。ffmpeg 9.0 に合成の TS を渡して、
+ * PAT から 60 KB 後の PMT は読め、150 KB 後の PMT は読めずに終了した。放送の PMT は 100 ms ごと (1 局で 200 KB 以上) なので、
+ * ストリームの途中から渡すと読めないことがある。字幕の ffmpeg は番組が替わるとストリームの途中で起動し直し、書き込みが捌けない間に来た塊を
+ * 渡さない (`RawCaptions`) ので、PMT の載った塊を渡さないこともある (#3619 の間欠的な失敗はこのどちらかと推定。実機では確かめていない)。
+ * 先頭に置けば、どこから渡しても最初に読める。
+ *
+ * 置く PAT と PMT の連続性カウンタは 0 から数えるので、あとに続く元のパケットとは揃わない。ffmpeg 9.0 に、先頭に置いたあと
+ * 元のカウンタの PAT・PMT が続く合成の TS を渡して、警告も出さずに字幕を写せた
+ */
+export class PsiHead {
+  private readonly pat = new SectionAssembler(PID_PAT);
+  private readonly pmt: PmtTracker;
+  private patSection: Uint8Array | null = null;
+  private pmtSection: Uint8Array | null = null;
+
+  /** @param program 放送が名乗っている番号 */
+  constructor(program: number) {
+    this.pmt = new PmtTracker(program);
+  }
+
+  /** 1 局に絞った TS のパケットを 1 つ */
+  feedPacket(packet: Uint8Array): void {
+    const pid = packetPid(packet);
+    if (pid === PID_PAT)
+      for (const section of this.pat.feed(packet))
+        if (section[0] === TABLE_PAT) this.patSection = section;
+    for (const section of this.pmt.feed(packet, pid))
+      if (section[0] === TABLE_PMT) this.pmtSection = section;
+  }
+
+  /** 最後に読んだ PMT にある字幕の本数 (`captionStreams`)。PAT と PMT を読むまでは null */
+  get captions(): number | null {
+    return this.patSection === null || this.pmtSection === null
+      ? null
+      : captionStreams(this.pmtSection);
+  }
+
+  /** PAT と PMT を詰めた TS パケット。両方を読むまでは null */
+  get head(): Uint8Array | null {
+    if (
+      this.patSection === null ||
+      this.pmtSection === null ||
+      this.pmt.pid === null
+    )
+      return null;
+    return concatBytes([
+      sectionPackets(PID_PAT, this.patSection),
+      sectionPackets(this.pmt.pid, this.pmtSection),
+    ]);
+  }
+
+  /**
+   * **字幕を写す ffmpeg を起動するか** (`Session.runRaw`)。PAT と PMT を読むまでは null (まだ決めない)。
+   * 最後に読んだ PMT に `track` 本目の字幕があれば、入力の先頭に置く PAT と PMT (`head`)。無ければ false (起動しない)
+   * @param track その局の中で何本目の字幕か
+   */
+  captionStart(track: number): Uint8Array | false | null {
+    const count = this.captions;
+    const head = this.head;
+    if (count === null || head === null) return null;
+    return count > track ? head : false;
   }
 }
 

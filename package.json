@@ -7,7 +7,7 @@
   "devDependencies": {
     "@danything/arib": "workspace:*",
     "@iconify-json/lucide": "^1.2.165",
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@sveltejs/adapter-bun": "^1.0.3",
     "@sveltejs/kit": "^3.5.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
@@ -41,5 +41,8 @@
   "imports": {
     "#lib": "./src/lib/index.js",
     "#lib/*": "./src/lib/*"
+  },
+  "overrides": {
+    "esbuild": "^0.28.2"
   }
 }

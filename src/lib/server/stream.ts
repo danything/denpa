@@ -284,6 +284,11 @@ export async function run(
     onStderrLine?: (line: string) => void;
     /** 起こしたらいちばん低い優先度にする (`lowerPriority`。録ったあとの重い処理だけ) */
     lowPriority?: boolean;
+    /**
+     * 押されたら SIGKILL で殺す (`signal` は SIGTERM)。出力を捨てるときに、ffmpeg の後始末 (書き出し) を待たない。
+     * 出力が増えなくなって止めるとき (`stall.stallWatch`) に使う
+     */
+    killSignal?: AbortSignal;
   } = {},
 ): Promise<RunResult> {
   /*
@@ -314,6 +319,9 @@ export async function run(
   if (options.lowPriority === true) lowerPriority(proc.pid);
   const kill = () => proc.kill();
   options.signal?.addEventListener("abort", kill, { once: true });
+  const forceKill = () => proc.kill("SIGKILL");
+  if (options.killSignal?.aborted === true) forceKill();
+  options.killSignal?.addEventListener("abort", forceKill, { once: true });
   const timer =
     options.timeoutMs === undefined
       ? null
@@ -377,6 +385,7 @@ export async function run(
   } finally {
     if (timer !== null) clearTimeout(timer);
     options.signal?.removeEventListener("abort", kill);
+    options.killSignal?.removeEventListener("abort", forceKill);
   }
 }
 

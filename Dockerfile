@@ -36,7 +36,7 @@ RUN bun install
 # - **ローダーは ES の module にして、ワーカーの中からだけ読む** (`ENVIRONMENT=worker`)。
 #   ファイルの読み書き (`FILESYSTEM`) は使わないので外す。それだけで 40 KB ほど縮む
 # ---------------------------------------------------------------------------
-FROM docker.io/emscripten/emsdk:7.0.4@sha256:b464d7ebaa6bd9998343abb6d79151d7c4ad3ed652113dccb3d4bd33fe2b8f8d AS mpeg2wasm
+FROM docker.io/emscripten/emsdk:7.0.5@sha256:b65cf3fb6a6737d45401458342164e1e5a1f20b5917bc4dc6c445bae6a0f10c1 AS mpeg2wasm
 # renovate: datasource=github-tags depName=FFmpeg/FFmpeg extractVersion=^n(?<version>.*)$
 ARG FFMPEG_VERSION=9.1
 COPY wasm/decoder.c /src/decoder.c
@@ -440,7 +440,7 @@ COPY --from=mpeg2wasm /opt/denpa/mpeg2 /mpeg2
 # (エージェントを同じコンテナに入れる denpa-aio は libssl を要るので、あちらで足す。.github/aio.Dockerfile)。
 # その段が「土台にもうあるライブラリ」を見分けるのにも使うので、段に名前を付けておく
 # ---------------------------------------------------------------------------
-FROM gcr.io/distroless/base-nossl-debian13:latest@sha256:f21fdfe4ede467d9ea8a6caaec1f8381ea4502243a3e8bb1c43df80c6fbaaeae AS distroless
+FROM gcr.io/distroless/base-nossl-debian13:latest@sha256:aab9cf53da97798026be648b5437aedac7ea65ef03cdc43b2a5f362e07f4f603 AS distroless
 
 # ---------------------------------------------------------------------------
 # 本番イメージへ写すライブラリを集める段。**本番イメージにはシェルも apt も無い**ので、
@@ -542,6 +542,9 @@ RUN --mount=type=bind,from=distroless,target=/distroless \
 # 中を見たいときはシェルのあるコンテナを横に付ける (docs/install.md「うまくいかないとき」)
 # ---------------------------------------------------------------------------
 FROM distroless AS runtime
+# 上の説明のとおり root で動かすので、Trivy の DS-0002 (root で動く) は無視する
+# trivy:ignore:DS-0002
+USER root
 WORKDIR /app
 # BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 は、bun が動いている間にコンテナの中 (/root/.bun) へ書く変換のキャッシュを切る
 # (bun の公式イメージと同じ。コンテナを作り直せば消えるので、溜めても得が無い)

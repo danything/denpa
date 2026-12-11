@@ -20,6 +20,7 @@ import { chapterArgs, probeLiveAudio, probeVideo } from "./cm";
 import { config } from "./config";
 import { buildArgs } from "./encoder";
 import {
+  AUDIO_MIN_PES,
   type AudioEs,
   encodeLateAudio,
   findLateAudio,
@@ -28,6 +29,7 @@ import {
   lateOffset,
   scanAudioEs,
   sinceStart,
+  usableAudio,
 } from "./late-audio";
 
 const SERVICE = 1024;
@@ -45,7 +47,12 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
  * **途中から副音声が始まる録画** (偽の TS)。映像 (MPEG-2) と主音声 (AAC) は先頭から、副音声は `subFrom` 秒から。
  * 副音声が始まるときに PMT を作り直して ES を足す (バージョンを上げる)。PAT と PMT は 3 コマ (約 100 ms) ごと
  */
-function recording(seconds: number, subFrom: number): Uint8Array {
+function recording(
+  seconds: number,
+  subFrom: number,
+  /** 副音声の PES を、中身が ADTS ではない壊れたものにして、この数だけ送る (#3618)。0 なら PMT に挙げるだけ */
+  broken?: number,
+): Uint8Array {
   const counters = new Map<number, number>();
   const out: Uint8Array[] = [];
   const put = (pid: number, data: Uint8Array, pcr: number | null = null) => {
@@ -62,6 +69,7 @@ function recording(seconds: number, subFrom: number): Uint8Array {
   const frames = Math.round((seconds * 90_000) / FRAME_TICKS);
   let mainAt = 0;
   let subAt = Math.round((subFrom * 90_000) / AUDIO_TICKS) * AUDIO_TICKS;
+  let left = broken ?? Number.POSITIVE_INFINITY;
   for (let n = 0; n < frames; n++) {
     const at = n * FRAME_TICKS;
     const withSub = at >= subFrom * 90_000;
@@ -84,8 +92,15 @@ function recording(seconds: number, subFrom: number): Uint8Array {
     for (; mainAt <= at; mainAt += AUDIO_TICKS)
       put(MAIN_PID, pes(0xc0, BASE + mainAt, silentAac()));
     if (withSub)
-      for (; subAt <= at; subAt += AUDIO_TICKS)
-        put(SUB_PID, pes(0xc0, BASE + subAt, silentAac()));
+      for (; subAt <= at && left > 0; subAt += AUDIO_TICKS, left--)
+        put(
+          SUB_PID,
+          pes(
+            0xc0,
+            BASE + subAt,
+            broken === undefined ? silentAac() : new Uint8Array(32).fill(0x5a),
+          ),
+        );
   }
   return concatBytes(out);
 }
@@ -98,6 +113,7 @@ function es(overrides: Partial<AudioEs>): AudioEs {
     resume: 0,
     first: BASE,
     last: BASE,
+    pes: AUDIO_MIN_PES,
     ...overrides,
   };
 }
@@ -107,8 +123,9 @@ describe("録画全体から音声の ES を探す", () => {
     const path = join(dir, "scan.ts");
     const data = recording(4, 2);
     writeFileSync(path, data);
-    const found = await scanAudioEs(path);
+    const { found, empty } = await scanAudioEs(path);
 
+    expect(empty).toEqual([]);
     expect(found.map((e) => [e.pid, e.index])).toEqual([
       [MAIN_PID, 0],
       [SUB_PID, 1],
@@ -137,7 +154,93 @@ describe("録画全体から音声の ES を探す", () => {
   test("188 バイトの並びでなければ何も見つけない", async () => {
     const path = join(dir, "noise.ts");
     writeFileSync(path, new Uint8Array(PACKET * 10).fill(0x11));
-    expect(await scanAudioEs(path)).toEqual([]);
+    expect(await scanAudioEs(path)).toEqual({ found: [], empty: [] });
+  });
+
+  test("PMT に挙がっているのに中身の無い ES (壊れたパケットが少しだけ来る) を返す (#3618)", async () => {
+    const path = join(dir, "empty.ts");
+    writeFileSync(path, recording(4, 0, 3));
+    const { found, empty } = await scanAudioEs(path);
+    expect(empty).toEqual([SUB_PID]);
+    // PES は来ているので現れた位置は分かるが、数が足りない
+    expect(found.find((e) => e.pid === SUB_PID)?.pes).toBe(3);
+    expect(found.find((e) => e.pid === MAIN_PID)!.pes).toBeGreaterThan(
+      AUDIO_MIN_PES,
+    );
+  });
+
+  test("PES が 1 つも来ない ES も、中身の無い ES として返す (#3618)", async () => {
+    const path = join(dir, "none.ts");
+    writeFileSync(path, recording(4, 0, 0));
+    const { found, empty } = await scanAudioEs(path);
+    expect(empty).toEqual([SUB_PID]);
+    expect(found.map((e) => e.pid)).toEqual([MAIN_PID]);
+  });
+
+  test("中身が ADTS のヘッダで始まらない PES も数える (#3618)", async () => {
+    const path = join(dir, "unaligned.ts");
+    // 副音声の PES はどれも ADTS のヘッダで始まらないが、主音声と同じ数だけ来る
+    writeFileSync(path, recording(4, 0, Number.POSITIVE_INFINITY));
+    const { found, empty } = await scanAudioEs(path);
+    expect(empty).toEqual([]);
+    expect(found.find((e) => e.pid === SUB_PID)!.pes).toBeGreaterThan(
+      AUDIO_MIN_PES,
+    );
+  });
+
+  test("読むバイト数を絞ると、その範囲だけで中身を数える", async () => {
+    const path = join(dir, "head.ts");
+    const data = recording(4, 0);
+    writeFileSync(path, data);
+    const whole = await scanAudioEs(path);
+    const head = await scanAudioEs(
+      path,
+      undefined,
+      Math.floor(data.length / 10),
+    );
+    expect(whole.empty).toEqual([]);
+    expect(head.empty).toEqual([MAIN_PID, SUB_PID]);
+    expect(head.found[0]!.pes).toBeLessThan(whole.found[0]!.pes);
+  });
+
+  test("中身が 1 秒ぶんに届かない ES も、中身の無い ES とみなす", async () => {
+    const path = join(dir, "short.ts");
+    // 副音声は最後の 0.5 秒だけ (AAC 約 23 フレーム)
+    writeFileSync(path, recording(4, 3.5));
+    const { found, empty } = await scanAudioEs(path);
+    expect(found.find((e) => e.pid === SUB_PID)!.pes).toBeLessThan(
+      AUDIO_MIN_PES,
+    );
+    expect(empty).toEqual([SUB_PID]);
+  });
+});
+
+describe("エンコードする ffmpeg に渡す音声", () => {
+  const live = [
+    { index: 0, pid: MAIN_PID },
+    { index: 1, pid: SUB_PID },
+  ];
+
+  test("先頭の探りで中身があっても、録画全体で中身の無い ES は外す", () => {
+    expect(usableAudio(live, { found: [], empty: [SUB_PID] })).toEqual([
+      { index: 0, pid: MAIN_PID },
+    ]);
+  });
+
+  test("PID が分からない音声と、録画全体を読めなかったときは先頭の探りのまま", () => {
+    expect(usableAudio(live, { found: [], empty: [] })).toEqual(live);
+    expect(
+      usableAudio([{ index: 0, pid: null }], {
+        found: [],
+        empty: [MAIN_PID],
+      }),
+    ).toEqual([{ index: 0, pid: null }]);
+  });
+
+  test("全部が中身の無い ES なら空 (音声なしでエンコードする)", () => {
+    expect(
+      usableAudio(live, { found: [], empty: [MAIN_PID, SUB_PID] }),
+    ).toEqual([]);
   });
 });
 
@@ -165,6 +268,14 @@ describe("足す ES を選ぶ", () => {
     expect(
       lateAudio([before], [MAIN_PID], { ...span, programStart: 10 }),
     ).toEqual([]);
+  });
+
+  test("録画全体で中身が 1 秒ぶんに届かない ES は足さない", () => {
+    const hollow = es({
+      first: BASE + 90_000 * 30,
+      pes: AUDIO_MIN_PES - 1,
+    });
+    expect(lateAudio([hollow], [MAIN_PID], span)).toEqual([]);
   });
 
   test("録画の先頭の時刻が分からなければ足さない", () => {
@@ -229,11 +340,10 @@ describe("途中から現れる音声を探す", () => {
     programStart: 0,
     programEnd: 4,
     audios,
-    signal: new AbortController().signal,
   };
 
   test("名前とチャンネル数は部品タグで番組表と突き合わせる", async () => {
-    const found = await findLateAudio(path, {
+    const found = findLateAudio(await scanAudioEs(path), {
       ...options,
       live: [{ index: 0, pid: MAIN_PID }],
     });
@@ -243,13 +353,33 @@ describe("途中から現れる音声を探す", () => {
   });
 
   test("先頭の探りで PID が読めなければ探さない", async () => {
+    const scan = await scanAudioEs(path);
     expect(
-      await findLateAudio(path, {
+      findLateAudio(scan, {
         ...options,
         live: [{ index: 0, pid: null }],
       }),
     ).toEqual([]);
-    expect(await findLateAudio(path, { ...options, live: [] })).toEqual([]);
+  });
+
+  test("先頭で中身が足りずにエンコードから外した音声も、あとで中身が来ていれば足す", async () => {
+    // 主音声を外した (エンコードする ffmpeg が使う音声が無い) ときも、録画全体で中身のある ES を探す
+    const found = findLateAudio(await scanAudioEs(path), {
+      ...options,
+      live: [],
+    });
+    expect(found.map((f) => f.es.pid)).toEqual([MAIN_PID, SUB_PID]);
+  });
+
+  test("中身の無い副音声は足さない", async () => {
+    const hollow = join(dir, "find-empty.ts");
+    writeFileSync(hollow, recording(4, 2, 3));
+    expect(
+      findLateAudio(await scanAudioEs(hollow), {
+        ...options,
+        live: [{ index: 0, pid: MAIN_PID }],
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -297,7 +427,7 @@ test.skipIf(ffmpeg === null || ffprobe === null)(
       expect(live).toEqual([{ index: 0, pid: MAIN_PID }]);
       const measured = await probeVideo(source);
 
-      const [late, ...others] = await findLateAudio(source, {
+      const [late, ...others] = findLateAudio(await scanAudioEs(source), {
         live,
         formatStart: measured.formatStart,
         programStart: 0,
@@ -306,7 +436,6 @@ test.skipIf(ffmpeg === null || ffprobe === null)(
           { componentType: 3, componentTag: 0x10, text: "主音声" },
           { componentType: 3, componentTag: 0x11, text: "副音声" },
         ],
-        signal: new AbortController().signal,
       });
       expect(others).toEqual([]);
       expect(late!.es.pid).toBe(SUB_PID);

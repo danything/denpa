@@ -201,7 +201,7 @@
   const coverage = $derived(data.channels);
   /** 入っている局をすべて並べたもの */
   const services = $derived(coverage.flatMap((channel) => channel.services));
-  /** 世帯で隠した局の数 (`services.hidden`)。表の上の数の行に添える */
+  /** 世帯で隠した局の数 (`schema.hiddenService`)。表の上の数の行に添える */
   const hiddenCount = $derived(
     services.filter((service) => service.hidden).length,
   );
@@ -406,7 +406,7 @@
         <span class="faint">→</span>
         <span class="muted">番組表のある局</span>
         <strong>{withEpg}</strong>
-        <!-- 隠した局の数 (`services.hidden`)。局の数には入れたまま。どれかは表の「非表示」で分かる -->
+        <!-- 隠した局の数 (`schema.hiddenService`)。局の数には入れたまま。どれかは表の「非表示」で分かる -->
         {#if hiddenCount > 0}
           <span class="side-count">
             <span class="muted">非表示</span>
@@ -577,6 +577,7 @@
             >で番組表・ライブ・検索・テレビのアプリから外せます。サブチャンネルは本チャンネルと一緒に外れます。
             局を名指ししていないルールはその局で予約しなくなります。局を名指ししたルールとその予約、手で入れた予約、録画はそのまま残ります。
             スキャンし直しても非表示のままで、「再表示」で戻せます。
+            Gガイドの局ははじめから非表示にしています。「再表示」で出せます。
           </p>
           {#if hasCatv}
             <p>
@@ -738,7 +739,7 @@
                         >
                       {/if}
                       <!--
-                        **世帯で隠した局** (`services.hidden`)。番組表・ライブ・検索・テレビのアプリに出さない。表には並べたままにして、ここで戻す。
+                        **世帯で隠した局** (`schema.hiddenService`)。番組表・ライブ・検索・テレビのアプリに出さない。表には並べたままにして、ここで戻す。
                         サブチャンネルは本チャンネルと一緒に隠れ、一緒に戻る (`epg.setHidden`) ので、ボタンは本チャンネルの行だけ。戻せるので 2 回押しにしない
                       -->
                       {#if service.hidden}

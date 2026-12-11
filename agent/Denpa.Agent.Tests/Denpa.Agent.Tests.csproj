@@ -97,6 +97,7 @@
         <Compile Include="../Denpa.Agent/It930xBridge.cs" />
         <Compile Include="../Denpa.Agent/It930xProbe.cs" />
         <Compile Include="../Denpa.Agent/It930xTs.cs" />
+        <Compile Include="../Denpa.Agent/It930xNullCheck.cs" />
         <Compile Include="../Denpa.Agent/It930xDevice.cs" />
         <Compile Include="../Denpa.Agent/It930xCard.cs" />
         <Compile Include="../Denpa.Agent/It930xSteps.cs" />
@@ -131,7 +132,7 @@
     <ItemGroup>
         <!-- MTP (global.json の test.runner) で回す (旧 VSTest 系を持たないわけは上)。
              TUnit はソースジェネレータで動くので、本体と同じく Native AOT でも通る -->
-        <PackageReference Include="TUnit" Version="1.90.6" />
+        <PackageReference Include="TUnit" Version="1.91.0" />
     </ItemGroup>
 
 </Project>
