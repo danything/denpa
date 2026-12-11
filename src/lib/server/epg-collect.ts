@@ -529,12 +529,7 @@ async function collectChannel(
   // 読めた PMT から、データ放送の局が Gガイドの局かを書く (`epg.markGGuide`)。PMT が来なかった局は決めない
   if (pmts !== null) {
     try {
-      markGGuide(
-        channel.channel,
-        channel.networkId,
-        channel.type,
-        pmts.found(),
-      );
+      markGGuide(label, channel.networkId, channel.type, pmts.found());
     } catch (error) {
       console.warn(
         `[epg] ${label} のデータ放送の局が Gガイドの局かを書けませんでした: ${error}`,

@@ -519,7 +519,7 @@ export function widenServices(
  * Gガイドの局は、PMT のデータの ES に Gガイドの data_component_id (0x000A) を持つ。BML の ES も持つので、BML の有無では見分けられない
  * (docs/data.md に本番で確かめた表がある)。局名やサービス ID では決めない。
  * 書くのはデータ放送の局 (`service_type` 192) だけで、**一度 true にした局は false で上書きしない**。
- * 決まった結果が初めて・変わったときだけ 1 行出力する (数だけ。放送の中身は出さない)
+ * 決まった結果が初めて・変わったときだけ 1 行出力する (チャンネル名・service_id・data_component_id の値だけ。放送の中身は出さない)
  *
  * @param found PMT を読めた局 (service_id → data_component_id の並び)。PMT が来なかった局は入れない (決めない)
  * @returns 書き換えた局の数
