@@ -223,7 +223,7 @@ const DIGITAL_AUDIO = 2;
  * データ放送の局のサービス種別 (ARIB STD-B10 のデータ/ワンセグ)。データ放送だけの局 (NHKデータ1) と、
  * 部分受信の局 (ワンセグ。tvkワンセグ1) のどちらもこの種別。映像が無く、音声も無いことがある
  */
-const DIGITAL_DATA = 0xc0;
+export const DIGITAL_DATA = 0xc0;
 
 /** **取り込むサービス種別** (`importedService`)。テレビ・ラジオ・データ放送。エンジニアリング (0xA4) などは取り込まない */
 export const IMPORTED_SERVICE_TYPES: ReadonlySet<number> = new Set([
@@ -302,13 +302,17 @@ export const services = sqliteTable("services", {
     .notNull()
     .default(sql`1`),
   /**
-   * 世帯で隠した局か (設定の「チャンネル」の「非表示」。`epg.setHidden`)。**番組表・ライブ・検索・テレビのアプリの局の一覧に出さない**
-   * (`epg.shownServices`)。局を名指ししていないルールも当てない (`rules.missOf` の `hidden`)。録画・予約・局を名指ししたルールはそのまま。
-   * 取り込み (`epg.syncServices`) は書かないので、スキャンし直しても隠したまま
+   * 人が隠した (true)・出した (false) 局か (設定の「チャンネル」の「非表示」と「再表示」。`epg.setHidden`)。まだ選んでいなければ null。
+   * **画面に出すかはこの列だけでは決めない** (`hiddenService`。選んでいない局は Gガイドの局だけを隠す)。
+   * 取り込み (`epg.syncServices`) は書かないので、スキャンし直しても選んだまま
    */
-  hidden: flag("hidden")
-    .notNull()
-    .default(sql`0`),
+  hidden: flag("hidden"),
+  /**
+   * Gガイドの局か。データ放送の局 (`service_type` 192) の PMT に Gガイドの data_component_id (0x000A) があれば true
+   * (`epg.markGGuide`。番組表を取得するときに PMT を読む)。まだ PMT を読んでいなければ null。
+   * **一度 true になったら false で上書きしない** (Gガイドの ES が一時的に PMT から外れても、隠した局を出し直さない)
+   */
+  gguide: flag("gguide"),
   /** 最後に取り込みで見かけた時刻。見かけない時間が長い局の番組表と予約を片付けるのに使う (`epg.forgetMissing`) */
   updated_at: integer("updated_at").notNull(),
   /**
@@ -318,6 +322,26 @@ export const services = sqliteTable("services", {
    */
   epg_at: integer("epg_at"),
 });
+
+/**
+ * **局を隠しているか** (SQL の式。0/1)。番組表・ライブ・検索・テレビのアプリの局の一覧に出さない (`epg.shownServices`)。
+ * 局を名指ししていないルールも当てない (`rules.missOf` の `hidden`)。録画・予約・局を名指ししたルールはそのまま。
+ *
+ * 人が選んだ局 (`services.hidden` が null でない) はそのとおりにする。選んでいない局は、Gガイドの局 (`services.gguide`) だけを隠す。
+ * Gガイドの局が流すのは独自の形式の番組表で、denpa は読まない ([data.md](../../../docs/data.md))。
+ * 画面に出すかを決める式はここにしか置かない。`alias()` した表を渡してよい
+ */
+export function hiddenService(
+  s: {
+    hidden: AnySQLiteColumn;
+    service_type: AnySQLiteColumn;
+    gguide: AnySQLiteColumn;
+  } = services,
+) {
+  return sql<boolean>`coalesce(${s.hidden}, ${s.service_type} = ${DIGITAL_DATA} AND ${s.gguide} = 1, 0)`.mapWith(
+    (value) => value === 1 || value === true,
+  );
+}
 
 /**
  * チャンネルを受信できたか。**番組表の取得のついでに確かめる** (`reception.ts`)。

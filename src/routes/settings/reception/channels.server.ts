@@ -30,6 +30,7 @@ import {
 import {
   agentChannels,
   agents,
+  hiddenService,
   programs,
   services,
 } from "#lib/server/schema.js";
@@ -65,7 +66,7 @@ interface Coverage {
   transport: Transport;
   /**
    * `decodable` はライブと録画に使える局か (`services.decodable`)。復号できない局も表には並べる。
-   * `hidden` は世帯で隠した局か (`services.hidden`)。隠した局も表に並べ、ここで戻す。
+   * `hidden` は世帯で隠した局か (`schema.hiddenService`)。隠した局も表に並べ、ここで戻す。
    * `sub` はサブチャンネルか (`subchannels.mainOf` で本チャンネルが別の局)。隠す・戻すは本チャンネルと一緒なので (`epg.setHidden`)、サブの行にはボタンを置かない
    */
   services: {
@@ -130,7 +131,7 @@ function coverage(): Coverage[] {
       network_id: services.network_id,
       transport_stream_id: services.transport_stream_id,
       decodable: services.decodable,
-      hidden: services.hidden,
+      hidden: hiddenService(),
       service_id: services.service_id,
       service_type: services.service_type,
       transport: services.transport,

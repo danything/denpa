@@ -538,12 +538,13 @@ export function tdtPacket(unixMs: number): Uint8Array {
   );
 }
 
-/** PAT。サービス ID → PMT の PID */
+/** PAT。サービス ID → PMT の PID。`part` で何セクションかに分けた表の 1 つを作る */
 export function patSection(
   programs: [number, number][],
   transportStreamId = 1,
+  part: SectionPart = {},
 ): Uint8Array {
-  const body = head(0x00, transportStreamId);
+  const body = head(0x00, transportStreamId, part);
   for (const [serviceId, pmtPid] of programs) {
     body.push(...be(serviceId), 0xe0 | (pmtPid >> 8), pmtPid & 0xff);
   }

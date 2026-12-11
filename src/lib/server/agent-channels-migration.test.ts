@@ -145,8 +145,9 @@ describe("0039_agent-channels", () => {
           Object.entries(row).filter(([column]) => column !== "channel"),
         ),
         transport_stream_id: null,
-        // 世帯で隠した局の列 (0050) は隠していない (0) で足される
-        hidden: 0,
+        // 世帯で隠した局の列 (0050) は人が選んでいない (0060 で 0 から NULL) で、Gガイドの局か (0060) はまだ決めていない (NULL) で足される
+        hidden: null,
+        gguide: null,
       })),
     );
     after.close();

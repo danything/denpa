@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  G_GUIDE_COMPONENT_ID,
   NitReader,
   PacketStream,
+  patTransportStreamId,
+  pmtDataComponentIds,
   SdtReader,
   SectionAssembler,
   ServiceReader,
@@ -13,6 +16,7 @@ import {
   nitSection,
   packetize,
   patSection,
+  programMap,
   satelliteDeliveryDescriptor,
   sdtSection,
   terrestrialDeliveryDescriptor,
@@ -824,5 +828,38 @@ describe("ネットワークの全部の TS (NIT・SDT[other])", () => {
       ),
     ).toBe(true);
     expect(reader.tables()[0]?.services[0]?.name).toBe("BS12");
+  });
+});
+
+describe("PMT のデータ符号化方式 (pmtDataComponentIds)", () => {
+  test("データの ES の data_component_id を PMT の順に重なりなしで並べ、記述子の無い ES は数えない", () => {
+    // Gガイドの局の形。BML の ES 1 つと、Gガイドの ES 3 つ (本番の T22 で確かめた並び)
+    const section = programMap(1183, 0x1fff, [
+      [0x0d, 0x0140, [0x52, 0x01, 0x40, 0xfd, 0x02, 0x00, 0x0c]],
+      [0x0d, 0x0141, [0x52, 0x01, 0x41, 0xfd, 0x02, 0x00, 0x0a]],
+      [0x0d, 0x0142, [0x52, 0x01, 0x42, 0xfd, 0x02, 0x00, 0x0a]],
+      [0x0d, 0x0143, [0x52, 0x01, 0x43, 0xfd, 0x02, 0x00, 0x0a]],
+      [0x0f, 0x0110, [0x52, 0x01, 0x10]],
+    ]);
+    expect(pmtDataComponentIds(section)).toEqual([
+      0x000c,
+      G_GUIDE_COMPONENT_ID,
+    ]);
+  });
+
+  test("記述子が短い ES と、PMT でないセクションは空", () => {
+    expect(
+      pmtDataComponentIds(
+        programMap(700, 0x1fff, [[0x0d, 0x0140, [0xfd, 0x01, 0x00]]]),
+      ),
+    ).toEqual([]);
+    expect(pmtDataComponentIds(patSection([[700, 0x01f0]]))).toEqual([]);
+  });
+
+  test("PAT の transport_stream_id を読み、PAT でなければ null", () => {
+    expect(patTransportStreamId(patSection([[700, 0x01f0]], 0x7fe1))).toBe(
+      0x7fe1,
+    );
+    expect(patTransportStreamId(programMap(700, 0x1fff, []))).toBeNull();
   });
 });

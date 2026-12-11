@@ -37,6 +37,7 @@ import {
   deletedRecordings,
   hasVideo,
   HELD_STATES,
+  hiddenService,
   MANUAL_PRIORITY,
   programs as programTable,
   recordedHistory,
@@ -88,7 +89,7 @@ type Matchable = Pick<
    * 省けば見ない (検索の「これからの放送」は録るかどうかを決めないので、映像の無い局の番組も出す)
    */
   arib_service_type?: number;
-  /** 世帯で隠した局か (`services.hidden`)。隠した局は、局を名指ししたルールだけが当てる。省けば見ない (`arib_service_type` と同じ) */
+  /** 世帯で隠した局か (`schema.hiddenService`)。隠した局は、局を名指ししたルールだけが当てる。省けば見ない (`arib_service_type` と同じ) */
   service_hidden?: boolean;
 };
 
@@ -162,7 +163,7 @@ export const ANY_PAID: PaidAllowed = () => true;
  * - `paid` 契約を確かめていない有料放送 (`PaidAllowed`)
  * - `service` 局の条件から外れる
  * - `videoless` 映像の無い局 (ラジオ・データ放送) の番組で、ルールがその局を名指ししていない
- * - `hidden` 世帯で隠した局 (`services.hidden`) の番組で、ルールがその局を名指ししていない
+ * - `hidden` 世帯で隠した局 (`schema.hiddenService`) の番組で、ルールがその局を名指ししていない
  * - `genre` ジャンルの条件から外れる
  * - `time` 始まる時刻が時間帯の外
  * - `weekday` 始まる時刻の曜日が条件の外
@@ -225,7 +226,7 @@ export function missOf(
     return "videoless";
 
   /*
-   * **隠した局 (`services.hidden`) の番組も、その局を名指ししたルールだけが当てる。** 隠すのは要らない局 (契約していない有料の局など) で、
+   * **隠した局 (`schema.hiddenService`) の番組も、その局を名指ししたルールだけが当てる。** 隠すのは要らない局 (契約していない有料の局など) で、
    * 検索の「これからの放送」にも出さない。キーワードや種別だけのルールがそこで録ると、どこにも出ていない局の録画が増える
    */
   if (
@@ -946,7 +947,7 @@ export function planProgramColumns() {
     service_type: services.type,
     // 映像の無い局・隠した局は、局を名指ししたルールだけが当てる (`missOf`)
     arib_service_type: services.service_type,
-    service_hidden: services.hidden,
+    service_hidden: hiddenService(),
     service_name: services.name,
     service_has_logo: services.has_logo,
     channel: shareKey(),

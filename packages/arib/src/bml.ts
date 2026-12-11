@@ -45,6 +45,7 @@ import { parseMediaType, readEntity } from "./multipart.js";
 import { pcrBase, WRAP } from "./pes.js";
 import {
   componentTagOf,
+  DESC_DATA_COMPONENT,
   descriptors,
   packetPid,
   PacketStream,
@@ -54,9 +55,6 @@ import {
   SectionAssembler,
   STREAM_AAC,
 } from "./psi.js";
-
-/** データ符号化方式記述子 (STD-B10 第 2 部 6.2.20) */
-const DESC_DATA_COMPONENT = 0xfd;
 
 /**
  * BML が載っている符号化方式 (STD-B10 第 2 部 付録 J 表 J-1)。
