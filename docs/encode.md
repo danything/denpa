@@ -601,8 +601,9 @@ denpa が渡すオプション (`profile`・`prio_speed`・`realtime`) を持つ
 試しのエンコードが通れば、その方式で放送に似せた素材をエンコードできること、試しのエンコードが全部落ちる ffmpeg で探し直すと方式が 0 になってソフトウェアに戻ることを確かめます (ランナーでは VideoToolbox が通る)。
 単体テストは `hwenc-probe.test.ts` が Mac の探し方を偽の ffmpeg の返事で流します。
 
-**実機で確かめていないこと**: 上の値で見た目が今の H.264 とそろうか・どれだけ小さくなるか、
-ライブの遅れ。M4 の Mac で、VideoToolbox の H.265 でライブを観られた報告があります ([#3679](https://github.com/danything/denpa/issues/3679))。
+M4 の Mac で、VideoToolbox の H.265 でライブを観られた報告があります ([#3679](https://github.com/danything/denpa/issues/3679))。
+
+**実機で確かめていないこと**: 上の値で見た目が今の H.264 とそろうか・どれだけ小さくなるか、ライブの遅れ。
 
 ## Android でエンコードする
 
