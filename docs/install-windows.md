@@ -308,7 +308,7 @@ SignPath Foundation の[条件](https://signpath.org/terms)が、チームが保
   内蔵の差し込み口の B-CAS も読みます)。機材にドライバが無いので、`054c:04b2` のドライバを WinUSB に替えます。
   替えていないか、ほかのソフトが使っていると「ほかのソフトが使っているか、WinUSB になっていません」と返します。
   device の名前 (`zd1j:2-3.2` など) は、挿したポートから Linux と同じ形式に作ります (1 台だけなら挿し替えても付いていく。[tuners.md](tuners.md#sony-cech-zd1-j))。
-  Windows の実機ではまだ確かめていません ([tuners.md](tuners.md#sony-cech-zd1-j))
+  Windows の実機で動いた報告があります ([#3676](https://github.com/danything/denpa/issues/3676))
 - **PIXELA PIX-DT295** (地上波・BS・CS)。エージェントが WinUSB で USB を直に持ちます。`06b8:103b` のドライバを WinUSB に替えます。
   機材のレジスタをエージェントが直に書く方式 (ファームウェアは入れません) は、Windows の実機では確かめていません。エージェントが途中で止まったあとなどは、機材を挿し直してください
   ([tuners.md](tuners.md#pixela-pix-dt295))
