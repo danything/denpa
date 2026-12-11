@@ -881,6 +881,8 @@ app.Lifetime.ApplicationStopped.Register(() => StopSteps.Run(
 IDisposable? advertised = null;
 app.Lifetime.ApplicationStarted.Register(() => advertised = Mdns.Start(port, tls.Fingerprint, host));
 app.Lifetime.ApplicationStopping.Register(() => advertised?.Dispose());
+// AC (緊急地震速報) を置くレジスタを探す一時的な計測。DENPA_AC_PROBE があるときだけ動く (AcProbe.cs、docs/tuner-it930x.md)
+app.Lifetime.ApplicationStarted.Register(() => AcProbe.FromEnvironment()?.Start(pool, app.Lifetime.ApplicationStopping));
 Log.Write($"listening on https://{(host is null ? $"*:{port}" : new IPEndPoint(host, port).ToString())} (tuners: {config.TunersFile} / channels: {config.ChannelsFile})");
 Log.Write($"証明書 {tls.Fingerprint[..16]}… / 組んだ denpa {tls.Clients.Count} 台 ({tls.Dir})");
 /*
