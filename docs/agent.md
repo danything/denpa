@@ -14,7 +14,7 @@
   ([下記](#net-で書き直すまで-経緯と実測))。PX-MLT5 系・PX-Q3U4 などの IT930x の機材と、CECH-ZD1 J と PIX-DT295 はエージェントが USB を直に持ちます
   ([下記](#it930x-の機材を直に持つ作り)、[下記](#cech-zd1-j-の作り)、[下記](#pix-dt295-の作り))。
   PX-W3U3 などは、asicen-userland を組み込んだ子プロセス (denpa-asicen。GPL-2.0-only) が扱います (試験的。実機では確かめていない。[下記](#asicen-userland-の作り))。
-  PX-S1UD も、カーネルが使っていなければエージェントが USB を直に持ちます (実機の報告は macOS の 1 件だけ。[下記](#siano-の機材を直に持つ作り-実機で確かめていない))。
+  PX-S1UD も、カーネルが使っていなければエージェントが USB を直に持ちます (実機の報告は macOS の 1 件だけ。[下記](#siano-の機材を直に持つ作り))。
   Xbox One Digital TV Tuner (ケーブルだけ) も同じです (実機では確かめていない。[下記](#xbox-one-digital-tv-tuner-の作り-実機で確かめていない))
 
 持っている仕事は 3 つ。
@@ -414,7 +414,7 @@ chart の既定の猶予は `SHUTDOWN_WAIT` の 6 時間に 5 分を足した 21
 | 機材                      | 調べ方                                                                                                                                                                                                                                                             |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | DVB                       | `/dev/dvb/*` を開いて `DTV_ENUM_DELSYS` で受けられる方式を問い合わせる (実機の PT3 で adapter0/2 が ISDB-S、adapter1/3 が ISDB-T)。sysfs にはこれを返す項目が無い。DVB-C があればケーブルも受けられる ([下記](#dvb-の機材で-isdb-c-を受ける-実機で確かめていない)) |
-| Siano の機材              | Linux は `/sys/bus/usb/devices` の USB ID、Windows・macOS は OS に問い合わせる。並べるだけで開かない ([下記](#siano-の機材を直に持つ作り-実機で確かめていない))                                                                                                    |
+| Siano の機材              | Linux は `/sys/bus/usb/devices` の USB ID、Windows・macOS は OS に問い合わせる。並べるだけで開かない ([下記](#siano-の機材を直に持つ作り))                                                                                                                         |
 | asicen-userland           | ライブラリの一覧 (`asicend --list-json` と同じ JSON) に問い合わせる。Android は受け取った機材の USB ID から組む (試験的。ライブラリが無ければ挙げない。[下記](#asicen-userland-の作り))                                                                            |
 | CECH-ZD1 J                | Linux は `/sys/bus/usb/devices` の USB ID、Windows・macOS は OS に問い合わせる。並べるだけで開かない ([下記](#cech-zd1-j-の作り))                                                                                                                                  |
 | PIX-DT295                 | CECH-ZD1 J と同じ。開くと機材に設定を書くので並べるだけ ([tuners.md](tuners.md#pixela-pix-dt295))                                                                                                                                                                  |
@@ -626,7 +626,7 @@ asicen-userland の機材。Linux ではファームウェア待ちだけ) と�
   64 KiB を超える行を送ってきた接続は切ります
 - asicen-userland の機材はエージェントが開かず、受け取った fd の複製をライブラリに渡します ([下記](#asicen-userland-の作り))
 
-### Siano の機材を直に持つ作り (実機で確かめていない)
+### Siano の機材を直に持つ作り
 
 **PX-S1UD などの Siano RIO 系の機材は、エージェントが USB を直に持って動かします。** 外のドライバは起動しません。
 実機の報告は macOS で初めて開いたときの受信までの 1 件だけです。使い方、Linux で動かなかったときにカーネルのドライバ (DVB) で使う方法、実機で確かめる順は [tuner-px-s1ud.md](tuner-px-s1ud.md)。
