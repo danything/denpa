@@ -20,7 +20,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { and, desc, eq, gt, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lte, not } from "drizzle-orm";
 
 import { config, userAgent } from "./config";
 import { now, orm } from "./db";
@@ -34,6 +34,7 @@ import {
   settleEnded,
 } from "./ranking-watch";
 import {
+  hiddenService,
   programs,
   rankingLink,
   rankingSent,
@@ -796,7 +797,7 @@ function playableRecordings(programIds: number[]): Map<number, number> {
 
 /**
  * **手元の番組表と突き合わせる。** 番組ごとに、受信できる局 (一覧に出している局) にある、終わって 24 時間以内の放送を選ぶ (`pick`)。
- * 無ければ hub の放送から同じ決め方で選び、受信できない局の行にする。世帯で隠した局 (`services.hidden`) にしか無い番組は出さない。
+ * 無ければ hub の放送から同じ決め方で選び、受信できない局の行にする。世帯で隠した局 (`schema.hiddenService`) にしか無い番組は出さない。
  * 順位は hub のまま (受信できない番組を飛ばして振り直さない)。どの放送も終わって 24 時間を過ぎていて手元に無い番組は出さない
  */
 function matchEntries(entries: HubEntry[], at = now()): RankedRow[] {
@@ -805,7 +806,7 @@ function matchEntries(entries: HubEntry[], at = now()): RankedRow[] {
     ...new Set(entries.flatMap((e) => e.airings.map((a) => a.event_id))),
   ];
   const local = new Map<string, ProgramRow[]>();
-  /** 世帯で隠した局 (`services.hidden`) の放送。手元のほかの局に無ければ、その番組は出さない (受信できない局の行にもしない) */
+  /** 世帯で隠した局 (`schema.hiddenService`) の放送。手元のほかの局に無ければ、その番組は出さない (受信できない局の行にもしない) */
   const hidden = new Set<string>();
   if (events.length > 0) {
     const near = and(
@@ -813,7 +814,7 @@ function matchEntries(entries: HubEntry[], at = now()): RankedRow[] {
       gt(programs.end_at, since),
       inArray(programs.event_id, events),
     );
-    const rows = programRows(and(near, eq(services.hidden, false))).all();
+    const rows = programRows(and(near, not(hiddenService()))).all();
     for (const row of rows) {
       const key = keyOf({
         network_id: row.network_id,
@@ -830,7 +831,7 @@ function matchEntries(entries: HubEntry[], at = now()): RankedRow[] {
       })
       .from(programs)
       .innerJoin(services, eq(services.id, programs.service_id))
-      .where(and(near, eq(services.hidden, true)))
+      .where(and(near, hiddenService()))
       .all())
       hidden.add(keyOf(row));
   }

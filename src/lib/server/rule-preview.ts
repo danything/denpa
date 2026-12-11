@@ -25,6 +25,7 @@ import {
 import { tunerState } from "./scheduler";
 import {
   HELD_STATES,
+  hiddenService,
   programs,
   reservations,
   rules as ruleTable,
@@ -248,7 +249,7 @@ function generationOf(): Generation {
       id: serviceTable.id,
       type: serviceTable.type,
       service_type: serviceTable.service_type,
-      hidden: serviceTable.hidden,
+      hidden: hiddenService(serviceTable),
       name: serviceTable.name,
       has_logo: serviceTable.has_logo,
       decodable: serviceTable.decodable,
