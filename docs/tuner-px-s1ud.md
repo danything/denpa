@@ -4,7 +4,7 @@
 denpa が使える内蔵のカードリーダーは無いので、USB のカードリーダーを別に挿します ([tuners.md](tuners.md#カードリーダー))。
 Linux では、カーネルのドライバ (DVB) でも、エージェントが USB を直に持つ実装でも使えます。Mac (Apple Silicon・Intel) と Windows (x64) では、エージェントが USB を直に持つ実装だけです。
 
-チューナーの一覧は [tuners.md](tuners.md)。エージェントの中でどう扱っているかは [agent.md](agent.md#siano-の機材を直に持つ作り-実機で確かめていない)。
+チューナーの一覧は [tuners.md](tuners.md)。エージェントの中でどう扱っているかは [agent.md](agent.md#siano-の機材を直に持つ作り)。
 
 [Amazon で見る (広告)](https://www.amazon.co.jp/dp/B006RQLNES?tag=doa08-22)
 
