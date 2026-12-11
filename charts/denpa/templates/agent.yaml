@@ -28,11 +28,18 @@ spec:
       # 録画中に入れ替えが来たら、終わるまで待ってから止まる (SHUTDOWN_WAIT)。
       # 既定 (30 秒) のままだと Pod を入れ替えるだけで TS が切れる
       terminationGracePeriodSeconds: {{ .Values.agent.terminationGracePeriodSeconds }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
+        # 機材に触るため privileged で動かす (values.yaml の agent.privileged)。Trivy の KSV-0017 は無視する
+        # trivy:ignore:KSV-0017
         - name: tuner-agent
           image: "{{ .Values.image.agent.repository }}:{{ .Values.image.agent.tag }}"
           imagePullPolicy: {{ .Values.image.agent.pullPolicy }}
           securityContext:
+            # 書くのは /config・/media/raw・/tmp (どれもボリューム) と /sys だけ
+            readOnlyRootFilesystem: true
             privileged: {{ .Values.agent.privileged }}
           ports:
             - containerPort: 25252
@@ -56,6 +63,8 @@ spec:
             # 掛かったまま録れた TS を復号する先。denpa と同じ実体を同じ名前 (既定の /media/raw) で見せる
             - name: raw
               mountPath: /media/raw
+            - name: tmp
+              mountPath: /tmp
             {{- range .Values.agent.hostDevices }}
             - name: {{ .name }}
               mountPath: {{ .path }}
@@ -83,6 +92,8 @@ spec:
         - name: raw
           persistentVolumeClaim:
             claimName: {{ include "denpa.pvcName" (dict "Values" .Values "key" "raw" "name" "denpa-raw") }}
+        - name: tmp
+          emptyDir: {}
         {{- range .Values.agent.hostDevices }}
         - name: {{ .name }}
           hostPath:

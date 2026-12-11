@@ -17,12 +17,20 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: prepull
           image: "{{ .Values.image.denpa.repository }}:{{ .Values.image.denpa.tag }}"
           # 必ず引かせる。IfNotPresent だと古いものが残っているかぎり引かない
           imagePullPolicy: Always
           command: ['/usr/local/bin/bun', '--version']
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
 ---
 # エージェントも同じ。入れ替えの隙間に始まる録画の先頭が欠けるのは、こちらも同じ (docs/architecture.md)。
 # チューナーの挿さったノードで引かないと意味が無いので、置き場所はエージェントに合わせる。
@@ -42,11 +50,19 @@ spec:
   template:
     spec:
       restartPolicy: Never
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: prepull
           image: "{{ .Values.image.agent.repository }}:{{ .Values.image.agent.tag }}"
           imagePullPolicy: Always
           command: ['/usr/local/bin/denpa-agent', '--version']
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
       {{- with .Values.agent.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

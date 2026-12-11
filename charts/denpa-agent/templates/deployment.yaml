@@ -23,11 +23,18 @@ spec:
       {{- end }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
+        # 機材に触るため privileged で動かす (values.yaml の privileged)。Trivy の KSV-0017 は無視する
+        # trivy:ignore:KSV-0017
         - name: tuner-agent
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
+            # 書くのは /config・/media/raw・/tmp (どれもボリューム) と /sys だけ
+            readOnlyRootFilesystem: true
             privileged: {{ .Values.privileged }}
           ports:
             - containerPort: 25252
@@ -50,6 +57,8 @@ spec:
             # 掛かったまま録れた TS を復号する先。denpa と同じ実体を同じ名前 (既定の /media/raw) で見せる
             - name: raw
               mountPath: /media/raw
+            - name: tmp
+              mountPath: /tmp
             {{- range .Values.hostDevices }}
             - name: {{ .name }}
               mountPath: {{ .path }}
@@ -77,6 +86,8 @@ spec:
         - name: raw
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.raw.existingClaim | default "denpa-raw" }}
+        - name: tmp
+          emptyDir: {}
         {{- range .Values.hostDevices }}
         - name: {{ .name }}
           hostPath:
