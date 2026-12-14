@@ -95,6 +95,9 @@ export class Outlet {
   private held = false;
   /** `<audio>` の出口。一度作ったら破棄するまで使い回す */
   private out: Through | null = null;
+  /** `<audio>` でストリームを鳴らしているか。見えている間は、音を流さないストリームを鳴らす (`route`) */
+  private using = false;
+  /** 音をストリームへ流しているか (`through`) */
   private passing = false;
   private gone = false;
 
@@ -124,11 +127,17 @@ export class Outlet {
     this.alertInput.connect(limiter);
     limiter.connect(this.tail);
     this.tail.connect(context.destination);
+    document.addEventListener("visibilitychange", this.onVisibility);
     live.push(this);
   }
 
+  /** 裏に回った・戻ってきた。音を流す先を決め直す (`route`) */
+  private readonly onVisibility = (): void => {
+    this.route();
+  };
+
   /**
-   * **緊急地震速報の音を鳴らせるか** (`playAlert`)。AudioContext が動いていて (`running`)、止めて `<audio>` を通している間でないとき。
+   * **緊急地震速報の音を鳴らせるか** (`playAlert`)。AudioContext が動いていて (`running`)、止めて音をストリームへ流している間 (裏に回っている) でないとき。
    * 見えていないタブでは、止めている間は直に鳴らす出口でも鳴らさない (再生を止めて裏に回っている。観ていない)
    */
   alertable(hidden: boolean): boolean {
@@ -190,21 +199,25 @@ export class Outlet {
   hold(on: boolean): void {
     this.held = on;
     if (on) {
-      if (this.passing) this.out?.audio.pause();
+      if (this.using) this.out?.audio.pause();
       return;
     }
     this.route();
   }
 
   /**
-   * **音の出口を決め直す。** 通したいとき (`wanted`) は、ページから直に鳴らさず、ストリーム
-   * (`createMediaStreamDestination`) にして `<audio>` で鳴らす。
+   * **音の出口を決め直す。** 通したいとき (`wanted`) は、ストリーム (`createMediaStreamDestination`) を
+   * `<audio>` で鳴らし、**裏に回っている間だけ** 音をそのストリームへ流す。
    *
    * Web Audio の音を、ブラウザによっては効果音と同じに扱い、**裏へ回すと止める**
    * (テスラの車載ブラウザ。Chromium 系)。`<audio>` が鳴らしていれば「メディアの再生」で、
    * `<video>` と同じ扱いになる。ロック画面・車の操作にも「再生中」と出て、そこで押された止める・再開は
    * `remote` で伝える。
    *
+   * - **見えている間は、音はページから直に鳴らし、`<audio>` には音を流さないストリームを鳴らしておく。**
+   *   ロック画面・車の操作は見えている間も使える。音を流すと、Chromium は `<audio>` の側に溜まった遅れを
+   *   早回しで取り戻し、再生を始めた直後に 10 秒ほど音が高くなった (Windows の Vivaldi。#3721)。
+   *   裏では映像をデコードしないので、音が詰まりにくい
    * - **Safari は通さない**。Audio Session を `playback` にすれば裏でも止まらない
    *   (`playbackSession`。iPhone で確かめてある)。iOS で MediaStream を鳴らすと、出口が
    *   通話の扱いに寄ることがあった
@@ -232,11 +245,8 @@ export class Outlet {
         return;
       }
     }
-    if (!this.passing) {
-      this.tail.disconnect();
-      this.tail.connect(out.destination);
-      this.passing = true;
-    }
+    this.using = true;
+    this.feed(document.visibilityState === "hidden");
     if (this.held || !out.audio.paused) return;
     const { audio } = out;
     void audio.play().catch(() => {
@@ -248,6 +258,7 @@ export class Outlet {
   destroy(): void {
     if (this.gone) return;
     this.gone = true;
+    document.removeEventListener("visibilitychange", this.onVisibility);
     const at = live.indexOf(this);
     if (at >= 0) live.splice(at, 1);
     if (this.out !== null) {
@@ -257,13 +268,23 @@ export class Outlet {
     }
   }
 
-  /** 直に鳴らす (`route`) */
+  /** 直に鳴らし、`<audio>` を止める (`route`) */
   private direct(): void {
-    if (!this.passing) return;
-    this.passing = false;
-    this.tail.disconnect();
-    this.tail.connect(this.context.destination);
+    this.feed(false);
+    if (!this.using) return;
+    this.using = false;
     this.out?.audio.pause();
+  }
+
+  /** 音をストリームへ流す (true) か、ページから直に鳴らす (false) */
+  private feed(stream: boolean): void {
+    const out = this.out;
+    if (stream === this.passing || (stream && out === null)) return;
+    this.tail.disconnect();
+    this.tail.connect(
+      stream && out !== null ? out.destination : this.context.destination,
+    );
+    this.passing = stream;
   }
 
   private makeOut(): Through {
@@ -273,10 +294,10 @@ export class Outlet {
     audio.srcObject = destination.stream;
     /*
      * **外から止められた・再開されたら伝える。** こちらが止めた・再開したもの
-     * (`held` と合っている) と、直に鳴らしている間のものには反応しない
+     * (`held` と合っている) と、`<audio>` を使っていない間のものには反応しない
      */
     const sync = () => {
-      if (this.gone || !this.passing || audio.paused === this.held) return;
+      if (this.gone || !this.using || audio.paused === this.held) return;
       this.remote(audio.paused);
     };
     audio.addEventListener("pause", sync);
