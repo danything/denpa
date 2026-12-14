@@ -1704,4 +1704,163 @@ public class It930xDeviceTests
         await Assert.That(tuner.Diagnose()).IsEmpty();
         tuner.Dispose();
     }
+
+    /// <summary>CPU の復帰遅延の上限を記録し、取り下げをテストの時計で進める機材を開く</summary>
+    private static It930xDevice Open(FakeIt930x usb, string port, FakeClock clock, StepClock latency, List<(bool On, bool UsbClosed)> calls, It930xModel? model = null)
+    {
+        var device = It930xDevice.Acquire(port, () => (usb, model ?? Pe), clock.Sleep, () => clock.Now, () => It930xFirmware.Code,
+            latency: on => calls.Add((on, usb.Disposed)));
+        device.LatencyClock = latency;
+        return device;
+    }
+
+    [Test]
+    [Arguments(0x024E)]
+    [Arguments(0x084E)]
+    public async Task 受信を始めたら上限を要求し_機材を閉じると取り下げる(int product)
+    {
+        var port = $"9-latency-{product:X4}";
+        var model = It930x.Find(0x0511, product)!;
+        var (usb, _, _) = Fake();
+        var clock = new FakeClock();
+        var latency = new StepClock();
+        var calls = new List<(bool On, bool UsbClosed)>();
+        var device = Open(usb, port, clock, latency, calls, model);
+        try
+        {
+            _ = Stream(device, 0);
+            await Assert.That(calls).IsEquivalentTo(new[] { (true, false) });
+            _ = Stream(device, 1);
+            device.Detach(1);
+            device.Detach(0);
+            await Assert.That(calls).IsEquivalentTo(new[] { (true, false) });
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle(port, TimeSpan.Zero);
+        }
+        await Assert.That(calls).IsEquivalentTo(new[] { (true, false), (false, true) });
+        // 閉じるときに待っていた取り下げはやめる (あとから 2 回目を取り下げない)
+        latency.Advance(TimeSpan.FromMinutes(1));
+        await Assert.That(calls).IsEquivalentTo(new[] { (true, false), (false, true) });
+    }
+
+    [Test]
+    public async Task TS_を流していない機材では上限を要求しない()
+    {
+        const string port = "9-latency-idle";
+        var (usb, _, _) = Fake();
+        var clock = new FakeClock();
+        var latency = new StepClock();
+        var calls = new List<(bool On, bool UsbClosed)>();
+        // カードだけを使うときも機材は開いたままになるが、TS は流れない
+        var device = Open(usb, port, clock, latency, calls);
+        try
+        {
+            latency.Advance(TimeSpan.FromMinutes(1));
+            await Assert.That(calls).IsEmpty();
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle(port, TimeSpan.Zero);
+        }
+        await Assert.That(calls).IsEmpty();
+    }
+
+    [Test]
+    public async Task 最後の_TS_が終わって_30_秒たつと_機材を開いたままでも上限を取り下げる()
+    {
+        const string port = "9-latency-grace";
+        var (usb, _, _) = Fake();
+        var clock = new FakeClock();
+        var latency = new StepClock();
+        var calls = new List<(bool On, bool UsbClosed)>();
+        var device = Open(usb, port, clock, latency, calls);
+        try
+        {
+            _ = Stream(device, 0);
+            _ = Stream(device, 1);
+            // 最後の受信機が終わるまでは取り下げない
+            device.Detach(0);
+            latency.Advance(TimeSpan.FromMinutes(1));
+            await Assert.That(calls).IsEquivalentTo(new[] { (true, false) });
+            device.Detach(1);
+            latency.Advance(TimeSpan.FromSeconds(29));
+            await Assert.That(calls).IsEquivalentTo(new[] { (true, false) });
+            latency.Advance(TimeSpan.FromSeconds(1));
+            // 機材はカードのために開いたまま (usb.Disposed は false) でも取り下げる
+            await Assert.That(calls).IsEquivalentTo(new[] { (true, false), (false, false) });
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle(port, TimeSpan.Zero);
+        }
+        latency.Advance(TimeSpan.FromMinutes(1));
+        await Assert.That(calls).IsEquivalentTo(new[] { (true, false), (false, false) });
+    }
+
+    [Test]
+    public async Task 取り下げを待つ間に流し直すと_要求を残したまま新しい_30_秒を数える()
+    {
+        const string port = "9-latency-restart";
+        var (usb, _, _) = Fake();
+        var clock = new FakeClock();
+        var latency = new StepClock();
+        var calls = new List<(bool On, bool UsbClosed)>();
+        var device = Open(usb, port, clock, latency, calls);
+        try
+        {
+            _ = Stream(device, 0);
+            device.Detach(0);
+            latency.Advance(TimeSpan.FromSeconds(10));
+            _ = Stream(device, 0);
+            // 前の 30 秒が来ても取り下げない
+            latency.Advance(TimeSpan.FromSeconds(20));
+            await Assert.That(calls).IsEquivalentTo(new[] { (true, false) });
+            device.Detach(0);
+            latency.Advance(TimeSpan.FromSeconds(29));
+            await Assert.That(calls).IsEquivalentTo(new[] { (true, false) });
+            latency.Advance(TimeSpan.FromSeconds(1));
+            await Assert.That(calls).IsEquivalentTo(new[] { (true, false), (false, false) });
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle(port, TimeSpan.Zero);
+        }
+        await Assert.That(calls).IsEquivalentTo(new[] { (true, false), (false, false) });
+    }
+
+    [Test]
+    public async Task 上限を要求したあとに例外が出ても_30_秒後に要求を取り下げる()
+    {
+        const string port = "9-latency-fault";
+        var (usb, _, _) = Fake();
+        var clock = new FakeClock();
+        var latency = new StepClock();
+        var requested = false;
+        var device = It930xDevice.Acquire(port, () => (usb, Pe), clock.Sleep, () => clock.Now, () => It930xFirmware.Code,
+            latency: on =>
+            {
+                requested = on;
+                if (on) throw new IOException("ログを書けませんでした");
+            });
+        device.LatencyClock = latency;
+        try
+        {
+            Assert.Throws<IOException>(() => Stream(device, 0));
+            await Assert.That(requested).IsTrue();
+            latency.Advance(TimeSpan.FromSeconds(30));
+            await Assert.That(requested).IsFalse();
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle(port, TimeSpan.Zero);
+        }
+        await Assert.That(requested).IsFalse();
+    }
 }

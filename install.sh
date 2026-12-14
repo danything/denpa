@@ -222,7 +222,11 @@ start_denpa() {
     mv "$DENPA_DIR/compose.yml" "$DENPA_DIR/compose.yml.bak"
     say "手を入れた $DENPA_DIR/compose.yml を compose.yml.bak に退避しました。変更は compose.override.yml に移してください"
   fi
-  sed "s#\(image: ghcr.io/danything/[a-z-]*\):latest#\1:$(image_tag "$2")#" "$DENPA_DIR/compose.yml.new" > "$DENPA_DIR/.compose.yml.orig"
+  # ホストに /dev/cpu_dma_latency があるときだけ、エージェントに渡す行のコメントを外す (docs/tuner-it930x.md「CPU の復帰遅延」)。
+  # 控えにも入れるので、次に流したときに手を入れたものとはみなさない
+  local edits=(-e "s#\(image: ghcr.io/danything/[a-z-]*\):latest#\1:$(image_tag "$2")#")
+  [ -c /dev/cpu_dma_latency ] && edits+=(-e 's#^\( *\)\# \(devices: \["/dev/cpu_dma_latency\)#\1\2#')
+  sed "${edits[@]}" "$DENPA_DIR/compose.yml.new" > "$DENPA_DIR/.compose.yml.orig"
   { echo "$MARK $2。手を入れず、足すものは compose.override.yml に)"; cat "$DENPA_DIR/.compose.yml.orig"; } > "$DENPA_DIR/compose.yml"
   rm -f "$DENPA_DIR/compose.yml.new"
   override="$DENPA_DIR/compose.override.yml"

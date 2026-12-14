@@ -68,6 +68,19 @@ docker compose up -d
 
 `.env` の `AGENT_PAIR_TOKEN` が無いと compose は止まります (install.sh は無いときだけ作ります)。
 
+#### IT930x の受信で CPU の復帰遅延を抑える
+
+IT930x の機材で [CPU の復帰遅延](tuner-it930x.md#cpu-の復帰遅延)を抑えるには、ホストに `/dev/cpu_dma_latency` があるときに、
+`compose.yml` の `# devices: ["/dev/cpu_dma_latency:...` の行のコメントを外してから起動します。
+install.sh で入れたときは install.sh がコメントを外すので、何もしなくて構いません。手で置くときは、`compose.yml` を取り直すたびに外し直します。
+
+```sh
+[ -c /dev/cpu_dma_latency ] && sed -i 's|^\( *\)# \(devices: \["/dev/cpu_dma_latency\)|\1\2|' compose.yml
+```
+
+ホストにこのデバイスが無いのにコメントを外すと、`tuner-agent` のコンテナは起動できません。
+デバイスを渡さなくても、エージェントは上限を要求せずに受信します。
+
 ### 1 つのコンテナで (`denpa-aio`)
 
 本体とエージェントを 1 つにまとめたイメージです。チューナーを挿した機械で全部動かすとき
@@ -87,6 +100,7 @@ docker run -d --name denpa --hostname "$(hostname)" --restart unless-stopped --s
 - 本体とエージェントが組むときの合言葉 ([agent.md](agent.md)) は、入口が `/config/tls/pair-token` に無いときだけ作って両方に渡します
 - `--hostname` は、設定の「受信」の「エージェント」に出す名前の元です。無いとコンテナの ID になり、コンテナを作り直すたびに変わります
 - `--privileged` は要りません。USB (189) と DVB (212) のデバイスを開く許可だけ渡します。デバイスはディレクトリごと見せるので、挿し直しても再起動は要りません
+- IT930x の機材で [CPU の復帰遅延](tuner-it930x.md#cpu-の復帰遅延)を抑えるには、ホストに `/dev/cpu_dma_latency` があるときに `--device /dev/cpu_dma_latency:/dev/cpu_dma_latency:rw` を足します
 - 止めるときは録画の終わりを待つので、`--stop-timeout` を長くしておきます (compose の `stop_grace_period` と同じ)。
   どちらかのプロセスが落ちたらコンテナごと終わり、起動し直すのは `--restart` の役目です
 

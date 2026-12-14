@@ -286,6 +286,8 @@ internal sealed class CxdBoard : IIt930xBoard
 /// <para>
 /// **初めて要るときに開き、使っている側がいる間は開いたまま。** チューナー (<see cref="It930xTuner"/>) は最初の選局で取り、捨てるときに返す。
 /// 誰も使わなくなったら、30 秒 (<see cref="IdleGrace"/>) 待ってから閉じて電源を切る (<see cref="CloseIfIdle(string)"/>)。その間に取り直せば開いたまま使う。
+/// Linux では TS を流す前に CPU の復帰遅延を抑えるよう要求する (<see cref="CpuLatency"/>)。
+/// カードが機材を使い続けていても、最後の受信機が TS を止めてから 30 秒 (<see cref="IdleGrace"/>) で要求を取り下げる。
 /// エージェントを止めるとき (<see cref="CloseAll"/>) はすぐ閉じる。電源が GPIOH7 の機種は、内蔵カードリーダーが受信機と同じ電源なので
 /// (IT930x の仕様書 7.2)、カード (<see cref="It930xCard"/>) も使う側として数え、カードを使っている間は受信機を全部閉じても電源を切らない。
 /// 電源が GPIOH3 の機種 (受信機が 1 つの機種) は、受信機を開いている間だけ電源を入れ、カードのためには入れない (IT930x の仕様書 7.3)。
@@ -523,7 +525,8 @@ public sealed class It930xDevice
     /// </summary>
     internal bool Reopenable => _lost || (Closed && !_shutdown);
 
-    private It930xDevice(string port, It930xModel model, IUsbDevice usb, It930xBridge bridge, Action<int> sleep, Func<long> nowMs, Func<It930xDevice?>? link)
+    private It930xDevice(string port, It930xModel model, IUsbDevice usb, It930xBridge bridge, Action<int> sleep, Func<long> nowMs, Func<It930xDevice?>? link,
+        Action<bool>? latency)
     {
         Port = port;
         Model = model;
@@ -532,6 +535,7 @@ public sealed class It930xDevice
         _sleep = sleep;
         _nowMs = nowMs;
         _link = model.Paired ? link : null;
+        _latency = latency;
         _demux = new It930xTsDemux(model.SyncBytes);
         _board = model.Demod switch
         {
@@ -553,15 +557,17 @@ public sealed class It930xDevice
         var model = It930x.Identify(port) ?? throw new IOException($"USB のポート {port} に {It930x.Model} が見当たりません");
         return (It930x.OpenUsb(port, model), model);
     }, Thread.Sleep, () => Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency, () => It930xFirmware.Code,
-        link: () => It930x.Partner(port) is { } other ? Acquire(other) : null);
+        link: () => It930x.Partner(port) is { } other ? Acquire(other) : null,
+        latency: OperatingSystem.IsLinux() ? CpuLatency.Set : null);
 
     /// <param name="open">USB を開いて機種と一緒に返す。テストは偽の機材を返す</param>
     /// <param name="firmware">確かめたファームウェア (<see cref="It930xFirmware.Code"/>)</param>
     /// <param name="waiting">機材の一覧のロックを取る直前に呼ぶ (テストが、閉じている途中の開き直しを確かめるため)</param>
     /// <param name="link">Q3 のもう片方の側の機材を取る (見つからなければ null を返す)。Q3 でない機種では呼ばない</param>
+    /// <param name="latency">CPU の復帰遅延を抑える要求を出すときは true、取り下げるときは false で呼ぶ (<see cref="CpuLatency"/>)</param>
     internal static It930xDevice Acquire(
         string port, Func<(IUsbDevice Usb, It930xModel Model)> open, Action<int> sleep, Func<long> nowMs, Func<byte[]> firmware, Action? waiting = null,
-        Func<It930xDevice?>? link = null)
+        Func<It930xDevice?>? link = null, Action<bool>? latency = null)
     {
         waiting?.Invoke();
         lock (Registry)
@@ -588,7 +594,7 @@ public sealed class It930xDevice
             }
             try
             {
-                device = Open(port, open, sleep, nowMs, firmware, link);
+                device = Open(port, open, sleep, nowMs, firmware, link, latency);
             }
             catch (IOException error)
             {
@@ -672,7 +678,8 @@ public sealed class It930xDevice
     /// REBOOT は送らない (動いているファームウェアがあれば、起動の手順 (<see cref="It930xBridge.Start"/>) が送る)
     /// </remarks>
     private static It930xDevice Open(
-        string port, Func<(IUsbDevice Usb, It930xModel Model)> open, Action<int> sleep, Func<long> nowMs, Func<byte[]> firmware, Func<It930xDevice?>? link)
+        string port, Func<(IUsbDevice Usb, It930xModel Model)> open, Action<int> sleep, Func<long> nowMs, Func<byte[]> firmware, Func<It930xDevice?>? link,
+        Action<bool>? latency)
     {
         byte[] code;
         try
@@ -686,13 +693,13 @@ public sealed class It930xDevice
         var started = Stopwatch.StartNew();
         try
         {
-            return OpenOnce(port, open, sleep, nowMs, code, link, started, retry: false);
+            return OpenOnce(port, open, sleep, nowMs, code, link, latency, started, retry: false);
         }
         catch (It930xException error)
         {
             Log.Write($"[{It930x.Model} {port}] 開けませんでした ({error.Message})。USB を閉じて {OpenRetryWaitMs} ms 待ち、USB から開き直してもう一度試します");
             sleep(OpenRetryWaitMs);
-            return OpenOnce(port, open, sleep, nowMs, code, link, started, retry: true);
+            return OpenOnce(port, open, sleep, nowMs, code, link, latency, started, retry: true);
         }
     }
 
@@ -706,7 +713,7 @@ public sealed class It930xDevice
     /// </summary>
     private static It930xDevice OpenOnce(
         string port, Func<(IUsbDevice Usb, It930xModel Model)> open, Action<int> sleep, Func<long> nowMs, byte[] code, Func<It930xDevice?>? link,
-        Stopwatch started, bool retry)
+        Action<bool>? latency, Stopwatch started, bool retry)
     {
         var (usb, model) = open();
         try
@@ -742,7 +749,7 @@ public sealed class It930xDevice
                 boot = bridge.Start(code);
                 rebooted = true;
             }
-            var device = new It930xDevice(port, model, usb, bridge, sleep, nowMs, link) { _firmware = boot.Version };
+            var device = new It930xDevice(port, model, usb, bridge, sleep, nowMs, link, latency) { _firmware = boot.Version };
             device.Setup(rebooted);
             device.OpenMs = started.ElapsedMilliseconds;
             Log.Write($"[{device.Label}] 開きました (ファームウェア {It930xBoot.Format(boot.Version)}{(rebooted ? "、REBOOT した" : "")}{(retry ? "、やり直して開いた" : "")}、{device.OpenMs} ms)");
@@ -1494,6 +1501,13 @@ public sealed class It930xDevice
     /// </summary>
     private readonly HashSet<int> _streaming = [];
 
+    private readonly Action<bool>? _latency;
+
+    // 要求とタイマーは _gate の中で読み書きする
+    private bool _latencyRequested;
+    private ITimer? _latencyIdle;
+    internal TimeProvider LatencyClock { get; set; } = TimeProvider.System;
+
     /// <summary>
     /// 受信機を、TS を流している受信機に入れる。0 から 1 になるときに、機種が使う入力を全部開ける (<see cref="It930xBridge.EnableTsInputs"/>)。受信機ごとには開け閉めしない
     /// (SDK も受信を始める・止めるときは EP 0x84 の転送要求だけを出し入れする)。
@@ -1507,27 +1521,42 @@ public sealed class It930xDevice
         {
             if (_closed) throw new IOException($"{Label} は閉じています");
             if (_faulted) throw new IOException(ReaderFailed);
-            if (!_inputsOpen || _streaming.Count == 0)
+            // 局を切り替える間は要求を保つ
+            CancelLatencyIdle();
+            try
             {
-                // 書き込みの途中で失敗すると、開いた入力が残ることがある。開けたものとして扱い、流している受信機が無ければ閉じ直す
-                _inputsOpen = true;
-                try
+                if (!_latencyRequested && _latency is not null)
                 {
-                    Bridge.EnableTsInputs();
+                    _latencyRequested = true;
+                    _latency(true);
                 }
-                catch (Exception error) when (error is IOException or ObjectDisposedException)
+                if (!_inputsOpen || _streaming.Count == 0)
                 {
-                    if (_streaming.Count == 0) ShutInputs();
-                    throw;
+                    // 書き込みの途中で失敗すると、開いた入力が残ることがある。開けたものとして扱い、流している受信機が無ければ閉じ直す
+                    _inputsOpen = true;
+                    try
+                    {
+                        Bridge.EnableTsInputs();
+                    }
+                    catch (Exception error) when (error is IOException or ObjectDisposedException)
+                    {
+                        if (_streaming.Count == 0) ShutInputs();
+                        throw;
+                    }
+                    // 開ける前後に読み出しが失敗していたら、読む側のいない入力を開けたままにしない (読み出しのスレッドが閉じるのと前後しても、最後に閉じる)
+                    if (_faulted)
+                    {
+                        if (CloseInputs()) _inputsOpen = false;
+                        throw new IOException(ReaderFailed);
+                    }
                 }
-                // 開ける前後に読み出しが失敗していたら、読む側のいない入力を開けたままにしない (読み出しのスレッドが閉じるのと前後しても、最後に閉じる)
-                if (_faulted)
-                {
-                    if (CloseInputs()) _inputsOpen = false;
-                    throw new IOException(ReaderFailed);
-                }
+                _streaming.Add(receiver);
             }
-            _streaming.Add(receiver);
+            finally
+            {
+                // 入力を開けずに終わったときは Unflow が呼ばれない
+                if (_streaming.Count == 0) ScheduleLatencyIdle();
+            }
         }
     }
 
@@ -1544,12 +1573,45 @@ public sealed class It930xDevice
         failed = null;
         lock (_gate)
         {
-            if (!_streaming.Remove(receiver) || _streaming.Count > 0 || !_inputsOpen || _closed || _faulted) return false;
+            if (!_streaming.Remove(receiver) || _streaming.Count > 0 || _closed) return false;
+            ScheduleLatencyIdle();
+            if (!_inputsOpen || _faulted) return false;
             failed = ShutInputs();
             if (failed is not null) return false;
             WatchOverflow(when);
             return true;
         }
+    }
+
+    /// <summary>最後の受信機が TS を止めてから <see cref="IdleGrace"/> 待って要求を取り下げる</summary>
+    private void ScheduleLatencyIdle()
+    {
+        if (!_latencyRequested) return;
+        ITimer? timer = null;
+        timer = LatencyClock.CreateTimer(_ =>
+        {
+            lock (_gate)
+            {
+                // タイマーを止める前に呼び出しが始まっていたら、次の受信の要求を取り下げない
+                if (_latencyIdle != timer || _closed) return;
+                ReleaseLatency();
+            }
+        }, null, IdleGrace, Timeout.InfiniteTimeSpan);
+        _latencyIdle = timer;
+    }
+
+    private void CancelLatencyIdle()
+    {
+        _latencyIdle?.Dispose();
+        _latencyIdle = null;
+    }
+
+    private void ReleaseLatency()
+    {
+        CancelLatencyIdle();
+        if (!_latencyRequested) return;
+        _latencyRequested = false;
+        _latency?.Invoke(false);
     }
 
     /// <summary>
@@ -1994,6 +2056,18 @@ public sealed class It930xDevice
             _closed = true;
         }
         _closing = true;
+        try
+        {
+            CloseUsb();
+        }
+        finally
+        {
+            lock (_gate) ReleaseLatency();
+        }
+    }
+
+    private void CloseUsb()
+    {
         /*
          * USB が抜けた機材には何も書かない。読み出しが失敗しただけの機材は書く (入力はもう閉じてあるが、閉じ直すだけ)。
          * 書かずに閉じると、受信機の電源と LNB の給電が入ったまま残る
