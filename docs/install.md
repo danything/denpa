@@ -70,22 +70,15 @@ docker compose up -d
 
 #### IT930x の受信で CPU の復帰遅延を抑える
 
-IT930x の機材で [CPU の復帰遅延](tuner-it930x.md#cpu-の復帰遅延)を抑えるには、`compose.override.yml` で `tuner-agent` に `/dev/cpu_dma_latency` を渡します。
-ホストにこのデバイスが無いと、次の設定を加えたコンテナは起動できません。
-
-```yaml
-services:
-  tuner-agent:
-    devices:
-      - /dev/cpu_dma_latency:/dev/cpu_dma_latency:rw
-```
-
-`compose.override.yml` を保存したら、次のコマンドで設定を反映します。
+IT930x の機材で [CPU の復帰遅延](tuner-it930x.md#cpu-の復帰遅延)を抑えるには、ホストに `/dev/cpu_dma_latency` があるときに、
+`compose.yml` の `# devices: ["/dev/cpu_dma_latency:...` の行のコメントを外してから起動します。
+install.sh で入れたときは install.sh がコメントを外すので、何もしなくて構いません。手で置くときは、`compose.yml` を取り直すたびに外し直します。
 
 ```sh
-docker compose up -d tuner-agent
+[ -c /dev/cpu_dma_latency ] && sed -i 's|^\( *\)# \(devices: \["/dev/cpu_dma_latency\)|\1\2|' compose.yml
 ```
 
+ホストにこのデバイスが無いのにコメントを外すと、`tuner-agent` のコンテナは起動できません。
 デバイスを渡さなくても、エージェントは上限を要求せずに受信します。
 
 ### 1 つのコンテナで (`denpa-aio`)
