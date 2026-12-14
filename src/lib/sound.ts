@@ -189,7 +189,7 @@ export class Outlet {
     return this.passing;
   }
 
-  /** `<audio>` を通したいか (バックグラウンド再生・小窓) */
+  /** `<audio>` を通したいか (バックグラウンド再生・小窓)。音を流すのは裏に回っている間だけ (`route`) */
   want(on: boolean): void {
     this.wanted = on;
     this.route();
