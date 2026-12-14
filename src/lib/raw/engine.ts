@@ -159,7 +159,7 @@ export class RawEngine {
     target: number,
     private readonly events: RawEvents,
     background: boolean,
-    private readonly input: RawInput,
+    input: RawInput,
     chase: boolean,
   ) {
     this.playout = new Playout(target);
