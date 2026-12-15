@@ -78,8 +78,9 @@ const SWITCH_FADE = 0.01;
 
 /**
  * `<audio>` が鳴り始めてから、裏に回ったときにそちらへ切り替えてよくなるまで (ms)。
- * Chromium は鳴り始めの `<audio>` の側を、約 9 秒 +10% の早回しのあと約 5 秒 −2% まで戻して落ち着かせた
- * (Windows の Vivaldi・v2.77.0 のトレース。#3721)。その間に切り替えると、高い音や低い音がそのまま聞こえる
+ * Chromium は鳴り始めの `<audio>` の側を、約 9 秒 +10% の早回しにし、約 5 秒は −2% まで下がり過ぎてから戻した
+ * (Windows の Vivaldi・v2.77.0 のトレース。#3721)。早回しの間に切り替えると、高い音がそのまま聞こえた。
+ * −2% の間に切り替えると低く聞こえるはず (確かめていない)。報告では 15 秒待ってから切り替えれば変わらなかったので、15 秒にする
  */
 const SETTLE_MS = 15_000;
 
@@ -245,8 +246,10 @@ export class Outlet {
    *   裏に回ったときに初めて流し始めると、`<audio>` の側が空から溜め直すので、しばらく音が低くなり、
    *   繋ぎ替えた瞬間に途切れた (Vivaldi・Chrome 159。#3721)。両方を繋いだまま、音量だけを入れ替える (`feed`)。
    * - **`<audio>` が鳴り始めてから `SETTLE_MS` の間は、裏に回っても直に鳴らす。** 落ち着いてから切り替える。
-   *   鳴り始めの取り戻しの最中に切り替えると、高い音がそのまま聞こえた (オンにした直後・選局の直後・再読み込みの直後。
-   *   v2.77.0 の Vivaldi。#3721)。裏で止めて再開したとき (ロック画面・車の操作) も `<audio>` が鳴り始め直すので、同じく待つ。
+   *   鳴り始めの取り戻しの最中に切り替えると、高い音がそのまま聞こえた (再読み込みの直後。v2.77.0 の Vivaldi。#3721)。
+   *   オンにした直後・選局の直後も `<audio>` が鳴り始めるので、同じになるはず。
+   *   裏で止めて再開したとき (ロック画面・車の操作) も `<audio>` が鳴り始め直すので、同じく待つ
+   *   (再開で早回しが起きるかは確かめていない)。
    *   Web Audio を裏で止めるブラウザ (テスラ) では、この間は音が止まりうる。
    *   裏では映像をデコードしないので、音が詰まりにくい。
    *   音量 0 で流している `<audio>` でも、見えている間にロック画面・車の操作に出るかは確かめていない
@@ -354,14 +357,17 @@ export class Outlet {
     };
     audio.addEventListener("pause", sync);
     audio.addEventListener("play", sync);
-    // 鳴り始めから数え直す (`SETTLE_MS`)。落ち着いたら、裏に回っていればストリームへ切り替える
+    /*
+     * 止まっていたところから鳴り始めたら数え始める (`SETTLE_MS`)。鳴っている途中の 'playing' (待ちからの戻り) では
+     * 数え直さない (裏でストリームへ流している間に直へ戻さない)。落ち着いたら、裏に回っていればストリームへ切り替える。
+     * 止めた直後で 'pause' がまだ届いていなければ、決め直さない (`route` が `play()` を呼んで、止めた操作を取り消さない)
+     */
     audio.addEventListener("playing", () => {
-      if (this.gone) return;
-      this.unsettle();
+      if (this.gone || this.playingSince !== null) return;
       this.playingSince = performance.now();
       this.settleTimer = setTimeout(() => {
         this.settleTimer = null;
-        this.route();
+        if (!audio.paused) this.route();
       }, SETTLE_MS);
     });
     audio.addEventListener("pause", () => this.unsettle());
