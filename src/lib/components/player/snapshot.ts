@@ -362,8 +362,11 @@ function firstUpload(canvas: HTMLCanvasElement): Promise<Blob | null> {
  * `first` はいちばん高い画質で作り始めたもの (`firstUpload`)。
  *
  * 細かい映像 (ノイズ・スポーツ・紙吹雪) は 1080 だといちばん高い画質で上限を超える。1 回のエンコードは 200 ms 前後かかり、
- * 1 段ずつ順に作り直すと 1 秒ほど待たせたので、**超えたら残りの画質をまとめて作り始め**、収まったうちでいちばん高い画質を使う
- * (エンコードはブラウザが並べて進めるので、待つのは 2 回ぶんほど)
+ * 1 段ずつ順に作り直すと 1 秒ほど待たせたので、**WebP は超えたら残りの画質をまとめて作り始め**、収まったうちでいちばん高い画質を使う。
+ * Chromium は WebP のエンコードを並べて進めるので、待つのは 2 回ぶんほどになる見込み (測っていない)。
+ * 収まった後も、低い画質のエンコードは最後まで動いて捨てられる (超えたときだけで、待ち時間を縮めるほうを取る)。
+ * JPEG (Safari) は 1 段ずつ作る。WebKit はエンコードをメインスレッドで済ませると見ていて (確かめていない)、
+ * まとめて作ると映像が長く止まり、速くもならないため
  */
 async function uploadBlob(
   canvas: HTMLCanvasElement,
@@ -374,11 +377,13 @@ async function uploadBlob(
   const best = await first;
   if (best === null) return null;
   if (best.size <= most) return best;
-  const rest = QUALITIES.slice(1).map((quality) =>
-    encoded(canvas, type, quality),
-  );
+  const lower = QUALITIES.slice(1);
+  const rest =
+    type === "image/webp"
+      ? lower.map((quality) => encoded(canvas, type, quality))
+      : lower.map((quality) => () => encoded(canvas, type, quality));
   for (const blob of rest) {
-    const made = await blob;
+    const made = await (typeof blob === "function" ? blob() : blob);
     if (made === null) return null;
     if (made.size <= most) return made;
   }
