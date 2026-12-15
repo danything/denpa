@@ -6,6 +6,7 @@ namespace Denpa.Agent.Tests;
  * カードは台本 (送るはずのブロックと、それへの応答) で置き換える。送ったものが台本と
  * 違えばその場で例外を送出する。本物のカードで当てるのは Ccid.Describe() (`denpa-agent --card`)。
  */
+[TestClass]
 public class T1Tests
 {
     private static readonly byte[] BcasAtr = Convert.FromHexString("3BF01200FF9181B17C451F0399");
@@ -38,57 +39,57 @@ public class T1Tests
 
     private static Atr WithIfsc(int ifsc) => Atr.Parse(BcasAtr) with { Ifsc = ifsc };
 
-    [Test]
-    public async Task B_CAS_の_ATR_を読む()
+    [TestMethod]
+    public void B_CAS_の_ATR_を読む()
     {
         var atr = Atr.Parse(BcasAtr);
-        await Assert.That(atr.FiDi).IsEqualTo((byte)0x12);
-        await Assert.That(atr.GuardN).IsEqualTo((byte)0xFF);
-        await Assert.That(atr.Specific).IsTrue();
-        await Assert.That(atr.T1).IsTrue();
+        Assert.AreEqual((byte)0x12, atr.FiDi);
+        Assert.AreEqual((byte)0xFF, atr.GuardN);
+        Assert.IsTrue(atr.Specific);
+        Assert.IsTrue(atr.T1);
         // TD2 が T=1 を示したあとの TA3 / TB3
-        await Assert.That(atr.Ifsc).IsEqualTo(0x7C);
-        await Assert.That(atr.Bwi).IsEqualTo(4);
-        await Assert.That(atr.Cwi).IsEqualTo(5);
-        await Assert.That(atr.Crc).IsFalse();
-        await Assert.That(atr.Inverse).IsFalse();
+        Assert.AreEqual(0x7C, atr.Ifsc);
+        Assert.AreEqual(4, atr.Bwi);
+        Assert.AreEqual(5, atr.Cwi);
+        Assert.IsFalse(atr.Crc);
+        Assert.IsFalse(atr.Inverse);
     }
 
-    [Test]
-    public async Task T0_だけのカードと既定値()
+    [TestMethod]
+    public void T0_だけのカードと既定値()
     {
         // TA1 も TD1 も無い。歴史バイト 2 つ、TCK は無い
         var atr = Atr.Parse(Convert.FromHexString("3B021450"));
-        await Assert.That(atr.T1).IsFalse();
-        await Assert.That(atr.FiDi).IsEqualTo((byte)0x11);
-        await Assert.That(atr.Ifsc).IsEqualTo(32);
-        await Assert.That(atr.Specific).IsFalse();
+        Assert.IsFalse(atr.T1);
+        Assert.AreEqual((byte)0x11, atr.FiDi);
+        Assert.AreEqual(32, atr.Ifsc);
+        Assert.IsFalse(atr.Specific);
     }
 
-    [Test]
-    public async Task 壊れた_ATR_は例外にする()
+    [TestMethod]
+    public void 壊れた_ATR_は例外にする()
     {
         var badTck = (byte[])BcasAtr.Clone();
         badTck[^1] ^= 1;
-        await Assert.That(Assert.Throws<IOException>(() => Atr.Parse(badTck)).Message).Contains("TCK");
-        await Assert.That(Assert.Throws<IOException>(() => Atr.Parse(BcasAtr.AsSpan(0, 8))).Message).Contains("切れて");
+        Assert.Contains("TCK", Assert.Throws<IOException>(() => Atr.Parse(badTck)).Message);
+        Assert.Contains("切れて", Assert.Throws<IOException>(() => Atr.Parse(BcasAtr.AsSpan(0, 8))).Message);
         Assert.Throws<IOException>(() => Atr.Parse(Convert.FromHexString("3A00")));
     }
 
-    [Test]
-    public async Task 一往復で番号が進む()
+    [TestMethod]
+    public void 一往復で番号が進む()
     {
         var script = new Script(
             (I(0, false, "90320000"), I(0, false, "019000")),
             (I(1, false, "90340000"), I(1, false, "029000")));
         var t1 = new T1Protocol(WithIfsc(0x7C), script.Exchange);
-        await Assert.That(Convert.ToHexString(t1.Transmit(Convert.FromHexString("90320000")))).IsEqualTo("019000");
-        await Assert.That(Convert.ToHexString(t1.Transmit(Convert.FromHexString("90340000")))).IsEqualTo("029000");
-        await Assert.That(script.Done).IsTrue();
+        Assert.AreEqual("019000", Convert.ToHexString(t1.Transmit(Convert.FromHexString("90320000"))));
+        Assert.AreEqual("029000", Convert.ToHexString(t1.Transmit(Convert.FromHexString("90340000"))));
+        Assert.IsTrue(script.Done);
     }
 
-    [Test]
-    public async Task 送る側の連結()
+    [TestMethod]
+    public void 送る側の連結()
     {
         // IFSC 4 で 10 バイト → 4 / 4 / 2。カードは R(次の番号) で続きを求める
         var script = new Script(
@@ -96,24 +97,24 @@ public class T1Tests
             (I(1, true, "04050607"), R(0)),
             (I(0, false, "0809"), I(0, false, "9000")));
         var t1 = new T1Protocol(WithIfsc(4), script.Exchange);
-        await Assert.That(Convert.ToHexString(t1.Transmit(Convert.FromHexString("00010203040506070809")))).IsEqualTo("9000");
-        await Assert.That(script.Done).IsTrue();
+        Assert.AreEqual("9000", Convert.ToHexString(t1.Transmit(Convert.FromHexString("00010203040506070809"))));
+        Assert.IsTrue(script.Done);
     }
 
-    [Test]
-    public async Task 受ける側の連結()
+    [TestMethod]
+    public void 受ける側の連結()
     {
         var script = new Script(
             (I(0, false, "90340000"), I(0, true, "AABB")),
             (R(1), I(1, true, "CCDD")),
             (R(0), I(0, false, "9000")));
         var t1 = new T1Protocol(WithIfsc(0x7C), script.Exchange);
-        await Assert.That(Convert.ToHexString(t1.Transmit(Convert.FromHexString("90340000")))).IsEqualTo("AABBCCDD9000");
-        await Assert.That(script.Done).IsTrue();
+        Assert.AreEqual("AABBCCDD9000", Convert.ToHexString(t1.Transmit(Convert.FromHexString("90340000"))));
+        Assert.IsTrue(script.Done);
     }
 
-    [Test]
-    public async Task 応答が無い_化けたときは_R_ブロックでリクエストし直す()
+    [TestMethod]
+    public void 応答が無い_化けたときは_R_ブロックでリクエストし直す()
     {
         var garbled = I(0, false, "9000");
         garbled[^1] ^= 0xFF;
@@ -125,12 +126,12 @@ public class T1Tests
             // LRC が合わない → R(0, EDC 誤り)。カードは応答を送り直す
             (R(0, 1), I(0, false, "9000")));
         var t1 = new T1Protocol(WithIfsc(0x7C), script.Exchange);
-        await Assert.That(Convert.ToHexString(t1.Transmit(Convert.FromHexString("0102")))).IsEqualTo("9000");
-        await Assert.That(script.Done).IsTrue();
+        Assert.AreEqual("9000", Convert.ToHexString(t1.Transmit(Convert.FromHexString("0102"))));
+        Assert.IsTrue(script.Done);
     }
 
-    [Test]
-    public async Task 化け続けたら例外にする()
+    [TestMethod]
+    public void 化け続けたら例外にする()
     {
         var script = new Script(
             (I(0, false, "01"), null),
@@ -139,35 +140,35 @@ public class T1Tests
             (R(0, 2), null));
         var t1 = new T1Protocol(WithIfsc(0x7C), script.Exchange);
         Assert.Throws<IOException>(() => t1.Transmit([0x01]));
-        await Assert.That(script.Done).IsTrue();
+        Assert.IsTrue(script.Done);
     }
 
-    [Test]
-    public async Task WTX_に応答して次の待ちを延ばす()
+    [TestMethod]
+    public void WTX_に応答して次の待ちを延ばす()
     {
         var script = new Script(
             (I(0, false, "01"), S(0x03, "05")),
             (S(0x23, "05"), I(0, false, "9000")));
         var t1 = new T1Protocol(WithIfsc(0x7C), script.Exchange);
-        await Assert.That(Convert.ToHexString(t1.Transmit([0x01]))).IsEqualTo("9000");
+        Assert.AreEqual("9000", Convert.ToHexString(t1.Transmit([0x01])));
         // 倍率は WTX の応答を送るときに XfrBlock の bBWI に載せる
-        await Assert.That(script.Wtx).IsEquivalentTo([(byte)0, (byte)5]);
+        Assert.AreSequenceEqual([(byte)0, (byte)5], script.Wtx, SequenceOrder.InAnyOrder);
     }
 
     /// <summary>**待ちの延長を求め続けるカードで永久に返らない**、を塞いである</summary>
-    [Test]
-    public async Task WTX_を求め続けるカードは打ち切る()
+    [TestMethod]
+    public void WTX_を求め続けるカードは打ち切る()
     {
         var steps = new List<(byte[], byte[]?)> { (I(0, false, "01"), S(0x03, "05")) };
         for (var i = 0; i < 16; i++) steps.Add((S(0x23, "05"), S(0x03, "05")));
         var script = new Script([.. steps]);
         var t1 = new T1Protocol(WithIfsc(0x7C), script.Exchange);
-        await Assert.That(Assert.Throws<IOException>(() => t1.Transmit([0x01])).Message).Contains("求め続けます");
-        await Assert.That(script.Done).IsTrue();
+        Assert.Contains("求め続けます", Assert.Throws<IOException>(() => t1.Transmit([0x01])).Message);
+        Assert.IsTrue(script.Done);
     }
 
-    [Test]
-    public async Task カードからの_IFS_要求で送る長さが変わる()
+    [TestMethod]
+    public void カードからの_IFS_要求で送る長さが変わる()
     {
         var script = new Script(
             (I(0, true, "0001"), S(0x01, "04")),
@@ -175,12 +176,12 @@ public class T1Tests
             (S(0x21, "04"), R(1)),
             (I(1, false, "020304"), I(0, false, "9000")));
         var t1 = new T1Protocol(WithIfsc(2), script.Exchange);
-        await Assert.That(Convert.ToHexString(t1.Transmit(Convert.FromHexString("0001020304")))).IsEqualTo("9000");
-        await Assert.That(t1.Ifsc).IsEqualTo(4);
+        Assert.AreEqual("9000", Convert.ToHexString(t1.Transmit(Convert.FromHexString("0001020304"))));
+        Assert.AreEqual(4, t1.Ifsc);
     }
 
-    [Test]
-    public async Task IFSD_を上げる()
+    [TestMethod]
+    public void IFSD_を上げる()
     {
         var script = new Script(
             (S(0x01, "FE"), S(0x21, "FE")),
@@ -188,12 +189,12 @@ public class T1Tests
             (I(0, false, "01"), I(0, false, new string('A', 196) + "9000")));
         var t1 = new T1Protocol(WithIfsc(0x7C), script.Exchange);
         t1.NegotiateIfsd(254);
-        await Assert.That(t1.Ifsd).IsEqualTo(254);
-        await Assert.That(t1.Transmit([0x01]).Length).IsEqualTo(100);
+        Assert.AreEqual(254, t1.Ifsd);
+        Assert.AreEqual(100, t1.Transmit([0x01]).Length);
     }
 
-    [Test]
-    public async Task IFS_に応答しないカードは既定のまま()
+    [TestMethod]
+    public void IFS_に応答しないカードは既定のまま()
     {
         var script = new Script(
             (S(0x01, "FE"), null),
@@ -202,14 +203,14 @@ public class T1Tests
             (S(0x01, "FE"), null));
         var t1 = new T1Protocol(WithIfsc(0x7C), script.Exchange);
         t1.NegotiateIfsd(254);
-        await Assert.That(t1.Ifsd).IsEqualTo(32);
+        Assert.AreEqual(32, t1.Ifsd);
     }
 
-    [Test]
-    public async Task CRC_のカードは断る()
+    [TestMethod]
+    public void CRC_のカードは断る()
     {
         Assert.Throws<IOException>(() => new T1Protocol(Atr.Parse(BcasAtr) with { Crc = true }, (_, _) => null));
         // 誤りの検出は LRC (NAD・PCB・LEN・INF の XOR を最後に付ける)
-        await Assert.That(Convert.ToHexString(T1Protocol.Block(0x40, [0x90]))).IsEqualTo("00400190D1");
+        Assert.AreEqual("00400190D1", Convert.ToHexString(T1Protocol.Block(0x40, [0x90])));
     }
 }

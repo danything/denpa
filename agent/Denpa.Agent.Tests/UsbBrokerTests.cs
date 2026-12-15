@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text;
-using TUnit.Core.Enums;
 
 namespace Denpa.Agent.Tests;
 
@@ -11,8 +10,9 @@ namespace Denpa.Agent.Tests;
  * SCM_RIGHTS で送る。memfd は usbfs ではないので、ポートの名前は名前から作る側 (CONNINFO_EX が使えないカーネルと同じ) になり、
  * インターフェースの確保 (USBDEVFS_CLAIMINTERFACE) は断られる。確かめるのは、その手前まで (受け取る・並べる・dup して先頭から読む)
  */
-[RunOn(OS.Linux)]
+[OSCondition(OperatingSystems.Linux)]
 [SupportedOSPlatform("linux")]
+[TestClass]
 public sealed partial class UsbBrokerTests
 {
     /// <summary>エージェントの側。待ち受けて、changed を数える</summary>
@@ -125,33 +125,33 @@ public sealed partial class UsbBrokerTests
 
     private const string Reader = """[{"config":1,"number":0,"class":11}]""";
 
-    [Test]
-    public async Task 待ち受けるソケットは持ち主だけが読み書きでき_止めると消える()
+    [TestMethod]
+    public void 待ち受けるソケットは持ち主だけが読み書きでき_止めると消える()
     {
         string path;
         using (var agent = new Agent())
         {
             path = agent.Path;
             using var app = App.Connect(agent.Path);
-            await Assert.That(File.GetUnixFileMode(agent.Path)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            Assert.AreEqual(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(agent.Path));
         }
-        await Assert.That(File.Exists(path)).IsFalse();
+        Assert.IsFalse(File.Exists(path));
     }
 
-    [Test]
+    [TestMethod]
     public async Task synced_を受けたら探し直してもらい_何も受け取っていなければ一覧は空()
     {
         using var agent = new Agent();
         using var app = App.Connect(agent.Path);
         app.Send("""{"type":"synced"}""");
         await agent.Changed();
-        await Assert.That(agent.Host.List([new UsbId(0x0511, 0x0045)])).IsEmpty();
-        await Assert.That(agent.Host.Readers()).IsEmpty();
-        await Assert.That(agent.Host.Peek("1-2")).IsNull();
-        await Assert.That(agent.Host.PowerCycle).IsNull();
+        Assert.IsEmpty(agent.Host.List([new UsbId(0x0511, 0x0045)]));
+        Assert.IsEmpty(agent.Host.Readers());
+        Assert.IsNull(agent.Host.Peek("1-2"));
+        Assert.IsNull(agent.Host.PowerCycle);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 受け取った機材はポートの名前の順に並び_CCID_のものはリーダーにも並ぶ()
     {
         using var agent = new Agent();
@@ -161,25 +161,25 @@ public sealed partial class UsbBrokerTests
         app.Send("""{"type":"synced"}""");
         await agent.Changed();
         // synced の前の attached では探し直さない
-        await Assert.That(agent.Pending).IsEqualTo(0);
+        Assert.AreEqual(0, agent.Pending);
 
         var found = agent.Host.List([new UsbId(0x0511, 0x0045), new UsbId(0x08e6, 0x3437)]);
-        await Assert.That(string.Join(" ", found.Select(item => item.Port))).IsEqualTo("001-003 001-007");
-        await Assert.That(agent.Host.List([new UsbId(0x0511, 0x0045)]).Single().Port).IsEqualTo("001-007");
+        Assert.AreEqual("001-003 001-007", string.Join(" ", found.Select(item => item.Port)));
+        Assert.AreEqual("001-007", agent.Host.List([new UsbId(0x0511, 0x0045)]).Single().Port);
 
         var tuner = agent.Host.Peek("001-007")!;
-        await Assert.That(tuner.Serial).IsEqualTo("ABC123");
-        await Assert.That(tuner.Driver).IsNull();
-        await Assert.That(tuner.Interfaces).IsEmpty();
+        Assert.AreEqual("ABC123", tuner.Serial);
+        Assert.IsNull(tuner.Driver);
+        Assert.IsEmpty(tuner.Interfaces);
 
         var readers = agent.Host.Readers();
-        await Assert.That(readers.Select(item => item.Port)).IsEquivalentTo(["001-003"]);
-        await Assert.That(readers[0].Interfaces.Single()).IsEqualTo((1, 0, 11));
+        Assert.AreSequenceEqual(["001-003"], readers.Select(item => item.Port), SequenceOrder.InAnyOrder);
+        Assert.AreEqual((1, 0, 11), readers[0].Interfaces.Single());
         var candidates = Ccid.Find(agent.Host)!;
-        await Assert.That(candidates.Single().Name).IsEqualTo("Gemalto PC Twin Reader (usb 001-003)");
+        Assert.AreEqual("Gemalto PC Twin Reader (usb 001-003)", candidates.Single().Name);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 開くときは受け取った_fd_を複製して先頭から読み_ID_を確かめてから確保する()
     {
         using var agent = new Agent();
@@ -191,24 +191,24 @@ public sealed partial class UsbBrokerTests
 
         // ID が違えば確保の手前で断る。memfd の位置は末尾なので、先頭を読めているのは pread で 0 から読んだから
         var other = Assert.Throws<IOException>(() => agent.Host.Open("002-004", 0x0511, 0x0046));
-        await Assert.That(other.Message).Contains("別の機材になっています (0511:0045)");
+        Assert.Contains("別の機材になっています (0511:0045)", other.Message);
         // ID が合えば確保に進む。memfd は usbfs ではないので、そこで断られる
         var claim = Assert.Throws<IOException>(() => agent.Host.Open("002-004", 0x0511, 0x0045));
-        await Assert.That(claim.Message).Contains("インターフェースを確保できません");
+        Assert.Contains("インターフェースを確保できません", claim.Message);
         // 何度開いても、受け取った fd は閉じない
         var again = Assert.Throws<IOException>(() => agent.Host.Open("002-004", 0x0511, 0x0045));
-        await Assert.That(again.Message).Contains("インターフェースを確保できません");
+        Assert.Contains("インターフェースを確保できません", again.Message);
 
         var ccid = Assert.Throws<IOException>(() => agent.Host.OpenCcid("002-005", 0x08e6, 0x3437, 1, 0));
-        await Assert.That(ccid.Message).Contains("カードリーダーのインターフェースを確保できません");
+        Assert.Contains("カードリーダーのインターフェースを確保できません", ccid.Message);
         var missing = Assert.Throws<IOException>(() => agent.Host.OpenCcid("002-005", 0x08e6, 0x3437, 2, 0));
-        await Assert.That(missing.Message).Contains("CCID のインターフェース 0 が見当たりません");
+        Assert.Contains("CCID のインターフェース 0 が見当たりません", missing.Message);
 
         var gone = Assert.Throws<IOException>(() => agent.Host.Open("2-1", 0x0511, 0x0045));
-        await Assert.That(gone.Message).Contains("USB のポート 2-1 に機材がありません");
+        Assert.Contains("USB のポート 2-1 に機材がありません", gone.Message);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 子プロセスには受け取った_fd_の複製をポートの順に継がせ_起動し終えたら複製を閉じる()
     {
         using var agent = new Agent();
@@ -225,22 +225,21 @@ public sealed partial class UsbBrokerTests
             numbers = [.. fds];
             return ["-c", string.Join("; ", fds.Select(fd => $"readlink /proc/self/fd/{fd}"))];
         }, () => agent.Host.Lend(["003-005", "003-004"]));
-        await Assert.That(numbers.All(fd => fd > 2)).IsTrue();
-        var output = await child.StandardOutput.ReadToEndAsync();
-        await child.WaitForExitAsync();
-        await Assert.That(output.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            .IsEquivalentTo(new[] { "/memfd:second (deleted)", "/memfd:first (deleted)" });
+        Assert.IsTrue(numbers.All(fd => fd > 2));
+        var output = await child.StandardOutput.ReadToEndAsync(TestContext.CancellationToken);
+        await child.WaitForExitAsync(TestContext.CancellationToken);
+        Assert.AreSequenceEqual(new[] { "/memfd:second (deleted)", "/memfd:first (deleted)" }, output.Split('\n', StringSplitOptions.RemoveEmptyEntries), SequenceOrder.InAnyOrder);
         // こちらの複製は閉じた (子プロセスの写しは子が持つ)。受け取った fd はそのまま
         // (番号はほかのテストの fd に使い回されることがあるので、指す先で見る)
-        await Assert.That(numbers.Select(fd => new FileInfo($"/proc/self/fd/{fd}").LinkTarget)
-            .Any(target => target is "/memfd:first (deleted)" or "/memfd:second (deleted)")).IsFalse();
-        await Assert.That(agent.Host.Peek("003-004")).IsNotNull();
+        Assert.IsFalse(numbers.Select(fd => new FileInfo($"/proc/self/fd/{fd}").LinkTarget)
+            .Any(target => target is "/memfd:first (deleted)" or "/memfd:second (deleted)"));
+        Assert.IsNotNull(agent.Host.Peek("003-004"));
 
         var gone = Assert.Throws<IOException>(() => agent.Host.Lend(["003-004", "9-9"]));
-        await Assert.That(gone.Message).Contains("USB のポート 9-9 に機材がありません");
+        Assert.Contains("USB のポート 9-9 に機材がありません", gone.Message);
     }
 
-    [Test]
+    [TestMethod]
     public async Task detached_を受けたら表から消し_探し直してもらう()
     {
         using var agent = new Agent();
@@ -248,20 +247,20 @@ public sealed partial class UsbBrokerTests
         Attach(app, "/dev/bus/usb/001/004", 0x0511, 0x0045, DeviceDescriptor(0x0511, 0x0045));
         app.Send("""{"type":"synced"}""");
         await agent.Changed();
-        await Assert.That(agent.Host.Peek("001-004")).IsNotNull();
+        Assert.IsNotNull(agent.Host.Peek("001-004"));
 
         app.Send("""{"type":"detached","name":"/dev/bus/usb/001/004"}""");
         await agent.Changed();
-        await Assert.That(agent.Host.Peek("001-004")).IsNull();
-        await Assert.That(agent.Host.List([new UsbId(0x0511, 0x0045)])).IsEmpty();
+        Assert.IsNull(agent.Host.Peek("001-004"));
+        Assert.IsEmpty(agent.Host.List([new UsbId(0x0511, 0x0045)]));
 
         // synced のあとに挿されたものは、受けたときに探し直してもらう
         Attach(app, "/dev/bus/usb/001/009", 0x0511, 0x0045, DeviceDescriptor(0x0511, 0x0045));
         await agent.Changed();
-        await Assert.That(agent.Host.Peek("001-009")).IsNotNull();
+        Assert.IsNotNull(agent.Host.Peek("001-009"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 繋ぎ直したら前の接続で受け取った機材を捨て_synced_まで待つ()
     {
         using var agent = new Agent();
@@ -272,17 +271,17 @@ public sealed partial class UsbBrokerTests
             await agent.Changed();
         }
         // 切れただけでは捨てない (アプリが終了しても、受け取った fd は使える)
-        await Task.Delay(500);
-        await Assert.That(agent.Host.Peek("001-004")).IsNotNull();
+        await Task.Delay(500, TestContext.CancellationToken);
+        Assert.IsNotNull(agent.Host.Peek("001-004"));
 
         using var second = App.Connect(agent.Path);
         Attach(second, "/dev/bus/usb/001/005", 0x0511, 0x0045, DeviceDescriptor(0x0511, 0x0045));
         second.Send("""{"type":"synced"}""");
         await agent.Changed();
-        await Assert.That(agent.Host.List([new UsbId(0x0511, 0x0045)]).Select(item => item.Port)).IsEquivalentTo(["001-005"]);
+        Assert.AreSequenceEqual(["001-005"], agent.Host.List([new UsbId(0x0511, 0x0045)]).Select(item => item.Port), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
+    [TestMethod]
     public async Task fd_の付いていない_attached_と読めない行は捨てて続ける()
     {
         using var agent = new Agent();
@@ -296,22 +295,22 @@ public sealed partial class UsbBrokerTests
         Attach(app, "/dev/bus/usb/001/005", 0x0511, 0x0045, DeviceDescriptor(0x0511, 0x0045));
         app.Send("""{"type":"synced"}""");
         await agent.Changed();
-        await Assert.That(agent.Host.List([new UsbId(0x0511, 0x0045)]).Select(item => item.Port)).IsEquivalentTo(["001-005"]);
+        Assert.AreSequenceEqual(["001-005"], agent.Host.List([new UsbId(0x0511, 0x0045)]).Select(item => item.Port), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task ポートの名前は_CONNINFO_EX_のバスとハブのポートの並びから作り_使えなければアプリの側の名前から作る()
+    [TestMethod]
+    public void ポートの名前は_CONNINFO_EX_のバスとハブのポートの並びから作り_使えなければアプリの側の名前から作る()
     {
-        await Assert.That(BrokerUsbHost.PortName(1, [2])).IsEqualTo("1-2");
-        await Assert.That(BrokerUsbHost.PortName(3, [1, 4, 2])).IsEqualTo("3-1.4.2");
-        await Assert.That(BrokerUsbHost.PortName(1, [])).IsNull();
-        await Assert.That(BrokerUsbHost.PortName(0, [1])).IsNull();
-        await Assert.That(BrokerUsbHost.FallbackPort("/dev/bus/usb/001/004")).IsEqualTo("001-004");
-        await Assert.That(UsbSysfs.IsPort("001-004")).IsTrue();
-        await Assert.That(BrokerUsbHost.FallbackPort("/dev/bus/usb/1/4")).IsNull();
-        await Assert.That(BrokerUsbHost.FallbackPort("/dev/bus/usb/001/004/x")).IsNull();
-        await Assert.That(Unsafe.SizeOf<BrokerUsbHost.ConnectionInfo>()).IsEqualTo(24);
-        await Assert.That(Unsafe.SizeOf<BrokerUsbHost.MessageHeader>()).IsEqualTo(56);
+        Assert.AreEqual("1-2", BrokerUsbHost.PortName(1, [2]));
+        Assert.AreEqual("3-1.4.2", BrokerUsbHost.PortName(3, [1, 4, 2]));
+        Assert.IsNull(BrokerUsbHost.PortName(1, []));
+        Assert.IsNull(BrokerUsbHost.PortName(0, [1]));
+        Assert.AreEqual("001-004", BrokerUsbHost.FallbackPort("/dev/bus/usb/001/004"));
+        Assert.IsTrue(UsbSysfs.IsPort("001-004"));
+        Assert.IsNull(BrokerUsbHost.FallbackPort("/dev/bus/usb/1/4"));
+        Assert.IsNull(BrokerUsbHost.FallbackPort("/dev/bus/usb/001/004/x"));
+        Assert.AreEqual(24, Unsafe.SizeOf<BrokerUsbHost.ConnectionInfo>());
+        Assert.AreEqual(56, Unsafe.SizeOf<BrokerUsbHost.MessageHeader>());
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -360,4 +359,6 @@ public sealed partial class UsbBrokerTests
         [LibraryImport("libc", EntryPoint = "close")]
         public static partial int Close(int fd);
     }
+
+    public TestContext TestContext { get; set; }
 }

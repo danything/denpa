@@ -36,6 +36,7 @@ internal static class TlvFake
 /*
  * カードが無くても TLV から分かること (TlvObservation.cs)。録画の 1,082 単位 (SplitTlvFake.Capture) と、組み立てた MMT-SI で確かめる
  */
+[TestClass]
 public class TlvObservationTests
 {
     private static TlvObservation Observe(IEnumerable<byte[]> packets)
@@ -48,29 +49,29 @@ public class TlvObservationTests
     /// <summary>録画の単位を組み立てた TLV パケット</summary>
     private static List<byte[]> Captured() => SplitTlvFake.Assemble(new SplitTlv(), SplitTlvFake.Chunk(SplitTlvFake.Capture()));
 
-    [Test]
-    public async Task 録画の_MPT_から_CA_system_id_と_ECM_の_packet_id_を読み_ECM_を取っておく()
+    [TestMethod]
+    public void 録画の_MPT_から_CA_system_id_と_ECM_の_packet_id_を読み_ECM_を取っておく()
     {
         var observation = Observe(Captured());
 
-        await Assert.That(observation.AccessControl.ToList()).IsEquivalentTo(new List<(int, int)> { (0x0005, 0xFFF1) });
+        Assert.AreSequenceEqual(new List<(int, int)> { (0x0005, 0xFFF1) }, observation.AccessControl.ToList(), SequenceOrder.InAnyOrder);
         var ecm = observation.Ecm;
-        await Assert.That(ecm).IsNotNull();
-        await Assert.That(ecm!.Value.Pid).IsEqualTo(0xFFF1);
-        await Assert.That(ecm.Value.Section[0]).IsEqualTo((byte)0x82);
-        await Assert.That(ecm.Value.Section.Length).IsEqualTo(160);
-        await Assert.That(Descrambler.Crc32(ecm.Value.Section)).IsEqualTo(0u);
+        Assert.IsNotNull(ecm);
+        Assert.AreEqual(0xFFF1, ecm!.Value.Pid);
+        Assert.AreEqual((byte)0x82, ecm.Value.Section[0]);
+        Assert.AreEqual(160, ecm.Value.Section.Length);
+        Assert.AreEqual(0u, Descrambler.Crc32(ecm.Value.Section));
         var lines = observation.Describe().ToList();
-        await Assert.That(lines).Contains("MPT  package 0x00A1  CA_system_id 0x0005 ECM 0xFFF1  アセット hev1 0xF100 mp4a 0xF110 stpp 0xF130");
+        Assert.Contains("MPT  package 0x00A1  CA_system_id 0x0005 ECM 0xFFF1  アセット hev1 0xF100 mp4a 0xF110 stpp 0xF130", lines);
         // 映像 (0xF100) はどれも奇数の鍵でスクランブルされている
         var video = lines.Single(line => line.StartsWith("MMTP 0xF100 hev1  MPU ", StringComparison.Ordinal));
-        await Assert.That(video).Contains("スクランブル なし 0・偶数 0・奇数 ");
-        await Assert.That(video.Contains("予約の値", StringComparison.Ordinal)).IsFalse();
-        await Assert.That(Count(video, "・奇数 ")).IsGreaterThan(0L);
+        Assert.Contains("スクランブル なし 0・偶数 0・奇数 ", video);
+        Assert.IsFalse(video.Contains("予約の値", StringComparison.Ordinal));
+        Assert.IsGreaterThan(0L, Count(video, "・奇数 "));
         // 信号 (PA メッセージ) はスクランブルされていない
         var signalling = lines.Single(line => line.StartsWith("MMTP 0xFF01 ", StringComparison.Ordinal));
-        await Assert.That(Count(signalling, "スクランブル なし ")).IsGreaterThan(0L);
-        await Assert.That(lines).Contains("ECM 0xFFF1  table_id 0x82 1 セクション (長さ 160)");
+        Assert.IsGreaterThan(0L, Count(signalling, "スクランブル なし "));
+        Assert.Contains("ECM 0xFFF1  table_id 0x82 1 セクション (長さ 160)", lines);
     }
 
     /// <summary><paramref name="line"/> の中で <paramref name="label"/> のすぐあとに続く数</summary>
@@ -82,8 +83,8 @@ public class TlvObservationTests
         return long.Parse(line[at..end], System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    [Test]
-    public async Task バイト列をどこで切って渡しても同じに読み_先頭の食い違いは読み飛ばす()
+    [TestMethod]
+    public void バイト列をどこで切って渡しても同じに読み_先頭の食い違いは読み飛ばす()
     {
         var packets = Captured();
         var whole = Observe(packets).Describe().ToList();
@@ -98,12 +99,12 @@ public class TlvObservationTests
         }
 
         var lines = observation.Describe().ToList();
-        await Assert.That(lines[0]).IsEqualTo(whole[0] + "  読み飛ばしたバイト 3");
-        await Assert.That(lines.Skip(1)).IsEquivalentTo(whole.Skip(1));
+        Assert.AreEqual(whole[0] + "  読み飛ばしたバイト 3", lines[0]);
+        Assert.AreSequenceEqual(whole.Skip(1), lines.Skip(1), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task TLV_NIT_と_MH_SDT_と_MH_EIT_が読めるかを出す()
+    [TestMethod]
+    public void TLV_NIT_と_MH_SDT_と_MH_EIT_が読めるかを出す()
     {
         // TLV-NIT: network_id 0x000B、ネットワーク名記述子 (0x40)。TLV ストリームの並びは空
         var name = TlvFake.Utf8("高度ＢＳデジタル放送");
@@ -122,23 +123,23 @@ public class TlvObservationTests
 
         var lines = Observe([nit, sdt, eit]).Describe().ToList();
 
-        await Assert.That(lines).Contains("TLV-NIT  読めます  network_id 0x000B「高度ＢＳデジタル放送」  1 セクション");
-        await Assert.That(lines).Contains("MH-SDT  読めます  自 TLV ストリーム 0・ほか 1 セクション  0x0097「ＢＳ朝日　４Ｋ」 (ほか) free_CA_mode 0");
-        await Assert.That(lines).Contains("MH-EIT  読めます  1 セクション  局 0x00A1「🈑報道１９３０」");
-        await Assert.That(lines).Contains("MPT  来ていません");
+        Assert.Contains("TLV-NIT  読めます  network_id 0x000B「高度ＢＳデジタル放送」  1 セクション", lines);
+        Assert.Contains("MH-SDT  読めます  自 TLV ストリーム 0・ほか 1 セクション  0x0097「ＢＳ朝日　４Ｋ」 (ほか) free_CA_mode 0", lines);
+        Assert.Contains("MH-EIT  読めます  1 セクション  局 0x00A1「🈑報道１９３０」", lines);
+        Assert.Contains("MPT  来ていません", lines);
     }
 
-    [Test]
-    public async Task CRC_の合わない_MH_EIT_は読めたとしない()
+    [TestMethod]
+    public void CRC_の合わない_MH_EIT_は読めたとしない()
     {
         var section = TlvFake.Section(0x8B, 0x00A1, [0xB1, 0x11, 0x00, 0x0B, 0x00, 0x8B]);
         section[^1] ^= 0x01;
 
         var lines = Observe([TlvFake.M2(0x8000, section)]).Describe().ToList();
 
-        await Assert.That(lines).Contains("MH-EIT  CRC が合いません (1 セクション)");
-        await Assert.That(lines).Contains("MH-SDT  来ていません");
-        await Assert.That(lines).Contains("TLV-NIT  来ていません");
+        Assert.Contains("MH-EIT  CRC が合いません (1 セクション)", lines);
+        Assert.Contains("MH-SDT  来ていません", lines);
+        Assert.Contains("TLV-NIT  来ていません", lines);
     }
 
     /// <summary>ECM を受け取って、決めた返り値を返すカード</summary>
@@ -159,30 +160,30 @@ public class TlvObservationTests
         public int Emm(ReadOnlySpan<byte> payload) => throw new NotSupportedException();
     }
 
-    [Test]
-    public async Task ECM_の試験は_B25_と同じ切り方で_ECM_をカードに渡し_鍵を返したかを出す()
+    [TestMethod]
+    public void ECM_の試験は_B25_と同じ切り方で_ECM_をカードに渡し_鍵を返したかを出す()
     {
         var observation = Observe(Captured());
         var section = observation.Ecm!.Value.Section;
 
         var refused = new FakeCard(0xA102);
         var lines = Probe.EcmTestLines(observation, refused).ToList();
-        await Assert.That(refused.Asked!.AsSpan().SequenceEqual(section.AsSpan(8, section.Length - 12))).IsTrue();
-        await Assert.That(lines[0]).IsEqualTo("ECM の試験: packet_id 0xFFF1 の ECM (table_id 0x82、160 バイト。カードに渡すのは 148 バイト) をカードに渡します");
-        await Assert.That(lines[1]).IsEqualTo("ECM の試験: カードの CA_system_id 0x0005。カードが鍵を返しません (0xA102)");
+        Assert.IsTrue(refused.Asked!.AsSpan().SequenceEqual(section.AsSpan(8, section.Length - 12)));
+        Assert.AreEqual("ECM の試験: packet_id 0xFFF1 の ECM (table_id 0x82、160 バイト。カードに渡すのは 148 バイト) をカードに渡します", lines[0]);
+        Assert.AreEqual("ECM の試験: カードの CA_system_id 0x0005。カードが鍵を返しません (0xA102)", lines[1]);
 
         var entitled = Probe.EcmTestLines(observation, new FakeCard(0x0200)).ToList();
-        await Assert.That(entitled[1]).Contains("カードが鍵を返しました (0x0200)");
+        Assert.Contains("カードが鍵を返しました (0x0200)", entitled[1]);
     }
 
-    [Test]
-    public async Task ECM_が来ていなければ_カードに渡さない()
+    [TestMethod]
+    public void ECM_が来ていなければ_カードに渡さない()
     {
         var card = new FakeCard(0x0200);
 
         var lines = Probe.EcmTestLines(new TlvObservation(), card).ToList();
 
-        await Assert.That(card.Asked).IsNull();
-        await Assert.That(lines).IsEquivalentTo(new List<string> { "ECM の試験: MPT のアクセス制御記述子が来なかったため、ECM の packet_id が分かりません" });
+        Assert.IsNull(card.Asked);
+        Assert.AreSequenceEqual(new List<string> { "ECM の試験: MPT のアクセス制御記述子が来なかったため、ECM の packet_id が分かりません" }, lines, SequenceOrder.InAnyOrder);
     }
 }

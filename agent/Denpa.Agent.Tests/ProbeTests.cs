@@ -8,14 +8,15 @@ namespace Denpa.Agent.Tests;
  *
  * **戻らなくなったら時間切れで失敗にする。** 各テストは最初に `await Task.Yield()` する
  */
-[Timeout(30_000)]
+[TestClass]
 public class ProbeTests
 {
     /*
      * `--tune` は TS が来なくても `--seconds` で戻る。読み出し側 (DeviceStream) は TS が来ない間は戻らないので、
      * 決めた時間で読み出しを抜ける合図を渡している (Probe.Measure)
      */
-    [Test]
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
     public async Task tune_は_TS_が来なくても決めた時間で戻る()
     {
         await Task.Yield();
@@ -26,31 +27,32 @@ public class ProbeTests
         var decodedMs = Probe.Measure(stream, "T27", null, TimeSpan.FromSeconds(1));
         clock.Stop();
 
-        await Assert.That(decodedMs).IsNull();
+        Assert.IsNull(decodedMs);
         // 読み出し側は 200 ms ごとに合図を確かめる
-        await Assert.That(clock.ElapsedMilliseconds >= 1000 && clock.ElapsedMilliseconds < 2000).IsTrue()
-            .Because($"{clock.ElapsedMilliseconds} ms かかった");
+        Assert.IsTrue(clock.ElapsedMilliseconds >= 1000 && clock.ElapsedMilliseconds < 2000, message: $"{clock.ElapsedMilliseconds} ms かかった");
     }
 
     /*
      * `--tune` の Mbps は、`--dt295-probe` と同じく最初の読み出しから最後の読み出しまでで割る。
      * 最初の TS が遅れても、決めた秒数で割ったときのように少なく出ない
      */
-    [Test]
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
     public async Task tune_の_Mbps_は最初の読み出しから最後の読み出しまでで割る()
     {
         await Task.Yield();
         // 最初の読み出し 1 MB のあと、2 秒で 5 MB 読んだ (20 Mbps)。決めた秒数 (たとえば 10 秒) には左右されない
-        await Assert.That(Probe.Rate(6_000_000, 1_000_000, TimeSpan.FromSeconds(2))).IsEqualTo(20.0);
+        Assert.AreEqual(20.0, Probe.Rate(6_000_000, 1_000_000, TimeSpan.FromSeconds(2)));
         // 読み出しが 1 回だけなら測れない
-        await Assert.That(Probe.Rate(1_000_000, 1_000_000, TimeSpan.Zero)).IsNull();
+        Assert.IsNull(Probe.Rate(1_000_000, 1_000_000, TimeSpan.Zero));
     }
 
     /*
      * `--dt295-probe --trace` は、機材への読み書きを 1 行ずつ渡す (Dt295NativeDevice.Acquire の trace)。
      * 開くときの読み書き (窓の切り替え・レジスタの読み書き) が届けばよい
      */
-    [Test]
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
     public async Task dt295_probe_の_trace_は機材を開くときの読み書きを_1_行ずつ渡す()
     {
         await Task.Yield();
@@ -60,7 +62,7 @@ public class ProbeTests
         var device = Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000, trace: lines.Add);
         try
         {
-            await Assert.That(device.Faulted).IsFalse();
+            Assert.IsFalse(device.Faulted);
         }
         finally
         {
@@ -68,25 +70,26 @@ public class ProbeTests
             Dt295NativeDevice.CloseIfIdle(port);
         }
 
-        await Assert.That(lines.Any(line => line.StartsWith("窓 0x", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(lines.Any(line => line.StartsWith("読む 0x", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(lines.Any(line => line.StartsWith("書く 0x", StringComparison.Ordinal))).IsTrue();
-        await Assert.That(Dt295NativeProbe.Parse(["--channel", "T27", "--trace"])?.Trace).IsTrue();
-        await Assert.That(Dt295NativeProbe.Parse(["--channel", "T27"])?.Trace).IsFalse();
+        Assert.IsTrue(lines.Any(line => line.StartsWith("窓 0x", StringComparison.Ordinal)));
+        Assert.IsTrue(lines.Any(line => line.StartsWith("読む 0x", StringComparison.Ordinal)));
+        Assert.IsTrue(lines.Any(line => line.StartsWith("書く 0x", StringComparison.Ordinal)));
+        Assert.IsTrue(Dt295NativeProbe.Parse(["--channel", "T27", "--trace"])?.Trace);
+        Assert.IsFalse(Dt295NativeProbe.Parse(["--channel", "T27"])?.Trace);
     }
 }
 
+[TestClass]
 public class TuneResultsTests
 {
     /// <summary>**--tune は、途中でやめたときと、ロックしなかったチャンネルが 1 つでもあるときに 1 で終わる**。ロックして TS が届かなかっただけなら失敗にしない</summary>
-    [Test]
-    public async Task ロックしなかったチャンネルがあれば失敗()
+    [TestMethod]
+    public void ロックしなかったチャンネルがあれば失敗()
     {
         var locked = new Probe.ChannelResult("T27", true, "16.8", 1024, null);
         var empty = new Probe.ChannelResult("T28", true, null, 0, "TS が届かない");
         var unlocked = new Probe.ChannelResult("T29", false, null, 0, "同期しませんでした");
-        await Assert.That(new Probe.TuneResults([locked, empty], false).Failed).IsFalse();
-        await Assert.That(new Probe.TuneResults([locked, unlocked], false).Failed).IsTrue();
-        await Assert.That(new Probe.TuneResults([locked], true).Failed).IsTrue();
+        Assert.IsFalse(new Probe.TuneResults([locked, empty], false).Failed);
+        Assert.IsTrue(new Probe.TuneResults([locked, unlocked], false).Failed);
+        Assert.IsTrue(new Probe.TuneResults([locked], true).Failed);
     }
 }

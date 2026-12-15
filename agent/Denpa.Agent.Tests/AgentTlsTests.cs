@@ -9,6 +9,7 @@ namespace Denpa.Agent.Tests;
  * 決まった値で押さえる (openssl dgst -sha256 -hmac で出した値)。
  * TLS を張って当てるのは agent/conformance.test.ts
  */
+[TestClass]
 public class AgentTlsTests
 {
     private static readonly string A = new('a', 64);
@@ -16,203 +17,201 @@ public class AgentTlsTests
 
     private static string Fresh() => Directory.CreateTempSubdirectory("denpa-tls-").FullName;
 
-    [Test]
-    public async Task 指紋は_DER_の_SHA256_を小文字の_16_進で()
+    [TestMethod]
+    public void 指紋は_DER_の_SHA256_を小文字の_16_進で()
     {
-        await Assert.That(AgentTls.FingerprintOf(Encoding.UTF8.GetBytes("hello")))
-            .IsEqualTo("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+        Assert.AreEqual("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", AgentTls.FingerprintOf(Encoding.UTF8.GetBytes("hello")));
     }
 
-    [Test]
-    public async Task proof_は役ごとに_HMAC_を_base64url_で()
+    [TestMethod]
+    public void proof_は役ごとに_HMAC_を_base64url_で()
     {
-        await Assert.That(AgentTls.Proof("token-for-test", "client", A, D)).IsEqualTo("z6PeESb_y_HVNx-B8hOdDACN033EGYtjnwWMZtIUKqQ");
-        await Assert.That(AgentTls.Proof("token-for-test", "agent", A, D)).IsEqualTo("-fURODg1aztS2s1UNSJlvtKUoC-LYhgLeScEBWtY-mk");
+        Assert.AreEqual("z6PeESb_y_HVNx-B8hOdDACN033EGYtjnwWMZtIUKqQ", AgentTls.Proof("token-for-test", "client", A, D));
+        Assert.AreEqual("-fURODg1aztS2s1UNSJlvtKUoC-LYhgLeScEBWtY-mk", AgentTls.Proof("token-for-test", "agent", A, D));
     }
 
-    [Test]
-    public async Task 合言葉は_32_バイトを_base64url_で_43_字()
+    [TestMethod]
+    public void 合言葉は_32_バイトを_base64url_で_43_字()
     {
         var token = AgentTls.NewToken();
-        await Assert.That(token.Length).IsEqualTo(43);
-        await Assert.That(token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')).IsTrue();
+        Assert.AreEqual(43, token.Length);
+        Assert.IsTrue(token.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'));
     }
 
-    [Test]
-    public async Task 合言葉は環境変数があればそれでファイルを作らない()
+    [TestMethod]
+    public void 合言葉は環境変数があればそれでファイルを作らない()
     {
         var file = Path.Combine(Fresh(), "pair-token");
-        await Assert.That(AgentTls.ResolveToken(" given ", file)).IsEqualTo("given");
-        await Assert.That(File.Exists(file)).IsFalse();
+        Assert.AreEqual("given", AgentTls.ResolveToken(" given ", file));
+        Assert.IsFalse(File.Exists(file));
     }
 
-    [Test]
-    public async Task 合言葉は無ければファイルに作って次からはそれを使う()
+    [TestMethod]
+    public void 合言葉は無ければファイルに作って次からはそれを使う()
     {
         var file = Path.Combine(Fresh(), "pair-token");
         var made = AgentTls.ResolveToken("", file);
-        await Assert.That(File.ReadAllText(file).Trim()).IsEqualTo(made);
-        await Assert.That(AgentTls.ResolveToken(null, file)).IsEqualTo(made);
+        Assert.AreEqual(made, File.ReadAllText(file).Trim());
+        Assert.AreEqual(made, AgentTls.ResolveToken(null, file));
         if (!OperatingSystem.IsWindows())
         {
-            await Assert.That(File.GetUnixFileMode(file)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            Assert.AreEqual(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file));
         }
     }
 
-    [Test]
-    public async Task 組んだ相手は重ねずに足して読み直せる()
+    [TestMethod]
+    public void 組んだ相手は重ねずに足して読み直せる()
     {
         var file = Path.Combine(Fresh(), "clients");
         var clients = new PairedClients(file);
-        await Assert.That(clients.Add(D)).IsTrue();
-        await Assert.That(clients.Add(D)).IsFalse();
-        await Assert.That(clients.Add(A)).IsTrue();
-        await Assert.That(File.ReadAllLines(file)).IsEquivalentTo([A, D]);
+        Assert.IsTrue(clients.Add(D));
+        Assert.IsFalse(clients.Add(D));
+        Assert.IsTrue(clients.Add(A));
+        Assert.AreSequenceEqual([A, D], File.ReadAllLines(file), SequenceOrder.InAnyOrder);
 
         var again = new PairedClients(file);
-        await Assert.That(again.Count).IsEqualTo(2);
-        await Assert.That(again.Contains(D)).IsTrue();
-        await Assert.That(File.Exists($"{file}.writing")).IsFalse();
+        Assert.AreEqual(2, again.Count);
+        Assert.IsTrue(again.Contains(D));
+        Assert.IsFalse(File.Exists($"{file}.writing"));
     }
 
-    [Test]
-    public async Task 鍵と証明書は一度作ったら作り直さない()
+    [TestMethod]
+    public void 鍵と証明書は一度作ったら作り直さない()
     {
         var dir = Fresh();
         var first = AgentTls.Load(dir, "t");
-        await Assert.That(first.Certificate.HasPrivateKey).IsTrue();
-        await Assert.That(first.Certificate.Subject).IsEqualTo("CN=denpa-agent");
-        await Assert.That(first.Fingerprint).IsEqualTo(
-            AgentTls.FingerprintOf(X509Certificate2.CreateFromPem(File.ReadAllText(Path.Combine(dir, "agent.crt"))).RawData));
+        Assert.IsTrue(first.Certificate.HasPrivateKey);
+        Assert.AreEqual("CN=denpa-agent", first.Certificate.Subject);
+        Assert.AreEqual(AgentTls.FingerprintOf(X509Certificate2.CreateFromPem(File.ReadAllText(Path.Combine(dir, "agent.crt"))).RawData), first.Fingerprint);
         var eku = first.Certificate.Extensions.OfType<X509EnhancedKeyUsageExtension>().Single();
-        await Assert.That(eku.EnhancedKeyUsages[0].Value).IsEqualTo("1.3.6.1.5.5.7.3.1");
-        await Assert.That(first.Certificate.NotAfter > DateTime.Now.AddYears(99)).IsTrue();
-        await Assert.That(first.Certificate.NotBefore < DateTime.Now.AddHours(-12)).IsTrue();
+        Assert.AreEqual("1.3.6.1.5.5.7.3.1", eku.EnhancedKeyUsages[0].Value);
+        Assert.IsTrue(first.Certificate.NotAfter > DateTime.Now.AddYears(99));
+        Assert.IsTrue(first.Certificate.NotBefore < DateTime.Now.AddHours(-12));
 
         var second = AgentTls.Load(dir, "t");
-        await Assert.That(second.Fingerprint).IsEqualTo(first.Fingerprint);
+        Assert.AreEqual(first.Fingerprint, second.Fingerprint);
     }
 
-    [Test]
-    public async Task 組んだ相手だけ通し組んでいなければ組む_API_だけ受ける()
+    [TestMethod]
+    public void 組んだ相手だけ通し組んでいなければ組む_API_だけ受ける()
     {
         var tls = AgentTls.Load(Fresh(), "t");
         tls.Clients.Add(D);
 
-        await Assert.That(tls.Decide(D, "GET", "/denpa/tuners")).IsEqualTo(AgentTls.Gate.Pass);
-        await Assert.That(tls.Decide(A, "GET", "/denpa/tuners")).IsEqualTo(AgentTls.Gate.Refuse);
-        await Assert.That(tls.Decide(null, "GET", "/denpa/tuners")).IsEqualTo(AgentTls.Gate.Refuse);
-        await Assert.That(tls.Decide(A, "POST", "/denpa/pair")).IsEqualTo(AgentTls.Gate.Pair);
+        Assert.AreEqual(AgentTls.Gate.Pass, tls.Decide(D, "GET", "/denpa/tuners"));
+        Assert.AreEqual(AgentTls.Gate.Refuse, tls.Decide(A, "GET", "/denpa/tuners"));
+        Assert.AreEqual(AgentTls.Gate.Refuse, tls.Decide(null, "GET", "/denpa/tuners"));
+        Assert.AreEqual(AgentTls.Gate.Pair, tls.Decide(A, "POST", "/denpa/pair"));
         // 自分の証明書で来た相手 (--status) も通す
-        await Assert.That(tls.Decide(tls.Fingerprint, "GET", "/denpa/tuners")).IsEqualTo(AgentTls.Gate.Pass);
+        Assert.AreEqual(AgentTls.Gate.Pass, tls.Decide(tls.Fingerprint, "GET", "/denpa/tuners"));
         // 組んだ相手からでも組む API に回す (組み直し)
-        await Assert.That(tls.Decide(D, "POST", "/denpa/pair")).IsEqualTo(AgentTls.Gate.Pair);
-        await Assert.That(tls.Decide(A, "GET", "/denpa/pair")).IsEqualTo(AgentTls.Gate.Refuse);
+        Assert.AreEqual(AgentTls.Gate.Pair, tls.Decide(D, "POST", "/denpa/pair"));
+        Assert.AreEqual(AgentTls.Gate.Refuse, tls.Decide(A, "GET", "/denpa/pair"));
     }
 
-    [Test]
-    public async Task 止める_API_は自分の証明書だけで組んだ_denpa_には許さない()
+    [TestMethod]
+    public void 止める_API_は自分の証明書だけで組んだ_denpa_には許さない()
     {
         var tls = AgentTls.Load(Fresh(), "t");
         tls.Clients.Add(D);
 
-        await Assert.That(tls.IsSelf(tls.Fingerprint)).IsTrue();
+        Assert.IsTrue(tls.IsSelf(tls.Fingerprint));
         // 組んだ denpa は普通の API を通るが、止める API は 403 にする (Program.cs の POST /denpa/stop)
-        await Assert.That(tls.Decide(D, "POST", AgentTls.StopPath)).IsEqualTo(AgentTls.Gate.Pass);
-        await Assert.That(tls.IsSelf(D)).IsFalse();
-        await Assert.That(tls.IsSelf(A)).IsFalse();
-        await Assert.That(tls.IsSelf(null)).IsFalse();
+        Assert.AreEqual(AgentTls.Gate.Pass, tls.Decide(D, "POST", AgentTls.StopPath));
+        Assert.IsFalse(tls.IsSelf(D));
+        Assert.IsFalse(tls.IsSelf(A));
+        Assert.IsFalse(tls.IsSelf(null));
     }
 
-    [Test]
-    public async Task 合言葉から作った_proof_なら組めてこちらの_proof_を返す()
+    [TestMethod]
+    public void 合言葉から作った_proof_なら組めてこちらの_proof_を返す()
     {
         var tls = AgentTls.Load(Fresh(), "token-for-test");
         var proof = AgentTls.Proof("token-for-test", "client", tls.Fingerprint, D);
 
         var result = tls.Pair(D, new JsonObject { ["client"] = D, ["proof"] = proof });
 
-        await Assert.That(result.Status).IsEqualTo(200);
-        await Assert.That(result.Proof).IsEqualTo(AgentTls.Proof("token-for-test", "agent", tls.Fingerprint, D));
-        await Assert.That(tls.Clients.Contains(D)).IsTrue();
-        await Assert.That(File.ReadAllText(Path.Combine(tls.Dir, "clients"))).IsEqualTo(D + "\n");
+        Assert.AreEqual(200, result.Status);
+        Assert.AreEqual(AgentTls.Proof("token-for-test", "agent", tls.Fingerprint, D), result.Proof);
+        Assert.IsTrue(tls.Clients.Contains(D));
+        Assert.AreEqual(D + "\n", File.ReadAllText(Path.Combine(tls.Dir, "clients")));
     }
 
-    [Test]
-    public async Task 組めないときは理由を付けて断り足さない()
+    [TestMethod]
+    public void 組めないときは理由を付けて断り足さない()
     {
         var tls = AgentTls.Load(Fresh(), "token-for-test");
         var proof = AgentTls.Proof("token-for-test", "client", tls.Fingerprint, D);
 
         // 名乗りが接続の証明書と違う
         var other = tls.Pair(A, new JsonObject { ["client"] = D, ["proof"] = proof });
-        await Assert.That(other).IsEqualTo(new AgentTls.PairResult(403, AgentTls.WrongClient, null));
+        Assert.AreEqual(new AgentTls.PairResult(403, AgentTls.WrongClient, null), other);
         // 合言葉が違う
         var wrong = tls.Pair(D, new JsonObject { ["client"] = D, ["proof"] = AgentTls.Proof("other", "client", tls.Fingerprint, D) });
-        await Assert.That(wrong).IsEqualTo(new AgentTls.PairResult(403, AgentTls.WrongProof, null));
+        Assert.AreEqual(new AgentTls.PairResult(403, AgentTls.WrongProof, null), wrong);
         // こちらの proof を出しても組めない (役が違う)
         var reflected = tls.Pair(D, new JsonObject { ["client"] = D, ["proof"] = AgentTls.Proof("token-for-test", "agent", tls.Fingerprint, D) });
-        await Assert.That(reflected.Status).IsEqualTo(403);
+        Assert.AreEqual(403, reflected.Status);
         // 本文が足りない
-        await Assert.That(tls.Pair(D, new JsonObject { ["client"] = D }).Status).IsEqualTo(400);
-        await Assert.That(tls.Pair(D, null).Status).IsEqualTo(400);
+        Assert.AreEqual(400, tls.Pair(D, new JsonObject { ["client"] = D }).Status);
+        Assert.AreEqual(400, tls.Pair(D, null).Status);
 
-        await Assert.That(tls.Clients.Count).IsEqualTo(0);
+        Assert.AreEqual(0, tls.Clients.Count);
     }
 
 
-    [Test]
-    public async Task 組んだ_denpa_が呼べば登録を消し_ほかの登録は残す()
+    [TestMethod]
+    public void 組んだ_denpa_が呼べば登録を消し_ほかの登録は残す()
     {
         var tls = AgentTls.Load(Fresh(), "t");
         tls.Clients.Add(D);
         tls.Clients.Add(A);
 
         // 組んだ相手からの DELETE は普通の API と同じく通す (組んでいなければ 403)
-        await Assert.That(tls.Decide(D, "DELETE", "/denpa/pair")).IsEqualTo(AgentTls.Gate.Pass);
-        await Assert.That(tls.Decide("ff", "DELETE", "/denpa/pair")).IsEqualTo(AgentTls.Gate.Refuse);
+        Assert.AreEqual(AgentTls.Gate.Pass, tls.Decide(D, "DELETE", "/denpa/pair"));
+        Assert.AreEqual(AgentTls.Gate.Refuse, tls.Decide("ff", "DELETE", "/denpa/pair"));
 
-        await Assert.That(tls.Unpair(D)).IsTrue();
-        await Assert.That(tls.Clients.Contains(D)).IsFalse();
-        await Assert.That(File.ReadAllText(Path.Combine(tls.Dir, "clients"))).IsEqualTo(A + "\n");
+        Assert.IsTrue(tls.Unpair(D));
+        Assert.IsFalse(tls.Clients.Contains(D));
+        Assert.AreEqual(A + "\n", File.ReadAllText(Path.Combine(tls.Dir, "clients")));
         // 2 度目と名乗りの無い相手は何もしない
-        await Assert.That(tls.Unpair(D)).IsFalse();
-        await Assert.That(tls.Unpair(null)).IsFalse();
-        await Assert.That(tls.Clients.Count).IsEqualTo(1);
+        Assert.IsFalse(tls.Unpair(D));
+        Assert.IsFalse(tls.Unpair(null));
+        Assert.AreEqual(1, tls.Clients.Count);
     }
 
     /*
      * 組む API は組む前の相手からも受けるので、本文は要る大きさ (130 バイトほど) に余裕を足したところで切る。
      * 越えた本文は上限の 1 バイト先までしか読まない
      */
-    [Test]
+    [TestMethod]
     public async Task 組む_API_の本文は上限までしか読まない()
     {
         var proof = AgentTls.Proof("token-for-test", "client", A, D);
         var real = Encoding.UTF8.GetBytes(new JsonObject { ["client"] = D, ["proof"] = proof }.ToJsonString());
         var (body, tooLarge) = await AgentTls.ReadPairBody(new MemoryStream(real), real.Length);
-        await Assert.That(tooLarge).IsFalse();
-        await Assert.That(body?["proof"]?.GetValue<string>()).IsEqualTo(proof);
+        Assert.IsFalse(tooLarge);
+        Assert.AreEqual(proof, body?["proof"]?.GetValue<string>());
 
         // ちょうど上限なら読む (JSON の後ろの空白で埋める)
         var padded = new byte[AgentTls.PairBodyLimit];
         Array.Fill(padded, (byte)' ');
         real.CopyTo(padded, 0);
-        await Assert.That((await AgentTls.ReadPairBody(new MemoryStream(padded), null)).TooLarge).IsFalse();
+        Assert.IsFalse((await AgentTls.ReadPairBody(new MemoryStream(padded), null)).TooLarge);
 
         // Content-Length の無い (chunked の) 大きな本文は、上限の 1 バイト先で読むのをやめる
         var huge = new MemoryStream(new byte[30 * 1024 * 1024]);
-        await Assert.That((await AgentTls.ReadPairBody(huge, null)).TooLarge).IsTrue();
-        await Assert.That(huge.Position).IsEqualTo(AgentTls.PairBodyLimit + 1);
+        Assert.IsTrue((await AgentTls.ReadPairBody(huge, null)).TooLarge);
+        Assert.AreEqual(AgentTls.PairBodyLimit + 1, huge.Position);
 
         // Content-Length が上限を越えていれば読まない
         var declared = new MemoryStream(new byte[2048]);
-        await Assert.That((await AgentTls.ReadPairBody(declared, 2048)).TooLarge).IsTrue();
-        await Assert.That(declared.Position).IsEqualTo(0);
+        Assert.IsTrue((await AgentTls.ReadPairBody(declared, 2048)).TooLarge);
+        Assert.AreEqual(0, declared.Position);
 
         // JSON でなければ本文なし (Pair が 400 で断る)
         var broken = await AgentTls.ReadPairBody(new MemoryStream("{"u8.ToArray()), 1);
-        await Assert.That(broken.Body).IsNull();
-        await Assert.That(broken.TooLarge).IsFalse();
+        Assert.IsNull(broken.Body);
+        Assert.IsFalse(broken.TooLarge);
     }
 }

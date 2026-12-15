@@ -4,6 +4,7 @@ namespace Denpa.Agent.Tests;
  * 使わないカードリーダー (CardChoice.cs・CardLinks.Without・Card.WithDisabled・BCas.Release)。
  * 本物のリーダーは無い。候補と偽の接続を並べて、外れる候補・画面に返す行・繋ぎ直しを確かめる
  */
+[TestClass]
 public class CardChoiceTests
 {
     /// <summary>INT (返り値 0x2100) と IDI に応答する接続。閉じたかを数える</summary>
@@ -35,52 +36,52 @@ public class CardChoiceTests
     private static CardLinkCandidate Never(string name, string? device = null) =>
         new(name, () => throw new InvalidOperationException("開かない"), device);
 
-    [Test]
-    public async Task 使わないリーダーは候補に入れない()
+    [TestMethod]
+    public void 使わないリーダーは候補に入れない()
     {
         IReadOnlyList<CardLinkCandidate> found = [Never("Gemplus (usb 3-11)"), Never("PIXELA PIX-DT295 3-5 Card Reader", "dt295:3-5")];
-        await Assert.That(CardLinks.Without(found, new HashSet<string> { "PIXELA PIX-DT295 3-5 Card Reader" }).Select(c => c.Name).ToArray()).IsEquivalentTo(new[] { "Gemplus (usb 3-11)" });
-        await Assert.That(CardLinks.Without(found, new HashSet<string>()).Count).IsEqualTo(2);
+        Assert.AreSequenceEqual(new[] { "Gemplus (usb 3-11)" }, CardLinks.Without(found, new HashSet<string> { "PIXELA PIX-DT295 3-5 Card Reader" }).Select(c => c.Name).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreEqual(2, CardLinks.Without(found, new HashSet<string>()).Count);
     }
 
-    [Test]
-    public async Task 使わないリーダーは開かずに後ろへ足す()
+    [TestMethod]
+    public void 使わないリーダーは開かずに後ろへ足す()
     {
         var survey = new CardSurvey(true, "", [new ReaderState("Gemplus (usb 3-11)", [1], true, null)], [1], null);
         var off = new HashSet<string> { "PIXELA PIX-DT295 3-5 Card Reader", "抜いたリーダー" };
         var shown = Card.WithDisabled(survey, off, () => [Never("Gemplus (usb 3-11)"), Never("PIXELA PIX-DT295 3-5 Card Reader", "dt295:3-5")]);
 
         // 挿さっていないもの (抜いたリーダー) は足さない
-        await Assert.That(shown.Readers.Select(r => r.Name).ToArray()).IsEquivalentTo(new[] { "Gemplus (usb 3-11)", "PIXELA PIX-DT295 3-5 Card Reader" });
-        await Assert.That(shown.Readers[0].Name).IsEqualTo("Gemplus (usb 3-11)");
-        await Assert.That(shown.Readers[1].Disabled).IsTrue();
-        await Assert.That(shown.Readers[1].Card).IsFalse();
-        await Assert.That(shown.Message).IsEqualTo("");
+        Assert.AreSequenceEqual(new[] { "Gemplus (usb 3-11)", "PIXELA PIX-DT295 3-5 Card Reader" }, shown.Readers.Select(r => r.Name).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreEqual("Gemplus (usb 3-11)", shown.Readers[0].Name);
+        Assert.IsTrue(shown.Readers[1].Disabled);
+        Assert.IsFalse(shown.Readers[1].Card);
+        Assert.AreEqual("", shown.Message);
     }
 
-    [Test]
-    public async Task 全部オフなら見つからないと返さない()
+    [TestMethod]
+    public void 全部オフなら見つからないと返さない()
     {
         var survey = new CardSurvey(false, "カードリーダーが見つかりません", [], [], null);
         var shown = Card.WithDisabled(survey, new HashSet<string> { "Gemplus (usb 3-11)" }, () => [Never("Gemplus (usb 3-11)")]);
-        await Assert.That(shown.Message).IsEqualTo("使うカードリーダーがありません。カードリーダーをオンにしてください");
-        await Assert.That(shown.Readers.Count).IsEqualTo(1);
+        Assert.AreEqual("使うカードリーダーがありません。カードリーダーをオンにしてください", shown.Message);
+        Assert.AreEqual(1, shown.Readers.Count);
     }
 
     /// <summary>**調べるコマンド (<c>--tune --decode</c>・<c>--decode-file</c>) も cards.json を読み、「使わない」にしたリーダーを探す候補から外す** (Probe.LoadCardChoice)</summary>
-    [Test]
-    [NotInParallel(nameof(CardChoice))]
-    public async Task 調べるコマンドも使わないリーダーを外す()
+    [TestMethod]
+    [DoNotParallelize]
+    public void 調べるコマンドも使わないリーダーを外す()
     {
         var config = TunerSpecTests.Fresh();
         try
         {
             File.WriteAllText(config.CardsFile, """{"disabled":["Gemplus (usb 3-11)"]}""");
             Probe.LoadCardChoice(config);
-            await Assert.That(CardChoice.Disabled.Contains("Gemplus (usb 3-11)")).IsTrue();
+            Assert.IsTrue(CardChoice.Disabled.Contains("Gemplus (usb 3-11)"));
             IReadOnlyList<CardLinkCandidate> found = [Never("Gemplus (usb 3-11)"), Never("SCM SCR3310 (usb 1-2)")];
             var left = CardLinks.Without(found, CardChoice.Disabled);
-            await Assert.That(left.Select(candidate => candidate.Name).ToArray()).IsEquivalentTo(new[] { "SCM SCR3310 (usb 1-2)" });
+            Assert.AreSequenceEqual(new[] { "SCM SCR3310 (usb 1-2)" }, left.Select(candidate => candidate.Name).ToArray(), SequenceOrder.InAnyOrder);
         }
         finally
         {
@@ -89,9 +90,9 @@ public class CardChoiceTests
         }
     }
 
-    [Test]
-    [NotInParallel(nameof(CardChoice))]
-    public async Task 挿さっていないリーダーの使わない設定は保存し直しても残す()
+    [TestMethod]
+    [DoNotParallelize]
+    public void 挿さっていないリーダーの使わない設定は保存し直しても残す()
     {
         var dir = Directory.CreateTempSubdirectory("denpa-cards-");
         var file = Path.Combine(dir.FullName, "cards.json");
@@ -101,16 +102,16 @@ public class CardChoiceTests
             CardChoice.Save(["抜いたリーダー"], new HashSet<string>());
             // 画面は挿さっているリーダー (A・B) だけを送る。A を外す
             CardChoice.Save(["A"], new HashSet<string> { "A", "B" });
-            await Assert.That(CardChoice.Disabled.Order().ToArray()).IsEquivalentTo(new[] { "A", "抜いたリーダー" });
+            Assert.AreSequenceEqual(new[] { "A", "抜いたリーダー" }, CardChoice.Disabled.Order().ToArray(), SequenceOrder.InAnyOrder);
 
             // 読み直しても同じ
             CardChoice.Load(file);
-            await Assert.That(CardChoice.Disabled.Count).IsEqualTo(2);
+            Assert.AreEqual(2, CardChoice.Disabled.Count);
 
             // 挿さっているリーダーは、送られてこなければ使う
             CardChoice.Save([], new HashSet<string> { "A", "B", "抜いたリーダー" });
-            await Assert.That(CardChoice.Disabled.Count).IsEqualTo(0);
-            await Assert.That(File.Exists(file)).IsFalse();
+            Assert.AreEqual(0, CardChoice.Disabled.Count);
+            Assert.IsFalse(File.Exists(file));
         }
         finally
         {
@@ -119,23 +120,23 @@ public class CardChoiceTests
         }
     }
 
-    [Test]
-    public async Task 使っているリーダーをオフにすると次のリーダーで繋ぎ直す()
+    [TestMethod]
+    public void 使っているリーダーをオフにすると次のリーダーで繋ぎ直す()
     {
         var first = new FakeLink("Gemplus (usb 3-11)");
         var second = new FakeLink("PIXELA PIX-DT295 3-5 Card Reader");
         HashSet<string> disabled = [];
         var card = BCas.Open(() => CardLinks.Without([new(first.Name, () => first), new(second.Name, () => second)], disabled));
-        await Assert.That(card.Name).IsEqualTo(first.Name);
+        Assert.AreEqual(first.Name, card.Name);
 
         disabled.Add(first.Name);
         card.Release(disabled);
-        await Assert.That(first.Closed).IsEqualTo(1);
-        await Assert.That(card.Name).IsEqualTo(second.Name);
+        Assert.AreEqual(1, first.Closed);
+        Assert.AreEqual(second.Name, card.Name);
 
         // 使っていないリーダーをオフにしても手放さない
         card.Release(new HashSet<string> { first.Name });
-        await Assert.That(card.Name).IsEqualTo(second.Name);
-        await Assert.That(second.Closed).IsEqualTo(0);
+        Assert.AreEqual(second.Name, card.Name);
+        Assert.AreEqual(0, second.Closed);
     }
 }

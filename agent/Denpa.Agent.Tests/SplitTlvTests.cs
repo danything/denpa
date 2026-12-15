@@ -95,6 +95,7 @@ internal static class SplitTlvFake
 /*
  * 分割 TLV の単位から TLV パケットを組み立て直す処理 (SplitTlv.cs)。単位の並びは QC26 の録画で確かめたもの (docs/agent.md「IT930x の機材を直に持つ作り」)。
  */
+[TestClass]
 public class SplitTlvTests
 {
     /// <summary>長さがまちまちの TLV パケット。単位をまたぐもの、3 つ以上の単位にまたがるもの、1 つの単位に複数入るものを含む。最後は終わらないパケット</summary>
@@ -116,11 +117,11 @@ public class SplitTlvTests
     private static async Task SameAs(List<byte[]> actual, IEnumerable<byte[]> expected)
     {
         var want = expected.ToList();
-        await Assert.That(actual.Count).IsEqualTo(want.Count);
-        for (var index = 0; index < want.Count; index++) await Assert.That(actual[index].AsSpan().SequenceEqual(want[index])).IsTrue().Because($"{index} 番目");
+        Assert.AreEqual(want.Count, actual.Count);
+        for (var index = 0; index < want.Count; index++) Assert.IsTrue(actual[index].AsSpan().SequenceEqual(want[index]), message: $"{index} 番目");
     }
 
-    [Test]
+    [TestMethod]
     public async Task 単位をまたぐパケットも_1_つの単位に入る複数のパケットも_そのまま組み立てる()
     {
         var packets = Packets();
@@ -130,20 +131,20 @@ public class SplitTlvTests
         var output = SplitTlvFake.Assemble(tlv, layout.Units);
 
         // 最初の単位は pointer が 0
-        await Assert.That(layout.Units[0][1]).IsEqualTo(SplitTlv.StartFlag);
-        await Assert.That(layout.Units[0][3]).IsEqualTo((byte)0);
-        await Assert.That(layout.Packets.Any(range => layout.Spans.Count(span => span.Begin < range.End && range.Begin < span.End) >= 3)).IsTrue();
+        Assert.AreEqual(SplitTlv.StartFlag, layout.Units[0][1]);
+        Assert.AreEqual((byte)0, layout.Units[0][3]);
+        Assert.IsTrue(layout.Packets.Any(range => layout.Spans.Count(span => span.Begin < range.End && range.Begin < span.End) >= 3));
         await SameAs(output, packets.Take(packets.Count - 1));
-        await Assert.That(tlv.Units).IsEqualTo(layout.Units.Count);
-        await Assert.That(tlv.Starts).IsEqualTo(layout.Units.Count(unit => (unit[1] & SplitTlv.StartFlag) != 0));
-        await Assert.That(tlv.Packets).IsEqualTo(packets.Count - 1);
-        await Assert.That(tlv.DroppedBytes).IsEqualTo(0);
-        await Assert.That(tlv.Resyncs).IsEqualTo(0);
-        await Assert.That(tlv.OtherHeaders).IsEqualTo(0);
-        await Assert.That(tlv.ByType.Sum(pair => pair.Count)).IsEqualTo(tlv.Packets);
+        Assert.AreEqual(layout.Units.Count, tlv.Units);
+        Assert.AreEqual(layout.Units.Count(unit => (unit[1] & SplitTlv.StartFlag) != 0), tlv.Starts);
+        Assert.AreEqual(packets.Count - 1, tlv.Packets);
+        Assert.AreEqual(0, tlv.DroppedBytes);
+        Assert.AreEqual(0, tlv.Resyncs);
+        Assert.AreEqual(0, tlv.OtherHeaders);
+        Assert.AreEqual(tlv.Packets, tlv.ByType.Sum(pair => pair.Count));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 最初の開始の単位より前は捨てる()
     {
         var packets = Packets();
@@ -157,10 +158,10 @@ public class SplitTlvTests
 
         var expected = packets.Where((_, index) => layout.Packets[index].Begin >= start).SkipLast(1);
         await SameAs(output, expected);
-        await Assert.That(tlv.DroppedBytes).IsEqualTo(start - layout.Spans[from].Begin);
+        Assert.AreEqual(start - layout.Spans[from].Begin, tlv.DroppedBytes);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 単位が欠けたら_組み立て中のパケットを捨て_次の開始の単位から組み立て直す()
     {
         var packets = Packets();
@@ -183,13 +184,13 @@ public class SplitTlvTests
 
         var before = layout.Spans[lost - 1].End;
         var expected = packets.Where((_, index) => layout.Packets[index].End <= before || layout.Packets[index].Begin >= resume).SkipLast(1).ToList();
-        await Assert.That(expected.Count).IsLessThan(packets.Count - 1);
+        Assert.IsLessThan(packets.Count - 1, expected.Count);
         await SameAs(output, expected);
-        await Assert.That(tlv.Breaks).IsEqualTo(1);
-        await Assert.That(tlv.Resyncs).IsEqualTo(0);
+        Assert.AreEqual(1, tlv.Breaks);
+        Assert.AreEqual(0, tlv.Resyncs);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 先頭が_0x7F_でないパケットで合わせ直す()
     {
         var packets = Packets();
@@ -205,11 +206,11 @@ public class SplitTlvTests
 
         var expected = packets.Where((_, index) => layout.Packets[index].End <= target || layout.Packets[index].Begin >= resume).SkipLast(1);
         await SameAs(output, expected);
-        await Assert.That(tlv.Resyncs).IsEqualTo(1);
-        await Assert.That(tlv.DroppedBytes).IsEqualTo(resume - target);
+        Assert.AreEqual(1, tlv.Resyncs);
+        Assert.AreEqual(resume - target, tlv.DroppedBytes);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 開始の単位の_pointer_の位置で前のパケットが終わっていなければ_捨てて_pointer_から始める()
     {
         // 1 つ目のパケットは 2 つ目の単位の途中まで。2 つ目の単位の pointer を、1 つ目が終わるより前に置く (そこから正しいパケットを始める)
@@ -237,12 +238,12 @@ public class SplitTlvTests
         var output = SplitTlvFake.Assemble(tlv, units);
 
         await SameAs(output, [second]);
-        await Assert.That(tlv.Resyncs).IsEqualTo(1);
-        await Assert.That(tlv.DroppedBytes).IsEqualTo(194);
+        Assert.AreEqual(1, tlv.Resyncs);
+        Assert.AreEqual(194, tlv.DroppedBytes);
     }
 
-    [Test]
-    public async Task 録画の単位は読み飛ばさずに組み立てられ_数がほかの数え方と合う()
+    [TestMethod]
+    public void 録画の単位は読み飛ばさずに組み立てられ_数がほかの数え方と合う()
     {
         var units = SplitTlvFake.Chunk(SplitTlvFake.Capture()).ToList();
         var tlv = new SplitTlv();
@@ -250,15 +251,15 @@ public class SplitTlvTests
         var output = SplitTlvFake.Assemble(tlv, units);
 
         // 375 は、別に書いた数え方 (単位の中身をつなぎ、最初の開始の単位から TLV の長さで区切る。録画を解析したスクリプトと同じ読み方) で数えた値
-        await Assert.That(units.Count).IsEqualTo(1082);
-        await Assert.That(tlv.Packets).IsEqualTo(375);
-        await Assert.That(output.Count).IsEqualTo(375);
-        await Assert.That(string.Join(" ", tlv.ByType.Select(pair => $"{pair.Type:X2}:{pair.Count}"))).IsEqualTo("02:1 03:127 FF:247");
-        await Assert.That(tlv.Resyncs).IsEqualTo(0);
-        await Assert.That(tlv.Breaks).IsEqualTo(0);
-        await Assert.That(tlv.OtherHeaders).IsEqualTo(0);
+        Assert.AreEqual(1082, units.Count);
+        Assert.AreEqual(375, tlv.Packets);
+        Assert.AreEqual(375, output.Count);
+        Assert.AreEqual("02:1 03:127 FF:247", string.Join(" ", tlv.ByType.Select(pair => $"{pair.Type:X2}:{pair.Count}")));
+        Assert.AreEqual(0, tlv.Resyncs);
+        Assert.AreEqual(0, tlv.Breaks);
+        Assert.AreEqual(0, tlv.OtherHeaders);
         // pointer の指す先はどれも TLV パケットの先頭
-        foreach (var unit in units.Where(unit => (unit[1] & SplitTlv.StartFlag) != 0)) await Assert.That(unit[4 + unit[3]]).IsEqualTo(SplitTlv.Sync);
+        foreach (var unit in units.Where(unit => (unit[1] & SplitTlv.StartFlag) != 0)) Assert.AreEqual(SplitTlv.Sync, unit[4 + unit[3]]);
     }
 
     /// <summary>TSMF のヘッダーで、相対 TS 番号 2 を分割 TLV にしたもの (相対 TS 番号 3 は MPEG-2 TS)</summary>
@@ -322,7 +323,7 @@ public class SplitTlvTests
         return packets;
     }
 
-    [Test]
+    [TestMethod]
     public async Task TSMF_で選んだ_TS_が分割_TLV_なら_TLV_パケットに組み立てて詰める()
     {
         var packets = Packets();
@@ -335,13 +336,13 @@ public class SplitTlvTests
         foreach (var packet in Frames(layout.Units)) output.Write(packet);
         output.Commit();
 
-        await Assert.That(selector.Format).IsEqualTo(StreamFormat.Tlv);
+        Assert.AreEqual(StreamFormat.Tlv, selector.Format);
         await SameAs(Read(pipe), packets.Take(packets.Count - 1));
-        await Assert.That(tlv.Units).IsGreaterThanOrEqualTo(layout.Units.Count);
-        await Assert.That(tlv.Breaks).IsEqualTo(0);
+        Assert.IsGreaterThanOrEqualTo(layout.Units.Count, tlv.Units);
+        Assert.AreEqual(0, tlv.Breaks);
     }
 
-    [Test]
+    [TestMethod]
     public async Task TSMF_のフレームが欠けたら_組み立て中のパケットを捨てる()
     {
         var packets = Packets();
@@ -359,15 +360,15 @@ public class SplitTlvTests
         var lostTo = layout.Spans[6 * 26 - 1].End;
         var resume = layout.Spans.Skip(6 * 26).First(span => span.Start is not null).Start!.Value;
         var expected = packets.Where((_, index) => layout.Packets[index].End <= lostFrom || layout.Packets[index].Begin >= resume).SkipLast(1).ToList();
-        await Assert.That(selector.BrokenFrames).IsEqualTo(1);
-        await Assert.That(selector.Gaps).IsEqualTo(1);
-        await Assert.That(tlv.Breaks).IsEqualTo(1);
-        await Assert.That(resume).IsGreaterThanOrEqualTo(lostTo);
+        Assert.AreEqual(1, selector.BrokenFrames);
+        Assert.AreEqual(1, selector.Gaps);
+        Assert.AreEqual(1, tlv.Breaks);
+        Assert.IsGreaterThanOrEqualTo(lostTo, resume);
         await SameAs(Read(pipe), expected);
     }
 
-    [Test]
-    public async Task 選局の途中で選んだ_TS_の種類が変わったら_出力を止める()
+    [TestMethod]
+    public void 選局の途中で選んだ_TS_の種類が変わったら_出力を止める()
     {
         var layout = SplitTlvFake.Units(Packets());
         var selector = new TsmfSelector(0, discard: 0);
@@ -378,9 +379,9 @@ public class SplitTlvTests
         // 4 フレーム目から、相対 TS 番号 2 が MPEG-2 TS になる
         foreach (var packet in Frames(layout.Units, tsType: frame => frame >= 4 ? (ushort)0xFFFE : (ushort)0xBFFE)) output.Write(packet);
 
-        await Assert.That(selector.Format).IsEqualTo(StreamFormat.Tlv);
-        await Assert.That(selector.FormatChanged).IsTrue();
-        await Assert.That(output.Closed).IsTrue();
-        await Assert.That(tlv.Units).IsLessThanOrEqualTo(4 * 26);
+        Assert.AreEqual(StreamFormat.Tlv, selector.Format);
+        Assert.IsTrue(selector.FormatChanged);
+        Assert.IsTrue(output.Closed);
+        Assert.IsLessThanOrEqualTo(4 * 26, tlv.Units);
     }
 }

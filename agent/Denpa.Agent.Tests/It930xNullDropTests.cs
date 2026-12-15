@@ -7,7 +7,7 @@ namespace Denpa.Agent.Tests;
  *
  * **固まったら失敗にする。** 各テストは最初に `await Task.Yield()` する
  */
-[Timeout(60_000)]
+[TestClass]
 public class It930xNullDropTests
 {
     private static readonly It930xModel Pe = It930x.Find(0x0511, 0x024E)!;
@@ -115,7 +115,8 @@ public class It930xNullDropTests
         return lines;
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task 開くときに_TS_入力の設定のあと_受信を始める前に_使う入力ごとに_NULL_パケットを落とす表を書く()
     {
         await Task.Yield();
@@ -127,13 +128,13 @@ public class It930xNullDropTests
             lock (usb.Log) log = [.. usb.Log];
             var firstTable = log.IndexOf("W DA14=00");
             // まとめる設定 (0x01) と同期バイトを書いたあと (先に書くと bit1 が消えて表が使われない。仕様書 6.2)
-            await Assert.That(firstTable).IsGreaterThan(log.IndexOf("W DA7C=67"));
+            Assert.IsGreaterThan(log.IndexOf("W DA7C=67"), firstTable);
             // 受信の始めにバッファを捨てる読み出しより前
             var lastOffset = $"W {It930xBridge.PidOffsetLow[4]:X4}=00";
-            await Assert.That(log.LastIndexOf(lastOffset)).IsGreaterThan(firstTable);
-            await Assert.That(log.LastIndexOf(lastOffset)).IsLessThan(log.IndexOf("TS R 512"));
+            Assert.IsGreaterThan(firstTable, log.LastIndexOf(lastOffset));
+            Assert.IsLessThan(log.IndexOf("TS R 512"), log.LastIndexOf(lastOffset));
             var expected = Enumerable.Range(0, It930xBridge.TsInputs).SelectMany(DropWrites).ToArray();
-            await Assert.That(PidLines(usb, firstTable)).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            Assert.AreSequenceEqual(expected, PidLines(usb, firstTable));
         }
         finally
         {
@@ -141,7 +142,8 @@ public class It930xNullDropTests
         }
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task 使わない入力には書かない()
     {
         await Task.Yield();
@@ -154,7 +156,7 @@ public class It930xNullDropTests
             List<string> log;
             lock (usb.Log) log = [.. usb.Log];
             var expected = new[] { 0, 3, 4 }.SelectMany(DropWrites).ToArray();
-            await Assert.That(PidLines(usb, log.IndexOf("W DA14=00"))).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            Assert.AreSequenceEqual(expected, PidLines(usb, log.IndexOf("W DA14=00")));
         }
         finally
         {
@@ -162,7 +164,8 @@ public class It930xNullDropTests
         }
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task 元に戻す手順は_まとめる設定を読んで_bit0_だけを残して書く()
     {
         await Task.Yield();
@@ -170,15 +173,16 @@ public class It930xNullDropTests
         var bridge = new It930xBridge(usb, _ => { });
         usb.Registers[0xDA75] = 0x03;
         bridge.KeepNull(2);
-        await Assert.That(usb.Log).IsEquivalentTo(KeepWrites(2), TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(usb.Registers[0xDA75]).IsEqualTo((byte)0x01);
+        Assert.AreSequenceEqual(KeepWrites(2), usb.Log);
+        Assert.AreEqual((byte)0x01, usb.Registers[0xDA75]);
         // 表の中身は消さない。もう一度落とすときは手順の 3 だけを書く
         usb.Log.Clear();
         bridge.ResumeDropNull(2);
-        await Assert.That(usb.Log).IsEquivalentTo(ResumeWrites(2), TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        Assert.AreSequenceEqual(ResumeWrites(2), usb.Log);
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task NULL_パケットが届き続けたら_全部の入力で元に戻し_開き直しても使わない()
     {
         await Task.Yield();
@@ -192,8 +196,8 @@ public class It930xNullDropTests
             var from = Lines(usb);
             Elapse(clock);
             var expected = Enumerable.Range(0, It930xBridge.TsInputs).SelectMany(KeepWrites).ToArray();
-            await Assert.That(WaitPidLines(usb, from, expected.Length)).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
-            await Assert.That(Logged("41-3").Count(line => line.Contains("PID 0x1FFF のパケットが届き続けたため、ブリッジで NULL パケットを落とす設定を元に戻しました"))).IsEqualTo(1);
+            Assert.AreSequenceEqual(expected, WaitPidLines(usb, from, expected.Length));
+            Assert.AreEqual(1, Logged("41-3").Count(line => line.Contains("PID 0x1FFF のパケットが届き続けたため、ブリッジで NULL パケットを落とす設定を元に戻しました")));
 
             // 戻したあとは数えない (もう一度流し始めても書かない)
             device.Detach(0);
@@ -201,7 +205,7 @@ public class It930xNullDropTests
             from = Lines(usb);
             Elapse(clock);
             Thread.Sleep(200);
-            await Assert.That(PidLines(usb, from)).IsEmpty();
+            Assert.IsEmpty(PidLines(usb, from));
         }
         finally
         {
@@ -213,7 +217,7 @@ public class It930xNullDropTests
         var reopened = Open(again, "41-3", clock);
         try
         {
-            await Assert.That(PidLines(again).Where(line => line.StartsWith("W DA14", StringComparison.Ordinal))).IsEmpty();
+            Assert.IsEmpty(PidLines(again).Where(line => line.StartsWith("W DA14", StringComparison.Ordinal)));
         }
         finally
         {
@@ -221,9 +225,10 @@ public class It930xNullDropTests
         }
     }
 
-    [Test]
-    [Arguments(false, "41-4")]
-    [Arguments(null, "41-8")]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    [DataRow(false, "41-4")]
+    [DataRow(null, "41-8")]
     public async Task ロックしていないか読めないときにパケットが_1_つも届かなければ判定せずに戻さず_次に流し始めたときに数え直す(bool? locked, string port)
     {
         await Task.Yield();
@@ -239,10 +244,10 @@ public class It930xNullDropTests
             var deadline = DateTime.UtcNow.AddSeconds(5);
             while (!Logged(port).Any(line => line.Contains("判定できませんでした")) && DateTime.UtcNow < deadline) Thread.Sleep(10);
             var state = locked is null ? "ロックの状態を読めない" : "ロックしていない";
-            await Assert.That(Logged(port).Count(line => line.Contains($"受信機が{state}ので、ブリッジで NULL パケットを落とせているかを判定できませんでした。次に流し始めたときに数え直します"))).IsEqualTo(1);
+            Assert.AreEqual(1, Logged(port).Count(line => line.Contains($"受信機が{state}ので、ブリッジで NULL パケットを落とせているかを判定できませんでした。次に流し始めたときに数え直します")));
             Thread.Sleep(200);
-            await Assert.That(PidLines(usb, from)).IsEmpty();
-            await Assert.That(Logged(port).Any(line => line.Contains("元に戻しました"))).IsFalse();
+            Assert.IsEmpty(PidLines(usb, from));
+            Assert.IsFalse(Logged(port).Any(line => line.Contains("元に戻しました")));
 
             // 次に流し始めたときは数え直し、NULL パケットが来続ければ戻す (判定できなかったあとも使い続けている)
             usb.TsSource = Input0(nulls: true);
@@ -251,7 +256,7 @@ public class It930xNullDropTests
             from = Lines(usb);
             Elapse(clock);
             var expected = Enumerable.Range(0, It930xBridge.TsInputs).SelectMany(KeepWrites).ToArray();
-            await Assert.That(WaitPidLines(usb, from, expected.Length)).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            Assert.AreSequenceEqual(expected, WaitPidLines(usb, from, expected.Length));
         }
         finally
         {
@@ -259,7 +264,8 @@ public class It930xNullDropTests
         }
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task ロックしているのにパケットが_1_つも届かなければ_NULL_以外まで落としたとして全部の入力で戻す()
     {
         await Task.Yield();
@@ -277,10 +283,10 @@ public class It930xNullDropTests
             var from = Lines(usb);
             Elapse(clock);
             var expected = Enumerable.Range(0, It930xBridge.TsInputs).SelectMany(KeepWrites).ToArray();
-            await Assert.That(WaitPidLines(usb, from, expected.Length)).IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
-            await Assert.That(reads).IsEqualTo(1);
-            await Assert.That(Logged("41-7").Count(line => line.Contains("受信機 0 がロックしているのに、パケットが 1 つも届かなかったため、ブリッジで NULL パケットを落とす設定を元に戻しました"))).IsEqualTo(1);
-            await Assert.That(Logged("41-7").Any(line => line.Contains("判定できませんでした"))).IsFalse();
+            Assert.AreSequenceEqual(expected, WaitPidLines(usb, from, expected.Length));
+            Assert.AreEqual(1, reads);
+            Assert.AreEqual(1, Logged("41-7").Count(line => line.Contains("受信機 0 がロックしているのに、パケットが 1 つも届かなかったため、ブリッジで NULL パケットを落とす設定を元に戻しました")));
+            Assert.IsFalse(Logged("41-7").Any(line => line.Contains("判定できませんでした")));
         }
         finally
         {
@@ -297,7 +303,8 @@ public class It930xNullDropTests
         return output;
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task NULL_パケットが来ず_ほかのパケットが届けば_設定はそのままにする()
     {
         await Task.Yield();
@@ -312,8 +319,8 @@ public class It930xNullDropTests
             Elapse(clock);
             var deadline = DateTime.UtcNow.AddSeconds(5);
             while (!Logged("41-5").Any(line => line.Contains("落とせています")) && DateTime.UtcNow < deadline) Thread.Sleep(10);
-            await Assert.That(Logged("41-5").Count(line => line.Contains("ブリッジで NULL パケットを落とせています"))).IsEqualTo(1);
-            await Assert.That(PidLines(usb, from)).IsEmpty();
+            Assert.AreEqual(1, Logged("41-5").Count(line => line.Contains("ブリッジで NULL パケットを落とせています")));
+            Assert.IsEmpty(PidLines(usb, from));
         }
         finally
         {
@@ -321,7 +328,8 @@ public class It930xNullDropTests
         }
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task 流し始めてから数え始めるまでの_NULL_パケットは数えない()
     {
         await Task.Yield();
@@ -331,37 +339,39 @@ public class It930xNullDropTests
         // 数え始めるまでに届いたものは、ブリッジに残っていた分として数えない (仕様書 6.2 は、どのパケットから効くかを書かない)
         nulls = 10;
         packets = 100;
-        await Assert.That(check.Tick(It930xNullCheck.GraceMs - 1, 0, _ => nulls, _ => packets)).IsNull();
-        await Assert.That(check.Tick(It930xNullCheck.GraceMs, 0, _ => nulls, _ => packets)).IsNull();
+        Assert.IsNull(check.Tick(It930xNullCheck.GraceMs - 1, 0, _ => nulls, _ => packets));
+        Assert.IsNull(check.Tick(It930xNullCheck.GraceMs, 0, _ => nulls, _ => packets));
         packets = 300;
         var verdict = check.Tick(It930xNullCheck.GraceMs + It930xNullCheck.SpanMs, 0, _ => nulls, _ => packets);
-        await Assert.That(verdict!.Kind).IsEqualTo(It930xNullResult.Good);
-        await Assert.That(verdict.Others).IsEqualTo(200);
+        Assert.AreEqual(It930xNullResult.Good, verdict!.Kind);
+        Assert.AreEqual(200, verdict.Others);
         // 判定した入力は数えるのをやめる
-        await Assert.That(check.Tick(10_000, 0, _ => nulls, _ => packets)).IsNull();
+        Assert.IsNull(check.Tick(10_000, 0, _ => nulls, _ => packets));
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task 数えている間に受信をやり直したら_その入力は数え直す()
     {
         await Task.Yield();
         var check = new It930xNullCheck();
         check.Start(3, 1, 0, 0);
-        await Assert.That(check.Tick(It930xNullCheck.GraceMs, 0, _ => 0, _ => 0)).IsNull();
+        Assert.IsNull(check.Tick(It930xNullCheck.GraceMs, 0, _ => 0, _ => 0));
         // やり直しの間は TS が来ないので、そこまでの分では決めない。やり直しに気づいた時刻 (1000) から数え直す
         const long restarted = 1000;
-        await Assert.That(check.Tick(restarted, 1, _ => 0, _ => 0)).IsNull();
-        await Assert.That(check.Tick(It930xNullCheck.GraceMs + It930xNullCheck.SpanMs, 1, _ => 0, _ => 0)).IsNull();
-        await Assert.That(check.Tick(restarted + It930xNullCheck.GraceMs + It930xNullCheck.SpanMs - 1, 1, _ => 0, _ => 0)).IsNull();
+        Assert.IsNull(check.Tick(restarted, 1, _ => 0, _ => 0));
+        Assert.IsNull(check.Tick(It930xNullCheck.GraceMs + It930xNullCheck.SpanMs, 1, _ => 0, _ => 0));
+        Assert.IsNull(check.Tick(restarted + It930xNullCheck.GraceMs + It930xNullCheck.SpanMs - 1, 1, _ => 0, _ => 0));
         var verdict = check.Tick(restarted + It930xNullCheck.GraceMs + It930xNullCheck.SpanMs, 1, _ => 0, _ => 0);
         // 何も来なければ判定できない (戻す判定ではない)
-        await Assert.That(verdict!.Kind).IsEqualTo(It930xNullResult.Unknown);
-        await Assert.That(verdict.Bad).IsFalse();
-        await Assert.That(verdict.Receiver).IsEqualTo(1);
-        await Assert.That(verdict.Input).IsEqualTo(3);
+        Assert.AreEqual(It930xNullResult.Unknown, verdict!.Kind);
+        Assert.IsFalse(verdict.Bad);
+        Assert.AreEqual(1, verdict.Receiver);
+        Assert.AreEqual(3, verdict.Input);
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task ISDB_C_の選局の前に元に戻し_ほかの方式の選局の前に手順の_3_だけを書く()
     {
         await Task.Yield();
@@ -381,21 +391,21 @@ public class It930xNullDropTests
             lock (usb.Log) log = [.. usb.Log];
             from = log.IndexOf("TS 65536 64");
             var keep = PidLines(usb, from);
-            await Assert.That(keep).IsEquivalentTo(KeepWrites(0), TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            Assert.AreSequenceEqual(KeepWrites(0), keep);
             // 選局の前 (入力を開ける前) に書いた
             lock (usb.Log) log = [.. usb.Log];
-            await Assert.That(log.LastIndexOf(KeepWrites(0)[^1])).IsLessThan(log.LastIndexOf("W DA4C=01"));
+            Assert.IsLessThan(log.LastIndexOf("W DA4C=01"), log.LastIndexOf(KeepWrites(0)[^1]));
 
             from = Lines(usb);
             tuner.Tune(ChannelTable.Parse("T27")!);
-            await Assert.That(PidLines(usb, from)).IsEquivalentTo(ResumeWrites(0), TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            Assert.AreSequenceEqual(ResumeWrites(0), PidLines(usb, from));
             lock (usb.Log) log = [.. usb.Log];
-            await Assert.That(log.LastIndexOf(ResumeWrites(0)[^1])).IsLessThan(log.LastIndexOf("W DA4C=01"));
+            Assert.IsLessThan(log.LastIndexOf("W DA4C=01"), log.LastIndexOf(ResumeWrites(0)[^1]));
 
             // 入力の状態が変わらなければ書かない
             from = Lines(usb);
             tuner.Tune(ChannelTable.Parse("T22")!);
-            await Assert.That(PidLines(usb, from)).IsEmpty();
+            Assert.IsEmpty(PidLines(usb, from));
         }
         finally
         {

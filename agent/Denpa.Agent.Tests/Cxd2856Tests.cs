@@ -5,6 +5,7 @@ namespace Denpa.Agent.Tests;
  * 期待値は仕様書 (denpa-spec の cxd2856/spec.md) の表を 1 行ずつ写したもので、添えた番号は仕様書の節。
  * 読んでから書く行 (マスクが FF でない行) は、読み出し (T C4?) のあとに書いた値が並ぶ。偽物のレジスタは書くまで 0
  */
+[TestClass]
 public class Cxd2856Tests
 {
     private const byte Demod = 0x65;
@@ -49,33 +50,33 @@ public class Cxd2856Tests
         "T 00=A0", "T B9?", "T B9=01",
     ];
 
-    [Test]
-    public async Task 初期化は仕様書の_2_2_と_4_2_と_3_2_の表の順に書く()
+    [TestMethod]
+    public void 初期化は仕様書の_2_2_と_4_2_と_3_2_の表の順に書く()
     {
         var (frontend, bus, clock) = Make();
         frontend.Init();
-        await Assert.That(bus.Log).IsEquivalentTo(InitLog);
+        Assert.AreSequenceEqual(InitLog, bus.Log, SequenceOrder.InAnyOrder);
         // 仕様書 2.2 のクロックのあと 4 ms、50 とリセットを解除したあと 1 ms ずつ、4.2 の 9B のあと 10 ms、VCO の電流のあと 1 ms
-        await Assert.That(clock.Sleeps).IsEquivalentTo(new[] { 4, 1, 1, 10, 1 });
-        await Assert.That(frontend.ChipId).IsEqualTo((byte)0x90);
+        Assert.AreSequenceEqual(new[] { 4, 1, 1, 10, 1 }, clock.Sleeps, SequenceOrder.InAnyOrder);
+        Assert.AreEqual((byte)0x90, frontend.ChipId);
     }
 
-    [Test]
-    public async Task 識別が合わなければ中継を開けずに失敗にする()
+    [TestMethod]
+    public void 識別が合わなければ中継を開けずに失敗にする()
     {
         var (frontend, bus, _) = Make(demod => demod.ChipId = 0x00);
         var error = Assert.Throws<IOException>(frontend.Init);
-        await Assert.That(error.Message).Contains("識別が合いません (0x00)");
-        await Assert.That(bus.Log).DoesNotContain("X 08=01");
+        Assert.Contains("識別が合いません (0x00)", error.Message);
+        Assert.DoesNotContain("X 08=01", bus.Log);
     }
 
-    [Test]
-    public async Task チューナーの初期化に失敗しても中継を閉じる()
+    [TestMethod]
+    public void チューナーの初期化に失敗しても中継を閉じる()
     {
         var (frontend, bus, _) = Make(demod => demod.TunerCpu = 0x01);
         var error = Assert.Throws<IOException>(frontend.Init);
-        await Assert.That(error.Message).Contains("CPU の状態 0x01");
-        await Assert.That(bus.Log[^1]).IsEqualTo("X 08=00");
+        Assert.Contains("CPU の状態 0x01", error.Message);
+        Assert.AreEqual("X 08=00", bus.Log[^1]);
     }
 
     /// <summary>T27 (中心 557,143 kHz = 0x88057) の最初の選局 (スリープから。仕様書 5.4)</summary>
@@ -105,93 +106,93 @@ public class Cxd2856Tests
         "T 00=60", "T 10?", "T 01=01", "T 00=60", "T 32?", "T 01=00", "X 08=01", "U 88=00", "U 87=C0", "X 08=00",
     ];
 
-    [Test]
-    public async Task 地上波の最初の選局は仕様書の表の順に書き周波数を埋める()
+    [TestMethod]
+    public void 地上波の最初の選局は仕様書の表の順に書き周波数を埋める()
     {
         var (frontend, bus, clock) = Make();
         frontend.Init();
         bus.Log.Clear();
         clock.Sleeps.Clear();
-        await Assert.That(frontend.TuneIsdbt(ChannelTable.Khz(ChannelTable.Parse("T27")!.Frequency))).IsTrue();
-        await Assert.That(bus.Log).IsEquivalentTo(FirstTuneLog);
+        Assert.IsTrue(frontend.TuneIsdbt(ChannelTable.Khz(ChannelTable.Parse("T27")!.Frequency)));
+        Assert.AreSequenceEqual(FirstTuneLog, bus.Log, SequenceOrder.InAnyOrder);
         // すぐロックしたので、手順 8 から 50 ms たつまで待って手順 9〜10 を書き (仕様書 4.3)、確かめ始めてから 350 ms になるまで待つ (仕様書 5.6)
-        await Assert.That(clock.Sleeps).IsEquivalentTo(new[] { 50, 300 });
-        await Assert.That(frontend.LockMs).IsEqualTo(0);
+        Assert.AreSequenceEqual(new[] { 50, 300 }, clock.Sleeps, SequenceOrder.InAnyOrder);
+        Assert.AreEqual(0, frontend.LockMs);
     }
 
-    [Test]
-    public async Task 地上波のまま選局し直すときは止めてから帯域を書き直す()
+    [TestMethod]
+    public void 地上波のまま選局し直すときは止めてから帯域を書き直す()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneIsdbt(557143);
         bus.Log.Clear();
-        await Assert.That(frontend.TuneIsdbt(473143)).IsTrue();
+        Assert.IsTrue(frontend.TuneIsdbt(473143));
         // 仕様書 5.4 の手順 1 (T 00 ← 00、C3 ← 01、5.3)。起動 (5.2) はしない
-        await Assert.That(bus.Log.Take(12)).IsEquivalentTo(new[]
+        Assert.AreSequenceEqual(new[]
         {
             "T 00=00", "T C3=01", "T 00=10", "T 9F=17A0800000", "T A6=31A8299B279C289E29A429A229A8", "T B6=12EEEF", "T D7=04", "T D9=1F79",
             "T 00=12", "T 71=07", "T 00=15", "T BE=02",
-        });
-        await Assert.That(bus.Log[12]).IsEqualTo("X 08=01");
+        }, bus.Log.Take(12), SequenceOrder.InAnyOrder);
+        Assert.AreEqual("X 08=01", bus.Log[12]);
         // T13 の中心 473,143 kHz = 0x73837
-        await Assert.That(bus.Log).Contains("U 68=0088000B2200171B373807FF0199002487");
-        await Assert.That(bus.Log).DoesNotContain("X 17=06");
+        Assert.Contains("U 68=0088000B2200171B373807FF0199002487", bus.Log);
+        Assert.DoesNotContain("X 17=06", bus.Log);
     }
 
-    [Test]
-    public async Task ロックしなければ_1_5_秒で時間切れにする()
+    [TestMethod]
+    public void ロックしなければ_1_5_秒で時間切れにする()
     {
         var (frontend, _, clock) = Make(demod => demod.Status = _ => 0x00, WithoutPreset(557143));
         frontend.Init();
         clock.Sleeps.Clear();
-        await Assert.That(frontend.TuneIsdbt(557143)).IsFalse();
+        Assert.IsFalse(frontend.TuneIsdbt(557143));
         // 10 ms ごとに 1.5 秒まで (手順 9〜10 は読み出しの間に書く)
-        await Assert.That(clock.Sleeps.All(ms => ms == Cxd2856Frontend.LockPollMs)).IsTrue();
-        await Assert.That(clock.Sleeps.Sum()).IsEqualTo(Cxd2856Frontend.IsdbtLockTimeoutMs);
-        await Assert.That(frontend.LockMs).IsEqualTo(-1);
+        Assert.IsTrue(clock.Sleeps.All(ms => ms == Cxd2856Frontend.LockPollMs));
+        Assert.AreEqual(Cxd2856Frontend.IsdbtLockTimeoutMs, clock.Sleeps.Sum());
+        Assert.AreEqual(-1, frontend.LockMs);
     }
 
-    [Test]
-    public async Task 信号が無いと分かれば待たずに失敗にする()
+    [TestMethod]
+    public void 信号が無いと分かれば待たずに失敗にする()
     {
         var (frontend, _, clock) = Make(demod => demod.Status = read => read < 3 ? (byte)0x00 : (byte)0x10, WithoutPreset(557143));
         frontend.Init();
         clock.Sleeps.Clear();
-        await Assert.That(frontend.TuneIsdbt(557143)).IsFalse();
+        Assert.IsFalse(frontend.TuneIsdbt(557143));
         // 20 ms で失敗と分かり、手順 8 から 50 ms たつまで待って手順 9〜10 を書く
-        await Assert.That(clock.Sleeps).IsEquivalentTo(new[] { 10, 10, 30 });
+        Assert.AreSequenceEqual(new[] { 10, 10, 30 }, clock.Sleeps, SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task _350_ms_を過ぎてからロックしたら待ち足さない()
+    [TestMethod]
+    public void _350_ms_を過ぎてからロックしたら待ち足さない()
     {
         var (frontend, _, clock) = Make(demod => demod.Status = read => read > 40 ? (byte)0x01 : (byte)0x00);
         frontend.Init();
         clock.Sleeps.Clear();
-        await Assert.That(frontend.TuneIsdbt(557143)).IsTrue();
-        await Assert.That(frontend.LockMs).IsEqualTo(400);
-        await Assert.That(clock.Sleeps.All(ms => ms == Cxd2856Frontend.LockPollMs)).IsTrue();
+        Assert.IsTrue(frontend.TuneIsdbt(557143));
+        Assert.AreEqual(400, frontend.LockMs);
+        Assert.IsTrue(clock.Sleeps.All(ms => ms == Cxd2856Frontend.LockPollMs));
     }
 
-    [Test]
-    public async Task _350_ms_より早くロックしたら_350_ms_まで待つ()
+    [TestMethod]
+    public void _350_ms_より早くロックしたら_350_ms_まで待つ()
     {
         var (frontend, _, clock) = Make(demod => demod.Status = read => read > 12 ? (byte)0x01 : (byte)0x00);
         frontend.Init();
         clock.Sleeps.Clear();
-        await Assert.That(frontend.TuneIsdbt(557143)).IsTrue();
-        await Assert.That(frontend.LockMs).IsEqualTo(120);
-        await Assert.That(clock.Sleeps[^1]).IsEqualTo(230);
+        Assert.IsTrue(frontend.TuneIsdbt(557143));
+        Assert.AreEqual(120, frontend.LockMs);
+        Assert.AreEqual(230, clock.Sleeps[^1]);
     }
 
-    [Test]
-    public async Task スリープはチューナーを止めてから仕様書の_5_7_と_2_4_の順に書く()
+    [TestMethod]
+    public void スリープはチューナーを止めてから仕様書の_5_7_と_2_4_の順に書く()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneIsdbt(557143);
         bus.Log.Clear();
         frontend.Sleep();
-        await Assert.That(bus.Log).IsEquivalentTo(new[]
+        Assert.AreSequenceEqual(new[]
         {
             // 仕様書 4.7 の地上波側の停止 (中継の中で)
             "X 08=01", "U 74=02", "U 67?", "U 67=00", "U 5E=150000", "U 88=00", "U 87=C0", "X 08=00",
@@ -204,15 +205,15 @@ public class Cxd2856Tests
             "T 00=17", "T 38=0102", "T 00=1E", "T 73=00", "T 00=63", "T 81=01",
             // 2.4 の共通の後始末
             "X 00=00", "X 18=01", "T 00=00", "T 49=33", "T 4B=21", "T FE=01", "T 2C=00", "T A9=00", "X 17=01",
-        });
+        }, bus.Log, SequenceOrder.InAnyOrder);
         // スリープからの選局は起動からやり直す
         bus.Log.Clear();
         frontend.TuneIsdbt(557143);
-        await Assert.That(bus.Log).Contains("X 17=06");
+        Assert.Contains("X 17=06", bus.Log);
     }
 
-    [Test]
-    public async Task 信号品質は値を固めて読み_C_N_と強度を返す()
+    [TestMethod]
+    public void 信号品質は値を固めて読み_C_N_と強度を返す()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneIsdbt(557143);
@@ -224,60 +225,60 @@ public class Cxd2856Tests
         bus.Log.Clear();
         var signal = frontend.Signal()!;
         // 仕様書 9.1 と 9.7
-        await Assert.That(bus.Log).IsEquivalentTo(new[]
+        Assert.AreSequenceEqual(new[]
         {
             "T 01=01", "T 00=60", "T 10?", "T 28?", "T 01=00",
             "X 08=01", "U 87=C441", "U 59=0501", "U 5B?", "U 59=0301", "U 5B?", "U 59=04", "U 88=00", "U 87=C0", "U 69?", "X 08=00",
-        });
-        await Assert.That(signal.Locked).IsTrue();
+        }, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.IsTrue(signal.Locked);
         // r = 0x0C80 = 3200。10 × log10(3200 / 8) = 26.02 dB
-        await Assert.That(signal.Cn!.Value).IsEqualTo(10 * Math.Log10(400)).Within(1e-9);
-        await Assert.That(signal.Unit).IsEqualTo(TunerSignal.Db);
-        await Assert.That(signal.StrengthDbm).IsEqualTo(-94.89);
+        Assert.AreEqual(10 * Math.Log10(400), signal.Cn!.Value, 1e-9);
+        Assert.AreEqual(TunerSignal.Db, signal.Unit);
+        Assert.AreEqual(-94.89, signal.StrengthDbm);
     }
 
-    [Test]
-    public async Task 復調がロックしていなければ_C_N_は無い()
+    [TestMethod]
+    public void 復調がロックしていなければ_C_N_は無い()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneIsdbt(557143);
         bus[Demod].Status = _ => 0x00;
         bus.Log.Clear();
         var signal = frontend.Signal()!;
-        await Assert.That(signal.Locked).IsFalse();
-        await Assert.That(signal.Cn).IsNull();
+        Assert.IsFalse(signal.Locked);
+        Assert.IsNull(signal.Cn);
         // 固めた値は読み終えたら戻す (仕様書 2.3)
-        await Assert.That(bus.Log.Take(4)).IsEquivalentTo(new[] { "T 01=01", "T 00=60", "T 10?", "T 01=00" });
+        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=60", "T 10?", "T 01=00" }, bus.Log.Take(4), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task 動作中でなければ信号品質を読まない()
+    [TestMethod]
+    public void 動作中でなければ信号品質を読まない()
     {
         var (frontend, bus, _) = Make();
         frontend.Init();
         bus.Log.Clear();
-        await Assert.That(frontend.Signal()).IsNull();
-        await Assert.That(bus.Log).IsEmpty();
+        Assert.IsNull(frontend.Signal());
+        Assert.IsEmpty(bus.Log);
     }
 
-    [Test]
-    public async Task 入力のレベルは仕様書_9_7_の式で求める()
+    [TestMethod]
+    public void 入力のレベルは仕様書_9_7_の式で求める()
     {
         // a = b = 0、g = 8 (利得 10 dB)、557,143 kHz (M = 4170)、ISDB-T の補正 -4.5 dB
         // IF の利得 = 870 + 1000 + (769 × 9945 + 1275) / 2550 = 870 + 1000 + 2999 = 4869。RF の利得 = 4170
-        await Assert.That(Cxd2858.InputLevel(0, 0, 8, 557143, -450)).IsEqualTo(-4869 - 4170 - 450);
+        Assert.AreEqual(-4869 - 4170 - 450, Cxd2858.InputLevel(0, 0, 8, 557143, -450));
         // a = 100 (a × 140 = 14000 > 9945)、b = 50、g = 0。m = 14000 で 8823 以上 24786 未満
         // IF の利得 = 870。RF の利得 = 4170 - 154 - (70 × (14000 - 8823) + 127) / 255 = 4170 - 154 - 1421 = 2595
-        await Assert.That(Cxd2858.InputLevel(100, 50, 0, 557143, -450)).IsEqualTo(-870 - 2595 - 450);
+        Assert.AreEqual(-870 - 2595 - 450, Cxd2858.InputLevel(100, 50, 0, 557143, -450));
         // m = 255 × 140 = 35700 (30090 以上)。RF の利得 = 4020 - 4536 - 1186 - (160 × 5610 + 127) / 255 = -1702 - 3520
-        await Assert.That(Cxd2858.InputLevel(255, 0, 15, 50000, 0)).IsEqualTo(-(870 + 2000) - (4020 - 4536 - 1186 - 3520));
-        await Assert.That(Cxd2858.MaxRfGain(700001)).IsEqualTo(4150);
-        await Assert.That(Cxd2858.MaxRfGain(700000)).IsEqualTo(4130);
-        await Assert.That(Cxd2858.MaxRfGain(65000)).IsEqualTo(4020);
+        Assert.AreEqual(-(870 + 2000) - (4020 - 4536 - 1186 - 3520), Cxd2858.InputLevel(255, 0, 15, 50000, 0));
+        Assert.AreEqual(4150, Cxd2858.MaxRfGain(700001));
+        Assert.AreEqual(4130, Cxd2858.MaxRfGain(700000));
+        Assert.AreEqual(4020, Cxd2858.MaxRfGain(65000));
     }
 
-    [Test]
-    public async Task 途中で失敗したら次の選局は初期化からやり直す()
+    [TestMethod]
+    public void 途中で失敗したら次の選局は初期化からやり直す()
     {
         var (frontend, bus, _) = Make();
         frontend.Init();
@@ -288,26 +289,26 @@ public class Cxd2856Tests
         };
         Assert.Throws<IOException>(() => frontend.TuneIsdbt(557143));
         // 中継は閉じる (仕様書 1.4)
-        await Assert.That(bus.Log[^1]).IsEqualTo("X 08=00");
+        Assert.AreEqual("X 08=00", bus.Log[^1]);
         failing = false;
         bus.Log.Clear();
-        await Assert.That(frontend.TuneIsdbt(557143)).IsTrue();
-        await Assert.That(bus.Log[0]).IsEqualTo("X 00=00");
-        await Assert.That(bus.Log[1]).IsEqualTo("X 10=01");
+        Assert.IsTrue(frontend.TuneIsdbt(557143));
+        Assert.AreEqual("X 00=00", bus.Log[0]);
+        Assert.AreEqual("X 10=01", bus.Log[1]);
     }
 
-    [Test]
-    public async Task _20_ビットを超える周波数は何も書かずに断る()
+    [TestMethod]
+    public void _20_ビットを超える周波数は何も書かずに断る()
     {
         var (frontend, bus, _) = Make();
         frontend.Init();
         bus.Log.Clear();
         Assert.Throws<IOException>(() => frontend.TuneIsdbt(Cxd2858.MaxTerrestrialKhz + 1));
-        await Assert.That(bus.Log).IsEmpty();
+        Assert.IsEmpty(bus.Log);
     }
 
-    [Test]
-    public async Task 選局の途中で失敗しても使い終えたらスリープにする()
+    [TestMethod]
+    public void 選局の途中で失敗しても使い終えたらスリープにする()
     {
         var (frontend, bus, _) = Make();
         frontend.Init();
@@ -321,15 +322,15 @@ public class Cxd2856Tests
         bus.Log.Clear();
         frontend.Sleep();
         // チューナーを止めて (仕様書 4.7)、復調器をスリープにする (仕様書 5.7・2.4)
-        await Assert.That(bus.Log).Contains("U 74=02");
-        await Assert.That(bus.Log[^1]).IsEqualTo("X 17=01");
+        Assert.Contains("U 74=02", bus.Log);
+        Assert.AreEqual("X 17=01", bus.Log[^1]);
         // 次の選局は初期化から
         bus.Log.Clear();
         frontend.TuneIsdbt(557143);
-        await Assert.That(bus.Log[1]).IsEqualTo("X 10=01");
+        Assert.AreEqual("X 10=01", bus.Log[1]);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 同じバスの受信機は中継を開けてから閉じるまで交わらない()
     {
         // バス 1 の受信機 1 (0x6C) と 2 (0x64)。偽物は中継が 2 つ開いたままチューナーに届くと失敗にする
@@ -353,7 +354,7 @@ public class Cxd2856Tests
                 frontend.Signal();
             }
             frontend.Sleep();
-        })).ToArray();
+        }, TestContext.CancellationToken)).ToArray();
         await Task.WhenAll(tasks);
         // 中継の区切りは、開けた受信機が閉じるまで、ほかの受信機の行を挟まない
         string? open = null;
@@ -362,16 +363,18 @@ public class Cxd2856Tests
             var who = line[..2];
             if (line.EndsWith("X 08=01", StringComparison.Ordinal)) open = who;
             else if (line.EndsWith("X 08=00", StringComparison.Ordinal)) open = null;
-            else if (open is not null) await Assert.That(who).IsEqualTo(open);
+            else if (open is not null) Assert.AreEqual(open, who);
         }
     }
 
-    [Test]
-    public async Task 書き込みは_X_を_T_の_2_つ上のアドレスに出す()
+    [TestMethod]
+    public void 書き込みは_X_を_T_の_2_つ上のアドレスに出す()
     {
         var link = new CxdLink(new FakeCxdBus(0x6C), 0x6C, _ => { });
-        await Assert.That(link.Address(CxdTarget.T)).IsEqualTo((byte)0x6C);
-        await Assert.That(link.Address(CxdTarget.X)).IsEqualTo((byte)0x6E);
-        await Assert.That(link.Address(CxdTarget.Tuner)).IsEqualTo((byte)0x60);
+        Assert.AreEqual((byte)0x6C, link.Address(CxdTarget.T));
+        Assert.AreEqual((byte)0x6E, link.Address(CxdTarget.X));
+        Assert.AreEqual((byte)0x60, link.Address(CxdTarget.Tuner));
     }
+
+    public TestContext TestContext { get; set; }
 }

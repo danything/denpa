@@ -1,9 +1,7 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="MSTest.Sdk">
 
+    <!-- MSTest.Sdk の版は global.json の msbuild-sdks。実行は Microsoft.Testing.Platform (global.json の test.runner) -->
     <PropertyGroup>
-        <!-- TUnit のテストは自分で実行できるアプリ (Microsoft.Testing.Platform)。
-             Microsoft.NET.Test.Sdk は持たない (TUnit の検出を壊す) -->
-        <OutputType>Exe</OutputType>
         <TargetFramework>net11.0</TargetFramework>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
@@ -11,9 +9,9 @@
         <!-- 本体は Web SDK なので、テストからは中身のクラスだけ借りる -->
         <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-        <!-- TUnit0015: クラスに付けた Timeout は、止まったテストを落とすための上限。テストの中の待ちは打ち切らないので、トークンを受け取らない。
-             TUnitAssertions0005: 定数を確かめるテストは、値の根拠 (転送の大きさ・待つ長さ) を式で書いて、変えたら落ちるように置いている -->
-        <NoWarn>$(NoWarn);TUnit0015;TUnitAssertions0005</NoWarn>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <!-- MSTEST0032: 定数を確かめるテストは、値の根拠 (転送の大きさ・待つ長さ) を式で書いて、変えたら落ちるように置いている -->
+        <NoWarn>$(NoWarn);MSTEST0032</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
@@ -128,12 +126,6 @@
         <EmbeddedResource Include="fixtures/qc26-split-tlv.bin" LogicalName="qc26-split-tlv.bin" />
         <!-- Android のアプリが挿したときに起こされる機材の表 (AndroidDeviceFilterTests が WinUsbTargets と突き合わせる) -->
         <EmbeddedResource Include="../../android/app/src/main/res/xml/device_filter.xml" LogicalName="device_filter.xml" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <!-- MTP (global.json の test.runner) で回す (旧 VSTest 系を持たないわけは上)。
-             TUnit はソースジェネレータで動くので、本体と同じく Native AOT でも通る -->
-        <PackageReference Include="TUnit" Version="1.94.1" />
     </ItemGroup>
 
 </Project>

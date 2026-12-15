@@ -6,6 +6,7 @@ namespace Denpa.Agent.Tests;
  * 本物のカードは無い。カードが返す応答の形式を作って接続に置き、
  * **libaribb25 と同じ値が出るか**と、切れたときの繋ぎ直しを確かめる。
  */
+[TestClass]
 public class BCasTests
 {
     private static readonly byte[] SystemKey = [.. Enumerable.Range(0x10, 32).Select(b => (byte)b)];
@@ -137,24 +138,24 @@ public class BCasTests
 
     private static int EcmsSent(FakeLink link) => link.Sent.Count(apdu => apdu[1] == 0x34);
 
-    [Test]
-    public async Task 開くと_INT_と_IDI_を読む()
+    [TestMethod]
+    public void 開くと_INT_と_IDI_を読む()
     {
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)]);
         var init = card.Init();
 
-        await Assert.That(link.Resets).IsEqualTo(1);
-        await Assert.That(link.Sent[0]).IsEquivalentTo(new byte[] { 0x90, 0x30, 0x00, 0x00, 0x00 });
-        await Assert.That(link.Sent[1]).IsEquivalentTo(new byte[] { 0x90, 0x32, 0x00, 0x00, 0x00 });
-        await Assert.That(init.SystemKey).IsEquivalentTo(SystemKey);
-        await Assert.That(init.InitCbc).IsEquivalentTo(InitCbc);
-        await Assert.That(init.CaSystemId).IsEqualTo(5);
-        await Assert.That(card.Name).IsEqualTo("reader");
+        Assert.AreEqual(1, link.Resets);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x30, 0x00, 0x00, 0x00 }, link.Sent[0], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x32, 0x00, 0x00, 0x00 }, link.Sent[1], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(SystemKey, init.SystemKey, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(InitCbc, init.InitCbc, SequenceOrder.InAnyOrder);
+        Assert.AreEqual(5, init.CaSystemId);
+        Assert.AreEqual("reader", card.Name);
     }
 
-    [Test]
-    public async Task 契約確認コマンドを通す()
+    [TestMethod]
+    public void 契約確認コマンドを通す()
     {
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)]);
@@ -162,38 +163,38 @@ public class BCasTests
         byte[] verification = [0x01, 0x02, 0x03, 0x04];
         var code = card.Confirm(verification, 60000);
 
-        await Assert.That(code).IsEqualTo(0x0800);
+        Assert.AreEqual(0x0800, code);
         var apdu = link.Sent.Last();
-        await Assert.That(apdu[0]).IsEqualTo(0x90);
-        await Assert.That(apdu[1]).IsEqualTo(0x3C);
-        await Assert.That(apdu[2]).IsEqualTo(0x00);
-        await Assert.That(apdu[3]).IsEqualTo(0x00);
-        await Assert.That(apdu[4]).IsEqualTo(6); // 4 + 2
-        await Assert.That((apdu[5] << 8) | apdu[6]).IsEqualTo(60000);
-        await Assert.That(apdu.AsSpan(7, 4).ToArray()).IsEquivalentTo(verification);
-        await Assert.That(apdu[^1]).IsEqualTo(0x00);
+        Assert.AreEqual(0x90, apdu[0]);
+        Assert.AreEqual(0x3C, apdu[1]);
+        Assert.AreEqual(0x00, apdu[2]);
+        Assert.AreEqual(0x00, apdu[3]);
+        Assert.AreEqual(6, apdu[4]); // 4 + 2
+        Assert.AreEqual(60000, (apdu[5] << 8) | apdu[6]);
+        Assert.AreSequenceEqual(verification, apdu.AsSpan(7, 4).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreEqual(0x00, apdu[^1]);
     }
 
-    [Test]
-    public async Task 契約確認データの長さが異常なら送らずに断る()
+    [TestMethod]
+    public void 契約確認データの長さが異常なら送らずに断る()
     {
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)]);
 
         // 0 バイト
         var errEmpty = Assert.Throws<IOException>(() => card.Confirm([], 60000));
-        await Assert.That(errEmpty?.Message).Contains("契約確認データの長さがおかしいです (0 バイト)");
+        Assert.Contains("契約確認データの長さがおかしいです (0 バイト)", errEmpty!.Message);
 
         // 254 バイト (上限 253 バイト超え)
         var errTooLong = Assert.Throws<IOException>(() => card.Confirm(new byte[254], 60000));
-        await Assert.That(errTooLong?.Message).Contains("契約確認データの長さがおかしいです (254 バイト)");
+        Assert.Contains("契約確認データの長さがおかしいです (254 バイト)", errTooLong!.Message);
 
         // カードには送られていないこと
-        await Assert.That(link.Sent.Any(apdu => apdu[1] == 0x3C)).IsFalse();
+        Assert.IsFalse(link.Sent.Any(apdu => apdu[1] == 0x3C));
     }
 
-    [Test]
-    public async Task 契約確認で短い応答は_2_回まで送り直す()
+    [TestMethod]
+    public void 契約確認で短い応答は_2_回まで送り直す()
     {
         var link = new FakeLink("reader");
         var attempts = 0;
@@ -206,8 +207,8 @@ public class BCasTests
         using var card = BCas.Open(() => [Candidate(link)]);
         var code = card.Confirm([0x01], 60000);
 
-        await Assert.That(code).IsEqualTo(0x0800);
-        await Assert.That(attempts).IsEqualTo(3);
+        Assert.AreEqual(0x0800, code);
+        Assert.AreEqual(3, attempts);
 
         // 3 回とも短かったら CardRefusedException で断る
         attempts = 0;
@@ -217,113 +218,113 @@ public class BCasTests
             return [0x90, 0x00];
         };
         var error = Assert.Throws<CardRefusedException>(() => card.Confirm([0x01], 60000));
-        await Assert.That(error?.Message).Contains("カードが契約確認に応答しません (応答 2 バイト)");
-        await Assert.That(attempts).IsEqualTo(3);
+        Assert.Contains("カードが契約確認に応答しません (応答 2 バイト)", error!.Message);
+        Assert.AreEqual(3, attempts);
     }
 
-    [Test]
-    public async Task CardWire_Confirm_のパックとアンパック()
+    [TestMethod]
+    public void CardWire_Confirm_のパックとアンパック()
     {
         var packed = CardWire.Pack(0x0800);
-        await Assert.That(packed.Length).IsEqualTo(2);
-        await Assert.That(CardWire.ReadCode(packed, "契約確認")).IsEqualTo(0x0800);
+        Assert.AreEqual(2, packed.Length);
+        Assert.AreEqual(0x0800, CardWire.ReadCode(packed, "契約確認"));
 
         var err = Assert.Throws<IOException>(() => CardWire.ReadCode([0x08], "契約確認"));
-        await Assert.That(err?.Message).Contains("契約確認の応答が短すぎます");
+        Assert.Contains("契約確認の応答が短すぎます", err!.Message);
     }
 
     /// <summary>
     /// **画面の番号が前と変わらないこと。** libaribb25 は 10 バイトのうち 3〜8 バイト目を
     /// 48 ビットの符号なしで読み、それを 10 進 16 桁で見せていた
     /// </summary>
-    [Test]
-    public async Task カードの番号は_libaribb25_と同じ読み方()
+    [TestMethod]
+    public void カードの番号は_libaribb25_と同じ読み方()
     {
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)]);
         var ids = card.Init().Ids;
 
-        await Assert.That(ids.Length).IsEqualTo(1);
-        await Assert.That(ids[0]).IsEqualTo(0x000123456789L);
-        await Assert.That(ids[0].ToString("D16")).IsEqualTo("0000004886718345");
+        Assert.AreEqual(1, ids.Length);
+        Assert.AreEqual(0x000123456789L, ids[0]);
+        Assert.AreEqual("0000004886718345", ids[0].ToString("D16"));
     }
 
-    [Test]
-    public async Task 番号が幾つあっても全部読み最上位ビットが立っていても負にならない()
+    [TestMethod]
+    public void 番号が幾つあっても全部読み最上位ビットが立っていても負にならない()
     {
         var link = new FakeLink("reader") { Idi = () => IdiResponse([0xff, 0xff, 0xff, 0xff, 0xff, 0xff], CardNumber) };
         using var card = BCas.Open(() => [Candidate(link)]);
 
-        await Assert.That(card.Init().Ids).IsEquivalentTo(new[] { 0xffffffffffffL, 0x000123456789L });
+        Assert.AreSequenceEqual(new[] { 0xffffffffffffL, 0x000123456789L }, card.Init().Ids, SequenceOrder.InAnyOrder);
     }
 
     /// <summary>APDU は <c>90 34 00 00 Lc ECM 00</c>。鍵は応答の 7 バイト目から奇数・偶数の順</summary>
-    [Test]
-    public async Task ECM_を送って鍵を受け取る()
+    [TestMethod]
+    public void ECM_を送って鍵を受け取る()
     {
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)]);
         var answer = card.Ecm(SampleEcm);
 
         var apdu = link.Sent[^1];
-        await Assert.That(apdu.Length).IsEqualTo(SampleEcm.Length + 6);
-        await Assert.That(apdu[..5]).IsEquivalentTo(new byte[] { 0x90, 0x34, 0x00, 0x00, (byte)SampleEcm.Length });
-        await Assert.That(apdu[5..^1]).IsEquivalentTo(SampleEcm);
-        await Assert.That(apdu[^1]).IsEqualTo((byte)0x00);
+        Assert.AreEqual(SampleEcm.Length + 6, apdu.Length);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x34, 0x00, 0x00, (byte)SampleEcm.Length }, apdu[..5], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(SampleEcm, apdu[5..^1], SequenceOrder.InAnyOrder);
+        Assert.AreEqual((byte)0x00, apdu[^1]);
 
-        await Assert.That(answer.Odd).IsEquivalentTo(Enumerable.Repeat((byte)0x11, 8));
-        await Assert.That(answer.Even).IsEquivalentTo(Enumerable.Repeat((byte)0x22, 8));
-        await Assert.That(answer.Code).IsEqualTo(0x0200);
+        Assert.AreSequenceEqual(Enumerable.Repeat((byte)0x11, 8), answer.Odd, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(Enumerable.Repeat((byte)0x22, 8), answer.Even, SequenceOrder.InAnyOrder);
+        Assert.AreEqual(0x0200, answer.Code);
     }
 
-    [Test]
-    public async Task 契約が無くても例外にせず返り値で返す()
+    [TestMethod]
+    public void 契約が無くても例外にせず返り値で返す()
     {
         var link = new FakeLink("reader", _ => EcmResponse(0xa102));
         using var card = BCas.Open(() => [Candidate(link)]);
 
-        await Assert.That(card.Ecm(SampleEcm).Code).IsEqualTo(0xa102);
+        Assert.AreEqual(0xa102, card.Ecm(SampleEcm).Code);
     }
 
-    [Test]
-    public async Task 短い応答は同じ接続で_2_回まで送り直す()
+    [TestMethod]
+    public void 短い応答は同じ接続で_2_回まで送り直す()
     {
         var calls = 0;
         var link = new FakeLink("reader", _ => ++calls < 3 ? [0x90, 0x00] : EcmResponse());
         using var card = BCas.Open(() => [Candidate(link)]);
 
-        await Assert.That(card.Ecm(SampleEcm).Code).IsEqualTo(0x0200);
-        await Assert.That(EcmsSent(link)).IsEqualTo(3);
-        await Assert.That(link.Resets).IsEqualTo(1);  // 繋ぎ直してはいない
+        Assert.AreEqual(0x0200, card.Ecm(SampleEcm).Code);
+        Assert.AreEqual(3, EcmsSent(link));
+        Assert.AreEqual(1, link.Resets);  // 繋ぎ直してはいない
     }
 
-    [Test]
-    public async Task INT_に応答しないリーダーは飛ばす()
+    [TestMethod]
+    public void INT_に応答しないリーダーは飛ばす()
     {
         var empty = new FakeLink("empty") { Int = () => throw new IOException("カードが挿さっていません") };
         var acas = new FakeLink("other") { Int = () => IntResponse(0xa101) };
         var good = new FakeLink("good");
         using var card = BCas.Open(() => [Candidate(empty), Candidate(acas), Candidate(good)]);
 
-        await Assert.That(card.Name).IsEqualTo("good");
-        await Assert.That(empty.Disposed).IsTrue();
-        await Assert.That(acas.Disposed).IsTrue();
-        await Assert.That(good.Disposed).IsFalse();
+        Assert.AreEqual("good", card.Name);
+        Assert.IsTrue(empty.Disposed);
+        Assert.IsTrue(acas.Disposed);
+        Assert.IsFalse(good.Disposed);
     }
 
-    [Test]
-    public async Task どれも駄目なら理由を並べた例外にする()
+    [TestMethod]
+    public void どれも駄目なら理由を並べた例外にする()
     {
         var empty = new FakeLink("empty") { Int = () => throw new IOException("カードが挿さっていません") };
         var error = Assert.Throws<IOException>(() => BCas.Open(() => [Candidate(empty)]));
-        await Assert.That(error.Message).Contains("empty: カードが挿さっていません");
+        Assert.Contains("empty: カードが挿さっていません", error.Message);
 
         var none = Assert.Throws<IOException>(() => BCas.Open(() => []));
-        await Assert.That(none.Message).Contains("カードリーダーが見つかりません");
+        Assert.Contains("カードリーダーが見つかりません", none.Message);
     }
 
-    [Test]
-    public async Task 接続が切れたら探し直して_INT_からやり直す()
+    [TestMethod]
+    public void 接続が切れたら探し直して_INT_からやり直す()
     {
         var first = new FakeLink("first", _ => throw new IOException("USB が外れました"));
         var second = new FakeLink("second");
@@ -332,15 +333,15 @@ public class BCasTests
 
         var answer = card.Ecm(SampleEcm);
 
-        await Assert.That(answer.Code).IsEqualTo(0x0200);
-        await Assert.That(finds).IsEqualTo(2);
-        await Assert.That(first.Disposed).IsTrue();
-        await Assert.That(second.Sent.Select(apdu => apdu[1])).IsEquivalentTo(new byte[] { 0x30, 0x32, 0x34 });
-        await Assert.That(card.Name).IsEqualTo("second");
+        Assert.AreEqual(0x0200, answer.Code);
+        Assert.AreEqual(2, finds);
+        Assert.IsTrue(first.Disposed);
+        Assert.AreSequenceEqual(new byte[] { 0x30, 0x32, 0x34 }, second.Sent.Select(apdu => apdu[1]), SequenceOrder.InAnyOrder);
+        Assert.AreEqual("second", card.Name);
     }
 
-    [Test]
-    public async Task 繋ぎ直しても駄目なら例外にして次の呼び出しでまた探す()
+    [TestMethod]
+    public void 繋ぎ直しても駄目なら例外にして次の呼び出しでまた探す()
     {
         var broken = new FakeLink("broken", _ => throw new IOException("USB が外れました"));
         var finds = 0;
@@ -352,23 +353,23 @@ public class BCasTests
         }, clock);
 
         var error = Assert.Throws<IOException>(() => card.Ecm(SampleEcm));
-        await Assert.That(error.Message).Contains("カードとやり取りできません");
-        await Assert.That(error.Message).Contains("カードリーダーが見つかりません");
-        await Assert.That(card.Name).IsEqualTo("");
+        Assert.Contains("カードとやり取りできません", error.Message);
+        Assert.Contains("カードリーダーが見つかりません", error.Message);
+        Assert.AreEqual("", card.Name);
 
         // しばらくは探し直さずに同じ理由で断る (全部のストリームが順番にリーダーを開き直さない)
         var soon = Assert.Throws<IOException>(() => card.Ecm(SampleEcm));
-        await Assert.That(soon.Message).Contains("カードリーダーが見つかりません");
-        await Assert.That(finds).IsEqualTo(2);
+        Assert.Contains("カードリーダーが見つかりません", soon.Message);
+        Assert.AreEqual(2, finds);
 
         // 挿し直した。間を置いた次の ECM は読める
         clock.Now += BCas.RetryAfter;
-        await Assert.That(card.Ecm(SampleEcm).Code).IsEqualTo(0x0200);
-        await Assert.That(card.Name).IsEqualTo("back");
+        Assert.AreEqual(0x0200, card.Ecm(SampleEcm).Code);
+        Assert.AreEqual("back", card.Name);
     }
 
-    [Test]
-    public async Task 同じ_ECM_は_3_秒のあいだカードに問い合わせない()
+    [TestMethod]
+    public void 同じ_ECM_は_3_秒のあいだカードに問い合わせない()
     {
         var clock = new FakeClock();
         var link = new FakeLink("reader");
@@ -377,18 +378,18 @@ public class BCasTests
         card.Ecm(SampleEcm);
         clock.Now += TimeSpan.FromSeconds(2);
         var cached = card.Ecm(SampleEcm);
-        await Assert.That(EcmsSent(link)).IsEqualTo(1);
-        await Assert.That(cached.Code).IsEqualTo(0x0200);
+        Assert.AreEqual(1, EcmsSent(link));
+        Assert.AreEqual(0x0200, cached.Code);
 
         card.Ecm([.. SampleEcm[..^1], 0xff]);  // 違う ECM は問い合わせる
-        await Assert.That(EcmsSent(link)).IsEqualTo(2);
+        Assert.AreEqual(2, EcmsSent(link));
 
         clock.Now += TimeSpan.FromSeconds(2);
         card.Ecm(SampleEcm);  // 古くなったら問い合わせ直す
-        await Assert.That(EcmsSent(link)).IsEqualTo(3);
+        Assert.AreEqual(3, EcmsSent(link));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 同時に呼ばれてもカードには順番に触る()
     {
         var link = new FakeLink("reader");
@@ -398,14 +399,14 @@ public class BCasTests
         var ecms = Enumerable.Range(0, 32).Select(n => new byte[] { 0x80, (byte)n, 0x01, 0x02 }).ToArray();
         await Task.WhenAll(Enumerable.Range(0, 64).Select(n => Task.Run(() => card.Ecm(ecms[n % ecms.Length]))));
 
-        await Assert.That(link.Overlapped).IsEqualTo(0);
+        Assert.AreEqual(0, link.Overlapped);
         // 同じ ECM の要求が同時に来ても、カードに問い合わせるのは 1 回ずつ
-        await Assert.That(EcmsSent(link)).IsEqualTo(ecms.Length);
+        Assert.AreEqual(ecms.Length, EcmsSent(link));
     }
 
     /// <summary>キャッシュした応答を返したら、そのことを示す (選局の内訳の記録。鍵は同じ)</summary>
-    [Test]
-    public async Task キャッシュした応答はそのことを示す()
+    [TestMethod]
+    public void キャッシュした応答はそのことを示す()
     {
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)], new FakeClock());
@@ -413,26 +414,26 @@ public class BCasTests
         var first = card.Ecm(SampleEcm);
         var again = card.Ecm(SampleEcm);
 
-        await Assert.That(first.Cached).IsFalse();
-        await Assert.That(again.Cached).IsTrue();
-        await Assert.That(again.Odd).IsEquivalentTo(first.Odd);
-        await Assert.That(EcmsSent(link)).IsEqualTo(1);
+        Assert.IsFalse(first.Cached);
+        Assert.IsTrue(again.Cached);
+        Assert.AreSequenceEqual(first.Odd, again.Odd, SequenceOrder.InAnyOrder);
+        Assert.AreEqual(1, EcmsSent(link));
     }
 
-    [Test]
-    public async Task 長すぎる_ECM_は送らない()
+    [TestMethod]
+    public void 長すぎる_ECM_は送らない()
     {
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)]);
 
         Assert.Throws<IOException>(() => card.Ecm(new byte[256]));
         Assert.Throws<IOException>(() => card.Ecm([]));
-        await Assert.That(EcmsSent(link)).IsEqualTo(0);
+        Assert.AreEqual(0, EcmsSent(link));
     }
 
     /// <summary>起動したときに開いておけば、最初の選局はカードを開かずにカードの定数を受け取れる (LocalCard.Warm)</summary>
-    [Test]
-    public async Task 起動したときに開いたカードを最初の選局で使う()
+    [TestMethod]
+    public void 起動したときに開いたカードを最初の選局で使う()
     {
         var link = new FakeLink("reader");
         var opened = 0;
@@ -443,22 +444,22 @@ public class BCasTests
         });
 
         local.Warm();
-        await Assert.That(opened).IsEqualTo(1);
-        await Assert.That(local.Name).IsEqualTo("reader");
+        Assert.AreEqual(1, opened);
+        Assert.AreEqual("reader", local.Name);
 
         var sent = link.Sent.Count;
-        await Assert.That(local.Init().CaSystemId).IsEqualTo(5);
+        Assert.AreEqual(5, local.Init().CaSystemId);
         local.Warm();
-        await Assert.That(opened).IsEqualTo(1);
-        await Assert.That(link.Sent.Count).IsEqualTo(sent);
+        Assert.AreEqual(1, opened);
+        Assert.AreEqual(sent, link.Sent.Count);
     }
 
     /// <summary>
     /// **起動したときに開けなくても、最初の選局は探し直す。** 起動の直後に開けなかっただけで、
     /// <see cref="BCas.RetryAfter"/> のあいだ断り続けない
     /// </summary>
-    [Test]
-    public async Task 起動したときに開けなくても最初の選局で探し直す()
+    [TestMethod]
+    public void 起動したときに開けなくても最初の選局で探し直す()
     {
         var link = new FakeLink("reader");
         var ready = false;
@@ -470,16 +471,16 @@ public class BCasTests
         });
 
         local.Warm();
-        await Assert.That(local.Name).IsEqualTo("");
+        Assert.AreEqual("", local.Name);
 
         ready = true;
-        await Assert.That(local.Init().CaSystemId).IsEqualTo(5);
-        await Assert.That(opened).IsEqualTo(2);
+        Assert.AreEqual(5, local.Init().CaSystemId);
+        Assert.AreEqual(2, opened);
     }
 
     /// <summary>開けなかったあとは <see cref="BCas.RetryAfter"/> のあいだ探さずに同じ理由で断り、過ぎたら探し直す (時計は差し替えられる)</summary>
-    [Test]
-    public async Task 開けなかったあとは間を置いてから探し直す()
+    [TestMethod]
+    public void 開けなかったあとは間を置いてから探し直す()
     {
         var clock = new FakeClock();
         var link = new FakeLink("reader");
@@ -495,11 +496,11 @@ public class BCasTests
         ready = true;
         clock.Now += BCas.RetryAfter - TimeSpan.FromSeconds(1);
         Assert.Throws<IOException>(() => local.Init());
-        await Assert.That(opened).IsEqualTo(1);
+        Assert.AreEqual(1, opened);
 
         clock.Now += TimeSpan.FromSeconds(1);
-        await Assert.That(local.Init().CaSystemId).IsEqualTo(5);
-        await Assert.That(opened).IsEqualTo(2);
+        Assert.AreEqual(5, local.Init().CaSystemId);
+        Assert.AreEqual(2, opened);
     }
 
     /*
@@ -507,32 +508,32 @@ public class BCasTests
      */
     private static readonly byte[] SamplePayload = [0x00, 0x01, 0x23, 0x45, 0x67, 0x89, 0x12, .. Enumerable.Range(0, 0x12).Select(b => (byte)b)];
 
-    [Test]
-    public async Task EMM_は_90_36_で送り_返り値は_5_から_6_バイト目で読む()
+    [TestMethod]
+    public void EMM_は_90_36_で送り_返り値は_5_から_6_バイト目で読む()
     {
         var link = new FakeLink("reader") { Emm = _ => ConfirmResponse(0xA107) };
         using var card = BCas.Open(() => [Candidate(link)]);
 
         var code = card.Emm(SamplePayload);
 
-        await Assert.That(code).IsEqualTo(0xA107);
+        Assert.AreEqual(0xA107, code);
         var apdu = link.Sent.Last();
-        await Assert.That(apdu[..5]).IsEquivalentTo(new byte[] { 0x90, 0x36, 0x00, 0x00, (byte)SamplePayload.Length });
-        await Assert.That(apdu[5..^1]).IsEquivalentTo(SamplePayload);
-        await Assert.That(apdu[^1]).IsEqualTo((byte)0x00);
-        await Assert.That(apdu.Length).IsEqualTo(SamplePayload.Length + 6);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x36, 0x00, 0x00, (byte)SamplePayload.Length }, apdu[..5], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(SamplePayload, apdu[5..^1], SequenceOrder.InAnyOrder);
+        Assert.AreEqual((byte)0x00, apdu[^1]);
+        Assert.AreEqual(SamplePayload.Length + 6, apdu.Length);
     }
 
-    [Test]
-    public async Task EMM_の短い応答は_2_回まで送り直す()
+    [TestMethod]
+    public void EMM_の短い応答は_2_回まで送り直す()
     {
         var link = new FakeLink("reader");
         var attempts = 0;
         link.Emm = _ => ++attempts < 3 ? [0x90, 0x00] : ConfirmResponse(0x2100);
         using var card = BCas.Open(() => [Candidate(link)]);
 
-        await Assert.That(card.Emm(SamplePayload)).IsEqualTo(0x2100);
-        await Assert.That(attempts).IsEqualTo(3);
+        Assert.AreEqual(0x2100, card.Emm(SamplePayload));
+        Assert.AreEqual(3, attempts);
 
         // 3 回とも短ければ、繋ぎ直さずに断る
         attempts = 0;
@@ -542,41 +543,41 @@ public class BCasTests
             return [0x90, 0x00];
         };
         Assert.Throws<CardRefusedException>(() => card.Emm(SamplePayload));
-        await Assert.That(attempts).IsEqualTo(3);
-        await Assert.That(link.Resets).IsEqualTo(1);
+        Assert.AreEqual(3, attempts);
+        Assert.AreEqual(1, link.Resets);
     }
 
-    [Test]
-    [Arguments(12)]
-    [Arguments(256)]
-    public async Task 長さのおかしい_EMM_は送らない(int length)
+    [TestMethod]
+    [DataRow(12)]
+    [DataRow(256)]
+    public void 長さのおかしい_EMM_は送らない(int length)
     {
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)]);
 
         Assert.Throws<IOException>(() => card.Emm(new byte[length]));
-        await Assert.That(link.Sent.Count(apdu => apdu[1] == 0x36)).IsEqualTo(0);
+        Assert.AreEqual(0, link.Sent.Count(apdu => apdu[1] == 0x36));
     }
 
-    [Test]
-    public async Task EMM_を受け入れたらキャッシュした_ECM_の応答を捨てる()
+    [TestMethod]
+    public void EMM_を受け入れたらキャッシュした_ECM_の応答を捨てる()
     {
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)]);
 
         card.Ecm(SampleEcm);
         card.Ecm(SampleEcm);
-        await Assert.That(EcmsSent(link)).IsEqualTo(1);
+        Assert.AreEqual(1, EcmsSent(link));
 
         // 受け入れなかったときはキャッシュを残す
         link.Emm = _ => ConfirmResponse(0xA102);
         card.Emm(SamplePayload);
         card.Ecm(SampleEcm);
-        await Assert.That(EcmsSent(link)).IsEqualTo(1);
+        Assert.AreEqual(1, EcmsSent(link));
 
         link.Emm = _ => ConfirmResponse(0x2100);
         card.Emm(SamplePayload);
         card.Ecm(SampleEcm);
-        await Assert.That(EcmsSent(link)).IsEqualTo(2);
+        Assert.AreEqual(2, EcmsSent(link));
     }
 }

@@ -1,5 +1,4 @@
 using System.Buffers;
-using TUnit.Assertions.Enums;
 
 namespace Denpa.Agent.Tests;
 
@@ -10,6 +9,7 @@ namespace Denpa.Agent.Tests;
  * スクランブルしたパケットを作って流す。鍵はでたらめな「カード」(Cards) が ECM の先頭の
  * 1 バイトで決めて返す。
  */
+[TestClass]
 public class B25Tests
 {
     internal const int PmtPid = 0x0101;
@@ -235,8 +235,8 @@ public class B25Tests
         return actual.Length == expected.Length ? -1 : common;
     }
 
-    [Test]
-    public async Task 番組全体の_ECM_で復号できる()
+    [TestMethod]
+    public void 番組全体の_ECM_で復号できる()
     {
         var ts = Channel().Ecm(EcmPid, 1).Videos(50, 1);
         var cards = new Cards();
@@ -244,29 +244,29 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Decoded).IsEqualTo(50);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(descrambler.LastError).IsNull();
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(50, descrambler.Decoded);
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.IsNull(descrambler.LastError);
     }
 
     /// <summary>
     /// **カードに渡すのはセクションの先頭 8 バイトと CRC を除いた中身。** libaribb25 と同じ切り方で、
     /// 拠点を跨いで鍵を受け取るときもこれを運ぶ。変わると古いエージェントとやり取りできなくなる
     /// </summary>
-    [Test]
-    public async Task カードに渡すのはセクションの先頭と_CRC_を除いた中身()
+    [TestMethod]
+    public void カードに渡すのはセクションの先頭と_CRC_を除いた中身()
     {
         var cards = new Cards();
         Run(new Descrambler(cards), Channel().Ecm(EcmPid, 3).Videos(3, 3).Wire.ToArray());
 
-        await Assert.That(cards.Asked.Count).IsEqualTo(1);
-        await Assert.That(Convert.ToHexString(cards.Asked[0])).IsEqualTo(Convert.ToHexString(EcmBody(3)));
+        Assert.AreEqual(1, cards.Asked.Count);
+        Assert.AreEqual(Convert.ToHexString(EcmBody(3)), Convert.ToHexString(cards.Asked[0]));
     }
 
     /// <summary>セクションはパケットを跨ぐし、1 つのパケットに 2 つ入ることもある (pointer_field の手前は前のセクションの尻尾)</summary>
-    [Test]
-    public async Task パケットを跨ぐセクションも_1_つのパケットに並ぶセクションも読む()
+    [TestMethod]
+    public void パケットを跨ぐセクションも_1_つのパケットに並ぶセクションも読む()
     {
         // 1 つ目の ECM (243 バイト) は 2 つのパケットを跨ぎ、2 つ目のパケットにはその尻尾と 2 つ目の ECM が並ぶ
         byte[] body = [4, .. Enumerable.Range(0, 230).Select(i => (byte)i)];
@@ -288,13 +288,13 @@ public class B25Tests
 
         var output = Run(new Descrambler(cards), ts.Wire.ToArray());
 
-        await Assert.That(Generations(cards)).IsEqualTo("4,5");
-        await Assert.That(Convert.ToHexString(cards.Asked[0])).IsEqualTo(Convert.ToHexString(body));
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
+        Assert.AreEqual("4,5", Generations(cards));
+        Assert.AreEqual(Convert.ToHexString(body), Convert.ToHexString(cards.Asked[0]));
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
     }
 
-    [Test]
-    public async Task 同じ_ECM_でカードに問い合わせ直さない()
+    [TestMethod]
+    public void 同じ_ECM_でカードに問い合わせ直さない()
     {
         var ts = Channel();
         for (var i = 0; i < 10; i++) ts.Ecm(EcmPid, 1).Videos(5, 1);
@@ -303,12 +303,12 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(cards.Asked.Count).IsEqualTo(1);
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
+        Assert.AreEqual(1, cards.Asked.Count);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
     }
 
-    [Test]
-    public async Task どこで区切って渡しても同じに復号できる()
+    [TestMethod]
+    public void どこで区切って渡しても同じに復号できる()
     {
         var ts = Channel().Ecm(EcmPid, 1).Videos(20, 1).Ecm(EcmPid, 2).Videos(20, 2, even: false).Ecm(EcmPid, 2);
         var wire = ts.Wire.ToArray();
@@ -317,7 +317,7 @@ public class B25Tests
         foreach (var chunk in new[] { 1, 7, 187, 188, 189, 376, 1000 })
         {
             var output = Run(new Descrambler(new Cards()), wire, chunk);
-            await Assert.That(Diff(output, expected)).IsEqualTo(-1);
+            Assert.AreEqual(-1, Diff(output, expected));
         }
 
         // でたらめな長さで切っても
@@ -331,11 +331,11 @@ public class B25Tests
             at += take;
         }
         descrambler.Flush(writer);
-        await Assert.That(Diff(writer.WrittenSpan.ToArray(), expected)).IsEqualTo(-1);
+        Assert.AreEqual(-1, Diff(writer.WrittenSpan.ToArray(), expected));
     }
 
-    [Test]
-    public async Task ゴミを挟んでも並びを合わせ直す()
+    [TestMethod]
+    public void ゴミを挟んでも並びを合わせ直す()
     {
         var head = Channel().Ecm(EcmPid, 1).Videos(10, 1);
         var tail = new Ts().Videos(10, 1);
@@ -347,11 +347,11 @@ public class B25Tests
         var output = Run(descrambler, wire, chunk: 100);
 
         byte[] expected = [.. Expected(head), .. Expected(tail)];
-        await Assert.That(Diff(output, expected)).IsEqualTo(-1);
+        Assert.AreEqual(-1, Diff(output, expected));
     }
 
-    [Test]
-    public async Task アダプテーションの後ろだけを復号する()
+    [TestMethod]
+    public void アダプテーションの後ろだけを復号する()
     {
         var ts = Channel().Ecm(EcmPid, 1)
             .Payload(VideoPid, 1, adaptation: 7)
@@ -364,12 +364,12 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Decoded).IsEqualTo(4);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(4, descrambler.Decoded);
     }
 
-    [Test]
-    public async Task 奇数と偶数の鍵を行き来し_ECM_が変われば鍵も変わる()
+    [TestMethod]
+    public void 奇数と偶数の鍵を行き来し_ECM_が変われば鍵も変わる()
     {
         var ts = Channel()
             .Ecm(EcmPid, 1).Videos(5, 1, even: true).Videos(5, 1, even: false)
@@ -380,16 +380,16 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(Generations(cards)).IsEqualTo("1,2,3");
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual("1,2,3", Generations(cards));
     }
 
     /// <summary>
     /// ECM より先に来たスクランブルされたパケットも、**溜めておいて後から来た鍵で復号する**。
     /// 録画の先頭がスクランブルされたままにならない
     /// </summary>
-    [Test]
-    public async Task 鍵が来るまで溜めて_来たら先頭から復号する()
+    [TestMethod]
+    public void 鍵が来るまで溜めて_来たら先頭から復号する()
     {
         var ts = Channel().Videos(30, 1).Ecm(EcmPid, 1).Videos(5, 1);
         var descrambler = new Descrambler(new Cards());
@@ -399,12 +399,12 @@ public class B25Tests
         var ecmAt = (2 + 30) * 188;
         descrambler.Decode(wire.AsSpan(0, ecmAt), output);
         // 順番を崩さないので、PAT・PMT も含めて鍵を待って溜めている
-        await Assert.That(output.WrittenCount).IsEqualTo(0);
+        Assert.AreEqual(0, output.WrittenCount);
 
         descrambler.Decode(wire.AsSpan(ecmAt), output);
         descrambler.Flush(output);
-        await Assert.That(Diff(output.WrittenSpan.ToArray(), Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
+        Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), Expected(ts)));
+        Assert.AreEqual(0, descrambler.Undecodable);
     }
 
     /// <summary>
@@ -412,8 +412,8 @@ public class B25Tests
     /// 前の鍵かもしれない。復号すると化けたものを「復号できた」として流すので、スクランブルされたまま流す。
     /// 並びは ECM ごとに確かめる。音声だけで確かめると奇数が続いていても、その間に映像が偶数へ切り替わっている
     /// </summary>
-    [Test]
-    public async Task 先頭は_ECM_を挟んで続く偶奇の並びだけ復号する()
+    [TestMethod]
+    public void 先頭は_ECM_を挟んで続く偶奇の並びだけ復号する()
     {
         var ts = Channel()
             .Payload(AudioPid, 0, even: false).Payload(AudioPid, 0, even: false)
@@ -423,30 +423,30 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(descrambler.Undecodable).IsEqualTo(4);
-        await Assert.That(descrambler.Decoded).IsEqualTo(2);
+        Assert.AreEqual(4, descrambler.Undecodable);
+        Assert.AreEqual(2, descrambler.Decoded);
         var run = (2 + 4) * 188;
-        await Assert.That(Diff(output[..run], ts.Wire.ToArray()[..run])).IsEqualTo(-1);
-        await Assert.That(Diff(output[run..], Expected(ts)[run..])).IsEqualTo(-1);
+        Assert.AreEqual(-1, Diff(output[..run], ts.Wire.ToArray()[..run]));
+        Assert.AreEqual(-1, Diff(output[run..], Expected(ts)[run..]));
     }
 
     /// <summary>**切り替わった直後に来た ECM は、もう前の鍵を持っていない。** ECM の手前で途切れた並びは復号しない</summary>
-    [Test]
-    public async Task ECM_の手前で途切れた偶奇の並びは復号しない()
+    [TestMethod]
+    public void ECM_の手前で途切れた偶奇の並びは復号しない()
     {
         var ts = Channel().Videos(3, 1, even: true).Ecm(EcmPid, 2).Videos(3, 2, even: false);
         var descrambler = new Descrambler(new Cards());
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(descrambler.Undecodable).IsEqualTo(3);
-        await Assert.That(descrambler.Decoded).IsEqualTo(3);
-        await Assert.That(Diff(output[(2 * 188)..(5 * 188)], ts.Wire.ToArray()[(2 * 188)..(5 * 188)])).IsEqualTo(-1);
+        Assert.AreEqual(3, descrambler.Undecodable);
+        Assert.AreEqual(3, descrambler.Decoded);
+        Assert.AreEqual(-1, Diff(output[(2 * 188)..(5 * 188)], ts.Wire.ToArray()[(2 * 188)..(5 * 188)]));
     }
 
     /// <summary>**溜めている間に ECM が変わったら、そこで流す。** 溜めた先頭は最初の鍵で、後ろは新しい鍵で復号する</summary>
-    [Test]
-    public async Task 溜めている間に_ECM_が変わっても溜めた先頭は最初の鍵で復号する()
+    [TestMethod]
+    public void 溜めている間に_ECM_が変わっても溜めた先頭は最初の鍵で復号する()
     {
         const int other = 0x0902;
         // 2 本目の ECM が来ないうちに、1 本目が変わる
@@ -459,13 +459,13 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Decoded).IsEqualTo(9);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(9, descrambler.Decoded);
     }
 
     /// <summary>ECM が 2 本なら、**どちらも応答を受け取るまで溜める** (片方の ES の先頭がスクランブルされたまま出ない)</summary>
-    [Test]
-    public async Task ECM_が_2_本なら両方の応答を待ってから流す()
+    [TestMethod]
+    public void ECM_が_2_本なら両方の応答を待ってから流す()
     {
         const int other = 0x0902;
         var ts = new Ts()
@@ -479,14 +479,14 @@ public class B25Tests
         var output = new ArrayBufferWriter<byte>();
 
         descrambler.Decode(wire.AsSpan(0, before), output);
-        await Assert.That(output.WrittenCount).IsEqualTo(0);
+        Assert.AreEqual(0, output.WrittenCount);
         descrambler.Decode(wire.AsSpan(before), output);
-        await Assert.That(Diff(output.WrittenSpan.ToArray(), Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
+        Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), Expected(ts)));
+        Assert.AreEqual(0, descrambler.Undecodable);
     }
 
-    [Test]
-    public async Task 鍵が来ないまま上限まで溜まったら_そのまま流す()
+    [TestMethod]
+    public void 鍵が来ないまま上限まで溜まったら_そのまま流す()
     {
         // PAT の無い TS。いくら待っても揃わない
         var ts = new Ts().Videos(Descrambler.HoldLimit / 188 + 10, 1);
@@ -496,13 +496,13 @@ public class B25Tests
         var output = Run(descrambler, wire, flush: false);
 
         // 上限に達したところで溜めたぶんを書き出し、残りは溜めずに出てくる
-        await Assert.That(output.Length).IsEqualTo(wire.Length);
-        await Assert.That(Diff(output, wire[..output.Length])).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(output.Length / 188);
+        Assert.AreEqual(wire.Length, output.Length);
+        Assert.AreEqual(-1, Diff(output, wire[..output.Length]));
+        Assert.AreEqual(output.Length / 188, descrambler.Undecodable);
     }
 
-    [Test]
-    public async Task スクランブルされていない番組は溜めずに流す()
+    [TestMethod]
+    public void スクランブルされていない番組は溜めずに流す()
     {
         var ts = new Ts().Pat((0x0400, PmtPid)).Pmt(PmtPid, 0x0400, [], (VideoPid, [])).Videos(10, null);
         var descrambler = new Descrambler(new Cards());
@@ -510,12 +510,12 @@ public class B25Tests
         var output = Run(descrambler, ts.Wire.ToArray(), flush: false);
 
         // PMT が揃った時点で出始める
-        await Assert.That(output.Length).IsEqualTo(ts.Wire.Count);
-        await Assert.That(Diff(output, ts.Wire.ToArray()[..output.Length])).IsEqualTo(-1);
+        Assert.AreEqual(ts.Wire.Count, output.Length);
+        Assert.AreEqual(-1, Diff(output, ts.Wire.ToArray()[..output.Length]));
     }
 
-    [Test]
-    public async Task ES_ごとの_CA_記述子が番組全体より優先する()
+    [TestMethod]
+    public void ES_ごとの_CA_記述子が番組全体より優先する()
     {
         const int other = 0x0902;
         var ts = new Ts()
@@ -529,16 +529,16 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(cards.Asked.Count).IsEqualTo(2);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(2, cards.Asked.Count);
     }
 
     /// <summary>
     /// **PES の先頭がどの鍵でも <c>00 00 01</c> にならなければ、スクランブルされたまま流す。** その PES の残りも次の PES の先頭まで
     /// スクランブルされたまま流し、Undecodable に数える (化けた中身を「復号できた」として流さない。契約の復号テストもこれで落ちる)
     /// </summary>
-    [Test]
-    public async Task 鍵が合わない_PES_はスクランブルされたまま流し_次の_PES_の先頭から復号する()
+    [TestMethod]
+    public void 鍵が合わない_PES_はスクランブルされたまま流し_次の_PES_の先頭から復号する()
     {
         // カードが返すのは世代 1 の鍵。最初の PES だけ、カードが返さない世代 9 の鍵でスクランブルされている
         var ts = Channel().Ecm(EcmPid, 1).Payload(VideoPid, 9, pes: true).Videos(3, 9);
@@ -549,18 +549,18 @@ public class B25Tests
         var output = Run(descrambler, ts.Wire.ToArray());
 
         byte[] expected = [.. ts.Wire.Take(garbled), .. Expected(ts).Skip(garbled)];
-        await Assert.That(Diff(output, expected)).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(4);
-        await Assert.That(descrambler.Decoded).IsEqualTo(4);
-        await Assert.That(descrambler.LastError).IsNotNull();
+        Assert.AreEqual(-1, Diff(output, expected));
+        Assert.AreEqual(4, descrambler.Undecodable);
+        Assert.AreEqual(4, descrambler.Decoded);
+        Assert.IsNotNull(descrambler.LastError);
     }
 
     /// <summary>
     /// **偶奇の対応は STD-B25 のとおり固定で、逆の鍵は試さない。** 印と違う偶奇の鍵でスクランブルされた PES は、
     /// 先頭で合わないと分かるので、その PES をスクランブルされたまま流して復号できなかったに数える
     /// </summary>
-    [Test]
-    public async Task 印と違う偶奇の鍵でスクランブルされた_PES_は復号できなかったに数える()
+    [TestMethod]
+    public void 印と違う偶奇の鍵でスクランブルされた_PES_は復号できなかったに数える()
     {
         var ts = Channel().Ecm(EcmPid, 1)
             .Payload(VideoPid, 1, even: true, pes: true, keyEven: false)
@@ -569,17 +569,17 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, ts.Wire.ToArray())).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(2);
-        await Assert.That(descrambler.LastError).IsNotNull();
+        Assert.AreEqual(-1, Diff(output, ts.Wire.ToArray()));
+        Assert.AreEqual(2, descrambler.Undecodable);
+        Assert.IsNotNull(descrambler.LastError);
     }
 
     /// <summary>
     /// **中身が 3 バイトに満たず確かめられない PES の先頭は、前の PES が合わなかったことを引き継がない。** その PES は
     /// 今の鍵で復号する (前の PES の残りと同じに扱うと、次の PES の先頭までスクランブルされたまま流してしまう)
     /// </summary>
-    [Test]
-    public async Task 確かめられない短い_PES_の先頭からは_前の_PES_の不一致を引き継がない()
+    [TestMethod]
+    public void 確かめられない短い_PES_の先頭からは_前の_PES_の不一致を引き継がない()
     {
         var ts = Channel().Ecm(EcmPid, 1).Payload(VideoPid, 9, pes: true).Videos(1, 9);
         var garbled = ts.Wire.Count;
@@ -590,17 +590,17 @@ public class B25Tests
         var output = Run(descrambler, ts.Wire.ToArray());
 
         byte[] expected = [.. ts.Wire.Take(garbled), .. Expected(ts).Skip(garbled)];
-        await Assert.That(Diff(output, expected)).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(2);
-        await Assert.That(descrambler.Decoded).IsEqualTo(3);
+        Assert.AreEqual(-1, Diff(output, expected));
+        Assert.AreEqual(2, descrambler.Undecodable);
+        Assert.AreEqual(3, descrambler.Decoded);
     }
 
     /// <summary>
     /// **stream_type 0x06 (字幕と、セクションのデータの両方に使う) は先頭を確かめない。** セクションを PES の先頭と
     /// 比べると、合っている鍵でもスクランブルされたままにしてしまう
     /// </summary>
-    [Test]
-    public async Task 字幕とデータの_ES_は先頭を確かめない()
+    [TestMethod]
+    public void 字幕とデータの_ES_は先頭を確かめない()
     {
         var ts = new Ts().Pat((0x0400, PmtPid));
         var body = new List<byte> { 0xE0 | (VideoPid >> 8), VideoPid & 0xFF, 0xF0, 6 };
@@ -624,12 +624,12 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(0, descrambler.Undecodable);
     }
 
-    [Test]
-    public async Task 番組がいくつあっても_それぞれの_ECM_で復号する()
+    [TestMethod]
+    public void 番組がいくつあっても_それぞれの_ECM_で復号する()
     {
         const int pmt2 = 0x0102, video2 = 0x0121, ecm2 = 0x0902;
         var ts = new Ts()
@@ -643,12 +643,12 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Decoded).IsEqualTo(8);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(8, descrambler.Decoded);
     }
 
-    [Test]
-    public async Task PMT_が変わって_ECM_の_PID_が替わっても追いかける()
+    [TestMethod]
+    public void PMT_が変わって_ECM_の_PID_が替わっても追いかける()
     {
         const int moved = 0x0905;
         var ts = Channel().Ecm(EcmPid, 1).Videos(5, 1);
@@ -661,15 +661,15 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(Generations(cards)).IsEqualTo("1,2");
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual("1,2", Generations(cards));
     }
 
     /// <summary>
     /// カードが失敗しても止まらない。スクランブルされたまま流し、**次に ECM が変わったら問い合わせ直す**
     /// </summary>
-    [Test]
-    public async Task カードが失敗しても流し続け_次の_ECM_で問い合わせ直す()
+    [TestMethod]
+    public void カードが失敗しても流し続け_次の_ECM_で問い合わせ直す()
     {
         var failed = Channel().Ecm(EcmPid, 1).Videos(5, 1);
         var recovered = new Ts().Ecm(EcmPid, 2).Videos(5, 2);
@@ -680,18 +680,18 @@ public class B25Tests
 
         // 失敗したところはスクランブルされたまま (流す中身そのまま)、直ったところから復号できる
         byte[] expected = [.. failed.Wire, .. Expected(recovered)];
-        await Assert.That(Diff(output, expected)).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(5);
-        await Assert.That(descrambler.Decoded).IsEqualTo(5);
-        await Assert.That(descrambler.LastError).IsEqualTo("カードが抜けています");
+        Assert.AreEqual(-1, Diff(output, expected));
+        Assert.AreEqual(5, descrambler.Undecodable);
+        Assert.AreEqual(5, descrambler.Decoded);
+        Assert.AreEqual("カードが抜けています", descrambler.LastError);
     }
 
     /// <summary>
     /// **鍵を受け取れなかった中身は、少し置けば同じ中身でも問い合わせ直す。** すぐには問い合わせ直さず、
     /// 0.1 秒おきに来る同じ ECM のたびに、応答しないカードを待たない
     /// </summary>
-    [Test]
-    public async Task 鍵を受け取れなかった中身は少し置いてから問い合わせ直す()
+    [TestMethod]
+    public void 鍵を受け取れなかった中身は少し置いてから問い合わせ直す()
     {
         var failures = 1;
         var cards = new Cards { Fail = _ => failures-- > 0 ? new IOException("カードが抜けています") : null };
@@ -699,32 +699,32 @@ public class B25Tests
         var output = new ArrayBufferWriter<byte>();
 
         descrambler.Decode(Channel().Ecm(EcmPid, 1).Videos(2, 1).Ecm(EcmPid, 1).Videos(2, 1).Wire.ToArray(), output);
-        await Assert.That(cards.Asked.Count).IsEqualTo(1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(4);
+        Assert.AreEqual(1, cards.Asked.Count);
+        Assert.AreEqual(4, descrambler.Undecodable);
 
         // 地上波で 2 秒ほど (Descrambler.RetryPackets) 流れたあとの同じ ECM
         descrambler.Decode(new Ts().Videos(25_000, null).Ecm(EcmPid, 1).Videos(2, 1).Wire.ToArray(), output);
-        await Assert.That(cards.Asked.Count).IsEqualTo(2);
-        await Assert.That(descrambler.Decoded).IsEqualTo(2);
+        Assert.AreEqual(2, cards.Asked.Count);
+        Assert.AreEqual(2, descrambler.Decoded);
     }
 
-    [Test]
-    public async Task 契約が無ければ復号せずに理由を残す()
+    [TestMethod]
+    public void 契約が無ければ復号せずに理由を残す()
     {
         var ts = Channel().Ecm(EcmPid, 1).Videos(5, 1);
         var descrambler = new Descrambler(new Cards { Code = 0x8901 });
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, ts.Wire.ToArray())).IsEqualTo(-1);
+        Assert.AreEqual(-1, Diff(output, ts.Wire.ToArray()));
         // 復号できなかったのではなく、復号する資格が無い。**復号の失敗には数えない**
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(descrambler.LastError!).Contains("0x8901");
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.Contains("0x8901", descrambler.LastError!);
     }
 
     /// <summary>**PMT より前に来たスクランブルされたパケットも、溜めておいて、揃ったところで復号する**</summary>
-    [Test]
-    public async Task PMT_より前に来たパケットも復号する()
+    [TestMethod]
+    public void PMT_より前に来たパケットも復号する()
     {
         var ts = new Ts().Pat((0x0400, PmtPid)).Videos(3, 1)
             .Pmt(PmtPid, 0x0400, Ca(EcmPid), (VideoPid, []))
@@ -733,16 +733,16 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Decoded).IsEqualTo(7);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(7, descrambler.Decoded);
     }
 
     /// <summary>
     /// **ECM が 1 本しか来ていなくても、PAT の PMT がみな来るまではそれで表に無い ES を復号しない。**
     /// 2 本目の番組の PMT がまだなだけで、その ES は別の ECM の鍵でスクランブルされている
     /// </summary>
-    [Test]
-    public async Task PMT_が揃うまでは_1_本だけの_ECM_で他の番組を復号しない()
+    [TestMethod]
+    public void PMT_が揃うまでは_1_本だけの_ECM_で他の番組を復号しない()
     {
         const int pmt2 = 0x0102, video2 = 0x0121, ecm2 = 0x0902;
         var ts = new Ts().Pat((0x0400, PmtPid), (0x0401, pmt2))
@@ -755,8 +755,8 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Decoded).IsEqualTo(7);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(7, descrambler.Decoded);
     }
 
     /// <summary>
@@ -765,8 +765,8 @@ public class B25Tests
     /// 番組の PMT と ECM が来る前のパケットをスクランブルされたまま流していた (カード 0 回・1345 パケット)。
     /// 流れている ES は、その番組の PMT がまだ来ていないだけ
     /// </summary>
-    [Test]
-    public async Task ワンセグの_PMT_がくり返し来ても番組の_PMT_と_ECM_を待つ()
+    [TestMethod]
+    public void ワンセグの_PMT_がくり返し来ても番組の_PMT_と_ECM_を待つ()
     {
         const int onesegPmt = 0x1FC8;
         var ts = new Ts()
@@ -782,9 +782,9 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(Generations(cards)).IsEqualTo("1");
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.AreEqual("1", Generations(cards));
     }
 
     /// <summary>
@@ -792,8 +792,8 @@ public class B25Tests
     /// PMT が挙げた ECM が 2 回来た時点で溜めるのをやめ、まだ PMT の来ていない番組の ES をスクランブルされたまま流していた
     /// (「PMT -」で 138〜538 パケット)。denpa はそれを「契約されていない」と読んで止めた
     /// </summary>
-    [Test]
-    public async Task ECM_が_2_回来ても_PMT_がそろうまでは溜める()
+    [TestMethod]
+    public void ECM_が_2_回来ても_PMT_がそろうまでは溜める()
     {
         const int pmt2 = 0x0102, video2 = 0x0121;
         var ts = new Ts()
@@ -808,9 +808,9 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(Generations(cards)).IsEqualTo("1");
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.AreEqual("1", Generations(cards));
     }
 
     /// <summary>
@@ -841,8 +841,8 @@ public class B25Tests
     /// 本番 (2026-11-11、地上波の局の切り替え) では、ほかの局の PMT を待つぶん、送り出しが 170〜300 ms 遅れていた。
     /// ほかの局の ES は、その PMT と ECM の答えが来るまで捨て、来たあとは復号して流す
     /// </summary>
-    [Test]
-    public async Task 観る局の_PMT_と_ECM_がそろえばほかの局の_PMT_を待たない()
+    [TestMethod]
+    public void 観る局の_PMT_と_ECM_がそろえばほかの局の_PMT_を待たない()
     {
         var (head, rest) = TwoPrograms();
         var cards = new Cards();
@@ -852,44 +852,44 @@ public class B25Tests
         descrambler.Decode(head.Wire.ToArray(), output);
 
         // ほかの局の PMT が来る前に、観る局は復号して流れている。ほかの局の ES (鍵を持てない) は捨てた
-        await Assert.That(Diff(output.WrittenSpan.ToArray(), Without(Expected(head), OtherVideo))).IsEqualTo(-1);
-        await Assert.That(descrambler.HeldAt()).Contains("(局 1024)");
+        Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), Without(Expected(head), OtherVideo)));
+        Assert.Contains("(局 1024)", descrambler.HeldAt());
 
         output.ResetWrittenCount();
         descrambler.Decode(rest.Wire.ToArray(), output);
         descrambler.Flush(output);
 
         // ほかの局も、PMT と ECM の答えが来たあとは復号して流す
-        await Assert.That(Diff(output.WrittenSpan.ToArray(), Expected(rest))).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(Generations(cards)).IsEqualTo("1,9");
+        Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), Expected(rest)));
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.AreEqual("1,9", Generations(cards));
     }
 
     /// <summary>**局を決めない利用者 (契約の復号テスト・局を渡さない古い denpa の録画) は、今までどおり PAT の全部の局の PMT と ECM を待つ。** 先頭も全部の局を復号する</summary>
-    [Test]
-    public async Task 局を決めなければ全部の局の_PMT_を待つ()
+    [TestMethod]
+    public void 局を決めなければ全部の局の_PMT_を待つ()
     {
         var (head, rest) = TwoPrograms();
         var descrambler = new Descrambler(new Cards());
         var output = new ArrayBufferWriter<byte>();
 
         descrambler.Decode(head.Wire.ToArray(), output);
-        await Assert.That(output.WrittenCount).IsEqualTo(0);
+        Assert.AreEqual(0, output.WrittenCount);
 
         descrambler.Decode(rest.Wire.ToArray(), output);
         descrambler.Flush(output);
 
-        await Assert.That(Diff(output.WrittenSpan.ToArray(), [.. Expected(head), .. Expected(rest)])).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(descrambler.HeldAt()).DoesNotContain("(局");
+        Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), [.. Expected(head), .. Expected(rest)]));
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.DoesNotContain("(局", descrambler.HeldAt());
     }
 
     /// <summary>
     /// **流し始めたあと、捨てている間に局を決めない利用者 (録画) が入っても、鍵を持てないパケットは捨て続ける。**
     /// 流しても復号できないので、録画にはスクランブルされたまま残さずに、ほかの局の PMT と ECM の答えが来たところから復号して渡す
     /// </summary>
-    [Test]
-    public async Task 捨てている間に録画が入っても鍵を持てないパケットは捨てる()
+    [TestMethod]
+    public void 捨てている間に録画が入っても鍵を持てないパケットは捨てる()
     {
         var (head, rest) = TwoPrograms();
         IReadOnlySet<int>? services = new HashSet<int> { 0x0400 };
@@ -905,18 +905,18 @@ public class B25Tests
         descrambler.Decode(rest.Wire.ToArray(), output);
         descrambler.Flush(output);
 
-        await Assert.That(Diff(output.WrittenSpan.ToArray(), [.. Without(Expected(head), OtherVideo), .. Expected(rest)])).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
+        Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), [.. Without(Expected(head), OtherVideo), .. Expected(rest)]));
+        Assert.AreEqual(0, descrambler.Undecodable);
     }
 
     /// <summary>
     /// **溜めている間に局を決めない利用者 (録画) が共有に入ったら、全部の局を待つ** (いちばん厳しい条件に合わせる)。
     /// PAT に無い局を渡されたときも全部を待つ
     /// </summary>
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task 局を決めない利用者が入るか_PAT_に無い局なら全部を待つ(bool unknown)
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void 局を決めない利用者が入るか_PAT_に無い局なら全部を待つ(bool unknown)
     {
         var (head, rest) = TwoPrograms();
         IReadOnlySet<int>? services = new HashSet<int> { unknown ? 0x0999 : 0x0400 };
@@ -928,19 +928,19 @@ public class B25Tests
         descrambler.Decode(wire.AsSpan(0, 2 * 188), output);
         if (!unknown) services = null;
         descrambler.Decode(wire.AsSpan(2 * 188), output);
-        await Assert.That(output.WrittenCount).IsEqualTo(0);
+        Assert.AreEqual(0, output.WrittenCount);
 
         descrambler.Decode(rest.Wire.ToArray(), output);
         descrambler.Flush(output);
-        await Assert.That(Diff(output.WrittenSpan.ToArray(), [.. Expected(head), .. Expected(rest)])).IsEqualTo(-1);
+        Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), [.. Expected(head), .. Expected(rest)]));
     }
 
     /// <summary>
     /// **PMT を待つ間に ECM が変わったら、新しい鍵で復号するのは新しい ECM を挟んで続く偶奇の並びだけ。**
     /// その前の並びは前の鍵で、新しい鍵で復号すると化けたものを「復号できた」として流す
     /// </summary>
-    [Test]
-    public async Task PMT_を待つ間に_ECM_が変わったら前の並びは復号しない()
+    [TestMethod]
+    public void PMT_を待つ間に_ECM_が変わったら前の並びは復号しない()
     {
         const int pmt2 = 0x0102, video2 = 0x0121;
         var ts = new Ts()
@@ -958,14 +958,14 @@ public class B25Tests
 
         // 前の鍵の並び (video2 の 1 つと映像の 3 つ) はスクランブルされたまま、新しい ECM のあとは復号できる
         var head = 3 * 188;
-        await Assert.That(Diff(output[head..run], wire[head..run])).IsEqualTo(-1);
-        await Assert.That(Diff(output[run..], Expected(ts)[run..])).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(4);
-        await Assert.That(descrambler.Decoded).IsEqualTo(4);
+        Assert.AreEqual(-1, Diff(output[head..run], wire[head..run]));
+        Assert.AreEqual(-1, Diff(output[run..], Expected(ts)[run..]));
+        Assert.AreEqual(4, descrambler.Undecodable);
+        Assert.AreEqual(4, descrambler.Decoded);
     }
 
-    [Test]
-    public async Task 化けた_ECM_はカードに渡さない()
+    [TestMethod]
+    public void 化けた_ECM_はカードに渡さない()
     {
         var ts = Channel().Ecm(EcmPid, 1);
         // ECM の中身を 1 バイト化けさせる (CRC が合わなくなる)
@@ -975,15 +975,15 @@ public class B25Tests
 
         Run(new Descrambler(cards), ts.Wire.ToArray());
 
-        await Assert.That(cards.Asked.Count).IsEqualTo(0);
+        Assert.AreEqual(0, cards.Asked.Count);
     }
 
     /// <summary>
     /// **PAT より先に来た PMT・ECM を取っておく。** PAT が来た時点で鍵が揃っているので、PMT や ECM の
     /// 次の周を待たずに流し始める (前は PAT → PMT → ECM の順に来るまで溜めていた)
     /// </summary>
-    [Test]
-    public async Task PAT_より先に来た_PMT_と_ECM_で早く流し始める()
+    [TestMethod]
+    public void PAT_より先に来た_PMT_と_ECM_で早く流し始める()
     {
         var ts = new Ts()
             .Pmt(PmtPid, 0x0400, Ca(EcmPid), (VideoPid, []), (AudioPid, []))
@@ -996,14 +996,14 @@ public class B25Tests
         // 終わりの書き出し (Flush) をしなくても、全部が復号されて出てくる
         var output = Run(descrambler, ts.Wire.ToArray(), flush: false);
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Decoded).IsEqualTo(6);
-        await Assert.That(Generations(cards)).IsEqualTo("1");
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(6, descrambler.Decoded);
+        Assert.AreEqual("1", Generations(cards));
     }
 
     /// <summary>PAT が挙げない PID から来ていた PMT は使わない。PAT の PID から来る PMT を待つ</summary>
-    [Test]
-    public async Task PAT_が挙げない_PID_の_PMT_は使わない()
+    [TestMethod]
+    public void PAT_が挙げない_PID_の_PMT_は使わない()
     {
         var ts = new Ts()
             .Pmt(0x0105, 0x0400, Ca(EcmPid), (VideoPid, []))
@@ -1014,15 +1014,15 @@ public class B25Tests
         var output = Run(new Descrambler(new Cards()), ts.Wire.ToArray(), flush: false);
 
         // 確かめた PMT がまだ無いので溜めたまま
-        await Assert.That(output.Length).IsEqualTo(0);
+        Assert.AreEqual(0, output.Length);
     }
 
     /// <summary>
     /// **PMT が挙げない PID の ECM は、鍵を使わないうえにカードに問い合わせもしない。** B-CAS のカードが断る ECM で問い合わせると、
     /// 断られるまで次のパケットへ進めない
     /// </summary>
-    [Test]
-    public async Task PMT_が挙げない_PID_の_ECM_は使わない()
+    [TestMethod]
+    public void PMT_が挙げない_PID_の_ECM_は使わない()
     {
         const int stray = 0x0903;
         var ts = new Ts()
@@ -1036,17 +1036,17 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(Generations(cards)).IsEqualTo("1");
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.AreEqual("1", Generations(cards));
     }
 
     /// <summary>
     /// **PMT より先に来た ECM は、PMT が挙げたその場で問い合わせる。** 次の ECM を待たないので、PMT のすぐあとの
     /// ES のパケットで流し始める (前は PMT のあとに来る ECM を待ってから問い合わせていた)
     /// </summary>
-    [Test]
-    public async Task PMT_より先に来た_ECM_は_PMT_が挙げたその場で問い合わせる()
+    [TestMethod]
+    public void PMT_より先に来た_ECM_は_PMT_が挙げたその場で問い合わせる()
     {
         var head = new Ts()
             .Pat((0x0400, PmtPid))
@@ -1059,9 +1059,9 @@ public class B25Tests
 
         var output = Run(descrambler, head.Wire.ToArray(), flush: false);
 
-        await Assert.That(Diff(output, Expected(head))).IsEqualTo(-1);
-        await Assert.That(descrambler.Decoded).IsEqualTo(4);
-        await Assert.That(Generations(cards)).IsEqualTo("1");
+        Assert.AreEqual(-1, Diff(output, Expected(head)));
+        Assert.AreEqual(4, descrambler.Decoded);
+        Assert.AreEqual("1", Generations(cards));
     }
 
     /// <summary>
@@ -1075,8 +1075,8 @@ public class B25Tests
     /// 問い合わせないことと、流し始める位置が前の決め方 (PAT → PMT → その後の ECM で問い合わせる) より後ろにならないことを確かめる
     /// </para>
     /// </summary>
-    [Test]
-    public async Task 地上波の並びでカードが断る_ECM_で問い合わせずに流し始める()
+    [TestMethod]
+    public void 地上波の並びでカードが断る_ECM_で問い合わせずに流し始める()
     {
         const int period = 1120, onesegPmt = 0x1FC8, foreignEcm = 0x0904, refused = 0x99;
         byte[] foreignCa = [0x09, 4, 0x00, 0x06, (byte)(0xE0 | (foreignEcm >> 8)), foreignEcm & 0xFF];
@@ -1111,14 +1111,14 @@ public class B25Tests
                 fed++;
             }
 
-            await Assert.That(Generations(cards)).IsEqualTo("1");
-            await Assert.That(descrambler.LastError).IsNull();
+            Assert.AreEqual("1", Generations(cards));
+            Assert.IsNull(descrambler.LastError);
             // 前の決め方: PAT のあとの PMT、そのあとの ECM で問い合わせ、PMT がもう一度来たか ECM がもう一度来たところで流す
             var pat = Next(start, atPat);
             var pmt = Next(pat, atPmt);
             var ecm = Next(pmt, atEcm);
             var before = Math.Min(Next(ecm, atPmt), Next(ecm + 1, atEcm)) + 1;
-            await Assert.That(start + fed).IsLessThanOrEqualTo(before);
+            Assert.IsLessThanOrEqualTo(before, start + fed);
         }
 
         // at より後ろ (at を含む) で、周の中の位置が offset のパケット
@@ -1129,8 +1129,8 @@ public class B25Tests
     /// **ES の PES の先頭を ECM と取り違えない。** PES は <c>00 00 01</c> で始まるので、セクションとして読むと
     /// pointer_field 0・table_id 0x00 になる。後ろに 0x82 が並んでいても ECM として読まない
     /// </summary>
-    [Test]
-    public async Task スクランブルされていない_PES_の先頭を_ECM_と読まない()
+    [TestMethod]
+    public void スクランブルされていない_PES_の先頭を_ECM_と読まない()
     {
         var ts = new Ts();
         byte[] pes = [0x47, 0x40 | (0x0113 >> 8), 0x0113 & 0xFF, 0x10, 0x00, 0x00, 0x01, 0xE0, .. Enumerable.Repeat((byte)0x82, 180)];
@@ -1145,16 +1145,16 @@ public class B25Tests
 
         var output = Run(new Descrambler(cards), ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(Generations(cards)).IsEqualTo("1");
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.AreEqual("1", Generations(cards));
     }
 
     /// <summary>
     /// **鍵の要らない利用者だけなら、カードに問い合わせず、溜めずにそのまま流す。** 番組表・ロゴ・スキャンが
     /// ライブ視聴や録画とカードのロックを取り合わない
     /// </summary>
-    [Test]
-    public async Task 鍵の要らない利用者だけならカードに問い合わせない()
+    [TestMethod]
+    public void 鍵の要らない利用者だけならカードに問い合わせない()
     {
         var ts = Channel().Ecm(EcmPid, 1).Videos(5, 1).Ecm(EcmPid, 2).Videos(5, 2, even: false);
         var cards = new Cards();
@@ -1162,18 +1162,18 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray(), flush: false);
 
-        await Assert.That(Diff(output, ts.Wire.ToArray())).IsEqualTo(-1);
-        await Assert.That(cards.Asked.Count).IsEqualTo(0);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(descrambler.CardUse()).IsEqualTo("カード 使わない");
+        Assert.AreEqual(-1, Diff(output, ts.Wire.ToArray()));
+        Assert.AreEqual(0, cards.Asked.Count);
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.AreEqual("カード 使わない", descrambler.CardUse());
     }
 
     /// <summary>
     /// **途中で鍵の要る利用者が来たら、溜め直して最初の鍵から復号する。** 来た利用者には先頭から復号したものが届く
     /// (ECM の手前でも、ECM を挟んで続いている偶奇の並びは復号する)
     /// </summary>
-    [Test]
-    public async Task 鍵の要る利用者が来たら溜め直して復号する()
+    [TestMethod]
+    public void 鍵の要る利用者が来たら溜め直して復号する()
     {
         var wanted = false;
         var cards = new Cards();
@@ -1185,33 +1185,33 @@ public class B25Tests
         wanted = true;
         var second = Run(descrambler, after.Wire.ToArray());
 
-        await Assert.That(Diff(first, before.Wire.ToArray())).IsEqualTo(-1);
-        await Assert.That(Diff(second, Expected(after))).IsEqualTo(-1);
-        await Assert.That(Generations(cards)).IsEqualTo("2");
+        Assert.AreEqual(-1, Diff(first, before.Wire.ToArray()));
+        Assert.AreEqual(-1, Diff(second, Expected(after)));
+        Assert.AreEqual("2", Generations(cards));
     }
 
-    [Test]
-    public async Task 番組表とロゴとスキャンは鍵が要らない()
+    [TestMethod]
+    public void 番組表とロゴとスキャンは鍵が要らない()
     {
         static bool Wants(string use) => new Sink(use, 1, _ => { }).WantsKeys;
 
-        await Assert.That(Wants("epg T21")).IsFalse();
-        await Assert.That(Wants("logo GR/T16")).IsFalse();
-        await Assert.That(Wants("scan T21")).IsFalse();
-        await Assert.That(Wants("epg")).IsFalse();
-        await Assert.That(Wants("rec 12")).IsTrue();
-        await Assert.That(Wants("live GR/T27")).IsTrue();
+        Assert.IsFalse(Wants("epg T21"));
+        Assert.IsFalse(Wants("logo GR/T16"));
+        Assert.IsFalse(Wants("scan T21"));
+        Assert.IsFalse(Wants("epg"));
+        Assert.IsTrue(Wants("rec 12"));
+        Assert.IsTrue(Wants("live GR/T27"));
         // 決まっていない名乗りは要るとみなす
-        await Assert.That(Wants("不明")).IsTrue();
-        await Assert.That(Wants("epgx T21")).IsTrue();
+        Assert.IsTrue(Wants("不明"));
+        Assert.IsTrue(Wants("epgx T21"));
     }
 
     /// <summary>
     /// **溜めていた間の内訳を 1 行に出せる** (選局して最初に送り出したときの記録。docs/stream.md「本番の記録で割る」)。
     /// そろった順と、鍵の出どころへ問い合わせた回数・キャッシュ・未契約・ロックの待ち
     /// </summary>
-    [Test]
-    public async Task 溜めていた間の内訳を数える()
+    [TestMethod]
+    public void 溜めていた間の内訳を数える()
     {
         const int ecm2 = 0x0902;
         var ts = new Ts().Pat((0x0400, PmtPid))
@@ -1225,16 +1225,16 @@ public class B25Tests
         Run(descrambler, ts.Wire.ToArray());
 
         // 局を決めていないので、どちらの ECM も待つ。届いたのが遅いほう (0x0902) を出す
-        await Assert.That(descrambler.HeldAt()).Matches(@"^PAT \d+ms / PMT \d+ms / ECM 着 \d+ms \(0x0902\) / カード応答 \d+ms \(0x0902\)$");
-        await Assert.That(descrambler.CardUse()).Matches(@"^カード 2 回 計 \d+ms \(待ち 14ms・キャッシュ 2 回・未契約 0 回・準備 \d+ms\)$");
+        Assert.MatchesRegex(@"^PAT \d+ms / PMT \d+ms / ECM 着 \d+ms \(0x0902\) / カード応答 \d+ms \(0x0902\)$", descrambler.HeldAt());
+        Assert.MatchesRegex(@"^カード 2 回 計 \d+ms \(待ち 14ms・キャッシュ 2 回・未契約 0 回・準備 \d+ms\)$", descrambler.CardUse());
     }
 
     /// <summary>
     /// **ECM が届いた時刻とカードの応答の時刻を分けて出す。** PMT より先に届いた ECM は、PMT が挙げてから問い合わせるので、
     /// 応答は PMT のあと。届いた時刻は PMT より前に残る (PMT を待たずに問い合わせたらどれだけ縮むかを、本番の記録から割るため)
     /// </summary>
-    [Test]
-    public async Task 内訳は_ECM_の届いた時刻とカードの応答を分ける()
+    [TestMethod]
+    public void 内訳は_ECM_の届いた時刻とカードの応答を分ける()
     {
         var ts = new Ts().Ecm(EcmPid, 1)
             .Pat((0x0400, PmtPid))
@@ -1248,18 +1248,18 @@ public class B25Tests
 
         var match = System.Text.RegularExpressions.Regex.Match(descrambler.HeldAt(),
             @"^PAT (\d+)ms / PMT (\d+)ms / ECM 着 (\d+)ms \(0x0901\) / カード応答 (\d+)ms \(0x0901\)$");
-        await Assert.That(match.Success).IsTrue();
+        Assert.IsTrue(match.Success);
         var pmt = long.Parse(match.Groups[2].Value);
         var arrived = long.Parse(match.Groups[3].Value);
         var answered = long.Parse(match.Groups[4].Value);
-        await Assert.That(arrived).IsLessThanOrEqualTo(pmt);
+        Assert.IsLessThanOrEqualTo(pmt, arrived);
         // PMT の時刻にカードの往復を含めない
-        await Assert.That(answered - pmt).IsGreaterThanOrEqualTo(50);
+        Assert.IsGreaterThanOrEqualTo(50, answered - pmt);
     }
 
     /// <summary>**観る局が決まっていれば、ECM の届いた時刻もその局の PMT が挙げた ECM だけで出す** (ほかの局の ECM があとに届いても使わない)</summary>
-    [Test]
-    public async Task 内訳の_ECM_の届いた時刻は観る局の_ECM_から出す()
+    [TestMethod]
+    public void 内訳の_ECM_の届いた時刻は観る局の_ECM_から出す()
     {
         var ts = new Ts()
             .Pat((0x0400, PmtPid), (0x0401, OtherPmt))
@@ -1271,29 +1271,29 @@ public class B25Tests
 
         Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(descrambler.HeldAt()).Matches(@" / ECM 着 \d+ms \(0x0901\) / ");
+        Assert.MatchesRegex(@" / ECM 着 \d+ms \(0x0901\) / ", descrambler.HeldAt());
     }
 
-    [Test]
-    public async Task 未契約の応答も内訳に数える()
+    [TestMethod]
+    public void 未契約の応答も内訳に数える()
     {
         var cards = new Cards { Code = 0xa102 };
         var descrambler = new Descrambler(cards);
 
         Run(descrambler, Channel().Ecm(EcmPid, 1).Videos(2, 1).Wire.ToArray());
 
-        await Assert.That(descrambler.CardUse()).Contains("未契約 1 回");
+        Assert.Contains("未契約 1 回", descrambler.CardUse());
     }
 
-    [Test]
-    public async Task 揃う前は内訳に印を出さない()
+    [TestMethod]
+    public void 揃う前は内訳に印を出さない()
     {
         var descrambler = new Descrambler(new Cards());
 
         Run(descrambler, new Ts().Videos(3, null).Wire.ToArray(), flush: false);
 
-        await Assert.That(descrambler.HeldAt()).IsEqualTo("PAT - / PMT - / ECM 着 - / カード応答 -");
-        await Assert.That(descrambler.CardUse()).IsEqualTo("カード 0 回 計 0ms (待ち 0ms・キャッシュ 0 回・未契約 0 回・準備 -)");
+        Assert.AreEqual("PAT - / PMT - / ECM 着 - / カード応答 -", descrambler.HeldAt());
+        Assert.AreEqual("カード 0 回 計 0ms (待ち 0ms・キャッシュ 0 回・未契約 0 回・準備 -)", descrambler.CardUse());
     }
 
     /*
@@ -1330,8 +1330,8 @@ public class B25Tests
 
     private static string[] Sent(Cards cards) => [.. cards.Emms.Select(Convert.ToHexString)];
 
-    [Test]
-    public async Task EMM_は_CAT_が挙げた_PID_から読み_自分宛てのペイロードだけをカードに渡す()
+    [TestMethod]
+    public void EMM_は_CAT_が挙げた_PID_から読み_自分宛てのペイロードだけをカードに渡す()
     {
         var cards = new Cards { Ids = [Mine, MyGroup] };
         var (emm, clock) = Receiver(cards);
@@ -1345,13 +1345,13 @@ public class B25Tests
         var output = Run(new Descrambler(cards, emm: emm), ts.Wire.ToArray());
         Drain(emm, clock);
 
-        await Assert.That(Sent(cards)).IsEquivalentTo(new[] { Convert.ToHexString(mine), Convert.ToHexString(group) }, CollectionOrdering.Matching);
+        Assert.AreSequenceEqual(new[] { Convert.ToHexString(mine), Convert.ToHexString(group) }, Sent(cards));
         // EMM を読んでも、復号はいつもどおり
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
     }
 
-    [Test]
-    public async Task 壊れた_EMM_と_はみ出したペイロードと_長すぎるペイロードと_EMM_メッセージは渡さない()
+    [TestMethod]
+    public void 壊れた_EMM_と_はみ出したペイロードと_長すぎるペイロードと_EMM_メッセージは渡さない()
     {
         var cards = new Cards { Ids = [Mine] };
         var (emm, clock) = Receiver(cards);
@@ -1372,12 +1372,12 @@ public class B25Tests
         Run(new Descrambler(cards, emm: emm), ts.Wire.ToArray());
         Drain(emm, clock);
 
-        await Assert.That(huge.Length).IsGreaterThan(255);
-        await Assert.That(cards.Emms.Count).IsEqualTo(0);
+        Assert.IsGreaterThan(255, huge.Length);
+        Assert.AreEqual(0, cards.Emms.Count);
     }
 
-    [Test]
-    public async Task 鍵の要らない利用者だけでも_EMM_は渡す()
+    [TestMethod]
+    public void 鍵の要らない利用者だけでも_EMM_は渡す()
     {
         var cards = new Cards { Ids = [Mine] };
         var (emm, clock) = Receiver(cards);
@@ -1386,13 +1386,13 @@ public class B25Tests
         Run(new Descrambler(cards, keysWanted: () => false, emm: emm), ts.Wire.ToArray());
         Drain(emm, clock);
 
-        await Assert.That(cards.Emms.Count).IsEqualTo(1);
-        await Assert.That(cards.Asked.Count).IsEqualTo(0);
+        Assert.AreEqual(1, cards.Emms.Count);
+        Assert.AreEqual(0, cards.Asked.Count);
     }
 
     /// <summary>録れたファイルの復号と実機の試しは渡し先を渡さない。古い録画の EMM をカードに渡さない</summary>
-    [Test]
-    public async Task 渡し先の無いデスクランブラは_EMM_を読まない()
+    [TestMethod]
+    public void 渡し先の無いデスクランブラは_EMM_を読まない()
     {
         var cards = new Cards { Ids = [Mine] };
         var (emm, clock) = Receiver(cards);
@@ -1401,12 +1401,12 @@ public class B25Tests
         var output = Run(new Descrambler(cards), ts.Wire.ToArray());
         Drain(emm, clock);
 
-        await Assert.That(cards.Emms.Count).IsEqualTo(0);
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
+        Assert.AreEqual(0, cards.Emms.Count);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
     }
 
-    [Test]
-    public async Task 同じペイロードのくり返しは_1_回だけ渡し_CAT_が替わったら新しい_PID_を読む()
+    [TestMethod]
+    public void 同じペイロードのくり返しは_1_回だけ渡し_CAT_が替わったら新しい_PID_を読む()
     {
         var cards = new Cards { Ids = [Mine] };
         var (emm, clock) = Receiver(cards);
@@ -1429,14 +1429,14 @@ public class B25Tests
         descrambler.Decode(again.Wire.ToArray(), output);
         Drain(emm, clock);
 
-        await Assert.That(Sent(cards)).IsEquivalentTo(new[] { Convert.ToHexString(first), Convert.ToHexString(second) }, CollectionOrdering.Matching);
+        Assert.AreSequenceEqual(new[] { Convert.ToHexString(first), Convert.ToHexString(second) }, Sent(cards));
     }
 
     /// <summary>
     /// **カードが EMM に応答するのが遅くても、復号のスレッドは待たない。** ECM の鍵の位置は変わらない
     /// (カードに送るのは渡し先の作業スレッドだけ)
     /// </summary>
-    [Test]
+    [TestMethod]
     public async Task カードが_EMM_に遅くても復号は待たない()
     {
         using var entered = new ManualResetEventSlim();
@@ -1447,7 +1447,7 @@ public class B25Tests
             OnEmm = () =>
             {
                 entered.Set();
-                release.Wait(TimeSpan.FromSeconds(30));
+                release.Wait(TimeSpan.FromSeconds(30), TestContext.CancellationToken);
             },
         };
         var emm = new Emm(() => cards);
@@ -1466,20 +1466,20 @@ public class B25Tests
 
             // 1 つ目のセクションで番号を取らせる (取るまでの EMM は捨てる)
             descrambler.Decode(wire.AsSpan(0, primed), output);
-            for (var i = 0; i < 100 && emm.Ids is null; i++) await Task.Delay(50);
+            for (var i = 0; i < 100 && emm.Ids is null; i++) await Task.Delay(50, TestContext.CancellationToken);
             descrambler.Decode(wire.AsSpan(primed, blocked - primed), output);
-            await Assert.That(entered.Wait(TimeSpan.FromSeconds(10))).IsTrue();
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
 
             // カードが EMM を抱えたままの間に、続きを復号する
             var rest = Task.Run(() =>
             {
                 descrambler.Decode(wire.AsSpan(blocked), output);
                 descrambler.Flush(output);
-            });
-            await Assert.That(rest.Wait(TimeSpan.FromSeconds(10))).IsTrue();
+            }, TestContext.CancellationToken);
+            Assert.IsTrue(rest.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
 
-            await Assert.That(Diff(output.WrittenSpan.ToArray(), Expected(ts))).IsEqualTo(-1);
-            await Assert.That(Generations(cards)).IsEqualTo("1,2");
+            Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), Expected(ts)));
+            Assert.AreEqual("1,2", Generations(cards));
         }
         finally
         {
@@ -1520,25 +1520,25 @@ public class B25Tests
         return fed;
     }
 
-    [Test]
-    public async Task 鍵の要らない利用者だけの選局でも_PAT_と_PMT_を覚える()
+    [TestMethod]
+    public void 鍵の要らない利用者だけの選局でも_PAT_と_PMT_を覚える()
     {
         var slot = Remember(Channel().Ecm(EcmPid, 1).Videos(2, 1));
 
         var recalled = slot.Recall(Watched);
 
-        await Assert.That(recalled).IsNotNull();
-        await Assert.That(recalled!.Pmts[Service].Pid).IsEqualTo(PmtPid);
+        Assert.IsNotNull(recalled);
+        Assert.AreEqual(PmtPid, recalled!.Pmts[Service].Pid);
         // 覚えていない局を含めば使わない
-        await Assert.That(slot.Recall(new HashSet<int> { Service, 0x0401 })).IsNull();
+        Assert.IsNull(slot.Recall(new HashSet<int> { Service, 0x0401 }));
     }
 
     /// <summary>
     /// **覚えた PAT・PMT があれば、本物の PAT・PMT を待たずに、先に来た ECM の答えで流し始める。** 出力の先頭には覚えた PAT と PMT を
     /// ES より前に差し込む。あとから来た本物が覚えたものと同じなら、作り直さず、カードに問い合わせ直さない
     /// </summary>
-    [Test]
-    public async Task 覚えた_PAT_PMT_で本物を待たずに流し始め_先頭に差し込む()
+    [TestMethod]
+    public void 覚えた_PAT_PMT_で本物を待たずに流し始め_先頭に差し込む()
     {
         var slot = Remember(Channel());
         var ts = new Ts().Ecm(EcmPid, 1).Videos(3, 1)
@@ -1552,28 +1552,28 @@ public class B25Tests
 
         // ECM と、そのあとの映像 1 つで流し始める (本物の PAT は 4 つ後ろ)
         var fed = FedUntilOutput(descrambler, wire, output);
-        await Assert.That(fed).IsEqualTo(2);
-        await Assert.That(Pids(output.WrittenSpan.ToArray())).IsEquivalentTo(new[] { 0, PmtPid, EcmPid, VideoPid }, CollectionOrdering.Matching);
-        await Assert.That(descrambler.HeldAt()).StartsWith("PAT 覚えたもの / PMT 覚えたもの (局 1024) / ");
-        await Assert.That(descrambler.TakeChecked()).IsNull();
+        Assert.AreEqual(2, fed);
+        Assert.AreSequenceEqual(new[] { 0, PmtPid, EcmPid, VideoPid }, Pids(output.WrittenSpan.ToArray()));
+        Assert.StartsWith("PAT 覚えたもの / PMT 覚えたもの (局 1024) / ", descrambler.HeldAt());
+        Assert.IsNull(descrambler.TakeChecked());
 
         descrambler.Decode(wire.AsSpan(fed * 188), output);
         descrambler.Flush(output);
 
         var all = output.WrittenSpan.ToArray();
-        await Assert.That(Diff(AfterHead(all), Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(Generations(cards)).IsEqualTo("1");
-        await Assert.That(descrambler.TakeChecked()).Matches(@"^覚えた PAT・PMT は本物と同じでした \(本物の PAT \d+ms・PMT \d+ms・捨てたのは 0 パケット\)$");
-        await Assert.That(descrambler.TakeChecked()).IsNull();
+        Assert.AreEqual(-1, Diff(AfterHead(all), Expected(ts)));
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.AreEqual("1", Generations(cards));
+        Assert.MatchesRegex(@"^覚えた PAT・PMT は本物と同じでした \(本物の PAT \d+ms・PMT \d+ms・捨てたのは 0 パケット\)$", descrambler.TakeChecked());
+        Assert.IsNull(descrambler.TakeChecked());
     }
 
     /// <summary>
     /// **覚えた PAT・PMT を読み込んだが、本物の PAT・PMT が ECM より先にそろったら、本物で流し始め、記録の 1 行に読み込んだことを出す。**
     /// PMT の時刻は本物の PAT がそろってからのもので、覚えた PMT を読み込んだ時刻を入れない (本番で PMT が PAT より前の時刻になっていた)
     /// </summary>
-    [Test]
-    public async Task 覚えたものを読み込んで本物で流し始めたら記録に出し_PMT_の時刻は本物の_PAT_より前にしない()
+    [TestMethod]
+    public void 覚えたものを読み込んで本物で流し始めたら記録に出し_PMT_の時刻は本物の_PAT_より前にしない()
     {
         var slot = Remember(Channel());
         // 本番と同じく、本物の PMT が本物の PAT より先に来る
@@ -1588,19 +1588,19 @@ public class B25Tests
 
         var held = descrambler.HeldAt();
         var match = System.Text.RegularExpressions.Regex.Match(held, @"^PAT (\d+)ms / PMT (\d+)ms \(局 1024\) / .* / 覚えた PAT・PMT は読み込み済み \(本物で開始\)$");
-        await Assert.That(match.Success).IsTrue();
-        await Assert.That(long.Parse(match.Groups[1].Value)).IsGreaterThanOrEqualTo(30);
-        await Assert.That(long.Parse(match.Groups[2].Value)).IsGreaterThanOrEqualTo(long.Parse(match.Groups[1].Value));
+        Assert.IsTrue(match.Success);
+        Assert.IsGreaterThanOrEqualTo(30, long.Parse(match.Groups[1].Value));
+        Assert.IsGreaterThanOrEqualTo(long.Parse(match.Groups[1].Value), long.Parse(match.Groups[2].Value));
         // 覚えたもので流し始めていないので、先頭に差し込まず、確かめ終わりの 1 行も無い
-        await Assert.That(Pids(output.WrittenSpan.ToArray())[0]).IsEqualTo(PmtPid);
-        await Assert.That(descrambler.TakeChecked()).IsNull();
+        Assert.AreEqual(PmtPid, Pids(output.WrittenSpan.ToArray())[0]);
+        Assert.IsNull(descrambler.TakeChecked());
     }
 
     /// <summary>
     /// **差し込む PAT・PMT の連続性カウンタは、溜めたぶんの同じ PID のパケットへ続ける。** 本物の PAT が先に溜まっていれば、その手前の値にする
     /// </summary>
-    [Test]
-    public async Task 差し込むパケットの連続性カウンタは溜めたぶんへ続ける()
+    [TestMethod]
+    public void 差し込むパケットの連続性カウンタは溜めたぶんへ続ける()
     {
         var slot = Remember(Channel());
         // 本物の PAT を 3 回流してから選局したところ (カウンタは 3 から)
@@ -1612,18 +1612,18 @@ public class B25Tests
         var output = Run(descrambler, ts.Wire.ToArray()[start..], flush: false);
 
         var pids = Pids(output);
-        await Assert.That(pids[0]).IsEqualTo(0);
-        await Assert.That(pids[2]).IsEqualTo(0);
-        await Assert.That(output[3] & 0x0F).IsEqualTo(2);
-        await Assert.That(output[2 * 188 + 3] & 0x0F).IsEqualTo(3);
+        Assert.AreEqual(0, pids[0]);
+        Assert.AreEqual(0, pids[2]);
+        Assert.AreEqual(2, output[3] & 0x0F);
+        Assert.AreEqual(3, output[2 * 188 + 3] & 0x0F);
     }
 
     /// <summary>
     /// **本物の PMT の ECM の PID が覚えたものと違えば、本物で作り直して新しい ECM で復号し、覚えたものを書き換える。**
     /// 確かめ待ちの間、覚えた ECM の鍵で合わなかったパケットはスクランブルされたまま流さずに捨てる
     /// </summary>
-    [Test]
-    public async Task 本物の_PMT_の_ECM_が違えば作り直して新しい_ECM_で復号し_覚えたものを書き換える()
+    [TestMethod]
+    public void 本物の_PMT_の_ECM_が違えば作り直して新しい_ECM_で復号し_覚えたものを書き換える()
     {
         const int moved = 0x0902;
         var memory = new PsiMemory();
@@ -1638,21 +1638,21 @@ public class B25Tests
 
         var output = Run(descrambler, [.. before.Wire, .. after.Wire]);
 
-        await Assert.That(Pids(output)[..2]).IsEquivalentTo(new[] { 0, PmtPid }, CollectionOrdering.Matching);
-        await Assert.That(Diff(AfterHead(output), [.. Without(Expected(before), VideoPid), .. Expected(after)])).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(Generations(cards)).IsEqualTo("7,2");
-        await Assert.That(descrambler.TakeChecked()).Matches(@"^覚えた PAT・PMT が本物と違ったので、本物で作り直しました \(.*捨てたのは 3 パケット\)$");
+        Assert.AreSequenceEqual(new[] { 0, PmtPid }, Pids(output)[..2]);
+        Assert.AreEqual(-1, Diff(AfterHead(output), [.. Without(Expected(before), VideoPid), .. Expected(after)]));
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.AreEqual("7,2", Generations(cards));
+        Assert.MatchesRegex(@"^覚えた PAT・PMT が本物と違ったので、本物で作り直しました \(.*捨てたのは 3 パケット\)$", descrambler.TakeChecked());
         // 次の選局は新しい ECM の PMT を使う
         var recalled = memory.For("GR", "T27").Recall(Watched)!.Pmts[Service].Section;
-        await Assert.That(Convert.ToHexString(recalled)).Contains("09040005E902");
+        Assert.Contains("09040005E902", Convert.ToHexString(recalled));
     }
 
     /// <summary>
     /// **本物の PMT が覚えたものに無い ES を挙げていたら、確かめ待ちの間はその ES を捨て、本物が来たら流す** (音声が増えた・字幕が付いた)
     /// </summary>
-    [Test]
-    public async Task 覚えた_PMT_に無い_ES_は確かめ待ちの間は捨て_本物が来たら流す()
+    [TestMethod]
+    public void 覚えた_PMT_に無い_ES_は確かめ待ちの間は捨て_本物が来たら流す()
     {
         var slot = Remember(new Ts().Pat((Service, PmtPid)).Pmt(PmtPid, Service, Ca(EcmPid), (VideoPid, [])));
         var before = new Ts().Ecm(EcmPid, 1).Videos(2, 1).Payload(AudioPid, 1);
@@ -1664,14 +1664,14 @@ public class B25Tests
 
         var output = Run(descrambler, [.. before.Wire, .. after.Wire]);
 
-        await Assert.That(Diff(AfterHead(output), [.. Without(Expected(before), AudioPid), .. Expected(after)])).IsEqualTo(-1);
-        await Assert.That(descrambler.Undecodable).IsEqualTo(0);
-        await Assert.That(Generations(cards)).IsEqualTo("1");
+        Assert.AreEqual(-1, Diff(AfterHead(output), [.. Without(Expected(before), AudioPid), .. Expected(after)]));
+        Assert.AreEqual(0, descrambler.Undecodable);
+        Assert.AreEqual("1", Generations(cards));
     }
 
     /// <summary>**本物の PAT が観る局を挙げていなければ、覚えたものを捨てて全部の局を待つ** (臨時の番組が終わった)。次の選局でも使わない</summary>
-    [Test]
-    public async Task PAT_が観る局を挙げていなければ覚えたものを捨てて全部の局を待つ()
+    [TestMethod]
+    public void PAT_が観る局を挙げていなければ覚えたものを捨てて全部の局を待つ()
     {
         var memory = new PsiMemory();
         var slot = Remember(Channel(), memory);
@@ -1682,14 +1682,14 @@ public class B25Tests
 
         var output = Run(descrambler, ts.Wire.ToArray());
 
-        await Assert.That(Diff(output, Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.HeldAt()).DoesNotContain("覚えたもの");
-        await Assert.That(slot.Recall(Watched)).IsNull();
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.DoesNotContain("覚えたもの", descrambler.HeldAt());
+        Assert.IsNull(slot.Recall(Watched));
     }
 
     /// <summary>**本物の PAT の transport_stream_id が違えば、そのチャンネルの覚えた PMT を全部捨てる** (別の中継を受けた)</summary>
-    [Test]
-    public async Task PAT_の_transport_stream_id_が違えばそのチャンネルの覚えたものを捨てる()
+    [TestMethod]
+    public void PAT_の_transport_stream_id_が違えばそのチャンネルの覚えたものを捨てる()
     {
         var memory = new PsiMemory();
         var slot = Remember(Channel(), memory);
@@ -1699,17 +1699,17 @@ public class B25Tests
         var output = Run(descrambler, ts.Wire.ToArray(), flush: false);
 
         // 覚えた PMT を捨てたので、本物の PMT を待って溜めたまま
-        await Assert.That(output.Length).IsEqualTo(0);
-        await Assert.That(slot.Recall(Watched)).IsNull();
+        Assert.AreEqual(0, output.Length);
+        Assert.IsNull(slot.Recall(Watched));
     }
 
     /// <summary>
     /// **局を決めない利用者 (契約の復号テストなど) がいれば、覚えたものがあっても使わない。** 溜めている間にそういう利用者が入ったときも、本物の PAT・PMT を待ち、先頭に差し込まない
     /// </summary>
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task 局を決めない利用者がいれば覚えたものを使わない(bool joined)
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void 局を決めない利用者がいれば覚えたものを使わない(bool joined)
     {
         var slot = Remember(Channel());
         var ts = new Ts().Ecm(EcmPid, 1)
@@ -1727,13 +1727,13 @@ public class B25Tests
         descrambler.Decode(wire.AsSpan(188), output);
         descrambler.Flush(output);
 
-        await Assert.That(Diff(output.WrittenSpan.ToArray(), Expected(ts))).IsEqualTo(-1);
-        await Assert.That(descrambler.HeldAt()).DoesNotContain("覚えたもの");
+        Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), Expected(ts)));
+        Assert.DoesNotContain("覚えたもの", descrambler.HeldAt());
     }
 
     /// <summary>**本物の PAT・PMT が来ないまま溜める上限と同じ量を読んだら、捨てるのをやめて流す**</summary>
-    [Test]
-    public async Task 本物が来ないまま上限まで読んだら捨てるのをやめて流す()
+    [TestMethod]
+    public void 本物が来ないまま上限まで読んだら捨てるのをやめて流す()
     {
         const int unknown = 0x0130, extra = 46_000;
         var slot = Remember(Channel());
@@ -1745,14 +1745,14 @@ public class B25Tests
 
         var passed = Pids(output).Count(pid => pid == unknown);
         var limit = Descrambler.HoldLimit / 188;
-        await Assert.That(passed).IsGreaterThan(0);
-        await Assert.That(extra - passed).IsBetween(limit - 2, limit);
-        await Assert.That(descrambler.TakeChecked()).StartsWith("覚えた PAT・PMT を本物で確かめられないまま 8 MB 読んだので、捨てずに流します");
+        Assert.IsGreaterThan(0, passed);
+        Assert.IsInRange(limit - 2, limit, extra - passed);
+        Assert.StartsWith("覚えた PAT・PMT を本物で確かめられないまま 8 MB 読んだので、捨てずに流します", descrambler.TakeChecked());
     }
 
     /// <summary>覚えておく側は、種別とチャンネルごとに別に持ち、新しい PMT で書き換え、PAT の transport_stream_id が変わればそのチャンネルだけ捨てる</summary>
-    [Test]
-    public async Task 覚えておく側は種別とチャンネルごとに持ち_書き換え_チャンネルごとに捨てる()
+    [TestMethod]
+    public void 覚えておく側は種別とチャンネルごとに持ち_書き換え_チャンネルごとに捨てる()
     {
         var memory = new PsiMemory();
         byte[] Pat(int tsid) => Psi(0x00, tsid, [0x04, 0x00, 0xE1, 0x01]);
@@ -1767,18 +1767,20 @@ public class B25Tests
         }
         // PAT が挙げていない PID の PMT は覚えない
         t27.Pmt(Service, 0x0105, Pmt(5));
-        await Assert.That(t27.Recall(Watched)!.Pmts[Service].Section).IsEquivalentTo(Pmt(0), CollectionOrdering.Matching);
+        Assert.AreSequenceEqual(Pmt(0), t27.Recall(Watched)!.Pmts[Service].Section);
 
         t27.Pmt(Service, PmtPid, Pmt(1));
-        await Assert.That(t27.Recall(Watched)!.Pmts[Service].Section).IsEquivalentTo(Pmt(1), CollectionOrdering.Matching);
-        await Assert.That(bs.Recall(Watched)!.Pmts[Service].Section).IsEquivalentTo(Pmt(0), CollectionOrdering.Matching);
+        Assert.AreSequenceEqual(Pmt(1), t27.Recall(Watched)!.Pmts[Service].Section);
+        Assert.AreSequenceEqual(Pmt(0), bs.Recall(Watched)!.Pmts[Service].Section);
 
         // 同じ transport_stream_id の PAT なら PMT は残る。違えばそのチャンネルだけ捨てる
         t27.Pat(Pat(1));
-        await Assert.That(t27.Recall(Watched)).IsNotNull();
+        Assert.IsNotNull(t27.Recall(Watched));
         t27.Pat(Pat(2));
-        await Assert.That(t27.Recall(Watched)).IsNull();
-        await Assert.That(bs.Recall(Watched)).IsNotNull();
-        await Assert.That(t28.Recall(Watched)).IsNotNull();
+        Assert.IsNull(t27.Recall(Watched));
+        Assert.IsNotNull(bs.Recall(Watched));
+        Assert.IsNotNull(t28.Recall(Watched));
     }
+
+    public TestContext TestContext { get; set; }
 }

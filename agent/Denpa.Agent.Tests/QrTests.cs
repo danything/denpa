@@ -4,6 +4,7 @@ namespace Denpa.Agent.Tests;
  * 登録用の URL の QR (`--pair` が端末に描く)。期待値は python-qrcode (マスクを 3 に決め、誤り訂正のレベル M・8 ビットバイトのモード) が
  * 同じ文字列から作った模様で、zbarimg で読めることも確かめてある。Android のアプリ (android/app/src/test/…/QrTest.kt) も同じ期待値を見る
  */
+[TestClass]
 public class QrTests
 {
     private const string Url = "https://tuner.local:25252#pair=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -56,54 +57,54 @@ public class QrTests
         return [.. Enumerable.Range(0, size).Select(row => string.Concat(Enumerable.Range(0, size).Select(column => modules[row, column] ? '1' : '0')))];
     }
 
-    [Test]
-    public async Task 決めたマスクで_ほかの実装と同じ模様になる()
+    [TestMethod]
+    public void 決めたマスクで_ほかの実装と同じ模様になる()
     {
-        await Assert.That(string.Join('\n', Rows(Qr.Encode(Url, mask: 3)))).IsEqualTo(string.Join('\n', Expected));
+        Assert.AreEqual(string.Join('\n', Expected), string.Join('\n', Rows(Qr.Encode(Url, mask: 3))));
     }
 
-    [Test]
-    public async Task マスクを選んでも_機能パターンは同じ所にある()
+    [TestMethod]
+    public void マスクを選んでも_機能パターンは同じ所にある()
     {
         var modules = Qr.Encode(Url);
         var rows = Rows(modules);
-        await Assert.That(rows.Length).IsEqualTo(37);
+        Assert.AreEqual(37, rows.Length);
         // 位置検出パターン (左上・右上・左下の 7 × 7) とタイミングパターン (6 行目) は、マスクに関わらず同じ
         for (var row = 0; row < 7; row++)
         {
-            await Assert.That(rows[row][..7]).IsEqualTo(Expected[row][..7]);
-            await Assert.That(rows[row][30..]).IsEqualTo(Expected[row][30..]);
-            await Assert.That(rows[30 + row][..7]).IsEqualTo(Expected[30 + row][..7]);
+            Assert.AreEqual(Expected[row][..7], rows[row][..7]);
+            Assert.AreEqual(Expected[row][30..], rows[row][30..]);
+            Assert.AreEqual(Expected[30 + row][..7], rows[30 + row][..7]);
         }
-        await Assert.That(rows[6]).IsEqualTo(Expected[6]);
+        Assert.AreEqual(Expected[6], rows[6]);
     }
 
-    [Test]
-    public async Task 長さに合わせてバージョンを上げ_213_バイトを超えたら断る()
+    [TestMethod]
+    public void 長さに合わせてバージョンを上げ_213_バイトを超えたら断る()
     {
-        await Assert.That(Qr.Encode("x").GetLength(0)).IsEqualTo(21);
+        Assert.AreEqual(21, Qr.Encode("x").GetLength(0));
         // バージョン 9 (53) までは文字数が 8 ビット、10 (57) からは 16 ビット
-        await Assert.That(Qr.Encode(new string('x', 180)).GetLength(0)).IsEqualTo(53);
-        await Assert.That(Qr.Encode(new string('x', 181)).GetLength(0)).IsEqualTo(57);
-        await Assert.That(Qr.Encode(new string('x', 213)).GetLength(0)).IsEqualTo(57);
-        await Assert.That(() => Qr.Encode(new string('x', 214))).Throws<ArgumentException>();
+        Assert.AreEqual(53, Qr.Encode(new string('x', 180)).GetLength(0));
+        Assert.AreEqual(57, Qr.Encode(new string('x', 181)).GetLength(0));
+        Assert.AreEqual(57, Qr.Encode(new string('x', 213)).GetLength(0));
+        Assert.Throws<ArgumentException>(() => Qr.Encode(new string('x', 214)));
     }
 
-    [Test]
-    public async Task 端末には上下_2_つずつを_1_字で描き_色を行ごとに戻す()
+    [TestMethod]
+    public void 端末には上下_2_つずつを_1_字で描き_色を行ごとに戻す()
     {
         var text = Qr.Terminal(Qr.Encode(Url, mask: 3));
         var lines = text.TrimEnd('\n').Split('\n');
         // 37 + 余白 4 × 2 = 45 行の模様を 2 行ずつ
-        await Assert.That(lines.Length).IsEqualTo(23);
+        Assert.AreEqual(23, lines.Length);
         foreach (var line in lines)
         {
-            await Assert.That(line).StartsWith("\e[40;97m");
-            await Assert.That(line).EndsWith("\e[0m");
-            await Assert.That(line.Length).IsEqualTo("\e[40;97m".Length + 45 + "\e[0m".Length);
+            Assert.StartsWith("\e[40;97m", line);
+            Assert.EndsWith("\e[0m", line);
+            Assert.AreEqual("\e[40;97m".Length + 45 + "\e[0m".Length, line.Length);
         }
         // 余白は明るい (白の全角ではなく、上下とも明るいブロック)。5 行目 (模様の 0・1 行目) の左端の 4 字も余白
-        await Assert.That(lines[0][8..53]).IsEqualTo(new string('█', 45));
-        await Assert.That(lines[2][8..12]).IsEqualTo("████");
+        Assert.AreEqual(new string('█', 45), lines[0][8..53]);
+        Assert.AreEqual("████", lines[2][8..12]);
     }
 }

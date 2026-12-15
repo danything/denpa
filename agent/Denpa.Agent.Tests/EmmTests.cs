@@ -51,6 +51,7 @@ internal sealed class StepClock : TimeProvider
  * 作業スレッドは起動せず、Step を呼んで 1 回ずつ進める。カードは返り値を決めて返す偽物 (Card)。
  * セクションの組み立てと CAT は B25Tests で確かめる。
  */
+[TestClass]
 public class EmmTests
 {
     private const long Mine = 0x0000_1111_2222, Group = 0x2000_3333_4444;
@@ -118,8 +119,8 @@ public class EmmTests
         }
     }
 
-    [Test]
-    public async Task 個別とグループの番号の両方で自分宛てを選ぶ()
+    [TestMethod]
+    public void 個別とグループの番号の両方で自分宛てを選ぶ()
     {
         var card = new Card();
         var (emm, clock) = Ready(card);
@@ -127,12 +128,12 @@ public class EmmTests
         emm.Section(Section(Payload(0x0000_9999_8888, 1), Payload(Mine, 2), Payload(Group, 3)));
         Tick(emm, clock, 5);
 
-        await Assert.That(card.Sent.Select(p => p[10]).ToArray()).IsEquivalentTo(new byte[] { 2, 3 });
+        Assert.AreSequenceEqual(new byte[] { 2, 3 }, card.Sent.Select(p => p[10]).ToArray(), SequenceOrder.InAnyOrder);
     }
 
     /// <summary>関連情報バイト長が 0 の自分宛て (7 バイト) はカードが受け付けないので送らず、うしろのペイロードは送る</summary>
-    [Test]
-    public async Task 最短より短いペイロードは送らない()
+    [TestMethod]
+    public void 最短より短いペイロードは送らない()
     {
         var card = new Card();
         var (emm, clock) = Ready(card);
@@ -140,14 +141,14 @@ public class EmmTests
         emm.Section(Section([.. Payload(Mine, 1)[..6], 0], Payload(Mine, 2)));
         Tick(emm, clock, 3);
 
-        await Assert.That(card.Sent.Select(p => p[10]).ToArray()).IsEquivalentTo(new byte[] { 2 });
+        Assert.AreSequenceEqual(new byte[] { 2 }, card.Sent.Select(p => p[10]).ToArray(), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    [Arguments(0x2100)]
-    [Arguments(0xA102)]
-    [Arguments(0xA107)]
-    public async Task カードが応答したものは_もう送らない(int code)
+    [TestMethod]
+    [DataRow(0x2100)]
+    [DataRow(0xA102)]
+    [DataRow(0xA107)]
+    public void カードが応答したものは_もう送らない(int code)
     {
         var card = new Card { Code = _ => code };
         var (emm, clock) = Ready(card);
@@ -158,11 +159,11 @@ public class EmmTests
             Tick(emm, clock, 2);
         }
 
-        await Assert.That(card.Sent.Count).IsEqualTo(1);
+        Assert.AreEqual(1, card.Sent.Count);
     }
 
-    [Test]
-    public async Task ほかの返り値とカードと通信できなかったものは_次に流れてきたら送り直す()
+    [TestMethod]
+    public void ほかの返り値とカードと通信できなかったものは_次に流れてきたら送り直す()
     {
         var calls = 0;
         var card = new Card { Code = _ => ++calls == 1 ? 0xA103 : throw new IOException("カードとやり取りできません") };
@@ -174,11 +175,11 @@ public class EmmTests
             Tick(emm, clock, 2);
         }
 
-        await Assert.That(card.Sent.Count).IsEqualTo(3);
+        Assert.AreEqual(3, card.Sent.Count);
     }
 
-    [Test]
-    public async Task 配る側が古く_EMM_を受け付けなければ_その出どころのあいだはもう送らない()
+    [TestMethod]
+    public void 配る側が古く_EMM_を受け付けなければ_その出どころのあいだはもう送らない()
     {
         var card = new Card { Code = _ => throw new NotSupportedException("配る側のエージェントが古い") };
         var (emm, clock) = Ready(card);
@@ -188,7 +189,7 @@ public class EmmTests
             emm.Section(Section(Payload(Mine, i)));
             Tick(emm, clock, 2);
         }
-        await Assert.That(card.Sent.Count).IsEqualTo(1);
+        Assert.AreEqual(1, card.Sent.Count);
 
         // 鍵の出どころが替われば (配る側を新しくした・手元のカードに替えた) また送る
         var next = new Card();
@@ -198,15 +199,15 @@ public class EmmTests
         swapped.Step();
         swapped.Section(Section(Payload(Mine, 9)));
         Tick(swapped, clock, 2);
-        await Assert.That(card.Sent.Count).IsEqualTo(2);
+        Assert.AreEqual(2, card.Sent.Count);
         current = next;
         swapped.Section(Section(Payload(Mine, 10)));
         Tick(swapped, clock, 2);
-        await Assert.That(next.Sent.Count).IsEqualTo(1);
+        Assert.AreEqual(1, next.Sent.Count);
     }
 
-    [Test]
-    public async Task 持つのは_256_件までで_古いものから捨てる()
+    [TestMethod]
+    public void 持つのは_256_件までで_古いものから捨てる()
     {
         var card = new Card();
         var (emm, clock) = Ready(card);
@@ -220,12 +221,12 @@ public class EmmTests
         emm.Section(Section(Payload(Mine, 256), Payload(Mine, 0)));
         Tick(emm, clock, 3);
 
-        await Assert.That(card.Sent.Count).IsEqualTo(258);
-        await Assert.That(card.Sent[^1].SequenceEqual(Payload(Mine, 0))).IsTrue();
+        Assert.AreEqual(258, card.Sent.Count);
+        Assert.IsTrue(card.Sent[^1].SequenceEqual(Payload(Mine, 0)));
     }
 
-    [Test]
-    public async Task 順番待ちは_16_件で_溢れたら新しいほうを捨てる()
+    [TestMethod]
+    public void 順番待ちは_16_件で_溢れたら新しいほうを捨てる()
     {
         var card = new Card();
         var (emm, clock) = Ready(card);
@@ -233,31 +234,31 @@ public class EmmTests
         emm.Section(Section([.. Enumerable.Range(0, 20).Select(seed => Payload(Mine, seed))]));
         Tick(emm, clock, 30);
 
-        await Assert.That(card.Sent.Count).IsEqualTo(16);
-        await Assert.That(card.Sent[^1][10]).IsEqualTo((byte)15);
+        Assert.AreEqual(16, card.Sent.Count);
+        Assert.AreEqual((byte)15, card.Sent[^1][10]);
     }
 
-    [Test]
-    public async Task カードに送るのは_1_秒に_1_件まで()
+    [TestMethod]
+    public void カードに送るのは_1_秒に_1_件まで()
     {
         var card = new Card();
         var (emm, clock) = Ready(card);
 
         emm.Section(Section(Payload(Mine, 1), Payload(Mine, 2), Payload(Mine, 3)));
         for (var i = 0; i < 5; i++) emm.Step();
-        await Assert.That(card.Sent.Count).IsEqualTo(1);
+        Assert.AreEqual(1, card.Sent.Count);
 
         clock.Now += TimeSpan.FromMilliseconds(999);
         emm.Step();
-        await Assert.That(card.Sent.Count).IsEqualTo(1);
+        Assert.AreEqual(1, card.Sent.Count);
 
         clock.Now += TimeSpan.FromMilliseconds(1);
         emm.Step();
-        await Assert.That(card.Sent.Count).IsEqualTo(2);
+        Assert.AreEqual(2, card.Sent.Count);
     }
 
-    [Test]
-    public async Task 番号が取れない間は_EMM_を捨て_10_秒は取り直さない()
+    [TestMethod]
+    public void 番号が取れない間は_EMM_を捨て_10_秒は取り直さない()
     {
         var card = new Card { InitFails = new IOException("カードリーダーが見つかりません") };
         var clock = new StepClock();
@@ -265,27 +266,27 @@ public class EmmTests
 
         emm.Section(Section(Payload(Mine, 1)));
         emm.Step();
-        await Assert.That(card.Inits).IsEqualTo(1);
-        await Assert.That(emm.Ids).IsNull();
+        Assert.AreEqual(1, card.Inits);
+        Assert.IsNull(emm.Ids);
 
         // 番号が無い間に流れてきたものは比べずに捨てる。取り直すのは 10 秒たってから
         card.InitFails = null;
         emm.Section(Section(Payload(Mine, 2)));
         clock.Now += TimeSpan.FromSeconds(9);
         emm.Step();
-        await Assert.That(card.Inits).IsEqualTo(1);
+        Assert.AreEqual(1, card.Inits);
         clock.Now += TimeSpan.FromSeconds(1);
         emm.Step();
-        await Assert.That(card.Inits).IsEqualTo(2);
-        await Assert.That(card.Sent.Count).IsEqualTo(0);
+        Assert.AreEqual(2, card.Inits);
+        Assert.AreEqual(0, card.Sent.Count);
 
         emm.Section(Section(Payload(Mine, 3)));
         Tick(emm, clock);
-        await Assert.That(card.Sent.Count).IsEqualTo(1);
+        Assert.AreEqual(1, card.Sent.Count);
     }
 
-    [Test]
-    public async Task カードが替わったら送る前に選び直す()
+    [TestMethod]
+    public void カードが替わったら送る前に選び直す()
     {
         var card = new Card();
         var (emm, clock) = Ready(card);
@@ -293,16 +294,16 @@ public class EmmTests
         emm.Section(Section(Payload(Mine, 1)));
         card.Ids = [0x0000_7777_6666];
         Tick(emm, clock, 2);
-        await Assert.That(card.Sent.Count).IsEqualTo(0);
+        Assert.AreEqual(0, card.Sent.Count);
 
         // 選び直したあとは、新しい番号で比べる
         emm.Section(Section(Payload(Mine, 2), Payload(0x0000_7777_6666, 3)));
         Tick(emm, clock, 3);
-        await Assert.That(card.Sent.Select(p => p[10]).ToArray()).IsEquivalentTo(new byte[] { 3 });
+        Assert.AreSequenceEqual(new byte[] { 3 }, card.Sent.Select(p => p[10]).ToArray(), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task 受け入れたときだけ知らせる()
+    [TestMethod]
+    public void 受け入れたときだけ知らせる()
     {
         var accepted = 0;
         var card = new Card { Code = payload => payload[10] == 1 ? 0x2100 : 0xA102 };
@@ -311,12 +312,12 @@ public class EmmTests
         emm.Section(Section(Payload(Mine, 1), Payload(Mine, 2)));
         Tick(emm, clock, 3);
 
-        await Assert.That(card.Sent.Count).IsEqualTo(2);
-        await Assert.That(accepted).IsEqualTo(1);
+        Assert.AreEqual(2, card.Sent.Count);
+        Assert.AreEqual(1, accepted);
     }
 
-    [Test]
-    public async Task 受け入れ以外の返り値が続いても記録には_1_行だけ出す()
+    [TestMethod]
+    public void 受け入れ以外の返り値が続いても記録には_1_行だけ出す()
     {
         // ほかのテストと混ざらない返り値
         const int code = 0xA1F5;
@@ -331,12 +332,12 @@ public class EmmTests
             Tick(emm, clock, 2);
         }
 
-        await Assert.That(card.Sent.Count).IsEqualTo(3);
-        await Assert.That(Lines() - before).IsEqualTo(1);
+        Assert.AreEqual(3, card.Sent.Count);
+        Assert.AreEqual(1, Lines() - before);
     }
 
-    [Test]
-    public async Task 知らせるのは_1_分に_1_回まで_その間にまた受け入れたら間が明けたときに_1_回知らせる()
+    [TestMethod]
+    public void 知らせるのは_1_分に_1_回まで_その間にまた受け入れたら間が明けたときに_1_回知らせる()
     {
         var clock = new StepClock();
         var emitted = 0;
@@ -347,17 +348,17 @@ public class EmmTests
         notice.Accepted();
         clock.Advance(TimeSpan.FromSeconds(20));
         notice.Accepted();
-        await Assert.That(emitted).IsEqualTo(1);
+        Assert.AreEqual(1, emitted);
 
         // 1 回目から 1 分で、まとめて 1 回
         clock.Advance(TimeSpan.FromSeconds(20));
-        await Assert.That(emitted).IsEqualTo(2);
+        Assert.AreEqual(2, emitted);
 
         // 間が明けてから 1 分たてば、すぐ知らせる
         clock.Advance(TimeSpan.FromSeconds(60));
         notice.Accepted();
-        await Assert.That(emitted).IsEqualTo(3);
+        Assert.AreEqual(3, emitted);
         clock.Advance(TimeSpan.FromSeconds(120));
-        await Assert.That(emitted).IsEqualTo(3);
+        Assert.AreEqual(3, emitted);
     }
 }

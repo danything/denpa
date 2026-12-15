@@ -12,6 +12,7 @@ namespace Denpa.Agent.Tests;
  * カードが無い・読めないときは例外を送出し、ほかの API と同じく 503 になる (CardShareServer.Reply)。
  * 受け取る側 (RemoteCard) は、ループバックで応答する小さな HTTP サーバに繋ぐ。
  */
+[TestClass]
 public class CardShareEmmTests
 {
     private static readonly byte[] Payload = EmmTests.Payload(0x0000_1111_2222, 1);
@@ -33,55 +34,55 @@ public class CardShareEmmTests
         }
     }
 
-    [Test]
-    public async Task 配る側は空と短すぎる本文と長すぎる本文を断る()
+    [TestMethod]
+    public void 配る側は空と短すぎる本文と長すぎる本文を断る()
     {
-        await Assert.That(Emm.Problem([])).IsEqualTo("EMM が入っていません");
-        await Assert.That(Emm.Problem(new byte[12])).IsEqualTo("EMM が短すぎます (13 バイト以上)");
+        Assert.AreEqual("EMM が入っていません", Emm.Problem([]));
+        Assert.AreEqual("EMM が短すぎます (13 バイト以上)", Emm.Problem(new byte[12]));
         // 255 バイトを超えたところで読むのをやめる (CardWire.ReadUpTo は null を返す)
-        await Assert.That(Emm.Problem(null)).IsEqualTo("EMM が長すぎます (255 バイトまで)");
-        await Assert.That(Emm.Problem(new byte[13])).IsNull();
-        await Assert.That(Emm.Problem(new byte[255])).IsNull();
+        Assert.AreEqual("EMM が長すぎます (255 バイトまで)", Emm.Problem(null));
+        Assert.IsNull(Emm.Problem(new byte[13]));
+        Assert.IsNull(Emm.Problem(new byte[255]));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 配る側の本文の上限は_255_バイト()
     {
-        await Assert.That(await CardWire.ReadUpTo(new MemoryStream(new byte[255]), Emm.MaxPayload)).IsNotNull();
-        await Assert.That(await CardWire.ReadUpTo(new MemoryStream(new byte[256]), Emm.MaxPayload)).IsNull();
+        Assert.IsNotNull(await CardWire.ReadUpTo(new MemoryStream(new byte[255]), Emm.MaxPayload));
+        Assert.IsNull(await CardWire.ReadUpTo(new MemoryStream(new byte[256]), Emm.MaxPayload));
     }
 
-    [Test]
-    public async Task 配る側は受けた_EMM_を手元のカードに渡し_受け入れたら自分の_denpa_にも知らせる()
+    [TestMethod]
+    public void 配る側は受けた_EMM_を手元のカードに渡し_受け入れたら自分の_denpa_にも知らせる()
     {
         var notified = 0;
         var accepting = new Card(() => 0x2100);
-        await Assert.That(CardWire.ReadCode(CardWire.Pack(Emm.Forwarded(accepting, Payload, () => notified++)), "EMM ")).IsEqualTo(0x2100);
-        await Assert.That(accepting.Sent.Single().SequenceEqual(Payload)).IsTrue();
-        await Assert.That(notified).IsEqualTo(1);
+        Assert.AreEqual(0x2100, CardWire.ReadCode(CardWire.Pack(Emm.Forwarded(accepting, Payload, () => notified++)), "EMM "));
+        Assert.IsTrue(accepting.Sent.Single().SequenceEqual(Payload));
+        Assert.AreEqual(1, notified);
 
         var refusing = new Card(() => 0xA107);
-        await Assert.That(Emm.Forwarded(refusing, Payload, () => notified++)).IsEqualTo(0xA107);
-        await Assert.That(notified).IsEqualTo(1);
+        Assert.AreEqual(0xA107, Emm.Forwarded(refusing, Payload, () => notified++));
+        Assert.AreEqual(1, notified);
 
         // カードが無ければ例外を送出する (503 になる)
         var absent = new Card(() => throw new CardAbsentException("カードが挿さっていません"));
         Assert.Throws<CardAbsentException>(() => Emm.Forwarded(absent, Payload, () => notified++));
     }
 
-    [Test]
-    public async Task 配る側に渡して返り値を受け取る()
+    [TestMethod]
+    public void 配る側に渡して返り値を受け取る()
     {
         using var share = new Share((_, _) => (200, CardWire.Pack(0x2100)));
         var remote = new RemoteCard(share.Url, 1);
 
-        await Assert.That(remote.Emm(Payload)).IsEqualTo(0x2100);
-        await Assert.That(share.Requests.Single().Path).IsEqualTo("/denpa/card/emm");
-        await Assert.That(share.Requests.Single().Body.SequenceEqual(Payload)).IsTrue();
+        Assert.AreEqual(0x2100, remote.Emm(Payload));
+        Assert.AreEqual("/denpa/card/emm", share.Requests.Single().Path);
+        Assert.IsTrue(share.Requests.Single().Body.SequenceEqual(Payload));
     }
 
-    [Test]
-    public async Task 配る側が古ければ_1_回だけ記録に出し_それからは送らない()
+    [TestMethod]
+    public void 配る側が古ければ_1_回だけ記録に出し_それからは送らない()
     {
         using var share = new Share((_, _) => (404, Encoding.UTF8.GetBytes("""{"error":"not found"}""")));
         var remote = new RemoteCard(share.Url, 1);
@@ -89,19 +90,19 @@ public class CardShareEmmTests
         Assert.Throws<NotSupportedException>(() => remote.Emm(Payload));
         Assert.Throws<NotSupportedException>(() => remote.Emm(Payload));
 
-        await Assert.That(share.Requests.Count).IsEqualTo(1);
+        Assert.AreEqual(1, share.Requests.Count);
         var logged = Log.Recent.Snapshot().Count(line => line.Text.Contains("契約の更新 (EMM) を受け取れません") && line.Text.Contains(share.Url));
-        await Assert.That(logged).IsEqualTo(1);
+        Assert.AreEqual(1, logged);
     }
 
-    [Test]
-    public async Task 配る側のカードが読めなければ理由ごと例外にする()
+    [TestMethod]
+    public void 配る側のカードが読めなければ理由ごと例外にする()
     {
         using var share = new Share((_, _) => (503, Encoding.UTF8.GetBytes("""{"error":"カードリーダーが見つかりません"}""")));
         var remote = new RemoteCard(share.Url, 1);
 
         var error = Assert.Throws<ShareRefusedException>(() => remote.Emm(Payload));
-        await Assert.That(error.Message).Contains("カードリーダーが見つかりません");
+        Assert.Contains("カードリーダーが見つかりません", error.Message);
     }
 
     /// <summary>ループバックで 1 回ずつ応答する HTTP サーバ (配る側の代わり)</summary>

@@ -1,5 +1,3 @@
-using TUnit.Assertions.Enums;
-
 namespace Denpa.Agent.Tests;
 
 /*
@@ -11,9 +9,11 @@ namespace Denpa.Agent.Tests;
  * **固まったら失敗にする。** Timeout が効くのはテストが Task を返してからなので、
  * 各テストは最初に `await Task.Yield()` する。待つところには打ち切りの合図 (cancel) を渡す
  */
-[Timeout(30_000)]
+[TestClass]
 public class TunerPoolTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     internal sealed class FakeTuner : ITuneDevice
     {
         private readonly TimeSpan _tune;
@@ -240,9 +240,11 @@ public class TunerPoolTests
     private static Task<T> Background<T>(Func<T> work) =>
         Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-    [Test]
-    public async Task 読み出し中に定義を書き換えると_読み出しが止まってから閉じる(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 読み出し中に定義を書き換えると_読み出しが止まってから閉じる()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(100));
         try
@@ -253,13 +255,13 @@ public class TunerPoolTests
             rig.Pool.Replace([Spec("A", "fake:b")]);
 
             var a = rig.Opened("fake:a").Single();
-            await Assert.That(a.Closed).IsTrue();
-            await Assert.That(a.ClosedWhileBusy).IsEqualTo(0);
-            await Assert.That(a.UsedAfterClose).IsEqualTo(0);
+            Assert.IsTrue(a.Closed);
+            Assert.AreEqual(0, a.ClosedWhileBusy);
+            Assert.AreEqual(0, a.UsedAfterClose);
             var reason = await Drain(sink, cancel);
-            await Assert.That(reason).IsEqualTo("チューナーの設定が変わりました");
+            Assert.AreEqual("チューナーの設定が変わりました", reason);
             // 送る前にこれで終えたら 409 で返す (Program.cs)
-            await Assert.That(TunerPool.Withdrawn(reason!)).IsTrue();
+            Assert.IsTrue(TunerPool.Withdrawn(reason!));
         }
         finally
         {
@@ -267,9 +269,11 @@ public class TunerPoolTests
         }
     }
 
-    [Test]
-    public async Task 選局中に定義を書き換えると_選局が終わってから閉じ_その間も取り合いのロックを塞がない(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 選局中に定義を書き換えると_選局が終わってから閉じ_その間も取り合いのロックを塞がない()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(10));
         try
@@ -283,7 +287,7 @@ public class TunerPoolTests
                 a = rig.Opened("fake:a").SingleOrDefault();
                 await Task.Delay(10, cancel);
             }
-            await Assert.That(a.Tuning.Wait(TimeSpan.FromSeconds(5), cancel)).IsTrue();
+            Assert.IsTrue(a.Tuning.Wait(TimeSpan.FromSeconds(5), cancel));
 
             var replacing = Background(() =>
             {
@@ -294,16 +298,16 @@ public class TunerPoolTests
             // 閉じるのを待っている間も、チューナーの一覧はすぐ返る
             var clock = System.Diagnostics.Stopwatch.StartNew();
             rig.Pool.Status();
-            await Assert.That(replacing.IsCompleted).IsFalse().Because("選局が終わるまで閉じずに待つ");
-            await Assert.That(clock.ElapsedMilliseconds < 300).IsTrue().Because($"{clock.ElapsedMilliseconds} ms 掛かった");
+            Assert.IsFalse(replacing.IsCompleted, message: "選局が終わるまで閉じずに待つ");
+            Assert.IsTrue(clock.ElapsedMilliseconds < 300, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
 
             await replacing.WaitAsync(TimeSpan.FromSeconds(10), cancel);
             var sink = await opening.WaitAsync(TimeSpan.FromSeconds(10), cancel);
 
-            await Assert.That(a.Closed).IsTrue();
-            await Assert.That(a.ClosedWhileBusy).IsEqualTo(0);
-            await Assert.That(a.UsedAfterClose).IsEqualTo(0);
-            await Assert.That(await Drain(sink, cancel)).IsEqualTo("チューナーの設定が変わりました");
+            Assert.IsTrue(a.Closed);
+            Assert.AreEqual(0, a.ClosedWhileBusy);
+            Assert.AreEqual(0, a.UsedAfterClose);
+            Assert.AreEqual("チューナーの設定が変わりました", await Drain(sink, cancel));
         }
         finally
         {
@@ -315,9 +319,11 @@ public class TunerPoolTests
      * 取り上げた側は、前の読み出しが止まるのをロックの外で待つ (Lease.Await)。その間に定義が並べ替わると、
      * 取り上げた側はロックの中で写した古い定義のデバイスを開き、新しい定義の 0 番に残していた
      */
-    [Test]
-    public async Task 取り上げを待つ間に定義が並べ替わっても_古い定義のデバイスを開かない(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 取り上げを待つ間に定義が並べ替わっても_古い定義のデバイスを開かない()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(300));
         try
@@ -327,21 +333,21 @@ public class TunerPoolTests
 
             var high = Background(() => rig.Pool.Open("GR", "T28", 10, "rec 1"));
             // 取り上げられたら、取り上げた側は前の読み出し (1 回 300 ms) が止まるのを待っている
-            await Assert.That(await Drain(low, cancel)).IsEqualTo(TunerPool.PreemptedBy("rec 1"));
+            Assert.AreEqual(TunerPool.PreemptedBy("rec 1"), await Drain(low, cancel));
             rig.Pool.Replace([Spec("B", "fake:b"), Spec("A", "fake:a")]);
 
             var stale = await high.WaitAsync(TimeSpan.FromSeconds(10), cancel);
-            await Assert.That(await Drain(stale, cancel)).IsEqualTo("チューナーの設定が変わりました");
+            Assert.AreEqual("チューナーの設定が変わりました", await Drain(stale, cancel));
 
             // 0 番を名指しすると、新しい定義のデバイス (fake:b) で選局する
             var again = rig.Pool.Open("GR", "T27", 3, "epg T27", pin: "fake:b");
             await FirstChunk(again, cancel);
-            await Assert.That(rig.Opened("fake:a").Count).IsEqualTo(1);
-            await Assert.That(rig.Opened("fake:b").Single().Tunes).IsEqualTo(1);
+            Assert.AreEqual(1, rig.Opened("fake:a").Count);
+            Assert.AreEqual(1, rig.Opened("fake:b").Single().Tunes);
 
             var a = rig.Opened("fake:a").Single();
-            await Assert.That(a.ClosedWhileBusy).IsEqualTo(0);
-            await Assert.That(a.UsedAfterClose).IsEqualTo(0);
+            Assert.AreEqual(0, a.ClosedWhileBusy);
+            Assert.AreEqual(0, a.UsedAfterClose);
         }
         finally
         {
@@ -349,9 +355,11 @@ public class TunerPoolTests
         }
     }
 
-    [Test]
-    public async Task 止めるときは_読み出しと選局が終わってから閉じる(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 止めるときは_読み出しと選局が終わってから閉じる()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a"), Spec("B", "fake:b")], TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(100));
         var reading = rig.Pool.Open("GR", "T27", 3, "epg T27");
@@ -364,22 +372,24 @@ public class TunerPoolTests
             b = rig.Opened("fake:b").SingleOrDefault();
             await Task.Delay(10, cancel);
         }
-        await Assert.That(b.Tuning.Wait(TimeSpan.FromSeconds(5), cancel)).IsTrue();
+        Assert.IsTrue(b.Tuning.Wait(TimeSpan.FromSeconds(5), cancel));
 
         rig.Pool.CloseAll();
         await opening.WaitAsync(TimeSpan.FromSeconds(10), cancel);
 
         foreach (var tuner in rig.Opened("fake:a").Concat(rig.Opened("fake:b")))
         {
-            await Assert.That(tuner.Closed).IsTrue();
-            await Assert.That(tuner.ClosedWhileBusy).IsEqualTo(0).Because(tuner.Path);
-            await Assert.That(tuner.UsedAfterClose).IsEqualTo(0).Because(tuner.Path);
+            Assert.IsTrue(tuner.Closed);
+            Assert.AreEqual(0, tuner.ClosedWhileBusy, message: tuner.Path);
+            Assert.AreEqual(0, tuner.UsedAfterClose, message: tuner.Path);
         }
     }
 
-    [Test]
-    public async Task TLV_はデスクランブラに通さずにそのまま配り_共有に入った利用者にも同じ形式を返す(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task TLV_はデスクランブラに通さずにそのまま配り_共有に入った利用者にも同じ形式を返す()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10), StreamFormat.Tlv);
         try
@@ -387,16 +397,16 @@ public class TunerPoolTests
             var first = rig.Pool.Open("GR", "T27", 3, "rec 1");
             var chunk = await first.Reader.ReadAsync(cancel);
             // デスクランブラは 188 バイトのパケットに区切るので、96 バイトのまま届けば通していない
-            await Assert.That(chunk.AsSpan(0, FakeTuner.NullTlv.Length).SequenceEqual(FakeTuner.NullTlv)).IsTrue();
-            await Assert.That(chunk.Length % FakeTuner.NullTlv.Length).IsEqualTo(0);
-            await Assert.That(first.Format).IsEqualTo(StreamFormat.Tlv);
-            await Assert.That(first.ContentType).IsEqualTo("application/x-arib-tlv");
+            Assert.IsTrue(chunk.AsSpan(0, FakeTuner.NullTlv.Length).SequenceEqual(FakeTuner.NullTlv));
+            Assert.AreEqual(0, chunk.Length % FakeTuner.NullTlv.Length);
+            Assert.AreEqual(StreamFormat.Tlv, first.Format);
+            Assert.AreEqual("application/x-arib-tlv", first.ContentType);
 
             // 同じチャンネルは選局し直さずに共有する。形式は選局したときのまま
             var second = rig.Pool.Open("GR", "T27", 3, "live 1");
             await FirstChunk(second, cancel);
-            await Assert.That(second.ContentType).IsEqualTo("application/x-arib-tlv");
-            await Assert.That(rig.Opened("fake:a").Single().Tunes).IsEqualTo(1);
+            Assert.AreEqual("application/x-arib-tlv", second.ContentType);
+            Assert.AreEqual(1, rig.Opened("fake:a").Single().Tunes);
             first.Leave();
             second.Leave();
         }
@@ -406,17 +416,19 @@ public class TunerPoolTests
         }
     }
 
-    [Test]
-    public async Task TS_の_Content_Type_は今までの_video_MP2T(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task TS_の_Content_Type_は今までの_video_MP2T()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10));
         try
         {
             var sink = rig.Pool.Open("GR", "T27", 3, "epg T27");
             await FirstChunk(sink, cancel);
-            await Assert.That(sink.Format).IsEqualTo(StreamFormat.Ts);
-            await Assert.That(sink.ContentType).IsEqualTo("video/MP2T");
+            Assert.AreEqual(StreamFormat.Ts, sink.Format);
+            Assert.AreEqual("video/MP2T", sink.ContentType);
             sink.Leave();
         }
         finally
@@ -425,7 +437,8 @@ public class TunerPoolTests
         }
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
     public async Task J83B_は_IT930x_の機材のほかでは選局せずに断る()
     {
         await Task.Yield();
@@ -434,8 +447,8 @@ public class TunerPoolTests
         try
         {
             var error = Assert.Throws<IOException>(() => rig.Pool.Open(ChannelTable.Sky, "H40", 3, "scan H40"));
-            await Assert.That(error.Message).Contains("it930x: の受信機だけ");
-            await Assert.That(rig.Opened("fake:a").Single().Tunes).IsEqualTo(0);
+            Assert.Contains("it930x: の受信機だけ", error.Message);
+            Assert.AreEqual(0, rig.Opened("fake:a").Single().Tunes);
         }
         finally
         {
@@ -443,7 +456,8 @@ public class TunerPoolTests
         }
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
     public async Task ISDB_C_は_受け付けない機材では選局せずに断る()
     {
         await Task.Yield();
@@ -452,8 +466,8 @@ public class TunerPoolTests
         try
         {
             var error = Assert.Throws<IOException>(() => rig.Pool.Open(ChannelTable.Catv, "QC30:1", 3, "scan QC30:1"));
-            await Assert.That(error.Message).Contains("QC30:1 (ISDB-C) を選局できるのは it930x: の受信機と、DVB-C に対応した DVB の機材だけ");
-            await Assert.That(rig.Opened("fake:a").Single().Tunes).IsEqualTo(0);
+            Assert.Contains("QC30:1 (ISDB-C) を選局できるのは it930x: の受信機と、DVB-C に対応した DVB の機材だけ", error.Message);
+            Assert.AreEqual(0, rig.Opened("fake:a").Single().Tunes);
         }
         finally
         {
@@ -465,9 +479,11 @@ public class TunerPoolTests
      * 選局表に無い名前は、チューナーを取る前に断る (#1578)。前は取ってから断っていたので、前のバージョンの衛星の名前 (BS15_0) の
      * ライブが、番組表の取得からチューナーを取り上げてから「選局表にありません」で終わっていた
      */
-    [Test]
-    public async Task 選局表に無い名前は_チューナーを取らずに断る(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 選局表に無い名前は_チューナーを取らずに断る()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([new TunerSpec("A", ["GR", "BS"], false, "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10));
         try
@@ -476,12 +492,12 @@ public class TunerPoolTests
             await FirstChunk(low, cancel);
 
             var error = Assert.Throws<IOException>(() => rig.Pool.Open("BS", "BS15_0", 10, "live BS/BS15_0"));
-            await Assert.That(error.Message).IsEqualTo(ChannelTable.NotInTable("BS15_0"));
+            Assert.AreEqual(ChannelTable.NotInTable("BS15_0"), error.Message);
             // 番組表の取得は取り上げられずに続き、機材は開き直さない
-            await Assert.That(low.FailedWith).IsNull();
+            Assert.IsNull(low.FailedWith);
             await FirstChunk(low, cancel);
             var a = rig.Opened("fake:a").Single();
-            await Assert.That(a.Tunes).IsEqualTo(1);
+            Assert.AreEqual(1, a.Tunes);
             low.Leave();
         }
         finally
@@ -503,21 +519,25 @@ public class TunerPoolTests
     /// **最初の TS が上限までに届かなければ、選局を終えて理由を返し、次の選局では選局し直す** (<see cref="TunerPool.FirstTsLimit"/>)。
     /// 本番で、名指しのライブが PX-MLT8PE の受信機に入ったまま答えを返さず、同じ名指しのリクエストし直しもその選局を共有して止まり続けた
     /// </summary>
-    [Test]
-    public async Task 最初の_TS_が上限までに届かなければ選局を終えて理由を返し_次は選局し直す(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 最初の_TS_が上限までに届かなければ選局を終えて理由を返し_次は選局し直す()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         // 1 回の読み出しが上限より長く掛かる (TS が届かない受信機)
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromSeconds(2), firstTs: TimeSpan.FromMilliseconds(300));
         try
         {
             var live = rig.Pool.Open("GR", "T27", 4, "live GR/T27", pin: "fake:a");
-            await Assert.That(await Drain(live, cancel)).Contains("A: ").And.Contains("TS が届きませんでした");
-            await Assert.That(rig.Pool.Status()[0]!["channel"]).IsNull();
+            var drained = (await Drain(live, cancel))!;
+            Assert.Contains("A: ", drained);
+            Assert.Contains("TS が届きませんでした", drained);
+            Assert.IsNull(rig.Pool.Status()[0]!["channel"]);
 
             // 共有せずに、選局し直す (合っている印が残っていれば、選局し直さずに同じ読み出しを始めていた)
             var again = rig.Pool.Open("GR", "T27", 4, "live GR/T27", pin: "fake:a");
-            await Assert.That(Tunes(rig, "fake:a")).IsEqualTo(2);
+            Assert.AreEqual(2, Tunes(rig, "fake:a"));
             again.Leave();
         }
         finally
@@ -527,9 +547,11 @@ public class TunerPoolTests
     }
 
     /// <summary>**TS が届いた選局は、上限を過ぎても終えない**</summary>
-    [Test]
-    public async Task TS_が届いた選局は上限を過ぎても終えない(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task TS_が届いた選局は上限を過ぎても終えない()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10), firstTs: TimeSpan.FromMilliseconds(300));
         try
@@ -537,8 +559,8 @@ public class TunerPoolTests
             var sink = rig.Pool.Open("GR", "T27", 3, "epg T27");
             await FirstChunk(sink, cancel);
             await Task.Delay(600, cancel);
-            await Assert.That(sink.FailedWith).IsNull();
-            await Assert.That(rig.Pool.Status()[0]!["channel"]!["channel"]!.GetValue<string>()).IsEqualTo("T27");
+            Assert.IsNull(sink.FailedWith);
+            Assert.AreEqual("T27", rig.Pool.Status()[0]!["channel"]!["channel"]!.GetValue<string>());
             sink.Leave();
         }
         finally
@@ -548,9 +570,11 @@ public class TunerPoolTests
     }
 
     /// <summary>**同期しなければ、同じ組の空いているチューナーで選局し直してから答える**</summary>
-    [Test]
-    public async Task 同期しなければ同じ組の空いているチューナーで選局し直す(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 同期しなければ同じ組の空いているチューナーで選局し直す()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = Deaf([Spec("A", "fake:a"), Spec("B", "fake:b")], "fake:a");
         try
@@ -558,10 +582,10 @@ public class TunerPoolTests
             var sink = rig.Pool.Open("GR", "T26", 3, "epg T26");
             await FirstChunk(sink, cancel);
 
-            await Assert.That(Tunes(rig, "fake:a")).IsEqualTo(1);
-            await Assert.That(Tunes(rig, "fake:b")).IsEqualTo(1);
-            await Assert.That(rig.Pool.Status()[1]!["channel"]!["channel"]!.GetValue<string>()).IsEqualTo("T26");
-            await Assert.That(rig.Pool.Status()[0]!["channel"]).IsNull();
+            Assert.AreEqual(1, Tunes(rig, "fake:a"));
+            Assert.AreEqual(1, Tunes(rig, "fake:b"));
+            Assert.AreEqual("T26", rig.Pool.Status()[1]!["channel"]!["channel"]!.GetValue<string>());
+            Assert.IsNull(rig.Pool.Status()[0]!["channel"]);
             sink.Leave();
         }
         finally
@@ -573,7 +597,8 @@ public class TunerPoolTests
     /// <summary>
     /// **どのチューナーでも同期しなければ、試したチューナーの名前を並べて同じ文言で返す。** 試すのは <see cref="TunerPool.SyncTries"/> 台まで
     /// </summary>
-    [Test]
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
     public async Task どれでも同期しなければ試したチューナーを並べて返し_上限より多くは試さない()
     {
         await Task.Yield();
@@ -582,9 +607,9 @@ public class TunerPoolTests
         {
             var error = Assert.Throws<IOException>(() => rig.Pool.Open("GR", "T26", 3, "epg T26"));
 
-            await Assert.That(error.Message).IsEqualTo($"A・B: {ITuneDevice.SyncFailed}");
-            await Assert.That(Tunes(rig, "fake:c")).IsEqualTo(0);
-            await Assert.That(rig.Pool.Status().All(tuner => tuner!["channel"] is null)).IsTrue();
+            Assert.AreEqual($"A・B: {ITuneDevice.SyncFailed}", error.Message);
+            Assert.AreEqual(0, Tunes(rig, "fake:c"));
+            Assert.IsTrue(rig.Pool.Status().All(tuner => tuner!["channel"] is null));
         }
         finally
         {
@@ -596,13 +621,15 @@ public class TunerPoolTests
     /// **選局し直すのは、同じ組の空いているチューナーだけ。** 受けられる種別の違うチューナー (別の組) へは移らず、
     /// 取り合いで後に回る利用者がいるチューナーからも取り上げない。名指しとスキャンは選局し直さない。どれも最初の失敗をそのまま返す
     /// </summary>
-    [Test]
-    [Arguments("other group")]
-    [Arguments("in use")]
-    [Arguments("pin")]
-    [Arguments("scan")]
-    public async Task 別の組_使用中_名指し_スキャンでは選局し直さない(string scene, CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    [DataRow("other group")]
+    [DataRow("in use")]
+    [DataRow("pin")]
+    [DataRow("scan")]
+    public async Task 別の組_使用中_名指し_スキャンでは選局し直さない(string scene)
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         TunerSpec b = scene == "other group" ? new("B", ["GR", "BS"], false, "fake:b") : Spec("B", "fake:b");
         var rig = Deaf([Spec("A", "fake:a"), b], "fake:a");
@@ -619,8 +646,8 @@ public class TunerPoolTests
 
             var error = Assert.Throws<IOException>(() => rig.Pool.Open("GR", "T26", 3, use, pin: pin));
 
-            await Assert.That(error.Message).IsEqualTo($"A: {ITuneDevice.SyncFailed}");
-            await Assert.That(Tunes(rig, "fake:b")).IsEqualTo(scene == "in use" ? 1 : 0);
+            Assert.AreEqual($"A: {ITuneDevice.SyncFailed}", error.Message);
+            Assert.AreEqual(scene == "in use" ? 1 : 0, Tunes(rig, "fake:b"));
             logo?.Leave();
         }
         finally
@@ -632,9 +659,11 @@ public class TunerPoolTests
     /// <summary>
     /// **同期しなかったチューナーは、同じチャンネルでは組の後ろに回す。** 次の選局は、空いていても先に試さない。ほかのチャンネルの順は変えない
     /// </summary>
-    [Test]
-    public async Task 同期しなかったチューナーは同じチャンネルでは後ろに回す(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 同期しなかったチューナーは同じチャンネルでは後ろに回す()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = Deaf([Spec("A", "fake:a"), Spec("B", "fake:b")], "fake:a");
         try
@@ -646,14 +675,14 @@ public class TunerPoolTests
 
             var again = rig.Pool.Open("GR", "T26", 3, "epg T26");
             await FirstChunk(again, cancel);
-            await Assert.That(Tunes(rig, "fake:a")).IsEqualTo(1);
-            await Assert.That(Tunes(rig, "fake:b")).IsEqualTo(2);
+            Assert.AreEqual(1, Tunes(rig, "fake:a"));
+            Assert.AreEqual(2, Tunes(rig, "fake:b"));
             rig.Pool.CloseAll();
 
             // ほかのチャンネルは元の順で A から試す
             var other = rig.Pool.Open("GR", "T28", 3, "epg T28");
             await FirstChunk(other, cancel);
-            await Assert.That(Tunes(rig, "fake:a")).IsEqualTo(2);
+            Assert.AreEqual(2, Tunes(rig, "fake:a"));
         }
         finally
         {
@@ -668,27 +697,29 @@ public class TunerPoolTests
     /// **電源を入れ直すまで使えないと答えたチューナーは、試した数に入れずに選局し直し、どのチャンネルでも後ろに回す** (ブリッジの溢れが立ったままの IT930x の機材。PX-MLT8PE)。
     /// 同期しなかったときの上限 (<see cref="TunerPool.SyncTries"/>) より多く並んでいても、使えるチューナーまで選局し直す
     /// </summary>
-    [Test]
-    public async Task 使えないと答えたチューナーは数えずに選局し直し_どのチャンネルでも後ろに回す(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 使えないと答えたチューナーは数えずに選局し直し_どのチャンネルでも後ろに回す()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = Unusable([Spec("A", "fake:a"), Spec("B", "fake:b"), Spec("C", "fake:c")], null, "fake:a", "fake:b");
         try
         {
             var first = rig.Pool.Open("GR", "T26", 3, "epg T26");
             await FirstChunk(first, cancel);
-            await Assert.That(Tunes(rig, "fake:a")).IsEqualTo(1);
-            await Assert.That(Tunes(rig, "fake:b")).IsEqualTo(1);
-            await Assert.That(rig.Pool.Status()[2]!["channel"]!["channel"]!.GetValue<string>()).IsEqualTo("T26");
+            Assert.AreEqual(1, Tunes(rig, "fake:a"));
+            Assert.AreEqual(1, Tunes(rig, "fake:b"));
+            Assert.AreEqual("T26", rig.Pool.Status()[2]!["channel"]!["channel"]!.GetValue<string>());
             first.Leave();
             rig.Pool.CloseAll();
 
             // ほかのチャンネルでも、使えないと答えたチューナーは試さない
             var other = rig.Pool.Open("GR", "T28", 3, "epg T28");
             await FirstChunk(other, cancel);
-            await Assert.That(Tunes(rig, "fake:a")).IsEqualTo(1);
-            await Assert.That(Tunes(rig, "fake:b")).IsEqualTo(1);
-            await Assert.That(Tunes(rig, "fake:c")).IsEqualTo(2);
+            Assert.AreEqual(1, Tunes(rig, "fake:a"));
+            Assert.AreEqual(1, Tunes(rig, "fake:b"));
+            Assert.AreEqual(2, Tunes(rig, "fake:c"));
         }
         finally
         {
@@ -703,24 +734,26 @@ public class TunerPoolTests
     /// **その受信機だけ TS が届かなかったチューナーは、試した数に入れずに同じ組の空いているチューナーで選局し直す** (IT930x で、並べて選局したほかの受信機には TS が届いている)。
     /// そのチャンネルでは後ろに回すが、使えないことにはしない (ほかのチャンネルは元の順で試す)
     /// </summary>
-    [Test]
-    public async Task その受信機だけ_TS_が届かなければ別のチューナーで選局し直し_使えないことにはしない(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task その受信機だけ_TS_が届かなければ別のチューナーで選局し直し_使えないことにはしない()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = Stalled([Spec("A", "fake:a"), Spec("B", "fake:b"), Spec("C", "fake:c")], null, "fake:a", "fake:b");
         try
         {
             var first = rig.Pool.Open("GR", "T26", 3, "epg T26");
             await FirstChunk(first, cancel);
-            await Assert.That(Tunes(rig, "fake:a")).IsEqualTo(1);
-            await Assert.That(Tunes(rig, "fake:b")).IsEqualTo(1);
-            await Assert.That(rig.Pool.Status()[2]!["channel"]!["channel"]!.GetValue<string>()).IsEqualTo("T26");
+            Assert.AreEqual(1, Tunes(rig, "fake:a"));
+            Assert.AreEqual(1, Tunes(rig, "fake:b"));
+            Assert.AreEqual("T26", rig.Pool.Status()[2]!["channel"]!["channel"]!.GetValue<string>());
             first.Leave();
             rig.Pool.CloseAll();
 
             // ほかのチャンネルは元の順で A から試す (機材を使えないことにしていない)
             Assert.Throws<IOException>(() => rig.Pool.Open("GR", "T28", 1, "scan T28"));
-            await Assert.That(Tunes(rig, "fake:a")).IsEqualTo(2);
+            Assert.AreEqual(2, Tunes(rig, "fake:a"));
         }
         finally
         {
@@ -732,7 +765,8 @@ public class TunerPoolTests
     /// **その受信機だけ TS が届かなかったあとで同期しなければ、同期しなかったチューナーだけを 1 台のときの文言で返す** (denpa はこの文言で放送休止を見分ける)。
     /// 選局し直す先が無ければ、TS が届かなかった理由を返す
     /// </summary>
-    [Test]
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
     public async Task その受信機だけ_TS_が届かなかったチューナーは同期しなかった文に並べない()
     {
         await Task.Yield();
@@ -740,7 +774,7 @@ public class TunerPoolTests
         try
         {
             var error = Assert.Throws<IOException>(() => mixed.Pool.Open("GR", "T26", 3, "epg T26"));
-            await Assert.That(error.Message).IsEqualTo($"B・C: {ITuneDevice.SyncFailed}");
+            Assert.AreEqual($"B・C: {ITuneDevice.SyncFailed}", error.Message);
         }
         finally
         {
@@ -751,8 +785,8 @@ public class TunerPoolTests
         try
         {
             var error = Assert.Throws<IOException>(() => only.Pool.Open("GR", "T26", 3, "epg T26"));
-            await Assert.That(error.Message).IsEqualTo($"A: {It930xTuner.TsMissing}");
-            await Assert.That(error is TunerUnusableException).IsFalse();
+            Assert.AreEqual($"A: {It930xTuner.TsMissing}", error.Message);
+            Assert.IsFalse(error is TunerUnusableException);
         }
         finally
         {
@@ -764,17 +798,18 @@ public class TunerPoolTests
     /// **使えないチューナーのあとで同期しなければ、同期しなかったチューナーだけを 1 台のときの文言で返す** (denpa はこの文言で放送休止を見分ける)。
     /// 使えないチューナーしか無ければ、その理由を返し、次の選局でも機材に確かめ直す (電源を入れ直したあとなら選局できる)
     /// </summary>
-    [Test]
-    public async Task 使えるチューナーが残っていなければ最後の理由を返す()
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public void 使えるチューナーが残っていなければ最後の理由を返す()
     {
         var mixed = Unusable([Spec("A", "fake:a"), Spec("B", "fake:b")], new HashSet<string> { "fake:b" }, "fake:a");
         try
         {
             var error = Assert.Throws<IOException>(() => mixed.Pool.Open("GR", "T26", 3, "epg T26"));
-            await Assert.That(error.Message).IsEqualTo($"B: {ITuneDevice.SyncFailed}");
+            Assert.AreEqual($"B: {ITuneDevice.SyncFailed}", error.Message);
             // 最後に同期しなかったのは使えるチューナーなので、使えないチューナーの型 (HTTP の 503) にはしない
-            await Assert.That(error is TunerUnusableException).IsFalse();
-            await Assert.That(Tunes(mixed, "fake:a")).IsEqualTo(1);
+            Assert.IsFalse(error is TunerUnusableException);
+            Assert.AreEqual(1, Tunes(mixed, "fake:a"));
         }
         finally
         {
@@ -785,12 +820,12 @@ public class TunerPoolTests
         try
         {
             var error = Assert.Throws<IOException>(() => only.Pool.Open("GR", "T26", 3, "epg T26"));
-            await Assert.That(error.Message).IsEqualTo("A: 電源を抜いて入れ直してください");
+            Assert.AreEqual("A: 電源を抜いて入れ直してください", error.Message);
             // 使えないチューナーで終わったことは型で返す (HTTP の 503。スキャンはそのチューナーを外す)
-            await Assert.That(error is TunerUnusableException).IsTrue();
-            await Assert.That(Assert.Throws<IOException>(() => only.Pool.Open("GR", "T28", 3, "scan T28")) is TunerUnusableException).IsTrue();
+            Assert.IsTrue(error is TunerUnusableException);
+            Assert.IsTrue(Assert.Throws<IOException>(() => only.Pool.Open("GR", "T28", 3, "scan T28")) is TunerUnusableException);
             Assert.Throws<IOException>(() => only.Pool.Open("GR", "T27", 3, "epg T27"));
-            await Assert.That(Tunes(only, "fake:a")).IsEqualTo(3);
+            Assert.AreEqual(3, Tunes(only, "fake:a"));
         }
         finally
         {
@@ -801,21 +836,23 @@ public class TunerPoolTests
     /// <summary>
     /// **設定に <c>px4:</c> が残っていれば、開かずに断る。** px4d は外した (#2559)。Windows では、Windows で使えるデバイスではないと断る
     /// </summary>
-    [Test]
-    public async Task 設定に_px4_が残っていれば対応していないデバイスとして断る()
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public void 設定に_px4_が残っていれば対応していないデバイスとして断る()
     {
         var error = Assert.Throws<IOException>(() => TunerPool.OpenDevice("px4:0:1", null));
 
-        await Assert.That(error.Message).StartsWith(OperatingSystem.IsWindows() ? "px4:0:1 は Windows では使えません" : "px4:0:1 は対応していないデバイスです");
+        Assert.StartsWith(OperatingSystem.IsWindows() ? "px4:0:1 は Windows では使えません" : "px4:0:1 は対応していないデバイスです", error.Message);
     }
 
     /// <summary>**asicen-userland の機材は Windows でも開く** (子プロセスの denpa-asicen.exe が持つ)。開くだけで、子プロセスは選局まで起動しない</summary>
-    [Test]
-    public async Task asicen_の受信機はどの_OS_でも開く()
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public void asicen_の受信機はどの_OS_でも開く()
     {
         using var tuner = TunerPool.OpenDevice("asicen:99-9:1", null);
 
-        await Assert.That(tuner).IsTypeOf<AsicenTuner>();
+        Assert.IsExactInstanceOfType<AsicenTuner>(tuner);
     }
 
     /*
@@ -844,9 +881,11 @@ public class TunerPoolTests
     }
 
     /// <summary>**番組表の選局で覚えた PAT・PMT を、同じチャンネルのライブの選局がほかのチューナーで使う**</summary>
-    [Test]
-    public async Task 番組表の選局で覚えた_PMT_を同じチャンネルのライブがほかのチューナーで使う(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 番組表の選局で覚えた_PMT_を同じチャンネルのライブがほかのチューナーで使う()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var content = TwoServices();
         var rig = new Rig([Spec("A", "fake:a"), Spec("B", "fake:b")], TimeSpan.Zero, TimeSpan.FromMilliseconds(1), content: content);
@@ -859,7 +898,7 @@ public class TunerPoolTests
             var first = await live.Reader.ReadAsync(cancel);
 
             // 最初の 1 パケットは並びを合わせるのに次を待つので、差し込みのあとに映像が 2 つ並ぶ
-            await Assert.That(Pids(first)).IsEquivalentTo(new[] { 0, B25Tests.PmtPid, B25Tests.VideoPid, B25Tests.VideoPid }, CollectionOrdering.Matching);
+            Assert.AreSequenceEqual(new[] { 0, B25Tests.PmtPid, B25Tests.VideoPid, B25Tests.VideoPid }, Pids(first));
             epg.Leave();
             live.Leave();
         }
@@ -872,11 +911,13 @@ public class TunerPoolTests
     /// <summary>
     /// **2 局のライブが 1 つの選局を共有しているときは、両方の局の PMT を覚えていなければ使わない。** 片方だけなら本物の PAT・PMT を待つ
     /// </summary>
-    [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task 共有している_2_局のライブは両方の局を覚えているときだけ使う(bool both, CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task 共有している_2_局のライブは両方の局を覚えているときだけ使う(bool both)
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(1), content: TwoServices());
         try
@@ -884,19 +925,19 @@ public class TunerPoolTests
             // 番組表の選局で読んだことにする (both が false なら 2 局目の PMT は流れてこなかった)
             var remembered = TwoServices(other: both);
             new Descrambler(new NoCard(), keysWanted: () => false, memory: rig.Pool.Psi.For("GR", "T27"))
-                .DecodeAll(new MemoryStream(remembered), Stream.Null);
+                .DecodeAll(new MemoryStream(remembered), Stream.Null, cancel: TestContext.CancellationToken);
 
             // 1 局目のライブが選局している間に、2 局目のライブが共有に入る
             var opening = Background(() => rig.Pool.Open("GR", "T27", 5, "live 1", service: Service));
             while (rig.Opened("fake:a").Count == 0) await Task.Delay(10, cancel);
-            await Assert.That(rig.Opened("fake:a").Single().Tuning.Wait(TimeSpan.FromSeconds(10), cancel)).IsTrue();
+            Assert.IsTrue(rig.Opened("fake:a").Single().Tuning.Wait(TimeSpan.FromSeconds(10), cancel));
             var second = rig.Pool.Open("GR", "T27", 5, "live 2", service: OtherService);
             var first = await opening;
             var chunk = await first.Reader.ReadAsync(cancel);
 
             var pids = Pids(chunk);
-            if (both) await Assert.That(pids[..3]).IsEquivalentTo(new[] { 0, B25Tests.PmtPid, OtherPmt }, CollectionOrdering.Matching);
-            else await Assert.That(pids[0]).IsEqualTo(B25Tests.VideoPid);
+            if (both) Assert.AreSequenceEqual(new[] { 0, B25Tests.PmtPid, OtherPmt }, pids[..3]);
+            else Assert.AreEqual(B25Tests.VideoPid, pids[0]);
             first.Leave();
             second.Leave();
         }
@@ -919,9 +960,11 @@ public class TunerPoolTests
      * TS を出したあとに同期しなかった (PIX-DT295 の地上波で、受信の確認が期限までに通らなかった) チューナーは、そのチャンネルで後回しにする。
      * 同じチューナーで選局し直しても、受信の確認が通るまでは後回しの印を消さない
      */
-    [Test]
-    public async Task TS_を出したあとに同期しなかったチューナーは_受信の確認が通るまで後回しにする(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task TS_を出したあとに同期しなかったチューナーは_受信の確認が通るまで後回しにする()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a"), Spec("B", "fake:b")], TimeSpan.Zero, TimeSpan.FromMilliseconds(1));
         // 選局して TS が届いたら、読み出しを reason で失敗させて選局を終える
@@ -937,9 +980,9 @@ public class TunerPoolTests
         }
         try
         {
-            await Assert.That(await Once("T27", reason: ITuneDevice.SyncFailed)).Contains(ITuneDevice.SyncFailed);
+            Assert.Contains(ITuneDevice.SyncFailed, (await Once("T27", reason: ITuneDevice.SyncFailed))!);
             var a = rig.Opened("fake:a").Single();
-            await Assert.That(a.Closed).IsFalse();
+            Assert.IsFalse(a.Closed);
 
             // 名指しで A を選局し直す。受信の確認はまだ通っていない。
             // A を別のチャンネルに合わせておく (合っているチューナーは、後回しの印より先に選ばれる)
@@ -952,14 +995,14 @@ public class TunerPoolTests
             // 印は残っているので、次の選局は B を選ぶ
             await Once("T27");
             var b = rig.Opened("fake:b").Single();
-            await Assert.That(b.Tunes).IsEqualTo(1);
+            Assert.AreEqual(1, b.Tunes);
             await Once("T20", pin: "fake:b");
 
             // 受信の確認が通ったら印を消して、元の順 (A が先) に戻す
             confirm.SetResult();
             await Once("T27");
-            await Assert.That(a.Tunes).IsEqualTo(4);
-            await Assert.That(b.Tunes).IsEqualTo(2);
+            Assert.AreEqual(4, a.Tunes);
+            Assert.AreEqual(2, b.Tunes);
         }
         finally
         {
@@ -983,9 +1026,11 @@ public class TunerPoolTests
     /// **誰も読まなくなって選局を終えたら、読み出しが止まりきってから TS を止める。** 同じチャンネルの次の選局は、選局し直さずに読み出しの前に流し直す (#3522)。
     /// 流し直す前に、前の利用者が読まなかった TS を捨てる
     /// </summary>
-    [Test]
-    public async Task 余韻のあとに選局を終えたら_読み出しが止まってから_TS_を止め_使い回すときは流し直す(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 余韻のあとに選局を終えたら_読み出しが止まってから_TS_を止め_使い回すときは流し直す()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(100));
         try
@@ -996,23 +1041,23 @@ public class TunerPoolTests
             sink.Leave();
             // 余韻 (5 秒) のあいだは止めない
             await Task.Delay(TimeSpan.FromSeconds(1), cancel);
-            await Assert.That(a.Pauses).IsEqualTo(0);
-            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
-            await Assert.That(a.Pauses).IsEqualTo(1);
+            Assert.AreEqual(0, a.Pauses);
+            Assert.IsTrue(await Until(() => a.Paused, cancel));
+            Assert.AreEqual(1, a.Pauses);
 
             // 選局したときは、前の利用者の TS が無いので捨てない
-            await Assert.That(a.Discards).IsEqualTo(0);
+            Assert.AreEqual(0, a.Discards);
 
             var again = rig.Pool.Open("GR", "T27", 3, "epg T27");
             await FirstChunk(again, cancel);
-            await Assert.That(a.Tunes).IsEqualTo(1);
-            await Assert.That(a.Resumes).IsEqualTo(1);
-            await Assert.That(a.Paused).IsFalse();
+            Assert.AreEqual(1, a.Tunes);
+            Assert.AreEqual(1, a.Resumes);
+            Assert.IsFalse(a.Paused);
             // 使い回すときは、流し直す前に前の利用者が読まなかった TS を捨てる
-            await Assert.That(a.Discards).IsEqualTo(1);
-            await Assert.That(a.DiscardsAfterResume).IsEqualTo(0);
+            Assert.AreEqual(1, a.Discards);
+            Assert.AreEqual(0, a.DiscardsAfterResume);
             // 止めたのは読み出しが止まりきったあとで、止めている間に読んだことは無い
-            await Assert.That(a.ReadWhilePaused).IsEqualTo(0);
+            Assert.AreEqual(0, a.ReadWhilePaused);
             again.Leave();
         }
         finally
@@ -1025,9 +1070,11 @@ public class TunerPoolTests
     /// **余韻が終わって止めるのを待つ間に、同じチャンネルの次の選局が読み始めたら、古い選局のぶんでは止めない。**
     /// 読み出しが止まるのを待つ間 (1 回の読み出しは 1 秒) に、次の選局が使い回して流し直す
     /// </summary>
-    [Test]
-    public async Task 止めるのを待つ間に次の選局が使い回したら止めない(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 止めるのを待つ間に次の選局が使い回したら止めない()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromSeconds(1));
         try
@@ -1037,14 +1084,14 @@ public class TunerPoolTests
             var a = rig.Opened("fake:a").Single();
             sink.Leave();
             // 余韻が終わって選局を終えたら (チューナーの一覧から消えたら)、すぐ同じチャンネルを選局する。古い読み出しは 1 秒の読み出しの途中
-            await Assert.That(await Until(() => rig.Pool.Status()[0]!["channel"] is null, cancel)).IsTrue();
+            Assert.IsTrue(await Until(() => rig.Pool.Status()[0]!["channel"] is null, cancel));
             var again = rig.Pool.Open("GR", "T27", 3, "epg T27");
             await FirstChunk(again, cancel);
             // 古い選局の読み出しが止まりきるまで待ってから確かめる
             await Task.Delay(TimeSpan.FromSeconds(2), cancel);
-            await Assert.That(a.Tunes).IsEqualTo(1);
-            await Assert.That(a.Paused).IsFalse();
-            await Assert.That(a.ReadWhilePaused).IsEqualTo(0);
+            Assert.AreEqual(1, a.Tunes);
+            Assert.IsFalse(a.Paused);
+            Assert.AreEqual(0, a.ReadWhilePaused);
             again.Leave();
         }
         finally
@@ -1054,9 +1101,11 @@ public class TunerPoolTests
     }
 
     /// <summary>**取り上げたときは止めない。** 取り上げた側が、同じチューナーですぐ選局し直す</summary>
-    [Test]
-    public async Task 取り上げたときは_TS_を止めない(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 取り上げたときは_TS_を止めない()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(100));
         try
@@ -1065,12 +1114,12 @@ public class TunerPoolTests
             await FirstChunk(low, cancel);
             var high = rig.Pool.Open("GR", "T28", 10, "epg T28");
             await FirstChunk(high, cancel);
-            await Assert.That(await Drain(low, cancel)).IsEqualTo(TunerPool.PreemptedBy("epg T28"));
+            Assert.AreEqual(TunerPool.PreemptedBy("epg T28"), await Drain(low, cancel));
             // 取り上げられた側の読み出しが止まりきるまで待ってから確かめる
             await Task.Delay(TimeSpan.FromMilliseconds(500), cancel);
             var a = rig.Opened("fake:a").Single();
-            await Assert.That(a.Pauses).IsEqualTo(0);
-            await Assert.That(a.Tunes).IsEqualTo(2);
+            Assert.AreEqual(0, a.Pauses);
+            Assert.AreEqual(2, a.Tunes);
             high.Leave();
         }
         finally
@@ -1082,19 +1131,21 @@ public class TunerPoolTests
     /// <summary>
     /// **最初の TS を待つ上限を過ぎて選局を終えたら、TS を止める。** 読み始めたあとなら読み出しが止まりきってから、選局の途中なら選局した側が止める
     /// </summary>
-    [Test]
-    public async Task TS_を待つ上限を過ぎて選局を終えたら_TS_を止める(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task TS_を待つ上限を過ぎて選局を終えたら_TS_を止める()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         // 読み始めたあと: 1 回の読み出しが上限より長い
         var reading = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromSeconds(1), firstTs: TimeSpan.FromMilliseconds(200));
         try
         {
             var sink = reading.Pool.Open("GR", "T27", 3, "epg T27");
-            await Assert.That(await Drain(sink, cancel)).Contains("TS が届きませんでした");
+            Assert.Contains("TS が届きませんでした", (await Drain(sink, cancel))!);
             var a = reading.Opened("fake:a").Single();
-            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
-            await Assert.That(a.ReadWhilePaused).IsEqualTo(0);
+            Assert.IsTrue(await Until(() => a.Paused, cancel));
+            Assert.AreEqual(0, a.ReadWhilePaused);
         }
         finally
         {
@@ -1106,12 +1157,12 @@ public class TunerPoolTests
         try
         {
             var sink = tuning.Pool.Open("GR", "T27", 3, "epg T27");
-            await Assert.That(await Drain(sink, cancel)).Contains("TS が届きませんでした");
+            Assert.Contains("TS が届きませんでした", (await Drain(sink, cancel))!);
             var a = tuning.Opened("fake:a").Single();
             // 選局が終わってから止める
-            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
+            Assert.IsTrue(await Until(() => a.Paused, cancel));
             await Task.Delay(TimeSpan.FromMilliseconds(300), cancel);
-            await Assert.That(a.Pauses).IsEqualTo(1);
+            Assert.AreEqual(1, a.Pauses);
         }
         finally
         {
@@ -1120,9 +1171,11 @@ public class TunerPoolTests
     }
 
     /// <summary>**読み出しが失敗して選局が終わったら、TS を止める**</summary>
-    [Test]
-    public async Task 読み出しが失敗して選局が終わったら_TS_を止める(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 読み出しが失敗して選局が終わったら_TS_を止める()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10));
         try
@@ -1131,8 +1184,8 @@ public class TunerPoolTests
             await FirstChunk(sink, cancel);
             var a = rig.Opened("fake:a").Single();
             a.ReadError = "受信が切れました";
-            await Assert.That(await Drain(sink, cancel)).Contains("受信が切れました");
-            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
+            Assert.Contains("受信が切れました", (await Drain(sink, cancel))!);
+            Assert.IsTrue(await Until(() => a.Paused, cancel));
         }
         finally
         {
@@ -1141,9 +1194,11 @@ public class TunerPoolTests
     }
 
     /// <summary>**使い回すときに流し直せなければ、選局の失敗として返し、次の選局では選局し直す**</summary>
-    [Test]
-    public async Task 流し直せなければ失敗にして_次の選局で選局し直す(CancellationToken cancel)
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 流し直せなければ失敗にして_次の選局で選局し直す()
     {
+        var cancel = TestContext.CancellationToken;
         await Task.Yield();
         var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10));
         try
@@ -1152,17 +1207,17 @@ public class TunerPoolTests
             await FirstChunk(sink, cancel);
             var a = rig.Opened("fake:a").Single();
             sink.Leave();
-            await Assert.That(await Until(() => a.Paused, cancel)).IsTrue();
+            Assert.IsTrue(await Until(() => a.Paused, cancel));
 
             a.ResumeFails = true;
             var error = Assert.Throws<IOException>(() => rig.Pool.Open("GR", "T27", 3, "epg T27"));
-            await Assert.That(error.Message).IsEqualTo("A: 流し直せません");
+            Assert.AreEqual("A: 流し直せません", error.Message);
             a.ResumeFails = false;
 
             var again = rig.Pool.Open("GR", "T27", 3, "epg T27");
             await FirstChunk(again, cancel);
-            await Assert.That(a.Tunes).IsEqualTo(2);
-            await Assert.That(a.ReadWhilePaused).IsEqualTo(0);
+            Assert.AreEqual(2, a.Tunes);
+            Assert.AreEqual(0, a.ReadWhilePaused);
             again.Leave();
         }
         finally
@@ -1172,21 +1227,22 @@ public class TunerPoolTests
     }
 }
 
+[TestClass]
 public class UnacceptedTests
 {
     /// <summary>
     /// **受け付けない方式を断る文は、チャンネルの名前を受け取ったときだけ名前で書き、受け取らないとき (DvbTuner) は種別で書く**。
     /// 種別をチャンネルの名前として渡すと「CATV (ISDB-C) を選局できるのは…」になっていた
     /// </summary>
-    [Test]
-    public async Task 名前を渡さなければ種別で書く()
+    [TestMethod]
+    public void 名前を渡さなければ種別で書く()
     {
         var isdbc = ChannelTable.Parse("QF246500")!;
         var j83b = ChannelTable.Parse("H01")!;
         var gr = ChannelTable.Parse("T27")!;
-        await Assert.That(TunerPool.Unaccepted("QF246500", isdbc)).StartsWith("QF246500 (ISDB-C) を選局できるのは");
-        await Assert.That(TunerPool.Unaccepted(null, isdbc)).StartsWith("ケーブルのチャンネル (ISDB-C) を選局できるのは");
-        await Assert.That(TunerPool.Unaccepted(null, j83b)).StartsWith("スカパー！プレミアムのチャンネル (J.83B) を選局できるのは");
-        await Assert.That(TunerPool.Unaccepted(null, gr)).IsEqualTo("このチャンネル (GR) はこの機材では選局できません");
+        Assert.StartsWith("QF246500 (ISDB-C) を選局できるのは", TunerPool.Unaccepted("QF246500", isdbc));
+        Assert.StartsWith("ケーブルのチャンネル (ISDB-C) を選局できるのは", TunerPool.Unaccepted(null, isdbc));
+        Assert.StartsWith("スカパー！プレミアムのチャンネル (J.83B) を選局できるのは", TunerPool.Unaccepted(null, j83b));
+        Assert.AreEqual("このチャンネル (GR) はこの機材では選局できません", TunerPool.Unaccepted(null, gr));
     }
 }

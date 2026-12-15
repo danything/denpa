@@ -275,7 +275,7 @@ jobs:
           dotnet-version: "11.0.101"
 
       - name: Unit tests (.NET agent, denpa-asicen mock)
-        run: ASICEN_CHILD="$PWD/asicen-mock/denpa-asicen" dotnet test --project agent/Denpa.Agent.Tests/Denpa.Agent.Tests.csproj --treenode-filter '/*/*/AsicenChildTests/*'
+        run: ASICEN_CHILD="$PWD/asicen-mock/denpa-asicen" dotnet test --project agent/Denpa.Agent.Tests/Denpa.Agent.Tests.csproj --filter 'ClassName~AsicenChildTests'
 
   # 上で組んだ Windows 向けの子プロセス (偽の機材) を Windows で起動し、AsicenChildTests を通す
   # (標準入出力のバイナリのやりとり・止め方・落ちたときの扱いが Windows でも同じに動くこと)
@@ -304,7 +304,7 @@ jobs:
         shell: pwsh
         run: |
           $env:ASICEN_CHILD = "$PWD\asicen-mock\denpa-asicen.exe"
-          dotnet test --project agent/Denpa.Agent.Tests/Denpa.Agent.Tests.csproj --output detailed --treenode-filter '/*/*/AsicenChildTests/*'
+          dotnet test --project agent/Denpa.Agent.Tests/Denpa.Agent.Tests.csproj --output detailed --filter 'ClassName~AsicenChildTests'
 
   # 入れ方 (install.sh) を Linux で通しで。compose.prod.yml を置いて、本物のイメージを引いて起こし、
   # denpa が答えるまで。最後に外す。main の ruleset の必須チェックに入っている (イメージを引くので、
@@ -825,7 +825,7 @@ jobs:
           path: ${{ runner.temp }}\dotnet
           key: dotnet-sdk-windows-${{ steps.dirs.outputs.sdk }}
 
-      # NuGet の鍵はテストのジョブと分ける。中の NuGet が違う (こちらは ILCompiler、あちらは TUnit) ので、
+      # NuGet の鍵はテストのジョブと分ける。中の NuGet が違う (こちらは ILCompiler、あちらは MSTest) ので、
       # 同じ鍵だと先に置いたほうだけが残る
       - name: Restore NuGet packages
         id: nuget

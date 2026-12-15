@@ -6,6 +6,7 @@ namespace Denpa.Agent.Tests;
  * 偽のバス (Cxd2856Fakes.cs) の上で、書く順番と値を仕様書 (denpa-spec の cxd2856/spec.md) の表と照らす。添えた番号は仕様書の節。
  * 読んでから書く行 (マスクが FF でない行) は、読み出し (T C4?) のあとに書いた値が並ぶ。偽物のレジスタは書くまで 0
  */
+[TestClass]
 public class Cxd2856CableTests
 {
     private const byte Demod = 0x65;
@@ -69,48 +70,48 @@ public class Cxd2856CableTests
         "T 00=40", "T 88?", "T 10?",
     ];
 
-    [Test]
-    public async Task J83B_の最初の選局は仕様書の表の順に書き周波数を埋める()
+    [TestMethod]
+    public void J83B_の最初の選局は仕様書の表の順に書き周波数を埋める()
     {
         var (frontend, bus, clock) = Make();
         var tuning = ChannelTable.Parse("H40")!;
-        await Assert.That(frontend.TuneJ83b(ChannelTable.Khz(tuning.Frequency))).IsTrue();
-        await Assert.That(bus.Log).IsEquivalentTo(FirstTuneLog);
+        Assert.IsTrue(frontend.TuneJ83b(ChannelTable.Khz(tuning.Frequency)));
+        Assert.AreSequenceEqual(FirstTuneLog, bus.Log, SequenceOrder.InAnyOrder);
         // 仕様書 4.5 の手順 8 のあと 50 ms。J.83B はロックのあとに待ち足さない (仕様書 5.6 は ISDB-T だけ)
-        await Assert.That(clock.Sleeps).IsEquivalentTo(new[] { 50 });
-        await Assert.That(frontend.LockMs).IsEqualTo(0);
+        Assert.AreSequenceEqual(new[] { 50 }, clock.Sleeps, SequenceOrder.InAnyOrder);
+        Assert.AreEqual(0, frontend.LockMs);
     }
 
-    [Test]
-    public async Task J83B_のまま選局し直すときは止めて帯域を書き直し_起動しない()
+    [TestMethod]
+    public void J83B_のまま選局し直すときは止めて帯域を書き直し_起動しない()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneJ83b(H40);
         bus.Log.Clear();
-        await Assert.That(frontend.TuneJ83b(H40 + 6500)).IsTrue();
+        Assert.IsTrue(frontend.TuneJ83b(H40 + 6500));
         // 仕様書 7.4: T 00 ← 00、C3 ← 01、7.3 の帯域の設定 → チューナー (地上波側のままなので止めない。仕様書 10.2)
-        await Assert.That(bus.Log.Take(8)).IsEquivalentTo(new[]
+        Assert.AreSequenceEqual(new[]
         {
             "T 00=00", "T C3=01", "T 00=10", "T B6=140000", "T 00=40", "T 14=10", "T 26=07770777", "X 08=01",
-        });
-        await Assert.That(bus.Log).DoesNotContain("X 17=08");
-        await Assert.That(Relayed(bus.Log)[0]).IsEqualTo("U 01=00");
-        await Assert.That(Relayed(bus.Log)).DoesNotContain("U 5E=150000");
+        }, bus.Log.Take(8), SequenceOrder.InAnyOrder);
+        Assert.DoesNotContain("X 17=08", bus.Log);
+        Assert.AreEqual("U 01=00", Relayed(bus.Log)[0]);
+        Assert.DoesNotContain("U 5E=150000", Relayed(bus.Log));
     }
 
-    [Test]
-    public async Task ロックしなければ_1_秒で時間切れにする()
+    [TestMethod]
+    public void ロックしなければ_1_秒で時間切れにする()
     {
         var (frontend, _, clock) = Make(demod => demod.CableStatus = _ => 0x00);
-        await Assert.That(frontend.TuneJ83b(H40)).IsFalse();
+        Assert.IsFalse(frontend.TuneJ83b(H40));
         // 50 ms (仕様書 4.5) のあと、10 ms ごとに 1 秒まで (仕様書 7.5・11)
-        await Assert.That(clock.Sleeps.Skip(1).All(ms => ms == Cxd2856Frontend.LockPollMs)).IsTrue();
-        await Assert.That(clock.Sleeps.Skip(1).Sum()).IsEqualTo(Cxd2856Frontend.J83bLockTimeoutMs);
-        await Assert.That(frontend.LockMs).IsEqualTo(-1);
+        Assert.IsTrue(clock.Sleeps.Skip(1).All(ms => ms == Cxd2856Frontend.LockPollMs));
+        Assert.AreEqual(Cxd2856Frontend.J83bLockTimeoutMs, clock.Sleeps.Skip(1).Sum());
+        Assert.AreEqual(-1, frontend.LockMs);
     }
 
-    [Test]
-    public async Task 復調だけのロックでは_TS_がロックするまで待つ()
+    [TestMethod]
+    public void 復調だけのロックでは_TS_がロックするまで待つ()
     {
         // 88 の bit0 (復調のロック) と 10 の bit5 (TS のロック) がどちらも立ってロック (仕様書 7.5)。bit1 (ロックしないと分かった) は使わない
         var (frontend, _, clock) = Make(demod =>
@@ -118,88 +119,88 @@ public class Cxd2856CableTests
             demod.CableStatus = _ => 0x03;
             demod.CableTs = 0x00;
         });
-        await Assert.That(frontend.TuneJ83b(H40)).IsFalse();
-        await Assert.That(clock.Sleeps.Skip(1).Sum()).IsEqualTo(Cxd2856Frontend.J83bLockTimeoutMs);
+        Assert.IsFalse(frontend.TuneJ83b(H40));
+        Assert.AreEqual(Cxd2856Frontend.J83bLockTimeoutMs, clock.Sleeps.Skip(1).Sum());
     }
 
-    [Test]
-    public async Task 途中でロックしたらそこで返す()
+    [TestMethod]
+    public void 途中でロックしたらそこで返す()
     {
         var (frontend, _, _) = Make(demod => demod.CableStatus = read => read > 25 ? (byte)0x01 : (byte)0x00);
-        await Assert.That(frontend.TuneJ83b(H40)).IsTrue();
-        await Assert.That(frontend.LockMs).IsEqualTo(250);
+        Assert.IsTrue(frontend.TuneJ83b(H40));
+        Assert.AreEqual(250, frontend.LockMs);
     }
 
-    [Test]
-    public async Task 周波数が_20_ビットを超えたら何も書かずに断る()
+    [TestMethod]
+    public void 周波数が_20_ビットを超えたら何も書かずに断る()
     {
         var (frontend, bus, _) = Make();
         Assert.Throws<IOException>(() => frontend.TuneJ83b(Cxd2858.MaxTerrestrialKhz + 1));
-        await Assert.That(bus.Log).IsEmpty();
+        Assert.IsEmpty(bus.Log);
     }
 
-    [Test]
-    public async Task 地上波から_J83B_へは_ISDB_T_のスリープから起動し_チューナーは止めずに書く()
+    [TestMethod]
+    public void 地上波から_J83B_へは_ISDB_T_のスリープから起動し_チューナーは止めずに書く()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneIsdbt(557143);
         bus.Log.Clear();
-        await Assert.That(frontend.TuneJ83b(H40)).IsTrue();
+        Assert.IsTrue(frontend.TuneJ83b(H40));
         var log = bus.Log;
         // ISDB-T のスリープ (仕様書 5.7。最後は 2.4 の X 17 ← 01) → J.83B の起動 (3.3・7.2) (仕様書 10.1)
         var sleep = log.IndexOf("T 38=0102");
         var sleptAt = log.IndexOf("X 17=01");
         var start = log.IndexOf("X 17=08");
-        await Assert.That(sleep).IsGreaterThan(0);
-        await Assert.That(sleptAt).IsGreaterThan(sleep);
-        await Assert.That(start).IsGreaterThan(sleptAt);
-        await Assert.That(log).Contains("T D3=00");
+        Assert.IsGreaterThan(0, sleep);
+        Assert.IsGreaterThan(sleep, sleptAt);
+        Assert.IsGreaterThan(sleptAt, start);
+        Assert.Contains("T D3=00", log);
         // チューナーは地上波側のまま、J.83B の周波数を全部書き直す (仕様書 10.2)
-        await Assert.That(Relayed(log)).IsEquivalentTo(CableTunerLog);
+        Assert.AreSequenceEqual(CableTunerLog, Relayed(log), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task 衛星から_J83B_へはチューナーの衛星側を止めてから書く()
+    [TestMethod]
+    public void 衛星から_J83B_へはチューナーの衛星側を止めてから書く()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneIsdbs(Bs15, new CxdStream(16625));
         bus.Log.Clear();
-        await Assert.That(frontend.TuneJ83b(H40)).IsTrue();
+        Assert.IsTrue(frontend.TuneJ83b(H40));
         var log = bus.Log;
         // ISDB-S のスリープ (仕様書 6.5) → J.83B の起動 (仕様書 10.1)
-        await Assert.That(log.IndexOf("X 17=08")).IsGreaterThan(log.IndexOf("X 28=13"));
+        Assert.IsGreaterThan(log.IndexOf("X 28=13"), log.IndexOf("X 17=08"));
         // 衛星側の停止 (仕様書 4.7) → J.83B の周波数 (仕様書 4.5・10.2)
-        await Assert.That(Relayed(log)).IsEquivalentTo(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0" }.Concat(CableTunerLog));
+        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0" }.Concat(CableTunerLog), Relayed(log), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task J83B_から衛星へは_TS_を選び_J83B_のスリープから起動し直す()
+    [TestMethod]
+    public void J83B_から衛星へは_TS_を選び_J83B_のスリープから起動し直す()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneJ83b(H40);
         bus.Log.Clear();
-        await Assert.That(frontend.TuneIsdbs(Bs15, new CxdStream(16625))).IsTrue();
+        Assert.IsTrue(frontend.TuneIsdbs(Bs15, new CxdStream(16625)));
         var log = bus.Log;
         // TS を選ぶ (仕様書 6.3) → J.83B のスリープ (仕様書 7.4 と 2.4) → ISDB-S の起動 (仕様書 10.1)
-        await Assert.That(log.Take(2)).IsEquivalentTo(new[] { "T 00=C0", "T E9=40F100" });
+        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=40F100" }, log.Take(2), SequenceOrder.InAnyOrder);
         var sleep = log.IndexOf("T 26=099A00EE");
         var common = log.IndexOf("T 49=33");
         var start = log.IndexOf("X 17=0C");
-        await Assert.That(sleep).IsGreaterThan(1);
-        await Assert.That(common).IsGreaterThan(sleep);
-        await Assert.That(start).IsGreaterThan(common);
+        Assert.IsGreaterThan(1, sleep);
+        Assert.IsGreaterThan(sleep, common);
+        Assert.IsGreaterThan(common, start);
         // チューナーは地上波側を止めてから衛星の周波数 (仕様書 4.7・10.2)
-        await Assert.That(Relayed(log).Take(6)).IsEquivalentTo(new[] { "U 74=02", "U 67?", "U 67=00", "U 5E=150000", "U 88=00", "U 87=C0" });
+        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=00", "U 5E=150000", "U 88=00", "U 87=C0" }, Relayed(log).Take(6), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task J83B_のスリープはチューナーを止めてから仕様書の_7_4_の順に書く()
+    [TestMethod]
+    public void J83B_のスリープはチューナーを止めてから仕様書の_7_4_の順に書く()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneJ83b(H40);
         bus.Log.Clear();
         frontend.Sleep();
-        await Assert.That(bus.Log).IsEquivalentTo(new[]
+        Assert.AreSequenceEqual(new[]
         {
             // 仕様書 4.7 の地上波側の停止 (中継の中で)
             "X 08=01", "U 74=02", "U 67?", "U 67=00", "U 5E=150000", "U 88=00", "U 87=C0", "X 08=00",
@@ -211,15 +212,15 @@ public class Cxd2856CableTests
             "T 00=11", "T A3=00", "T 00=40", "T 21=00", "T C3=00", "T B3=02", "T 1E=00", "T 8E=0E", "T 00=41", "T CF=77", "T 00=40", "T 14=1F", "T 26=099A00EE",
             // 2.4 の共通の後始末
             "X 00=00", "X 18=01", "T 00=00", "T 49=33", "T 4B=21", "T FE=01", "T 2C=00", "T A9=00", "X 17=01",
-        });
+        }, bus.Log, SequenceOrder.InAnyOrder);
         // スリープからの選局は起動からやり直す
         bus.Log.Clear();
         frontend.TuneJ83b(H40);
-        await Assert.That(bus.Log).Contains("X 17=08");
+        Assert.Contains("X 17=08", bus.Log);
     }
 
-    [Test]
-    public async Task J83B_の起動が途中で終わったら次の選局は_J83B_のスリープからやり直す()
+    [TestMethod]
+    public void J83B_の起動が途中で終わったら次の選局は_J83B_のスリープからやり直す()
     {
         var (frontend, bus, _) = Make();
         string? failAt = "T 21=04";
@@ -233,24 +234,24 @@ public class Cxd2856CableTests
         failAt = "T CF=77";
         bus.Log.Clear();
         Assert.Throws<IOException>(() => frontend.TuneIsdbt(557143));
-        await Assert.That(bus.Log).DoesNotContain("X 10=01");
-        await Assert.That(bus.Log).DoesNotContain("X 17=06");
+        Assert.DoesNotContain("X 10=01", bus.Log);
+        Assert.DoesNotContain("X 17=06", bus.Log);
 
         // 次の選局も J.83B のスリープから。済んだら初期化して ISDB-T を起動する
         failAt = null;
         bus.Log.Clear();
-        await Assert.That(frontend.TuneIsdbt(557143)).IsTrue();
+        Assert.IsTrue(frontend.TuneIsdbt(557143));
         var log = bus.Log;
         var sleep = log.IndexOf("T 26=099A00EE");
         var init = log.IndexOf("X 10=01");
         var start = log.IndexOf("X 17=06");
-        await Assert.That(sleep).IsGreaterThanOrEqualTo(0);
-        await Assert.That(init).IsGreaterThan(sleep);
-        await Assert.That(start).IsGreaterThan(init);
+        Assert.IsGreaterThanOrEqualTo(0, sleep);
+        Assert.IsGreaterThan(sleep, init);
+        Assert.IsGreaterThan(init, start);
     }
 
-    [Test]
-    public async Task J83B_の信号品質は値を固めて変調と_C_N_と_PER_を読み強度をチューナーから求める()
+    [TestMethod]
+    public void J83B_の信号品質は値を固めて変調と_C_N_と_PER_を読み強度をチューナーから求める()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneJ83b(H40);
@@ -266,106 +267,106 @@ public class Cxd2856CableTests
         demod.T[(0x40, 0x5F)] = 0x02;
         bus.Log.Clear();
         var signal = frontend.Signal()!;
-        await Assert.That(bus.Log).IsEquivalentTo(new[]
+        Assert.AreSequenceEqual(new[]
         {
             // 仕様書 9.4 (固めて読む。仕様書 2.3)
             "T 01=01", "T 00=40", "T 88?", "T 10?", "T 19?", "T 4C?", "T 5C?", "T 01=00",
             // 仕様書 9.7 の地上波・J.83B (チューナーから読む)
             "X 08=01", "U 87=C441", "U 59=0501", "U 5B?", "U 59=0301", "U 5B?", "U 59=04", "U 88=00", "U 87=C0", "U 69?", "X 08=00",
-        });
-        await Assert.That(signal.Locked).IsTrue();
-        await Assert.That(signal.Cn).IsEqualTo(-9.5 * Math.Log(1032) + 95.941);
-        await Assert.That(signal.Unit).IsEqualTo(TunerSignal.Db);
+        }, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.IsTrue(signal.Locked);
+        Assert.AreEqual(-9.5 * Math.Log(1032) + 95.941, signal.Cn);
+        Assert.AreEqual(TunerSignal.Db, signal.Unit);
         // 偽物の AGC は 0、IF の帯域通過フィルタの利得の番号は選局で書いた 84 の下位 4 ビット。J.83B の補正は -1.5 dB (仕様書 9.7)
-        await Assert.That(signal.StrengthDbm).IsEqualTo(Cxd2858.InputLevel(0, 0, 4, H40, -150) / 100.0);
-        await Assert.That(frontend.CableModulation).IsEqualTo("256QAM");
-        await Assert.That(frontend.CablePer).IsEqualTo(2 / 1024.0);
+        Assert.AreEqual(Cxd2858.InputLevel(0, 0, 4, H40, -150) / 100.0, signal.StrengthDbm);
+        Assert.AreEqual("256QAM", frontend.CableModulation);
+        Assert.AreEqual(2 / 1024.0, frontend.CablePer);
 
         // 自動の探索がロックしていなければ、変調と C/N と PER は読まない
         demod.CableStatus = _ => 0x00;
         bus.Log.Clear();
         signal = frontend.Signal()!;
-        await Assert.That(bus.Log.Take(5)).IsEquivalentTo(new[] { "T 01=01", "T 00=40", "T 88?", "T 10?", "T 01=00" });
-        await Assert.That(signal.Locked).IsFalse();
-        await Assert.That(signal.Cn).IsNull();
-        await Assert.That(frontend.CableModulation).IsNull();
-        await Assert.That(frontend.CablePer).IsNull();
+        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=40", "T 88?", "T 10?", "T 01=00" }, bus.Log.Take(5), SequenceOrder.InAnyOrder);
+        Assert.IsFalse(signal.Locked);
+        Assert.IsNull(signal.Cn);
+        Assert.IsNull(frontend.CableModulation);
+        Assert.IsNull(frontend.CablePer);
     }
 
-    [Test]
-    public async Task C_N_は変調ごとの式で_r_の下限をそろえて求める()
+    [TestMethod]
+    public void C_N_は変調ごとの式で_r_の下限をそろえて求める()
     {
         // 64QAM・256QAM は r を 126 以上に、32QAM・128QAM は 69 以上にする (仕様書 9.4 の手順 6・7)
-        await Assert.That(Cxd2856.J83bCnDb(4, 0)).IsEqualTo(-9.5 * Math.Log(126) + 95.941);
-        await Assert.That(Cxd2856.J83bCnDb(2, 100)).IsEqualTo(Cxd2856.J83bCnDb(2, 126));
-        await Assert.That(Cxd2856.J83bCnDb(2, 2000)).IsEqualTo(-9.5 * Math.Log(2000) + 95.941);
-        await Assert.That(Cxd2856.J83bCnDb(3, 50)).IsEqualTo(-8.8 * Math.Log(69) + 86.99);
-        await Assert.That(Cxd2856.J83bCnDb(1, 500)).IsEqualTo(-8.8 * Math.Log(500) + 86.99);
+        Assert.AreEqual(-9.5 * Math.Log(126) + 95.941, Cxd2856.J83bCnDb(4, 0));
+        Assert.AreEqual(Cxd2856.J83bCnDb(2, 126), Cxd2856.J83bCnDb(2, 100));
+        Assert.AreEqual(-9.5 * Math.Log(2000) + 95.941, Cxd2856.J83bCnDb(2, 2000));
+        Assert.AreEqual(-8.8 * Math.Log(69) + 86.99, Cxd2856.J83bCnDb(3, 50));
+        Assert.AreEqual(-8.8 * Math.Log(500) + 86.99, Cxd2856.J83bCnDb(1, 500));
         // 16QAM と表に無い値は、式が仕様書に無いので出さない
-        await Assert.That(Cxd2856.J83bCnDb(0, 500)).IsNull();
-        await Assert.That(Cxd2856.J83bCnDb(5, 500)).IsNull();
-        await Assert.That(Cxd2856.J83bModulationName(2)).IsEqualTo("64QAM");
-        await Assert.That(Cxd2856.J83bModulationName(7)).IsNull();
+        Assert.IsNull(Cxd2856.J83bCnDb(0, 500));
+        Assert.IsNull(Cxd2856.J83bCnDb(5, 500));
+        Assert.AreEqual("64QAM", Cxd2856.J83bModulationName(2));
+        Assert.IsNull(Cxd2856.J83bModulationName(7));
     }
 
-    [Test]
-    public async Task PER_は値の印が無いか壊れていれば出さない()
+    [TestMethod]
+    public void PER_は値の印が無いか壊れていれば出さない()
     {
         // b1 の bit2 が 0 なら値は無い (仕様書 9.4)
-        await Assert.That(Cxd2856.J83bPer([0x0A, 0x00, 0x00, 0x02])).IsNull();
+        Assert.IsNull(Cxd2856.J83bPer([0x0A, 0x00, 0x00, 0x02]));
         // e = ((b1 & 0x03) << 16) | (b2 << 8) | b3。e > 2^n は壊れている
-        await Assert.That(Cxd2856.J83bPer([0x02, 0x04, 0x00, 0x05])).IsNull();
-        await Assert.That(Cxd2856.J83bPer([0x02, 0x04, 0x00, 0x04])).IsEqualTo(1.0);
+        Assert.IsNull(Cxd2856.J83bPer([0x02, 0x04, 0x00, 0x05]));
+        Assert.AreEqual(1.0, Cxd2856.J83bPer([0x02, 0x04, 0x00, 0x04]));
         // n は b0 の下位 5 ビット (0xF4 → 20)、e は b1 の下位 2 ビットから 18 ビット
-        await Assert.That(Cxd2856.J83bPer([0xF4, 0x07, 0x01, 0x00])).IsEqualTo(((3 << 16) | 0x100) / 1048576.0);
-        await Assert.That(Cxd2856.J83bPer(null)).IsNull();
+        Assert.AreEqual(((3 << 16) | 0x100) / 1048576.0, Cxd2856.J83bPer([0xF4, 0x07, 0x01, 0x00]));
+        Assert.IsNull(Cxd2856.J83bPer(null));
     }
 
-    [Test]
-    public async Task 整合を保つ設定は閉じている受信機を初期化し直し_待機にする書き込みで_67_の_bit1_を立てる()
+    [TestMethod]
+    public void 整合を保つ設定は閉じている受信機を初期化し直し_待機にする書き込みで_67_の_bit1_を立てる()
     {
         var (frontend, bus, _) = Make();
         // 閉じている (スリープの) 受信機は、初期化し直して待機させる (仕様書 4.8)。初期化の手順 2 が 02 (仕様書 4.2)
         frontend.KeepMatching(standby: true);
-        await Assert.That(frontend.KeepsMatching).IsTrue();
-        await Assert.That(bus.Log.Take(2)).IsEquivalentTo(new[] { "X 00=00", "X 10=01" });
+        Assert.IsTrue(frontend.KeepsMatching);
+        Assert.AreSequenceEqual(new[] { "X 00=00", "X 10=01" }, bus.Log.Take(2), SequenceOrder.InAnyOrder);
         // 中継を開けてすぐ、初期化の前に 62 を読む (仕様書 10.3)
-        await Assert.That(Relayed(bus.Log).Take(3)).IsEquivalentTo(new[] { "U 62?", "U 01=00", "U 67=02" });
+        Assert.AreSequenceEqual(new[] { "U 62?", "U 01=00", "U 67=02" }, Relayed(bus.Log).Take(3), SequenceOrder.InAnyOrder);
 
         // 選局では bit1 を 0 にし (仕様書 4.5 の手順 7)、止めるときに 02 に戻す (仕様書 4.7 の手順 2)
         bus.Log.Clear();
         frontend.TuneJ83b(H40);
-        await Assert.That(Relayed(bus.Log)).Contains("U 67=00");
+        Assert.Contains("U 67=00", Relayed(bus.Log));
         bus.Log.Clear();
         frontend.Sleep();
-        await Assert.That(Relayed(bus.Log).Take(3)).IsEquivalentTo(new[] { "U 74=02", "U 67?", "U 67=02" });
+        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=02" }, Relayed(bus.Log).Take(3), SequenceOrder.InAnyOrder);
 
         // 衛星を受ける前に、手順 1A で 67 の bit1 を 0 にする (仕様書 4.4。推定の手順)。地上波側の停止 (仕様書 4.7) で立てた bit1 を戻す
         bus.Log.Clear();
         frontend.TuneIsdbs(Bs15, new CxdStream(16625));
-        await Assert.That(Relayed(bus.Log).Take(3)).IsEquivalentTo(new[] { "U 15=02", "U 67?", "U 67=00" });
-        await Assert.That(Relayed(bus.Log)[3]).IsEqualTo("U 43=06");
+        Assert.AreSequenceEqual(new[] { "U 15=02", "U 67?", "U 67=00" }, Relayed(bus.Log).Take(3), SequenceOrder.InAnyOrder);
+        Assert.AreEqual("U 43=06", Relayed(bus.Log)[3]);
 
         // 衛星側の停止のあとにも 67 の bit1 を立てる (仕様書 4.7)
         bus.Log.Clear();
         frontend.Sleep();
-        await Assert.That(Relayed(bus.Log)).IsEquivalentTo(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0", "U 67?", "U 67=02" });
+        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0", "U 67?", "U 67=02" }, Relayed(bus.Log), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task 動作中の受信機は整合を保つ設定を立てるだけで_止めるときに書く()
+    [TestMethod]
+    public void 動作中の受信機は整合を保つ設定を立てるだけで_止めるときに書く()
     {
         var (frontend, bus, _) = Make();
         frontend.TuneIsdbt(557143);
         bus.Log.Clear();
         frontend.KeepMatching(standby: true);
-        await Assert.That(bus.Log).IsEmpty();
+        Assert.IsEmpty(bus.Log);
         frontend.Sleep();
-        await Assert.That(Relayed(bus.Log).Take(3)).IsEquivalentTo(new[] { "U 74=02", "U 67?", "U 67=02" });
+        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=02" }, Relayed(bus.Log).Take(3), SequenceOrder.InAnyOrder);
         // 待機させない呼び方は、スリープでも書かない (これから選局する受信機)
         var (other, otherBus, _) = Make();
         other.KeepMatching(standby: false);
-        await Assert.That(otherBus.Log).IsEmpty();
-        await Assert.That(other.KeepsMatching).IsTrue();
+        Assert.IsEmpty(otherBus.Log);
+        Assert.IsTrue(other.KeepsMatching);
     }
 }

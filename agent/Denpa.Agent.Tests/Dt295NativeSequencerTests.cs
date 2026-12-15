@@ -1,11 +1,10 @@
-using TUnit.Assertions.Enums;
-
 namespace Denpa.Agent.Tests;
 
 /*
  * 機材の中の I2C の順次実行 (Dt295NativePrograms の操作 2) と、ホストが 1 つずつ実行する場合 (Dt295NativeI2c.Run) が、
  * 同じ手順で同じ結果になることを、偽の機材 (Dt295Fake。I2C のコントローラのモデルつき) で確かめる。機材のプログラムは FR30 のエミュレータで動かす。
  */
+[TestClass]
 public class Dt295NativeSequencerTests
 {
     private static (Dt295Fake Fake, Dt295NativeLink Link, Dt295NativeI2c I2c) Rig(bool sequencer)
@@ -19,10 +18,10 @@ public class Dt295NativeSequencerTests
         return (fake, link, i2c);
     }
 
-    [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task 書きと読み出しの並びは機材の中でもホストでも同じ結果と同じ_I2C_の転送になる(bool sequencer)
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void 書きと読み出しの並びは機材の中でもホストでも同じ結果と同じ_I2C_の転送になる(bool sequencer)
     {
         var (fake, _, i2c) = Rig(sequencer);
         var batch = new Dt295I2cBatch();
@@ -35,15 +34,15 @@ public class Dt295NativeSequencerTests
 
         var read = i2c.Run(batch);
 
-        await Assert.That(read).IsEquivalentTo(new byte[] { 0x23, 0x66, 0x77 }, CollectionOrdering.Matching);
-        await Assert.That(fake.I2cLog).IsEquivalentTo(new[] { "10 W 0123", "11 W 056677", "10 W 01", "10 R 1", "11 W 05", "11 R 2" }, CollectionOrdering.Matching);
-        await Assert.That(i2c.Transfers).IsEqualTo(6L);
+        Assert.AreSequenceEqual(new byte[] { 0x23, 0x66, 0x77 }, read);
+        Assert.AreSequenceEqual(new[] { "10 W 0123", "11 W 056677", "10 W 01", "10 R 1", "11 W 05", "11 R 2" }, fake.I2cLog);
+        Assert.AreEqual(6L, i2c.Transfers);
     }
 
-    [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task リード_モディファイ_ライトは直前の読み出しの先頭バイトから書く値を作る(bool sequencer)
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void リード_モディファイ_ライトは直前の読み出しの先頭バイトから書く値を作る(bool sequencer)
     {
         var (fake, _, i2c) = Rig(sequencer);
         fake.Terrestrial.Regs[0x20] = 0x23;
@@ -58,12 +57,12 @@ public class Dt295NativeSequencerTests
 
         i2c.Run(batch);
 
-        await Assert.That(fake.Terrestrial.Regs[0x20]).IsEqualTo((byte)0x43);
-        await Assert.That(fake.I2cLog.Last()).StartsWith("11 W FEC050");
+        Assert.AreEqual((byte)0x43, fake.Terrestrial.Regs[0x20]);
+        Assert.StartsWith("11 W FEC050", fake.I2cLog.Last());
     }
 
-    [Test]
-    public async Task 長い並びは要求に入りきらないので_SDRAM_に置いて渡し_結果も同じ()
+    [TestMethod]
+    public void 長い並びは要求に入りきらないので_SDRAM_に置いて渡し_結果も同じ()
     {
         var (fake, _, i2c) = Rig(true);
         var batch = new Dt295I2cBatch();
@@ -76,15 +75,15 @@ public class Dt295NativeSequencerTests
 
         var read = i2c.Run(batch);
 
-        await Assert.That(read.Length).IsEqualTo(30);
-        await Assert.That(read[0]).IsEqualTo((byte)0xA0);
-        await Assert.That(read[29]).IsEqualTo((byte)0xBD);
+        Assert.AreEqual(30, read.Length);
+        Assert.AreEqual((byte)0xA0, read[0]);
+        Assert.AreEqual((byte)0xBD, read[29]);
         // 操作列は SDRAM の置き場にある
-        await Assert.That(fake.Get(Dt295NativePrograms.BatchPhysical, 4)).IsNotEqualTo(0u);
+        Assert.AreNotEqual(0u, fake.Get(Dt295NativePrograms.BatchPhysical, 4));
     }
 
-    [Test]
-    public async Task ACK_が来ない転送で止まり_止まった番号を返し_続けて使える()
+    [TestMethod]
+    public void ACK_が来ない転送で止まり_止まった番号を返し_続けて使える()
     {
         var (fake, link, i2c) = Rig(true);
         var good = new Dt295I2cBatch();
@@ -95,28 +94,28 @@ public class Dt295NativeSequencerTests
         // 0x30 には機器が無い。ホストの作る並びは 0x10・0x11 だけなので、符号化した操作列を直に渡す
         var reply = link.RunI2c([.. Dt295I2cBatch.Encode(good.Ops), .. bad, .. Dt295I2cBatch.Encode(good.Ops)], 5, 0);
 
-        await Assert.That(reply.Code).IsEqualTo(Dt295NativePrograms.I2cNack);
-        await Assert.That(reply.Index).IsEqualTo(2u);
+        Assert.AreEqual(Dt295NativePrograms.I2cNack, reply.Code);
+        Assert.AreEqual(2u, reply.Index);
         // 止まったあとの転送は実行しない
-        await Assert.That(fake.I2cLog).IsEquivalentTo(new[] { "10 W 0123", "11 W 0234" }, CollectionOrdering.Matching);
+        Assert.AreSequenceEqual(new[] { "10 W 0123", "11 W 0234" }, fake.I2cLog);
         // バスは空いていて、次の並びが通る
         var next = new Dt295I2cBatch();
         next.Write(0x10, 0x01);
         next.Read(0x10, 1);
-        await Assert.That(i2c.Run(next)[0]).IsEqualTo((byte)0x23);
+        Assert.AreEqual((byte)0x23, i2c.Run(next)[0]);
     }
 
-    [Test]
-    public async Task ホストが作る並びは復調の_0x10_0x11_以外のアドレスを断る()
+    [TestMethod]
+    public void ホストが作る並びは復調の_0x10_0x11_以外のアドレスを断る()
     {
         var batch = new Dt295I2cBatch();
         Assert.Throws<ArgumentOutOfRangeException>(() => batch.Write(0x30, 0x00));
         Assert.Throws<ArgumentOutOfRangeException>(() => batch.Read(0x12, 1));
-        await Assert.That(batch.IsEmpty).IsTrue();
+        Assert.IsTrue(batch.IsEmpty);
     }
 
-    [Test]
-    public async Task 分けるときは読み出しの結果を使う書きを読み出しと同じ塊に入れる()
+    [TestMethod]
+    public void 分けるときは読み出しの結果を使う書きを読み出しと同じ塊に入れる()
     {
         var batch = new Dt295I2cBatch();
         batch.Write(0x10, 0x20);
@@ -124,23 +123,23 @@ public class Dt295NativeSequencerTests
         batch.WriteModified(0x10, [0x20], 0x0F, 0x40);
         var chunks = batch.Split(opLimit: 8, resultLimit: 100).ToList();
         // 上限が小さくても、読み出しと書きは別の塊にならない
-        await Assert.That(chunks.Any(chunk => chunk.Any(op => op.Modified) && !chunk.Any(op => op.Read > 0))).IsFalse();
+        Assert.IsFalse(chunks.Any(chunk => chunk.Any(op => op.Modified) && !chunk.Any(op => op.Read > 0)));
     }
 
-    [Test]
-    public async Task 使えるかの確認は_body_があれば真で_無ければ偽()
+    [TestMethod]
+    public void 使えるかの確認は_body_があれば真で_無ければ偽()
     {
         var withBody = Rig(true);
-        await Assert.That(withBody.Link.ProbeI2cSequencer()).IsTrue();
+        Assert.IsTrue(withBody.Link.ProbeI2cSequencer());
 
         var bare = new Dt295Fake();
         var link = new Dt295NativeLink(bare);
-        await Assert.That(link.ProbeI2cSequencer()).IsFalse();
+        Assert.IsFalse(link.ProbeI2cSequencer());
         // 確認では、プログラムが動かないことを使えない印 (Dead) にしない
-        await Assert.That(link.Dead).IsFalse();
+        Assert.IsFalse(link.Dead);
     }
 
-    [Test]
+    [TestMethod]
     public async Task TS_の要求と_I2C_の順次実行を別のスレッドから交互に出しても_応答が混ざらない()
     {
         // 機材のプログラムの要求と応答は同じ 64 バイトの場所を通る。要求と応答の読み出しの間に別の要求が入ると、応答が壊れる
@@ -173,7 +172,7 @@ public class Dt295NativeSequencerTests
             {
                 lock (failures) failures.Add($"要求: {error.Message}");
             }
-        });
+        }, TestContext.CancellationToken);
         for (var i = 0; i < 100; i++)
         {
             var batch = new Dt295I2cBatch();
@@ -192,11 +191,11 @@ public class Dt295NativeSequencerTests
         Volatile.Write(ref stop, true);
         await pump;
 
-        await Assert.That(failures).IsEmpty();
+        Assert.IsEmpty(failures);
     }
 
-    [Test]
-    public async Task 受信中に_C_N_の読み出しを繰り返しても_TS_は止まらず_読み出しも壊れない()
+    [TestMethod]
+    public void 受信中に_C_N_の読み出しを繰り返しても_TS_は止まらず_読み出しも壊れない()
     {
         var fake = new Dt295Fake();
         var ring = new List<byte>();
@@ -218,14 +217,14 @@ public class Dt295NativeSequencerTests
         for (var i = 0; i < 30; i++)
         {
             var signal = tuner.Signal();
-            await Assert.That(signal).IsNotNull();
-            await Assert.That(signal!.Locked).IsTrue();
+            Assert.IsNotNull(signal);
+            Assert.IsTrue(signal!.Locked);
         }
 
         tuner.Dispose();
     }
 
-    [Test]
+    [TestMethod]
     public async Task 要求と応答の読み出しの間に別のスレッドの要求が入ろうとしても_応答は壊れない()
     {
         var (fake, link, i2c) = Rig(true);
@@ -250,18 +249,18 @@ public class Dt295NativeSequencerTests
             batch.Read(0x10, 1);
             batch.Write(0x10, 0x20);
             other = Task.Run(() => i2c.Run(batch));
-            other.Wait(TimeSpan.FromMilliseconds(300));
+            other.Wait(TimeSpan.FromMilliseconds(300), TestContext.CancellationToken);
         };
 
         var reply = link.Pump(2, 50, 1000);
 
         // 送ったパケット数は要求の 2 個以下 (I2C の応答の「止まった番号」3 が混ざっていない)
-        await Assert.That(reply.Sent).IsLessThanOrEqualTo(2u);
+        Assert.IsLessThanOrEqualTo(2u, reply.Sent);
         var done = other ?? throw new InvalidOperationException("別のスレッドの要求が出ていません");
-        await Assert.That((await done).Single()).IsEqualTo((byte)0x5A);
+        Assert.AreEqual((byte)0x5A, (await done).Single());
     }
 
-    [Test]
+    [TestMethod]
     public async Task 要求を続けて出すスレッドがいても_ほかの読み書きは待たされ続けない()
     {
         // TS の要求を休みなく出す側が、放してすぐ取り直してほかの呼び出しを待たせ続けない (カードの準備が TS の送り出しに押される問題)
@@ -280,7 +279,7 @@ public class Dt295NativeSequencerTests
         var pump = Task.Run(() =>
         {
             while (!Volatile.Read(ref stop)) link.Pump(1, 20, 1000);
-        });
+        }, TestContext.CancellationToken);
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
         for (var i = 0; i < 200; i++) link.Read32(0xFD8010);
@@ -288,6 +287,8 @@ public class Dt295NativeSequencerTests
         Volatile.Write(ref stop, true);
         await pump;
 
-        await Assert.That(elapsed).IsLessThan(TimeSpan.FromSeconds(5));
+        Assert.IsLessThan(TimeSpan.FromSeconds(5), elapsed);
     }
+
+    public TestContext TestContext { get; set; }
 }

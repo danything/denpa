@@ -4,6 +4,7 @@ namespace Denpa.Agent.Tests;
  * ブリッジの中で動かす FR30 のプログラム (Mb86h47Programs.cs) を、Fr30Machine で動かして仕様書と照らす。
  * 機材のレジスタの振る舞い (I2C マスター・コア 0 のレジスタ) は仕様書から決めた偽物。
  */
+[TestClass]
 public class Mb86h47ProgramsTests
 {
     /// <summary>バイトで持つメモリ (ビッグエンディアン)。プログラムも置く</summary>
@@ -54,38 +55,38 @@ public class Mb86h47ProgramsTests
         return (memory, cpu);
     }
 
-    [Test]
-    public async Task アドレスを広げるルーチンは_wValue_の下位バイトを上に足す()
+    [TestMethod]
+    public void アドレスを広げるルーチンは_wValue_の下位バイトを上に足す()
     {
         var (memory, cpu) = Routine(0, write: false, 0x7A3C00, 0x17);
-        await Assert.That(memory.Read(State + 0x44, 4)).IsEqualTo(0x177A3C00u);
+        Assert.AreEqual(0x177A3C00u, memory.Read(State + 0x44, 4));
         // 読む側は h を戻さない
-        await Assert.That(memory.Read(State + 0x40, 1)).IsEqualTo(0x17u);
+        Assert.AreEqual(0x17u, memory.Read(State + 0x40, 1));
         // 使ってよいのは R0・R1・R4 だけ
         for (var i = 0; i < 16; i++)
         {
             if (i is 0 or 1 or 4) continue;
-            await Assert.That(cpu.R[i]).IsEqualTo(i == 8 ? State : 0x11110000u * (uint)i);
+            Assert.AreEqual(i == 8 ? State : 0x11110000u * (uint)i, cpu.R[i]);
         }
 
         (memory, _) = Routine(1, write: true, 0x100000, 0x82);
-        await Assert.That(memory.Read(State + 0x44, 4)).IsEqualTo(0x82100000u);
+        Assert.AreEqual(0x82100000u, memory.Read(State + 0x44, 4));
         // 書く側は h を 0 に戻す
-        await Assert.That(memory.Read(State + 0x40, 1)).IsEqualTo(0u);
+        Assert.AreEqual(0u, memory.Read(State + 0x40, 1));
     }
 
-    [Test]
-    public async Task アドレスを広げるルーチンは_0x80000_からの付け替えを残す()
+    [TestMethod]
+    public void アドレスを広げるルーチンは_0x80000_からの付け替えを残す()
     {
         var (memory, _) = Routine(0, write: false, 0x82008, 0);
-        await Assert.That(memory.Read(State + 0x44, 4)).IsEqualTo(0xF02008u);
+        Assert.AreEqual(0xF02008u, memory.Read(State + 0x44, 4));
         (memory, _) = Routine(0, write: true, 0x9FFFC, 0);
-        await Assert.That(memory.Read(State + 0x44, 4)).IsEqualTo(0xF1FFFCu);
+        Assert.AreEqual(0xF1FFFCu, memory.Read(State + 0x44, 4));
         // 範囲の外は何もしない
         (memory, _) = Routine(1, write: false, 0x7FFFC, 0);
-        await Assert.That(memory.Read(State + 0x44, 4)).IsEqualTo(0xDEADBEEFu);
+        Assert.AreEqual(0xDEADBEEFu, memory.Read(State + 0x44, 4));
         (memory, _) = Routine(1, write: true, 0xA0000, 0);
-        await Assert.That(memory.Read(State + 0x44, 4)).IsEqualTo(0xDEADBEEFu);
+        Assert.AreEqual(0xDEADBEEFu, memory.Read(State + 0x44, 4));
     }
 
     // ---------------------------------------------------------------------
@@ -226,47 +227,47 @@ public class Mb86h47ProgramsTests
         }
     }
 
-    [Test]
-    public async Task コア_1_は生存カウンタを進め続ける()
+    [TestMethod]
+    public void コア_1_は生存カウンタを進め続ける()
     {
         var rig = new Core1Rig();
         var first = rig.Ram.Read(Mb86h47Programs.Core1Box + Mb86h47Programs.BoxAlive, 4);
         rig.Run(1000);
-        await Assert.That(rig.Ram.Read(Mb86h47Programs.Core1Box + Mb86h47Programs.BoxAlive, 4)).IsGreaterThan(first);
+        Assert.IsGreaterThan(first, rig.Ram.Read(Mb86h47Programs.Core1Box + Mb86h47Programs.BoxAlive, 4));
     }
 
-    [Test]
-    public async Task コア_1_の_I2C_は仕様書_5_2_の手順()
+    [TestMethod]
+    public void コア_1_の_I2C_は仕様書_5_2_の手順()
     {
         var rig = new Core1Rig();
         var reply = rig.Chunk(1, 0x01120400, 0x05070003);
-        await Assert.That(reply[0] & 0xFF).IsEqualTo(0u);
-        await Assert.That(rig.Dib.Demod[1287]).IsEqualTo((ushort)3);
+        Assert.AreEqual(0u, reply[0] & 0xFF);
+        Assert.AreEqual((ushort)3, rig.Dib.Demod[1287]);
         // 5.2: スタート、(書く)、ストップ
-        await Assert.That(string.Join(" ", rig.I2c.Log)).IsEqualTo("S P");
+        Assert.AreEqual("S P", string.Join(" ", rig.I2c.Log));
 
         rig.I2c.Log.Clear();
         reply = rig.Chunk(1, 0x01120202, 0x03800000);
-        await Assert.That(reply[2] >> 16).IsEqualTo(0x01B3u);
+        Assert.AreEqual(0x01B3u, reply[2] >> 16);
         // 繰り返しスタートで 2 バイト。最後の 1 バイトだけ ACK を返さない
-        await Assert.That(string.Join(" ", rig.I2c.Log)).IsEqualTo("S Sr rA rN P");
+        Assert.AreEqual("S Sr rA rN P", string.Join(" ", rig.I2c.Log));
 
         // DiB0090 は番号 1 バイト
         reply = rig.Chunk(1, 0x01C00102, 0x1A000000);
-        await Assert.That(reply[2] >> 16).IsEqualTo(0x0223u);
+        Assert.AreEqual(0x0223u, reply[2] >> 16);
     }
 
-    [Test]
-    public async Task コア_1_は_ACK_が無ければ誤り_2_を返してバスを止める()
+    [TestMethod]
+    public void コア_1_は_ACK_が無ければ誤り_2_を返してバスを止める()
     {
         var rig = new Core1Rig();
         var reply = rig.Chunk(1, 0x01500100, 0);
-        await Assert.That(reply[0] & 0xFF).IsEqualTo(2u);
-        await Assert.That(rig.I2c.Log[^1]).IsEqualTo("P");
+        Assert.AreEqual(2u, reply[0] & 0xFF);
+        Assert.AreEqual("P", rig.I2c.Log[^1]);
     }
 
-    [Test]
-    public async Task コア_1_は_bulk_の塊の命令を済ませて_EP_0x83_で応答する()
+    [TestMethod]
+    public void コア_1_は_bulk_の塊の命令を済ませて_EP_0x83_で応答する()
     {
         var rig = new Core1Rig();
         rig.Dib.Demod[285] = 0x0021;
@@ -284,19 +285,19 @@ public class Mb86h47ProgramsTests
         // 有効の印が無いうちは読まない
         rig.Ram.Put(slot, chunk);
         rig.Run(5000);
-        await Assert.That(rig.Sent.Count).IsEqualTo(0);
+        Assert.AreEqual(0, rig.Sent.Count);
         rig.Ram.Write(Mb86h47Programs.Core1Box + Mb86h47Programs.BoxBulkEnable, 4, Mb86h47Programs.BulkEnable);
         rig.Run(40000);
-        await Assert.That(rig.Sent.Count).IsEqualTo(1);
+        Assert.AreEqual(1, rig.Sent.Count);
         var reply = rig.Sent[0];
-        await Assert.That(reply[0]).IsEqualTo(0xA5000700u);
-        await Assert.That(reply[1]).IsEqualTo((3u << 16) | 2);
-        await Assert.That(reply[2] >> 16).IsEqualTo(0x01B3u);
-        await Assert.That(rig.Dib.Demod[1287]).IsEqualTo((ushort)3);
-        await Assert.That(rig.Dib.Demod[285]).IsEqualTo((ushort)0x0061);
+        Assert.AreEqual(0xA5000700u, reply[0]);
+        Assert.AreEqual((3u << 16) | 2, reply[1]);
+        Assert.AreEqual(0x01B3u, reply[2] >> 16);
+        Assert.AreEqual((ushort)3, rig.Dib.Demod[1287]);
+        Assert.AreEqual((ushort)0x0061, rig.Dib.Demod[285]);
         // 済ませた塊の先頭と終わりを消した
-        await Assert.That(rig.Ram.Read(slot, 4)).IsEqualTo(0u);
-        await Assert.That(rig.Ram.Read(slot + 508, 4)).IsEqualTo(0u);
+        Assert.AreEqual(0u, rig.Ram.Read(slot, 4));
+        Assert.AreEqual(0u, rig.Ram.Read(slot + 508, 4));
 
         // 次の塊は 2 番目の置き場。終わりの通し番号が届くまでは読まない
         var next = slot + 512;
@@ -304,13 +305,13 @@ public class Mb86h47ProgramsTests
         rig.Ram.Write(next + 4, 4, 1);
         rig.Ram.Write(next + 8, 4, 0x01500100);
         rig.Run(5000);
-        await Assert.That(rig.Sent.Count).IsEqualTo(1);
+        Assert.AreEqual(1, rig.Sent.Count);
         rig.Ram.Write(next + 508, 4, 8);
         rig.Run(20000);
-        await Assert.That(rig.Sent.Count).IsEqualTo(2);
+        Assert.AreEqual(2, rig.Sent.Count);
         // 0x50 は ACK しない: 誤り 2、済ませた命令 0
-        await Assert.That(rig.Sent[1][0]).IsEqualTo(0xA5000802u);
-        await Assert.That(rig.Sent[1][1]).IsEqualTo(0u);
+        Assert.AreEqual(0xA5000802u, rig.Sent[1][0]);
+        Assert.AreEqual(0u, rig.Sent[1][1]);
     }
 
     // ---------------------------------------------------------------------
@@ -362,8 +363,8 @@ public class Mb86h47ProgramsTests
         }
     }
 
-    [Test]
-    public async Task コア_0_は仕様書_11_2_の順にレジスタを書いてから回る()
+    [TestMethod]
+    public void コア_0_は仕様書_11_2_の順にレジスタを書いてから回る()
     {
         var rig = new Core0Rig();
         rig.Run(400);
@@ -375,13 +376,13 @@ public class Mb86h47ProgramsTests
             "10080:B8h", "10084:B8h", "10088:C0h", "1008C:B8h", "100B0:1880h", "100B4:1900h",
             "2020=0", "2024=0", "202C=3000400", "2030=5010101", "3008=0", "5000=411080C0", "5008=10000000", "5004=1000000", "200C=1000000",
             "1078=460", "1068=1000000");
-        await Assert.That(string.Join(" ", rig.Stores.Take(45))).IsEqualTo(expected);
+        Assert.AreEqual(expected, string.Join(" ", rig.Stores.Take(45)));
         // 回る間は DMA 2 の読んでよい所を書き込み側の位置まで進める。満たし中なので満たさない
-        await Assert.That(rig.Stores.Skip(45).Take(3)).IsEquivalentTo(new[] { "1038=1230", "1038=1230", "1038=1230" });
+        Assert.AreSequenceEqual(new[] { "1038=1230", "1038=1230", "1038=1230" }, rig.Stores.Skip(45).Take(3), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task コア_0_は単位を送り_10_単位ごとに読んだ位置を返す()
+    [TestMethod]
+    public void コア_0_は単位を送り_10_単位ごとに読んだ位置を返す()
     {
         var rig = new Core0Rig();
         rig.Run(400);
@@ -389,23 +390,23 @@ public class Mb86h47ProgramsTests
         // FIFO を満たし終わった印 (ビット 29) と送れる単位 (ビット 5)
         rig.Event = 0x20000020;
         rig.Run(200);
-        await Assert.That(rig.Stores).Contains("20=20000000");
-        await Assert.That(rig.Stores).Contains("2000=D000041");
+        Assert.Contains("20=20000000", rig.Stores);
+        Assert.Contains("2000=D000041", rig.Stores);
         var send = rig.Stores.IndexOf("20=8");
-        await Assert.That(string.Join(" ", rig.Stores.Skip(send).Take(4))).IsEqualTo("20=8 200C=1000000 2004=BF 2000=D000041");
+        Assert.AreEqual("20=8 200C=1000000 2004=BF 2000=D000041", string.Join(" ", rig.Stores.Skip(send).Take(4)));
         rig.Event = 0x20;
         rig.Run(2000);
         // 10 単位ごとに、DMA 2 の読んだ位置の 8 バイト手前を書き込み側に返す
-        await Assert.That(rig.Stores).Contains("D0202C=38");
+        Assert.Contains("D0202C=38", rig.Stores);
         // 8 未満ならリングの終わりへ回す
         rig.ReaderAt = 4;
         rig.Stores.Clear();
         rig.Run(2000);
-        await Assert.That(rig.Stores).Contains($"D0202C={4 + 0x600000 - 8:X}");
+        Assert.Contains($"D0202C={4 + 0x600000 - 8:X}", rig.Stores);
     }
 
-    [Test]
-    public async Task コア_0_は空きが_0x470_を超えたら満たす()
+    [TestMethod]
+    public void コア_0_は空きが_0x470_を超えたら満たす()
     {
         static Core0Rig Drained()
         {
@@ -419,20 +420,20 @@ public class Mb86h47ProgramsTests
         }
         var rig = Drained();
         rig.Run(100);
-        await Assert.That(rig.Stores).DoesNotContain("1078=460");
+        Assert.DoesNotContain("1078=460", rig.Stores);
         rig.FifoHigh = 0x500;             // 空き 0x480
         rig.Run(60);
-        await Assert.That(rig.Stores).Contains("1078=460");
+        Assert.Contains("1078=460", rig.Stores);
         // 空きが負ならリングの大きさ (0x840) を足す: 0x500 - 0x80 は 0x480 だが、逆だと 0x80 - 0x500 + 0x840 = 0x3C0 で満たさない
         var again = Drained();
         again.FifoHigh = 0x80;
         again.FifoLow = 0x500;
         again.Run(200);
-        await Assert.That(again.Stores).DoesNotContain("1078=460");
+        Assert.DoesNotContain("1078=460", again.Stores);
         // 0 ならリングの大きさとみなして満たす
         var empty = Drained();
         empty.FifoHigh = 0x80;
         empty.Run(100);
-        await Assert.That(empty.Stores).Contains("1078=460");
+        Assert.Contains("1078=460", empty.Stores);
     }
 }

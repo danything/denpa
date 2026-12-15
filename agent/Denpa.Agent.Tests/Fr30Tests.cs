@@ -7,6 +7,7 @@ namespace Denpa.Agent.Tests;
  * (道具の出力。コンテナで fr30-elf を組んで突き合わせた)。アセンブラが出すどの形の命令もここに 1 つずつ並べてある。
  * 命令の振る舞いは Fr30Machine (Fr30Machine.cs の小さな FR30 の真似) でプログラムを動かして確かめる (Mb86h47ProgramsTests.cs)。
  */
+[TestClass]
 public class Fr30Tests
 {
     /// <summary>fr30-elf-as に通した並び (Listing もこれと同じ文字列になる)</summary>
@@ -75,8 +76,8 @@ public class Fr30Tests
         "21f031fb2d003d0800c010c28b80a680a440a5f5a580ac20aa04a801a8a982149214" +
         "b420b581b503b041b1f0b121970097209fa01781078102b0b610b2c212c09fa0e2fee305e404e503e602ee01e000d7f7";
 
-    [Test]
-    public async Task どの形の命令も_fr30_elf_as_と同じ語になる()
+    [TestMethod]
+    public void どの形の命令も_fr30_elf_as_と同じ語になる()
     {
         var asm = new Fr30Assembler(0);
         asm.Ldi8(0x40, R0);
@@ -135,13 +136,13 @@ public class Fr30Tests
         asm.Label("fwd");
         asm.Call("top");
 
-        await Assert.That(asm.Listing).IsEqualTo(Forms.Replace("\r\n", "\n"));
+        Assert.AreEqual(Forms.Replace("\r\n", "\n"), asm.Listing);
         var bytes = asm.Words().SelectMany(word => new[] { (byte)(word >> 8), (byte)word }).ToArray();
-        await Assert.That(Convert.ToHexStringLower(bytes)).IsEqualTo(Expected);
+        Assert.AreEqual(Expected, Convert.ToHexStringLower(bytes));
     }
 
-    [Test]
-    public async Task 遠い分岐は逆の条件で飛び越えて_JMP_にする()
+    [TestMethod]
+    public void 遠い分岐は逆の条件で飛び越えて_JMP_にする()
     {
         var asm = new Fr30Assembler(0xA0000);
         asm.Label("start");
@@ -149,7 +150,7 @@ public class Fr30Tests
         asm.Far(Fr30Cond.Ne, "start", R12);
         var words = asm.Words();
         // BEQ +3 語 (LDI:20 の 2 語と JMP を飛び越える)、LDI:20 #0xA0000, R12、JMP @R12
-        await Assert.That(words[200..]).IsEquivalentTo(new ushort[] { 0xE203, 0x9BAC, 0x0000, 0x970C });
+        Assert.AreSequenceEqual(new ushort[] { 0xE203, 0x9BAC, 0x0000, 0x970C }, words[200..], SequenceOrder.InAnyOrder);
         Assert.Throws<InvalidOperationException>(() =>
         {
             var far = new Fr30Assembler(0);
@@ -160,11 +161,11 @@ public class Fr30Tests
         });
     }
 
-    [Test]
-    public async Task 語は_32_ビットに詰めて奇数なら_NOP_で埋める()
+    [TestMethod]
+    public void 語は_32_ビットに詰めて奇数なら_NOP_で埋める()
     {
         var asm = new Fr30Assembler(0);
         asm.Ret();
-        await Assert.That(asm.Words32()).IsEquivalentTo(new uint[] { 0x97209FA0 });
+        Assert.AreSequenceEqual(new uint[] { 0x97209FA0 }, asm.Words32(), SequenceOrder.InAnyOrder);
     }
 }
