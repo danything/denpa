@@ -275,7 +275,7 @@ jobs:
           dotnet-version: "11.0.101"
 
       - name: Unit tests (.NET agent, denpa-asicen mock)
-        run: ASICEN_CHILD="$PWD/asicen-mock/denpa-asicen" dotnet test --project agent/Denpa.Agent.Tests/Denpa.Agent.Tests.csproj --filter 'ClassName~AsicenChildTests'
+        run: ASICEN_CHILD="$PWD/asicen-mock/denpa-asicen" dotnet test --project agent/Denpa.Agent.Tests/Denpa.Agent.Tests.csproj --filter 'ClassName=Denpa.Agent.Tests.AsicenChildTests'
 
   # 上で組んだ Windows 向けの子プロセス (偽の機材) を Windows で起動し、AsicenChildTests を通す
   # (標準入出力のバイナリのやりとり・止め方・落ちたときの扱いが Windows でも同じに動くこと)
@@ -304,7 +304,7 @@ jobs:
         shell: pwsh
         run: |
           $env:ASICEN_CHILD = "$PWD\asicen-mock\denpa-asicen.exe"
-          dotnet test --project agent/Denpa.Agent.Tests/Denpa.Agent.Tests.csproj --output detailed --filter 'ClassName~AsicenChildTests'
+          dotnet test --project agent/Denpa.Agent.Tests/Denpa.Agent.Tests.csproj --output detailed --filter 'ClassName=Denpa.Agent.Tests.AsicenChildTests'
 
   # 入れ方 (install.sh) を Linux で通しで。compose.prod.yml を置いて、本物のイメージを引いて起こし、
   # denpa が答えるまで。最後に外す。main の ruleset の必須チェックに入っている (イメージを引くので、

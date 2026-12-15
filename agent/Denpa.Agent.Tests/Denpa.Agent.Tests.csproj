@@ -1,6 +1,6 @@
 <Project Sdk="MSTest.Sdk">
 
-    <!-- MSTest.Sdk の版は global.json の msbuild-sdks。実行は Microsoft.Testing.Platform (global.json の test.runner) -->
+    <!-- MSTest.Sdk のバージョンは global.json の msbuild-sdks。実行は Microsoft.Testing.Platform (global.json の test.runner) -->
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
         <Nullable>enable</Nullable>
