@@ -94,8 +94,7 @@ describe("録画の一覧の元の TS", () => {
 });
 
 describe("録画の一覧の番組のまとめ", () => {
-  test("ホームの「まとめて表示」と同じキーと名前で、同じ番組の回は同じキーになる", async () => {
-    const { seriesGroup } = await import("./series-heads");
+  test("同じ番組の回は、記号と話数を落とした同じキーと名前になる", async () => {
     const names = ["[新]でんぱ劇場 第1話[字]", "でんぱ劇場 第2話"];
     for (const [i, name] of names.entries())
       orm()
@@ -122,10 +121,8 @@ describe("録画の一覧の番組のまとめ", () => {
     const drama = rows.filter((row) => names.includes(row.name));
     expect(drama).toHaveLength(2);
     for (const row of drama) {
-      const group = seriesGroup(row.name);
-      expect(row.groupKey).toBe(group.key);
-      expect(row.groupName).toBe(group.name);
+      expect(row.groupKey).toBe("でんぱ劇場");
+      expect(row.groupName).toBe("でんぱ劇場");
     }
-    expect(drama[0]!.groupKey).toBe(drama[1]!.groupKey);
   });
 });
