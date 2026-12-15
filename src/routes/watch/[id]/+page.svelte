@@ -679,6 +679,7 @@
               ontimeupdate={player.events.timeupdate}
               onseeked={player.events.seeked}
               onsuspend={player.events.suspend}
+              onprogress={player.events.progress}
               onloadstart={player.events.loadstart}
               onloadedmetadata={player.events.loadedmetadata}
               onvolumechange={player.events.volumechange}
@@ -856,6 +857,7 @@
             bind:scrub
             cm={cmOnBar}
             marks={marksOnBar}
+            loaded={player.ahead === null ? null : player.at + player.ahead}
             valuetext={current === null
               ? undefined
               : `${clock(player.at)}、${current.title}`}

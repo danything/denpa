@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { playedIn, trackParts } from "./seek-track";
+import { loadedIn, playedIn, trackParts } from "./seek-track";
 
 describe("シークバーの溝の区切り", () => {
   test("CM の端で区切り、CM の部分に印を付ける", () => {
@@ -57,5 +57,47 @@ describe("部分の中で観たぶん", () => {
     expect(playedIn(part, 0.4)).toBe(0.5);
     expect(playedIn(part, 0.6)).toBe(1);
     expect(playedIn(part, Number.NaN)).toBe(0);
+  });
+});
+
+describe("シークバーの読み込んだぶん", () => {
+  // 0〜10 が CM、25 に切れ目 (CM でない)
+  const parts = trackParts([{ start: 0, end: 10 }], [25], 0, 100);
+
+  test("観ている位置から読み込んだ先まで、部分ごとに塗る", () => {
+    // 位置 5 (CM の中) から 40 まで。CM の残り半分、10〜25 の全部、25〜40
+    expect(parts.map((part) => loadedIn(part, 0.05, 0.4))).toEqual([
+      { from: 0.5, width: 0.5 },
+      { from: 0, width: 1 },
+      { from: 0, width: 0.2 },
+    ]);
+  });
+
+  test("読み込んだ先が分からなければ塗らない", () => {
+    expect(parts.map((part) => loadedIn(part, 0.05, null))).toEqual([
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  test("観ている位置より手前までしか無ければ塗らない", () => {
+    expect(parts.map((part) => loadedIn(part, 0.3, 0.3))).toEqual([
+      null,
+      null,
+      null,
+    ]);
+    expect(parts.map((part) => loadedIn(part, 0.3, 0.2))).toEqual([
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  test("バーの外へはみ出たぶんは右端で切る", () => {
+    expect(loadedIn({ from: 0.25, to: 1, cm: false }, 0.5, 1.4)).toEqual({
+      from: 0.3333,
+      width: 0.6667,
+    });
   });
 });

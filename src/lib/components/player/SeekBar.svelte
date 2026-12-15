@@ -6,12 +6,16 @@
    * `cm` は CM の区間 (観る画面)。CM は琥珀で塗る (denpa-tv と同じ。明るさも違うので色の見え方によらず分かる)。
    * `marks` はそれ以外の切れ目。どちらでも溝を区切る (`seek-track.ts`)。
    *
+   * `loaded` は読み込んだ先 (観る画面と追っかけ)。観たぶんの続きから、そこまでの溝に白を薄く重ねる (`--dp-video-loaded`)。
+   * つまんで動かしている間と、離して飛び終わるまでは塗らない (読み込んだぶんは飛ぶ前の位置のもの)。
+   * ライブは渡さない。戻った所から右端までいつも持っているので、塗っても何も分からない
+   *
    * つまんで動かす間は、つまみが指に付いてくる (飛び終わるのを待たない)。ちゃんと飛ぶのは離したときの 1 回 (`onseek`)。
    * `preview` を渡した画面は動かしている間もその位置の映像を出す (1 度に 1 つまで、飛び終わってから最新の位置へ)。
    * 動かしている間に届く `value` はつまみに使わず、離したあとも `value` が動くまでは離した位置に置く
    */
   import "@sveti/blades/forms/input-range";
-  import { playedIn, trackParts } from "./seek-track";
+  import { loadedIn, playedIn, trackParts } from "./seek-track";
 
   /** 下見の間を少なくともこれだけ空ける (ms)。飛ぶのが速い端末でも映像の読み込みを詰めすぎない */
   const PREVIEW_GAP = 150;
@@ -26,6 +30,7 @@
     onseek,
     cm = [],
     marks = [],
+    loaded = null,
     valuetext,
     paused = false,
     testid,
@@ -41,6 +46,8 @@
     cm?: { start: number; end: number }[];
     /** 溝を区切る切れ目の位置 (`value` と同じ単位) */
     marks?: number[];
+    /** 切れ目なく読み込んでいる先 (`value` と同じ単位)。分からなければ null。溝の飾りなので読み上げない */
+    loaded?: number | null;
     /**
      * 読み上げで言う位置 (`aria-valuetext`)。**色だけに頼らない**。「12:34、CM」のように
      * いまの区間の名前を添える
@@ -67,6 +74,16 @@
     span > 0 ? Math.min(1, Math.max(0, (shown - min) / span)) : 0,
   );
   const parts = $derived(trackParts(cm, marks, min, max));
+  /** 読み込んだ先の比。塗らないときは null (`loadedIn`) */
+  const loadedRatio = $derived(
+    scrub === null &&
+      landing === null &&
+      loaded !== null &&
+      loaded > value &&
+      span > 0
+      ? (loaded - min) / span
+      : null,
+  );
   const percent = (r: number) => `${Math.round(r * 1000000) / 10000}%`;
 
   let root = $state<HTMLDivElement | null>(null);
@@ -197,9 +214,10 @@
   onpointerup={up}
   onpointercancel={up}
 >
-  <!-- `data-part` は溝の部分 (e2e が当てる)。CM の部分は `cm` -->
+  <!-- `data-part` は溝の部分 (e2e が当てる)。CM の部分は `cm`。読み込んだぶんは `data-loaded` -->
   <div class="track" aria-hidden="true">
     {#each parts as part (part.from)}
+      {@const ahead = loadedIn(part, ratio, loadedRatio)}
       <div
         class="part"
         data-part={part.cm ? "cm" : "main"}
@@ -211,6 +229,14 @@
             class="played"
             style:width={percent(playedIn(part, ratio))}
           ></div>
+          {#if ahead !== null}
+            <div
+              class="loaded"
+              data-loaded
+              style:left={percent(ahead.from)}
+              style:width={percent(ahead.width)}
+            ></div>
+          {/if}
         </div>
       </div>
     {/each}
@@ -245,6 +271,7 @@
     --seek-played: var(--dp-video-fill);
     --seek-cm: var(--dp-video-cm);
     --seek-cm-played: var(--dp-video-cm-played);
+    --seek-loaded: var(--dp-video-loaded);
     position: relative;
     height: 1.5rem;
     border-radius: var(--dp-radius-sm);
@@ -280,6 +307,7 @@
     bottom: 0;
   }
   .bar {
+    position: relative;
     height: 100%;
     min-width: 1px;
     margin-inline: 1px;
@@ -302,6 +330,13 @@
   }
   .part[data-part="cm"] .played {
     background: var(--seek-cm-played);
+  }
+  /* 読み込んだぶんは溝の色の上に重ねる (CM の所も同じ白。琥珀はそのまま明るくなる) */
+  .loaded {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: var(--seek-loaded);
   }
   .thumb {
     position: absolute;
