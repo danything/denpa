@@ -2260,7 +2260,7 @@ public sealed class It930xTuner : ITuneDevice
         lock (_gate) return (_frontend as CxdReceiver)?.Chip.ReadTsOutput();
     }
 
-    /// <summary>CXD2856ER の受信機なら、その復調器とチューナー。初期化していないか、ほかのチップなら null。AC の番地を探す一時的な計測 (<see cref="AcProbe"/>) だけが使う</summary>
+    /// <summary>CXD2856ER の受信機なら、その復調器とチューナー。初期化していないか、ほかのチップなら null。AC のレジスタを探す一時的な計測 (<see cref="AcProbe"/>) だけが使う</summary>
     public Cxd2856Frontend? CxdChip
     {
         get

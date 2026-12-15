@@ -137,8 +137,9 @@ export class Outlet {
   };
 
   /**
-   * **緊急地震速報の音を鳴らせるか** (`playAlert`)。AudioContext が動いていて (`running`)、止めて音をストリームへ流している間 (裏に回っている) でないとき。
-   * 見えていないタブでは、止めている間は直に鳴らす出口でも鳴らさない (再生を止めて裏に回っている。観ていない)
+   * **緊急地震速報の音を鳴らせるか** (`playAlert`)。AudioContext が動いていて (`running`)、
+   * 再生を止めていない (`held` でない) か、止めていても見えているタブ (`hidden` でなく、ストリームへも流していない) のとき。
+   * 音をストリームへ流すのは裏に回っている間だけなので、`passing` も裏に回っていることを表す
    */
   alertable(hidden: boolean): boolean {
     if (this.gone || this.context.state !== "running") return false;
@@ -215,7 +216,7 @@ export class Outlet {
    * `remote` で伝える。
    *
    * - **見えている間は、音はページから直に鳴らし、`<audio>` には音を流さないストリームを鳴らしておく。**
-   *   ロック画面・車の操作は見えている間も使える。音を流すと、Chromium は `<audio>` の側に溜まった遅れを
+   *   見えている間もロック画面・車の操作に出すため (音を流さなくても出るかは確かめていない)。音を流すと、Chromium は `<audio>` の側に溜まった遅れを
    *   早回しで取り戻し、再生を始めた直後に 10 秒ほど音が高くなった (Windows の Vivaldi。#3721)。
    *   裏では映像をデコードしないので、音が詰まりにくい
    * - **Safari は通さない**。Audio Session を `playback` にすれば裏でも止まらない

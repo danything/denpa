@@ -70,7 +70,7 @@ export interface RawEvents {
    */
   gaveUp(reason: string, slow?: string): void;
   /**
-   * 外から止められた・再開された (`paused`)。**`<audio>` を通している間だけ**。
+   * 外から止められた・再開された (`paused`)。**`<audio>` を鳴らしている間 (バックグラウンド再生・小窓) だけ**。
    * ロック画面・車のハンドルの再生ボタン・ブラウザの再生中の通知は `<audio>` を直に
    * 止めるので、画面の「止めているか」をそれに合わせる (`Outlet.route`)
    */
@@ -90,7 +90,7 @@ export class RawEngine {
   private readonly context: AudioContext;
   /** 音を消す (`mute`)。この後ろが音量・リミッタ・鳴らす先 (`outlet`) */
   private readonly gain: GainNode;
-  /** 音量・リミッタ・鳴らす先 (`#lib/sound.ts`)。バックグラウンド再生・小窓では `<audio>` を通す */
+  /** 音量・リミッタ・鳴らす先 (`#lib/sound.ts`)。バックグラウンド再生・小窓では、裏に回ったら `<audio>` を通す */
   private readonly outlet: Outlet;
   private readonly playout: Playout<AudioChunk>;
   private readonly nodes = new Set<AudioBufferSourceNode>();

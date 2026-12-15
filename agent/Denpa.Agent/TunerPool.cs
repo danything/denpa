@@ -957,7 +957,7 @@ public sealed class TunerPool(
     /// <summary>名指しの目印。デバイスがあればデバイス、無ければ名前</summary>
     public static string PinKey(TunerSpec spec) => spec.Device ?? spec.Name;
 
-    /// <summary>目印 <paramref name="pin"/> (<see cref="PinKey"/>) のチューナーの、開いているデバイス。開いていなければ null。AC の番地を探す一時的な計測 (<see cref="AcProbe"/>) だけが使う</summary>
+    /// <summary>目印 <paramref name="pin"/> (<see cref="PinKey"/>) のチューナーの、開いているデバイス。開いていなければ null。AC のレジスタを探す一時的な計測 (<see cref="AcProbe"/>) だけが使う</summary>
     internal ITuneDevice? DeviceFor(string pin)
     {
         int index;
@@ -973,7 +973,7 @@ public sealed class TunerPool(
 
     /// <summary>
     /// 目印 <paramref name="pin"/> のチューナーを、ほかの利用者が読んでいるか (余韻だけの選局は数えない)。
-    /// AC の番地を探す一時的な計測 (<see cref="AcProbe"/>) が、録画などを取り上げないよう、空くまで待つのに使う
+    /// AC のレジスタを探す一時的な計測 (<see cref="AcProbe"/>) が、録画などを取り上げないよう、空くまで待つのに使う
     /// </summary>
     internal bool InUse(string pin)
     {

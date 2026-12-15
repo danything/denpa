@@ -5,12 +5,12 @@ using System.Text;
 namespace Denpa.Agent;
 
 /*
- * **AC (緊急地震速報) を置く復調器のレジスタを探す、一時的な計測** (docs/tuner-it930x.md「AC の番地を探す一時的な計測」)。
+ * **AC (緊急地震速報) を置く復調器のレジスタを探す、一時的な計測** (docs/tuner-it930x.md「AC のレジスタを探す一時的な計測」)。
  *
  * 環境変数 DENPA_AC_PROBE=<チューナーの device>:<地上波のチャンネル> で動く。CXD2856ER の受信機 1 つを取り合いでいちばん先になる利用者として
  * 取り (ほかの利用者に譲らない)、そのチャンネルに合わせたまま、T のバンクのレジスタを読み続ける。
  * 書くのはバンクの選択 (T の 00) と、TMCC を読むときに値を固める書き込み (T の 01。CXD2856 の仕様書 2.3・5.8) だけ。
- * 探す形は denpa-spec の isdbt-ac/spec.md §5 から。番地が分かったら、この計測は消す。
+ * 探す形は denpa-spec の isdbt-ac/spec.md §5 から。レジスタが分かったら、この計測は消す。
  */
 
 /// <summary>DENPA_AC_PROBE の値 (<c>&lt;device&gt;:&lt;チャンネル&gt;</c>)。device は <c>it930x:4-12.1:4</c> のようにコロンを含むので、最後のコロンで分ける</summary>

@@ -1,7 +1,7 @@
 namespace Denpa.Agent.Tests;
 
 /*
- * AC の番地を探す一時的な計測 (AcProbe.cs) の、写しを調べる処理。形は denpa-spec の isdbt-ac/spec.md §2・§4・§5 から作る
+ * AC のレジスタを探す一時的な計測 (AcProbe.cs) の、写しを調べる処理。形は denpa-spec の isdbt-ac/spec.md §2・§4・§5 から作る
  */
 [TestClass]
 public class AcProbeTests
