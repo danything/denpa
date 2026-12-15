@@ -54,10 +54,9 @@ import {
   services,
   TO_RECORD_STATES,
 } from "#lib/server/schema.js";
-import { seriesName } from "#lib/server/series-heads.js";
+import { seriesGroup } from "#lib/server/series-heads.js";
 import { settings } from "#lib/server/settings.js";
 import { storageNotice } from "#lib/server/storage-watch.js";
-import { sanitizeFileName } from "#lib/server/title.js";
 import { lastTuners } from "#lib/server/tuner.js";
 import { cmRedo, reencodeState } from "#lib/source.js";
 import { REVERSED_COOKIE, storedReversed } from "#lib/timeline.js";
@@ -122,22 +121,15 @@ interface RecordingRow extends Recording {
    * `resume_ms` は元の TS の物差しなので、エンコードしたものの尺とそのまま比べると、捨てた先頭 (v2.37 までに CM を切ったものは切った CM も) のぶん食い違う
    */
   progress: { at: number; length: number } | null;
-  /** 「まとめて表示」でまとめるキーと見出し (`seriesGroup`) */
+  /** 「まとめて表示」でまとめるキーと見出し (`grouping`) */
   group_key: string;
   group_name: string;
 }
 
-/**
- * 「まとめて表示」の単位。**番組名からシリーズ名を決め、ファイル名と同じ寄せ方 (`sanitizeFileName`) でまとめる**
- * (`series-heads.seriesName`)。エンコードしたものを置くフォルダと同じ決め方だが、録画の列 (`recordings.series`) は見ない。
- * 列は録ったときの名前のままなので、あとで学んだ先頭 (`ダークサイドミステリー`) で前に録った回もまとめるため。
- * 見出しに出すのは寄せる前のシリーズ名
- */
-function seriesGroup(name: string): { group_key: string; group_name: string } {
-  const shown = seriesName(name).trim();
-  const key = sanitizeFileName(shown);
-  // 名前が空白だけのときはフォルダ名 (`untitled`) を出す。見出しが「N 本」だけになるため
-  return { group_key: key, group_name: shown === "" ? key : shown };
+/** 「まとめて表示」でまとめるキーと見出し (`series-heads.seriesGroup`。`GET /api/recordings` と同じ) */
+function grouping(name: string): { group_key: string; group_name: string } {
+  const { key, name: shown } = seriesGroup(name);
+  return { group_key: key, group_name: shown };
 }
 
 /**
@@ -160,7 +152,7 @@ interface MissedRow {
   rule_name: string | null;
   /** チューナー不足で落とされたものは理由を持っている。詳細で見せる */
   conflict_reason: string | null;
-  /** 「まとめて表示」でまとめるキーと見出し。録画の行と同じ決め方 (`seriesGroup`) */
+  /** 「まとめて表示」でまとめるキーと見出し。録画の行と同じ決め方 (`grouping`) */
   group_key: string;
   group_name: string;
 }
@@ -181,7 +173,7 @@ interface ReservationRow extends Omit<Reservation, "state"> {
    * ホームの「競合」の絞り込みに入れる
    */
   contends: boolean;
-  /** 「まとめて表示」でまとめるキーと見出し。録画の行と同じ決め方 (`seriesGroup`) */
+  /** 「まとめて表示」でまとめるキーと見出し。録画の行と同じ決め方 (`grouping`) */
   group_key: string;
   group_name: string;
 }
@@ -270,7 +262,7 @@ export function load({ url, cookies }) {
     // まとめて表示のキー。予約はシリーズ名を持たないので、番組名から切り出す (録るときと同じ)
     .map((row) => ({
       ...row,
-      ...seriesGroup(row.name),
+      ...grouping(row.name),
       contends: involved.has(row.id),
     }));
 
@@ -329,7 +321,7 @@ export function load({ url, cookies }) {
       alt_size: row.alt_path === null ? null : fileSize(row.alt_path),
       job_canceling: row.job_id !== null && isCanceling(row.job_id),
       progress: watchProgress(row),
-      ...seriesGroup(row.name),
+      ...grouping(row.name),
     }));
 
   /*
@@ -367,7 +359,7 @@ export function load({ url, cookies }) {
     .limit(100)
     .all()
     // 予約はシリーズ名を持たないので、番組名から切り出す (録るときと同じ)
-    .map((row) => ({ ...row, ...seriesGroup(row.name) }));
+    .map((row) => ({ ...row, ...grouping(row.name) }));
 
   const room = capacity();
 

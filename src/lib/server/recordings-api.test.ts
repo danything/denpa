@@ -92,3 +92,40 @@ describe("録画の一覧の元の TS", () => {
     expect((await tsCodecs()).get(GONE)).toBe("mpeg2");
   });
 });
+
+describe("録画の一覧の番組のまとめ", () => {
+  test("ホームの「まとめて表示」と同じキーと名前で、同じ番組の回は同じキーになる", async () => {
+    const { seriesGroup } = await import("./series-heads");
+    const names = ["[新]でんぱ劇場 第1話[字]", "でんぱ劇場 第2話"];
+    for (const [i, name] of names.entries())
+      orm()
+        .insert(recordings)
+        .values({
+          service_id: TV,
+          name,
+          start_at: 10_000 + i * 1_000,
+          end_at: 10_500 + i * 1_000,
+          ts_path: `/recorded/drama${i}.m2ts`,
+          finished_at: 10_500 + i * 1_000,
+          created_at: 0,
+          updated_at: 0,
+        })
+        .run();
+    const response = await GET({
+      url: new URL("http://denpa.test/api/recordings"),
+    } as Parameters<typeof GET>[0]);
+    const rows = (await response.json()) as {
+      name: string;
+      groupKey: string;
+      groupName: string;
+    }[];
+    const drama = rows.filter((row) => names.includes(row.name));
+    expect(drama).toHaveLength(2);
+    for (const row of drama) {
+      const group = seriesGroup(row.name);
+      expect(row.groupKey).toBe(group.key);
+      expect(row.groupName).toBe(group.name);
+    }
+    expect(drama[0]!.groupKey).toBe(drama[1]!.groupKey);
+  });
+});
