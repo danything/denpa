@@ -124,8 +124,10 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
       });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    // 裏に回ったら、音量を入れ替えて `<audio>` から鳴らす
-    await expect.poll(out).toEqual({ page: 0, stream: 1 });
+    // `<audio>` が鳴り始めて 15 秒 (`SETTLE_MS`) までは、裏に回っても直に鳴らす (#3721)
+    expect(await out()).toEqual({ page: 1, stream: 0 });
+    // 落ち着いたら、音量を入れ替えて `<audio>` から鳴らす
+    await expect.poll(out, { timeout: 20_000 }).toEqual({ page: 0, stream: 1 });
     // 数は 1 秒ごとに書き出される。隠す前のぶんが出そろってから数え始める
     await page.waitForTimeout(1_500);
     const heard = await count("audio");
