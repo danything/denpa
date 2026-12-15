@@ -4,6 +4,7 @@ namespace Denpa.Agent.Tests;
  * DiB8096 (Dib8096.cs)。**期待する並びは仕様書から手で写した** (実装の出力を写して golden にしていない)。
  * 手で計算した値は、その計算をコメントに残す。
  */
+[TestClass]
 public class Dib8096Tests
 {
     private static (Dib8096 Dib, FakeI2c I2c, DibModel Model, FakeTime Time) Make(Action<string>? trace = null, DibMemory? memory = null)
@@ -24,10 +25,10 @@ public class Dib8096Tests
             if (found < 0) throw new InvalidOperationException($"{line} が {at} 行目より後にありません (直前: {string.Join(" ", log.Skip(Math.Max(0, at - 5)).Take(10))})");
             at = found + 1;
         }
-        await Assert.That(at).IsGreaterThan(0);
+        Assert.IsGreaterThan(0, at);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 初期化は仕様書_4_7_と_6_2_の順に書く()
     {
         var (dib, i2c, _, _) = Make();
@@ -54,25 +55,25 @@ public class Dib8096Tests
             "D40=0755",
             "D7=0004", "D8=0400", "D9=0814", "D11=001B",
         ];
-        await Assert.That(string.Join(" ", i2c.Log.Take(expected.Length))).IsEqualTo(string.Join(" ", expected));
+        Assert.AreEqual(string.Join(" ", expected), string.Join(" ", i2c.Log.Take(expected.Length)));
         // 6.2 の後半: 既定値の表の最後 → 903 → 1285 → タイミングの周波数 (20,199,727 = 0x0134392F) → ADC の較正
         await InOrder(i2c.Log, "D338=1461", "D903=0031", "D1285&FFFD|0000", "D29=0134", "D30=392F", "D923=0000", "D924=0308", "D923=0001", "D923=0000", "D565?");
     }
 
-    [Test]
-    public async Task DiB0090_とやり取りする前にゲートを開け_開けっぱなしにする()
+    [TestMethod]
+    public void DiB0090_とやり取りする前にゲートを開け_開けっぱなしにする()
     {
         var (dib, i2c, _, _) = Make();
         dib.Initialize();
         var gate = i2c.Log.IndexOf("D1025=C000");
-        await Assert.That(gate).IsGreaterThan(i2c.Log.IndexOf("D1028=0000", i2c.Log.IndexOf("D565?")));
-        await Assert.That(gate).IsLessThan(i2c.Log.FindIndex(line => line.StartsWith('T')));
+        Assert.IsGreaterThan(i2c.Log.IndexOf("D1028=0000", i2c.Log.IndexOf("D565?")), gate);
+        Assert.IsLessThan(i2c.Log.FindIndex(line => line.StartsWith('T')), gate);
         // ゲートを閉じる書き込み (D[1025] = 0x0100) は初期化の始めの 2 回だけ
-        await Assert.That(i2c.Log.Count(line => line == "D1025=0100")).IsEqualTo(2);
-        await Assert.That(i2c.Log.Skip(gate).Any(line => line == "D1025=0100")).IsFalse();
+        Assert.AreEqual(2, i2c.Log.Count(line => line == "D1025=0100"));
+        Assert.IsFalse(i2c.Log.Skip(gate).Any(line => line == "D1025=0100"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task DiB0090_をリセットし_デジタル部を設定して型番を確かめる()
     {
         var (dib, i2c, _, time) = Make();
@@ -89,13 +90,13 @@ public class Dib8096Tests
             // ヒューズ (6.10): T[0x26] = T[0x28] = 0 → c = 0 → 32、n = 0 → 3、h = 0 → 34
             "T26?", "T28?", "T13=8800", "T02=1A20",
             "T14=0002");
-        await Assert.That(string.Join(",", time.Sleeps.Skip(1).Take(3))).IsEqualTo("10,10,10");
-        await Assert.That(dib.P1g).IsFalse();
-        await Assert.That(dib.TunerVersion).IsEqualTo((byte)0x23);
+        Assert.AreEqual("10,10,10", string.Join(",", time.Sleeps.Skip(1).Take(3)));
+        Assert.IsFalse(dib.P1g);
+        Assert.AreEqual((byte)0x23, dib.TunerVersion);
     }
 
-    [Test]
-    public async Task 対応していない部品なら開かない()
+    [TestMethod]
+    public void 対応していない部品なら開かない()
     {
         var (dib, _, model, _) = Make();
         model.Id = 0x0000;
@@ -104,14 +105,14 @@ public class Dib8096Tests
         (dib, _, model, _) = Make();
         model.Version = 0x8090;  // DiB8096P はレジスタの並びが違う
         var error = Assert.Throws<IOException>(dib.Initialize);
-        await Assert.That(error.Message).Contains("0x8090");
+        Assert.Contains("0x8090", error.Message);
 
         (dib, _, model, _) = Make();
         model.TunerId = 0x0200;  // P1-A/B
         Assert.Throws<IOException>(dib.Initialize);
     }
 
-    [Test]
+    [TestMethod]
     public async Task UHF_27ch_の選局()
     {
         var (dib, i2c, _, _) = Make();
@@ -119,7 +120,7 @@ public class Dib8096Tests
         i2c.Log.Clear();
         // 473,142,857 + 14 × 6,000,000 = 557,142,857 Hz → 557,142 kHz
         var result = dib.Tune(557_142_857);
-        await Assert.That(result).IsEqualTo(DibLock.DataLocked);
+        Assert.AreEqual(DibLock.DataLocked, result);
         await InOrder(i2c.Log,
             // UHF なので GPIO 3 = Low
             "D1029&FFF7|0000", "D1030&FFF7|0000",
@@ -143,7 +144,7 @@ public class Dib8096Tests
             "D1286=0400");
     }
 
-    [Test]
+    [TestMethod]
     public async Task VHF_の_C24_では_GPIO_3_を_High_にして_VHF_の表を使う()
     {
         var (dib, i2c, _, _) = Make();
@@ -151,7 +152,7 @@ public class Dib8096Tests
         i2c.Log.Clear();
         // C24 = 231,142,857 Hz → req = 231,142 - 143 = 230,999 kHz
         var result = dib.Tune(ChannelTable.Parse("C24")!.Frequency);
-        await Assert.That(result).IsEqualTo(DibLock.DataLocked);
+        Assert.AreEqual(DibLock.DataLocked, result);
         await InOrder(i2c.Log,
             "D1029&FFF7|0000", "D1030&FFF7|0008",
             // 通常の表の 380000 の行 (切替 1)。PLL の表の 280000 の行 (VCO のバンド 1・符号 5・分周 12・前置 6)
@@ -161,14 +162,14 @@ public class Dib8096Tests
             "T19=2C9F", "T1C=FFF8", "T24=448F");
     }
 
-    [Test]
+    [TestMethod]
     public async Task CBAND_の_C13_ではソフトの_AGC_を回して外付けのアッテネーターを入れる()
     {
         var (dib, i2c, _, _) = Make();
         dib.Initialize();
         i2c.Log.Clear();
         var result = dib.Tune(ChannelTable.Parse("C13")!.Frequency);
-        await Assert.That(result).IsEqualTo(DibLock.DataLocked);
+        Assert.AreEqual(DibLock.DataLocked, result);
         await InOrder(i2c.Log,
             "D1029&FFF7|0000", "D1030&FFF7|0008",
             // 7.3.9 の始め
@@ -183,31 +184,31 @@ public class Dib8096Tests
             "D108=0000");
     }
 
-    [Test]
-    public async Task CATV_の_C13_から_C63_まで選局できてバンドで切り替えを選ぶ()
+    [TestMethod]
+    public void CATV_の_C13_から_C63_まで選局できてバンドで切り替えを選ぶ()
     {
         var (dib, i2c, model, _) = Make();
         dib.Initialize();
         for (var channel = 13; channel <= 63; channel++)
         {
             var hz = ChannelTable.Parse($"C{channel}")!.Frequency;
-            await Assert.That(dib.Tune(hz)).IsEqualTo(DibLock.DataLocked);
+            Assert.AreEqual(DibLock.DataLocked, dib.Tune(hz));
             // UHF のバンド (250MHz を超える) だけ Low
             var high = (model.Demod[1030] & 0x0008) != 0;
-            await Assert.That(high).IsEqualTo(hz / 1000 <= 250_000);
+            Assert.AreEqual(hz / 1000 <= 250_000, high);
         }
     }
 
-    [Test]
-    public async Task 電波が無ければ失敗の結果を返す()
+    [TestMethod]
+    public void 電波が無ければ失敗の結果を返す()
     {
         var (dib, _, model, _) = Make();
         dib.Initialize();
         model.Signal = false;
-        await Assert.That(dib.Tune(557_142_857)).IsEqualTo(DibLock.Failed);
+        Assert.AreEqual(DibLock.Failed, dib.Tune(557_142_857));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 範囲外の周波数は断る()
     {
         var (dib, _, _, _) = Make();
@@ -216,127 +217,127 @@ public class Dib8096Tests
         await Task.CompletedTask;
     }
 
-    [Test]
-    public async Task LED_のピンは選局をまたいで残る()
+    [TestMethod]
+    public void LED_のピンは選局をまたいで残る()
     {
         var (dib, _, model, _) = Make();
         dib.Initialize();
         dib.Led(true);
         dib.Tune(557_142_857);
         dib.Tune(ChannelTable.Parse("C13")!.Frequency);
-        await Assert.That(model.Demod[1029] & 0x0002).IsEqualTo(0);
-        await Assert.That(model.Demod[1030] & 0x0002).IsEqualTo(2);
+        Assert.AreEqual(0, model.Demod[1029] & 0x0002);
+        Assert.AreEqual(2, model.Demod[1030] & 0x0002);
         dib.Led(false);
-        await Assert.That(model.Demod[1029] & 0x0002).IsEqualTo(2);
+        Assert.AreEqual(2, model.Demod[1029] & 0x0002);
     }
 
-    [Test]
-    public async Task 探索の時間切れに関わる段は_10ms_空け_ダイバーシティは_30ms_を_3_回待つ()
+    [TestMethod]
+    public void 探索の時間切れに関わる段は_10ms_空け_ダイバーシティは_30ms_を_3_回待つ()
     {
         var (dib, _, _, time) = Make();
         dib.Initialize();
         time.Sleeps.Clear();
         dib.Tune(557_142_857);
         // 30 ms はダイバーシティの切り替え (バージョン 0x8002)。選局ごとに 3 回
-        await Assert.That(time.Sleeps.Count(ms => ms == 30)).IsEqualTo(3);
-        await Assert.That(time.Sleeps.Count(ms => ms >= 10)).IsGreaterThan(5);
+        Assert.AreEqual(3, time.Sleeps.Count(ms => ms == 30));
+        Assert.IsGreaterThan(5, time.Sleeps.Count(ms => ms >= 10));
     }
 
-    [Test]
-    public async Task 待ちの丸め上げ()
+    [TestMethod]
+    public void 待ちの丸め上げ()
     {
         // 参考の実装と同じく、0.1 ms 単位の t を floor(10 × (t + 99) / 100) ms。t = 0 でも 9 ms
         var (dib, _, _, time) = Make();
         dib.Initialize();
         time.Sleeps.Clear();
         dib.Tune(557_142_857);
-        await Assert.That(time.Sleeps).Contains(9);
-        await Assert.That(time.Sleeps.Min()).IsGreaterThanOrEqualTo(1);
+        Assert.Contains(9, time.Sleeps);
+        Assert.IsGreaterThanOrEqualTo(1, time.Sleeps.Min());
     }
 
-    [Test]
-    public async Task ロックまでの内訳を出せる()
+    [TestMethod]
+    public void ロックまでの内訳を出せる()
     {
         var lines = new List<string>();
         var (dib, _, _, _) = Make(lines.Add);
         dib.Initialize();
         dib.Tune(557_142_857);
         var line = lines.Single();
-        await Assert.That(line).Contains("DataLocked");
-        await Assert.That(line).Contains("DiB0090 温度");
+        Assert.Contains("DataLocked", line);
+        Assert.Contains("DiB0090 温度", line);
         // DC の較正は開くときに済ませてある
-        await Assert.That(line).DoesNotContain("DC の較正");
-        await Assert.That(line).Contains("AGC の立ち上げ (7.4)");
-        await Assert.That(line).Contains("探索 Step1");
-        await Assert.That(line).Contains("探索 Step10");
+        Assert.DoesNotContain("DC の較正", line);
+        Assert.Contains("AGC の立ち上げ (7.4)", line);
+        Assert.Contains("探索 Step1", line);
+        Assert.Contains("探索 Step10", line);
     }
 
-    [Test]
-    public async Task 前にロックした値を保存して次は探索せずに合わせる()
+    [TestMethod]
+    public void 前にロックした値を保存して次は探索せずに合わせる()
     {
         var (dib, i2c, _, _) = Make(memory: new DibMemory());
         dib.Initialize();
         // DC の較正は開くときに済む
-        await Assert.That(i2c.Log).Contains("T1F=0004");
+        Assert.Contains("T1F=0004", i2c.Log);
 
         i2c.Log.Clear();
-        await Assert.That(dib.Tune(557_142_857)).IsEqualTo(DibLock.DataLocked);
+        Assert.AreEqual(DibLock.DataLocked, dib.Tune(557_142_857));
         // 初めてのチャンネルは FFT を 8K と決めて、ガードだけ探す (D[355] = 3)。FFT の探索 (D[355] = 2) はしない
-        await Assert.That(dib.LastPath).IsEqualTo("既定 (8K) でガードだけ探した");
-        await Assert.That(i2c.Log).Contains("D355=0003");
-        await Assert.That(i2c.Log).DoesNotContain("D355=0002");
-        await Assert.That(i2c.Log).DoesNotContain("T1F=0004");
+        Assert.AreEqual("既定 (8K) でガードだけ探した", dib.LastPath);
+        Assert.Contains("D355=0003", i2c.Log);
+        Assert.DoesNotContain("D355=0002", i2c.Log);
+        Assert.DoesNotContain("T1F=0004", i2c.Log);
 
         i2c.Log.Clear();
-        await Assert.That(dib.Tune(557_142_857)).IsEqualTo(DibLock.DataLocked);
-        await Assert.That(dib.LastPath).IsEqualTo("保存した値で合わせた");
-        await Assert.That(i2c.Log.Any(line => line.StartsWith("D355=", StringComparison.Ordinal))).IsFalse();
+        Assert.AreEqual(DibLock.DataLocked, dib.Tune(557_142_857));
+        Assert.AreEqual("保存した値で合わせた", dib.LastPath);
+        Assert.IsFalse(i2c.Log.Any(line => line.StartsWith("D355=", StringComparison.Ordinal)));
         // 段 3 の共通設定 (探索ではない): 8K = モード 3 → D[0] の上 3 ビットが 3 (下は差動のセグメントのマスク)
-        await Assert.That(i2c.Log.Any(line => line.StartsWith("D0=6", StringComparison.Ordinal) || line.StartsWith("D0=7", StringComparison.Ordinal))).IsTrue();
+        Assert.IsTrue(i2c.Log.Any(line => line.StartsWith("D0=6", StringComparison.Ordinal) || line.StartsWith("D0=7", StringComparison.Ordinal)));
     }
 
-    [Test]
-    public async Task TMCC_の同期が揃わなくても段_3_で書いた値を保存する()
+    [TestMethod]
+    public void TMCC_の同期が揃わなくても段_3_で書いた値を保存する()
     {
         var (dib, _, model, _) = Make(memory: new DibMemory());
         model.Tmcc = false;
         dib.Initialize();
         dib.Tune(557_142_857);
-        await Assert.That(dib.LastPath).IsEqualTo("既定 (8K) でガードだけ探した");
-        await Assert.That(dib.Tune(557_142_857)).IsEqualTo(DibLock.DataLocked);
-        await Assert.That(dib.LastPath).IsEqualTo("保存した値で合わせた");
+        Assert.AreEqual("既定 (8K) でガードだけ探した", dib.LastPath);
+        Assert.AreEqual(DibLock.DataLocked, dib.Tune(557_142_857));
+        Assert.AreEqual("保存した値で合わせた", dib.LastPath);
     }
 
-    [Test]
-    public async Task 保存した値で合わなければ探索に戻る()
+    [TestMethod]
+    public void 保存した値で合わなければ探索に戻る()
     {
         var memory = new DibMemory();
         var (dib, _, model, _) = Make(memory: memory);
         dib.Initialize();
         dib.Tune(557_142_857);
         model.Signal = false;
-        await Assert.That(dib.Tune(557_142_857)).IsEqualTo(DibLock.Failed);
-        await Assert.That(dib.LastPath).IsEqualTo("保存した値で合わず探索した");
-        await Assert.That(memory.Channels.Count).IsEqualTo(0);
+        Assert.AreEqual(DibLock.Failed, dib.Tune(557_142_857));
+        Assert.AreEqual("保存した値で合わず探索した", dib.LastPath);
+        Assert.AreEqual(0, memory.Channels.Count);
     }
 
-    [Test]
-    public async Task PLL_の倍率()
+    [TestMethod]
+    public void PLL_の倍率()
     {
-        await Assert.That(Dib8096.PllRatio(557_142)).IsEqualTo(17);
+        Assert.AreEqual(17, Dib8096.PllRatio(557_142));
         // x = 473,142 × 256 / 1000 = 121,124。17: 3264 → 356、18: 3456 → 164、19: 3648 → 740、20: 3840 → 2084 → 1756 (いちばん大きい)
-        await Assert.That(Dib8096.PllRatio(473_142)).IsEqualTo(20);
+        Assert.AreEqual(20, Dib8096.PllRatio(473_142));
     }
 
-    [Test]
-    public async Task 信号の強さと_C_N()
+    [TestMethod]
+    public void 信号の強さと_C_N()
     {
-        await Assert.That(Dib8096.Strength(60000)).IsEqualTo(-22.5);
-        await Assert.That(Dib8096.Strength(42010)).IsEqualTo(-51.0);
+        Assert.AreEqual(-22.5, Dib8096.Strength(60000));
+        Assert.AreEqual(-51.0, Dib8096.Strength(42010));
         // 51356 と 51112 の真ん中くらい: 100000 + (51234 - 51112) × 1000 / 244 = 100500
-        await Assert.That(Dib8096.Strength(51234)).IsEqualTo(-30.5);
+        Assert.AreEqual(-30.5, Dib8096.Strength(51234));
         // N = 1 << 16、S = 100 << 16 → snr >> 16 = 100 → 20 dB
-        await Assert.That(Dib8096.CarrierToNoise(1 << 6, 100 << 6)).IsEqualTo(20.0);
-        await Assert.That(Dib8096.CarrierToNoise(0, 100 << 6)).IsNull();
+        Assert.AreEqual(20.0, Dib8096.CarrierToNoise(1 << 6, 100 << 6));
+        Assert.IsNull(Dib8096.CarrierToNoise(0, 100 << 6));
     }
 }

@@ -1,0 +1,4 @@
+# MSTest 5.0 に備えて、時間切れは協調的な取り消しにし、テストの中の待ちには TestContext.CancellationToken を渡す
+[*.cs]
+dotnet_diagnostic.MSTEST0045.severity = warning
+dotnet_diagnostic.MSTEST0049.severity = warning

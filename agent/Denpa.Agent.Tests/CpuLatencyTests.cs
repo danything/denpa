@@ -1,29 +1,30 @@
 namespace Denpa.Agent.Tests;
 
-[NotInParallel(nameof(CpuLatencyTests))]
+[DoNotParallelize]
+[TestClass]
 public class CpuLatencyTests
 {
-    [Test]
+    [TestMethod]
     public async Task 機材が_2_台あれば_両方が要求を取り下げるまで_10_マイクロ秒の上限を保つ()
     {
         var path = Path.Combine(Path.GetTempPath(), $"denpa-cpu-latency-{Guid.NewGuid():N}");
-        await File.WriteAllBytesAsync(path, new byte[4]);
+        await File.WriteAllBytesAsync(path, new byte[4], TestContext.CancellationToken);
         CpuLatency.Path = path;
         try
         {
             CpuLatency.Acquire();
-            await Assert.That(CpuLatency.Active).IsTrue();
+            Assert.IsTrue(CpuLatency.Active);
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
                 var value = new byte[4];
                 stream.ReadExactly(value);
-                await Assert.That(BitConverter.ToInt32(value)).IsEqualTo(10);
+                Assert.AreEqual(10, BitConverter.ToInt32(value));
             }
             CpuLatency.Acquire();
             CpuLatency.Release();
-            await Assert.That(CpuLatency.Active).IsTrue();
+            Assert.IsTrue(CpuLatency.Active);
             CpuLatency.Release();
-            await Assert.That(CpuLatency.Active).IsFalse();
+            Assert.IsFalse(CpuLatency.Active);
         }
         finally
         {
@@ -32,7 +33,7 @@ public class CpuLatencyTests
         }
     }
 
-    [Test]
+    [TestMethod]
     public async Task デバイスが無くても受信を続け_次の受信で要求し直す()
     {
         var path = Path.Combine(Path.GetTempPath(), $"denpa-missing-{Guid.NewGuid():N}");
@@ -40,14 +41,14 @@ public class CpuLatencyTests
         try
         {
             CpuLatency.Acquire();
-            await Assert.That(CpuLatency.Active).IsFalse();
-            await File.WriteAllBytesAsync(path, new byte[4]);
+            Assert.IsFalse(CpuLatency.Active);
+            await File.WriteAllBytesAsync(path, new byte[4], TestContext.CancellationToken);
             CpuLatency.Acquire();
-            await Assert.That(CpuLatency.Active).IsFalse();
+            Assert.IsFalse(CpuLatency.Active);
             CpuLatency.Release();
             CpuLatency.Release();
             CpuLatency.Acquire();
-            await Assert.That(CpuLatency.Active).IsTrue();
+            Assert.IsTrue(CpuLatency.Active);
             CpuLatency.Release();
         }
         finally
@@ -56,4 +57,6 @@ public class CpuLatencyTests
             File.Delete(path);
         }
     }
+
+    public TestContext TestContext { get; set; }
 }

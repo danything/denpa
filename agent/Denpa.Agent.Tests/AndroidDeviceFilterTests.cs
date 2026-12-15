@@ -9,6 +9,7 @@ namespace Denpa.Agent.Tests;
  * 見ること: エージェントが USB を直に持つ機材 (WinUsbTargets。--usb-ids と同じ) と asicen-userland に渡す機材 (AsicenUserland.UsbIds。
  * ファームウェア待ちと、流し込んだあとの ID) を合わせたものと、ちょうど同じ ID が並ぶ / CCID のクラス (11) がある
  */
+[TestClass]
 public class AndroidDeviceFilterTests
 {
     private static XDocument Load()
@@ -23,8 +24,8 @@ public class AndroidDeviceFilterTests
         ? int.Parse(text[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture)
         : int.Parse(text, CultureInfo.InvariantCulture);
 
-    [Test]
-    public async Task USB_を直に持つ機材と_asicen_userland_に渡す機材とちょうど同じ_ID_が並ぶ()
+    [TestMethod]
+    public void USB_を直に持つ機材と_asicen_userland_に渡す機材とちょうど同じ_ID_が並ぶ()
     {
         var written = Load().Root!.Elements("usb-device")
             .Where(entry => entry.Attribute("vendor-id") is not null)
@@ -34,18 +35,18 @@ public class AndroidDeviceFilterTests
             .Concat(AsicenUserland.UsbIds.Select(id => (id.Vendor, id.Product)))
             .Distinct().ToList();
         // ファームウェア待ちと、流し込んだあとにつながり直した ID の両方 (どちらでも許可を求める)
-        await Assert.That(written).Contains((0x1738, 0x5211));
-        await Assert.That(written).Contains((0x0b06, 0x0005));
-        await Assert.That(written.Distinct().Count()).IsEqualTo(written.Count);
-        await Assert.That(written.Except(targets).ToList()).IsEmpty();
-        await Assert.That(targets.Except(written).ToList()).IsEmpty();
+        Assert.Contains((0x1738, 0x5211), written);
+        Assert.Contains((0x0b06, 0x0005), written);
+        Assert.AreEqual(written.Count, written.Distinct().Count());
+        Assert.IsEmpty(written.Except(targets).ToList());
+        Assert.IsEmpty(targets.Except(written).ToList());
     }
 
-    [Test]
-    public async Task USB_の_CCID_のカードリーダーはクラスで選ぶ()
+    [TestMethod]
+    public void USB_の_CCID_のカードリーダーはクラスで選ぶ()
     {
         var classes = Load().Root!.Elements("usb-device")
             .Select(entry => (string?)entry.Attribute("class")).OfType<string>().Select(Number).ToList();
-        await Assert.That(classes).IsEquivalentTo([0x0B]);
+        Assert.AreSequenceEqual([0x0B], classes, SequenceOrder.InAnyOrder);
     }
 }

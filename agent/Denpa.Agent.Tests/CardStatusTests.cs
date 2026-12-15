@@ -8,6 +8,7 @@ namespace Denpa.Agent.Tests;
  * 本物のリーダーは無い。INT と IDI に応答する接続を置き、**使っているリーダーを
  * 開き直さない**ことと、予備・カードなし・壊れたリーダーがそれぞれの行になることを確かめる。
  */
+[TestClass]
 public class CardStatusTests
 {
     // カードの番号は必ず架空のものにする (本物のカードの番号を載せない)
@@ -43,8 +44,8 @@ public class CardStatusTests
 
     private static CardLinkCandidate Failing(string name, Exception error) => new(name, () => throw error);
 
-    [Test]
-    public async Task 使っているリーダーは開かず予備だけ確かめる()
+    [TestMethod]
+    public void 使っているリーダーは開かず予備だけ確かめる()
     {
         CardLinkCandidate[] found =
         [
@@ -57,77 +58,75 @@ public class CardStatusTests
         var survey = Card.Local(() => Using, () => "Gemplus (usb 4-11)", () => found, TimeSpan.FromSeconds(5));
         var report = Card.Report(survey, ["PT3-T1", "PT3-S1"]);
 
-        await Assert.That(report["ok"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(report["message"]!.GetValue<string>()).IsEqualTo("");
-        await Assert.That(report["source"]!.GetValue<string>()).IsEqualTo("local");
+        Assert.IsTrue(report["ok"]!.GetValue<bool>());
+        Assert.AreEqual("", report["message"]!.GetValue<string>());
+        Assert.AreEqual("local", report["source"]!.GetValue<string>());
 
         var rows = report["readers"]!.AsArray();
         // 並びは見つけた順のまま
-        await Assert.That(rows.Select(row => row!["name"]!.GetValue<string>()).ToArray())
-            .IsEquivalentTo(found.Select(candidate => candidate.Name).ToArray());
+        Assert.AreSequenceEqual(found.Select(candidate => candidate.Name).ToArray(), rows.Select(row => row!["name"]!.GetValue<string>()).ToArray(), SequenceOrder.InAnyOrder);
 
         var standby = rows[0]!;
-        await Assert.That(standby["card"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(standby["active"]!.GetValue<bool>()).IsFalse();
-        await Assert.That(standby["ids"]![0]!.GetValue<string>()).IsEqualTo("0000000000000001");
-        await Assert.That(standby["tuners"]!.AsArray().Count).IsEqualTo(0);
+        Assert.IsTrue(standby["card"]!.GetValue<bool>());
+        Assert.IsFalse(standby["active"]!.GetValue<bool>());
+        Assert.AreEqual("0000000000000001", standby["ids"]![0]!.GetValue<string>());
+        Assert.AreEqual(0, standby["tuners"]!.AsArray().Count);
 
         var active = rows[1]!;
-        await Assert.That(active["active"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(active["ids"]![0]!.GetValue<string>()).IsEqualTo("0000001234567890");
-        await Assert.That(active["tuners"]!.AsArray().Select(name => name!.GetValue<string>()).ToArray())
-            .IsEquivalentTo(new[] { "PT3-T1", "PT3-S1" });
-        await Assert.That(active.AsObject().ContainsKey("error")).IsFalse();
+        Assert.IsTrue(active["active"]!.GetValue<bool>());
+        Assert.AreEqual("0000001234567890", active["ids"]![0]!.GetValue<string>());
+        Assert.AreSequenceEqual(new[] { "PT3-T1", "PT3-S1" }, active["tuners"]!.AsArray().Select(name => name!.GetValue<string>()).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.IsFalse(active.AsObject().ContainsKey("error"));
 
         // 挿さっていないだけなら「エラー」にしない
         var empty = rows[2]!;
-        await Assert.That(empty["card"]!.GetValue<bool>()).IsFalse();
-        await Assert.That(empty.AsObject().ContainsKey("error")).IsFalse();
+        Assert.IsFalse(empty["card"]!.GetValue<bool>());
+        Assert.IsFalse(empty.AsObject().ContainsKey("error"));
 
         var broken = rows[3]!;
-        await Assert.That(broken["card"]!.GetValue<bool>()).IsFalse();
-        await Assert.That(broken["error"]!.GetValue<string>()).IsEqualTo("別のプロセスがリーダーを使っています");
+        Assert.IsFalse(broken["card"]!.GetValue<bool>());
+        Assert.AreEqual("別のプロセスがリーダーを使っています", broken["error"]!.GetValue<string>());
     }
 
-    [Test]
-    public async Task リーダーが無ければそう返す()
+    [TestMethod]
+    public void リーダーが無ければそう返す()
     {
         var survey = Card.Local(
             () => throw new IOException("カードリーダーが見つかりません"), () => "", () => [], TimeSpan.FromSeconds(5));
         var report = Card.Report(survey, []);
-        await Assert.That(report["ok"]!.GetValue<bool>()).IsFalse();
-        await Assert.That(report["message"]!.GetValue<string>()).IsEqualTo("カードリーダーが見つかりません");
-        await Assert.That(report["readers"]!.AsArray().Count).IsEqualTo(0);
+        Assert.IsFalse(report["ok"]!.GetValue<bool>());
+        Assert.AreEqual("カードリーダーが見つかりません", report["message"]!.GetValue<string>());
+        Assert.AreEqual(0, report["readers"]!.AsArray().Count);
     }
 
-    [Test]
-    public async Task どこにも挿さっていなければそう返す()
+    [TestMethod]
+    public void どこにも挿さっていなければそう返す()
     {
         CardLinkCandidate[] found = [Failing("空 (usb 1-2)", new CardAbsentException("挿さっていません"))];
         var survey = Card.Local(
             () => throw new CardsUnreadableException([new("空 (usb 1-2)", "空 (usb 1-2) にカードが挿さっていません", true)]),
             () => "", () => found, TimeSpan.FromSeconds(5));
-        await Assert.That(survey.Ok).IsFalse();
-        await Assert.That(survey.Message).IsEqualTo("どのカードリーダーにもカードが挿さっていません");
+        Assert.IsFalse(survey.Ok);
+        Assert.AreEqual("どのカードリーダーにもカードが挿さっていません", survey.Message);
     }
 
-    [Test]
-    public async Task 読めないカードしか無ければ理由は表に出す()
+    [TestMethod]
+    public void 読めないカードしか無ければ理由は表に出す()
     {
         CardLinkCandidate[] found = [Failing("壊れた (usb 1-3)", new IOException("INT を断られました"))];
         var survey = Card.Local(
             () => throw new CardsUnreadableException([new("壊れた (usb 1-3)", "INT を断られました", false)]),
             () => "", () => found, TimeSpan.FromSeconds(5));
-        await Assert.That(survey.Message).IsEqualTo("どのカードリーダーでもカードを読めません");
-        await Assert.That(survey.Readers[0].Error).IsEqualTo("INT を断られました");
+        Assert.AreEqual("どのカードリーダーでもカードを読めません", survey.Message);
+        Assert.AreEqual("INT を断られました", survey.Readers[0].Error);
     }
 
     /// <summary>
     /// **INT が通らないときはリーダーを開かない。** 予備のリーダーを確かめている間は繋ぎ直しがリーダーを開けず、
     /// 画面を開くたびにそれが続いて、カードが二度と読めなくなった (実機)
     /// </summary>
-    [Test]
-    public async Task INT_が通らないときはリーダーを開かない()
+    [TestMethod]
+    public void INT_が通らないときはリーダーを開かない()
     {
         var opened = 0;
         CardLinkCandidate[] found = [new("Gemplus (usb 4-11)", () =>
@@ -138,19 +137,19 @@ public class CardStatusTests
         var survey = Card.Local(
             () => throw new CardsUnreadableException([new("Gemplus (usb 4-11)", "リーダーが応答しません", false)]),
             () => "", () => found, TimeSpan.FromSeconds(5));
-        await Assert.That(opened).IsEqualTo(0);
-        await Assert.That(survey.Readers[0].Error).IsEqualTo("リーダーが応答しません");
+        Assert.AreEqual(0, opened);
+        Assert.AreEqual("リーダーが応答しません", survey.Readers[0].Error);
     }
 
-    [Test]
-    public async Task 固まったリーダーは待たずにその行だけ理由を出す()
+    [TestMethod]
+    public void 固まったリーダーは待たずにその行だけ理由を出す()
     {
         using var release = new ManualResetEventSlim();
         CardLinkCandidate[] found =
         [
             new("固まった (usb 2-1)", () =>
             {
-                release.Wait();
+                release.Wait(TestContext.CancellationToken);
                 throw new IOException("遅れて断りました");
             }),
             Present("予備 (usb 2-2)", 7),
@@ -160,27 +159,28 @@ public class CardStatusTests
         var survey = Card.Local(() => Using, () => "使っている", () => found, TimeSpan.FromMilliseconds(300));
         release.Set();
 
-        await Assert.That(clock.Elapsed).IsLessThan(TimeSpan.FromSeconds(2));
+        Assert.IsLessThan(TimeSpan.FromSeconds(2), clock.Elapsed);
         // 使っているものは探し直しに出なくても出す
-        await Assert.That(survey.Readers.Select(reader => reader.Name).ToArray())
-            .IsEquivalentTo(new[] { "使っている", "固まった (usb 2-1)", "予備 (usb 2-2)" });
-        await Assert.That(survey.Readers[1].Error).Contains("応答しません");
-        await Assert.That(survey.Readers[2].Card).IsTrue();
+        Assert.AreSequenceEqual(new[] { "使っている", "固まった (usb 2-1)", "予備 (usb 2-2)" }, survey.Readers.Select(reader => reader.Name).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.Contains("応答しません", survey.Readers[1].Error!);
+        Assert.IsTrue(survey.Readers[2].Card);
     }
 
-    [Test]
-    public async Task 配る側から受け取っているときはその相手と番号を返す()
+    [TestMethod]
+    public void 配る側から受け取っているときはその相手と番号を返す()
     {
         var report = Card.Report(Card.Remote("http://card:25253", () => Using), ["PT3-T1"]);
-        await Assert.That(report["source"]!.GetValue<string>()).IsEqualTo("remote");
-        await Assert.That(report["remote"]!.GetValue<string>()).IsEqualTo("http://card:25253");
-        await Assert.That(report["ok"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(report["ids"]![0]!.GetValue<string>()).IsEqualTo("0000001234567890");
-        await Assert.That(report["tuners"]![0]!.GetValue<string>()).IsEqualTo("PT3-T1");
-        await Assert.That(report["readers"]!.AsArray().Count).IsEqualTo(0);
+        Assert.AreEqual("remote", report["source"]!.GetValue<string>());
+        Assert.AreEqual("http://card:25253", report["remote"]!.GetValue<string>());
+        Assert.IsTrue(report["ok"]!.GetValue<bool>());
+        Assert.AreEqual("0000001234567890", report["ids"]![0]!.GetValue<string>());
+        Assert.AreEqual("PT3-T1", report["tuners"]![0]!.GetValue<string>());
+        Assert.AreEqual(0, report["readers"]!.AsArray().Count);
 
         var down = Card.Remote("http://card:25253", () => throw new IOException("鍵を配る拠点からカードの情報を受け取れません (503)"));
-        await Assert.That(down.Ok).IsFalse();
-        await Assert.That(down.Message).Contains("503");
+        Assert.IsFalse(down.Ok);
+        Assert.Contains("503", down.Message);
     }
+
+    public TestContext TestContext { get; set; }
 }

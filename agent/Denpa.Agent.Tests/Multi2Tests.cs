@@ -7,6 +7,7 @@ namespace Denpa.Agent.Tests;
  * 同じように復号できること**が肝心なので、仕様書から作った値ではなくこちらと比べる。
  * 鍵と中身はでたらめ (固定の種の LCG) で、意味は無い。
  */
+[TestClass]
 public class Multi2Tests
 {
     private const string System = "dc0465aa1fad1d5adae5ac1b1e5f1370796cfd10ff19af601d04acb41d022b46";
@@ -53,50 +54,49 @@ public class Multi2Tests
         return Convert.ToHexString(data).ToLowerInvariant();
     }
 
-    [Test]
+    [TestMethod]
     public async Task 偶数の鍵で_1_パケットぶん復号できる() =>
-        await Assert.That(Decrypt(even: true, 184)).IsEqualTo(EvenDecrypted);
+        Assert.AreEqual(EvenDecrypted, Decrypt(even: true, 184));
 
-    [Test]
+    [TestMethod]
     public async Task 奇数の鍵で_1_パケットぶん復号できる() =>
-        await Assert.That(Decrypt(even: false, 184)).IsEqualTo(OddDecrypted);
+        Assert.AreEqual(OddDecrypted, Decrypt(even: false, 184));
 
     /// <summary>
     /// 8 バイトに満たない尻尾は OFB。**尻尾の前までは CBC の結果と同じ**で、
     /// 尻尾だけが違う値になる
     /// </summary>
-    [Test]
-    public async Task 半端な尻尾は_OFB_で復号する()
+    [TestMethod]
+    public void 半端な尻尾は_OFB_で復号する()
     {
-        await Assert.That(Decrypt(even: true, 183)).IsEqualTo(EvenDecrypted[..352] + "0d1edd8466823f");
-        await Assert.That(Decrypt(even: false, 183)).IsEqualTo(OddDecrypted[..352] + "3f9f4389a742a6");
+        Assert.AreEqual(EvenDecrypted[..352] + "0d1edd8466823f", Decrypt(even: true, 183));
+        Assert.AreEqual(OddDecrypted[..352] + "3f9f4389a742a6", Decrypt(even: false, 183));
     }
 
     /// <summary>丸ごとのブロックが 1 つも無いと、CBC の初期値を暗号化して XOR するだけ</summary>
-    [Test]
-    public async Task 短い中身も復号できる()
+    [TestMethod]
+    public void 短い中身も復号できる()
     {
-        await Assert.That(Decrypt(even: true, 8)).IsEqualTo(EvenDecrypted[..16]);
-        await Assert.That(Decrypt(even: true, 5)).IsEqualTo("0e577d185d");
-        await Assert.That(Decrypt(even: false, 5)).IsEqualTo("0c10a3f70e");
+        Assert.AreEqual(EvenDecrypted[..16], Decrypt(even: true, 8));
+        Assert.AreEqual("0e577d185d", Decrypt(even: true, 5));
+        Assert.AreEqual("0c10a3f70e", Decrypt(even: false, 5));
     }
 
-    [Test]
-    public async Task 暗号化する向きも同じ値になる()
+    [TestMethod]
+    public void 暗号化する向きも同じ値になる()
     {
         var data = Convert.FromHexString(Data);
         Cipher().Encrypt(even: true, data);
-        await Assert.That(Convert.ToHexString(data).ToLowerInvariant()).IsEqualTo(EvenEncrypted);
+        Assert.AreEqual(EvenEncrypted, Convert.ToHexString(data).ToLowerInvariant());
 
         var tail = Convert.FromHexString(Data)[..183];
         Cipher().Encrypt(even: true, tail);
-        await Assert.That(Convert.ToHexString(tail).ToLowerInvariant())
-            .IsEqualTo(EvenEncrypted[..352] + "5e7511322ca057");
+        Assert.AreEqual(EvenEncrypted[..352] + "5e7511322ca057", Convert.ToHexString(tail).ToLowerInvariant());
     }
 
     /// <summary>SIMD で並べる経路と 1 つずつの経路の境目 (長さ) を跨いでも、暗号化して復号すれば戻る</summary>
-    [Test]
-    public async Task どの長さでも暗号化して復号すれば戻る()
+    [TestMethod]
+    public void どの長さでも暗号化して復号すれば戻る()
     {
         var cipher = Cipher();
         var random = new Random(7);
@@ -109,17 +109,17 @@ public class Multi2Tests
             cipher.Decrypt(even: length % 2 == 0, data);
             if (!data.AsSpan().SequenceEqual(plain))
             {
-                await Assert.That(length).IsEqualTo(-1);
+                Assert.AreEqual(-1, length);
             }
         }
     }
 
-    [Test]
-    public async Task 鍵を捨てたら入っていないことになる()
+    [TestMethod]
+    public void 鍵を捨てたら入っていないことになる()
     {
         var cipher = Cipher();
-        await Assert.That(cipher.HasKeys).IsTrue();
+        Assert.IsTrue(cipher.HasKeys);
         cipher.Clear();
-        await Assert.That(cipher.HasKeys).IsFalse();
+        Assert.IsFalse(cipher.HasKeys);
     }
 }

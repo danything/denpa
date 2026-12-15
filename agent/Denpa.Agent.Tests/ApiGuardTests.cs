@@ -6,10 +6,11 @@ namespace Denpa.Agent.Tests;
  * - 後から復号する (/denpa/decode) ときは、もうあるファイルを上書きしない。
  *   復号できなかったら、その復号で作った書きかけを消す (やり直しが「もうあります」で断られないように)
  */
+[TestClass]
 public class ApiGuardTests
 {
-    [Test]
-    public async Task 復号の書き出し先がもうあれば上書きしない()
+    [TestMethod]
+    public void 復号の書き出し先がもうあれば上書きしない()
     {
         var root = Path.Combine(Path.GetTempPath(), $"denpa-decode-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -19,11 +20,11 @@ public class ApiGuardTests
             var kept = Path.Combine(root, "kept.ts");
             File.WriteAllText(kept, "録画");
 
-            var result = Scramble.Decode(root, "in.ts", "kept.ts");
+            var result = Scramble.Decode(root, "in.ts", "kept.ts", TestContext.CancellationToken);
 
-            await Assert.That(result["ok"]!.GetValue<bool>()).IsFalse();
-            await Assert.That(result["error"]!.GetValue<string>()).Contains("もうあります");
-            await Assert.That(File.ReadAllText(kept)).IsEqualTo("録画");
+            Assert.IsFalse(result["ok"]!.GetValue<bool>());
+            Assert.Contains("もうあります", result["error"]!.GetValue<string>());
+            Assert.AreEqual("録画", File.ReadAllText(kept));
         }
         finally
         {
@@ -31,8 +32,8 @@ public class ApiGuardTests
         }
     }
 
-    [Test]
-    public async Task 復号できなければ書きかけを残さない()
+    [TestMethod]
+    public void 復号できなければ書きかけを残さない()
     {
         var root = Path.Combine(Path.GetTempPath(), $"denpa-decode-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -49,11 +50,11 @@ public class ApiGuardTests
             }
             File.WriteAllBytes(Path.Combine(root, "in.ts"), packets);
 
-            var result = Scramble.Decode(root, "in.ts", "out.ts");
+            var result = Scramble.Decode(root, "in.ts", "out.ts", TestContext.CancellationToken);
 
-            await Assert.That(result["ok"]!.GetValue<bool>()).IsFalse();
-            await Assert.That(result["error"]!.GetValue<string>()).Contains("スクランブルのまま");
-            await Assert.That(File.Exists(Path.Combine(root, "out.ts"))).IsFalse();
+            Assert.IsFalse(result["ok"]!.GetValue<bool>());
+            Assert.Contains("スクランブルのまま", result["error"]!.GetValue<string>());
+            Assert.IsFalse(File.Exists(Path.Combine(root, "out.ts")));
         }
         finally
         {
@@ -65,8 +66,8 @@ public class ApiGuardTests
     /// **残ったものは全部のパケットと比べる。** 先頭の数秒だけがスクランブルされたまま録れた TS (#3431) は、残りが復号できていれば
     /// 断らない。復号したパケットと比べていた頃は、先頭で少し残っただけで断り、再エンコードしても毎回失敗していた
     /// </summary>
-    [Test]
-    public async Task 先頭だけ少し残っても_全部の_1_パーセント以下なら断らない()
+    [TestMethod]
+    public void 先頭だけ少し残っても_全部の_1_パーセント以下なら断らない()
     {
         var root = Path.Combine(Path.GetTempPath(), $"denpa-decode-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -75,10 +76,10 @@ public class ApiGuardTests
             // 先頭の 10 個はスクランブルされたまま (鍵を受け取れない)、残りの 2000 個は復号できている
             File.WriteAllBytes(Path.Combine(root, "in.ts"), Packets(10, 2000));
 
-            var result = Scramble.Decode(root, "in.ts", "out.ts");
+            var result = Scramble.Decode(root, "in.ts", "out.ts", TestContext.CancellationToken);
 
-            await Assert.That(result["ok"]!.GetValue<bool>()).IsTrue();
-            await Assert.That(new FileInfo(Path.Combine(root, "out.ts")).Length).IsEqualTo(188L * 2010);
+            Assert.IsTrue(result["ok"]!.GetValue<bool>());
+            Assert.AreEqual(188L * 2010, new FileInfo(Path.Combine(root, "out.ts")).Length);
         }
         finally
         {
@@ -87,8 +88,8 @@ public class ApiGuardTests
     }
 
     /// <summary>denpa がリクエストを切ったら、読むのをやめて書きかけを消す (やり直した復号と同じファイルを取り合わない)</summary>
-    [Test]
-    public async Task リクエストが切れたら書きかけを残さない()
+    [TestMethod]
+    public void リクエストが切れたら書きかけを残さない()
     {
         var root = Path.Combine(Path.GetTempPath(), $"denpa-decode-{Guid.NewGuid():N}");
         Directory.CreateDirectory(root);
@@ -98,8 +99,8 @@ public class ApiGuardTests
 
             var result = Scramble.Decode(root, "in.ts", "out.ts", new CancellationToken(canceled: true));
 
-            await Assert.That(result["ok"]!.GetValue<bool>()).IsFalse();
-            await Assert.That(File.Exists(Path.Combine(root, "out.ts"))).IsFalse();
+            Assert.IsFalse(result["ok"]!.GetValue<bool>());
+            Assert.IsFalse(File.Exists(Path.Combine(root, "out.ts")));
         }
         finally
         {
@@ -121,4 +122,6 @@ public class ApiGuardTests
         }
         return packets;
     }
+
+    public TestContext TestContext { get; set; }
 }

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
-using TUnit.Core.Enums;
 
 namespace Denpa.Agent.Tests;
 
@@ -18,9 +17,12 @@ namespace Denpa.Agent.Tests;
  * そのまま試せる。
  */
 // libc の pipe で作る読み出し側 (poll で待つ方式)。Pipe で受ける方式は下の DeviceStreamPipedTests
-[ExcludeOn(OS.Windows)]
+[OSCondition(ConditionMode.Exclude, OperatingSystems.Windows)]
+[TestClass]
 public partial class DeviceStreamTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     [LibraryImport("libc", EntryPoint = "pipe", SetLastError = true)]
     private static partial int Pipe(Span<int> fds);
 
@@ -34,8 +36,8 @@ public partial class DeviceStreamTests
             new SafeFileHandle(fds[1], ownsHandle: true));
     }
 
-    [Test]
-    public async Task 抜けるよう指示されれば_何も来なくても戻る()
+    [TestMethod]
+    public void 抜けるよう指示されれば_何も来なくても戻る()
     {
         var (stream, write) = Silent();
         using (stream)
@@ -47,8 +49,8 @@ public partial class DeviceStreamTests
             var read = stream.Read(buffer, 0, buffer.Length, () => true);
             clock.Stop();
 
-            await Assert.That(read).IsEqualTo(0);
-            await Assert.That(clock.ElapsedMilliseconds < 1000).IsTrue().Because($"{clock.ElapsedMilliseconds} ms 掛かった");
+            Assert.AreEqual(0, read);
+            Assert.IsTrue(clock.ElapsedMilliseconds < 1000, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
         }
     }
 
@@ -56,7 +58,7 @@ public partial class DeviceStreamTests
      * **止めたあとは、読みかけが戻るまでだけ待つ** (`WaitReaders`)。局替えのたびに
      * 固定で 300 ms 待っていたのを、読む側がいなければ待たないようにした
      */
-    [Test]
+    [TestMethod]
     public async Task 読んでいる処理がなければ待たず_あれば戻るまで待つ()
     {
         var (stream, write) = Silent();
@@ -66,7 +68,7 @@ public partial class DeviceStreamTests
             stream.Stop();
             var idle = Stopwatch.StartNew();
             stream.WaitReaders(TimeSpan.FromSeconds(2));
-            await Assert.That(idle.ElapsedMilliseconds < 50).IsTrue().Because($"{idle.ElapsedMilliseconds} ms 待った");
+            Assert.IsTrue(idle.ElapsedMilliseconds < 50, message: $"{idle.ElapsedMilliseconds} ms 待った");
         }
 
         (stream, write) = Silent();
@@ -83,14 +85,14 @@ public partial class DeviceStreamTests
              * すぐ戻って落ちた (CI)
              */
             var entering = Stopwatch.StartNew();
-            while (stream.Readers == 0 && entering.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(5);
-            await Assert.That(stream.Readers).IsEqualTo(1);
+            while (stream.Readers == 0 && entering.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(5, TestContext.CancellationToken);
+            Assert.AreEqual(1, stream.Readers);
             stream.Stop();
             stream.WaitReaders(TimeSpan.FromSeconds(2));
             // poll は 0.2 秒ごとに起きるので、待ち終えた時点で読む側は戻っている。
             // タスクが「終わった」になるのはその少し後なので、見るのは中にいる数
-            await Assert.That(stream.Readers).IsEqualTo(0);
-            await Assert.That(await reading.WaitAsync(TimeSpan.FromSeconds(1))).IsEqualTo(0);
+            Assert.AreEqual(0, stream.Readers);
+            Assert.AreEqual(0, await reading.WaitAsync(TimeSpan.FromSeconds(1), TestContext.CancellationToken));
         }
     }
 
@@ -100,7 +102,7 @@ public partial class DeviceStreamTests
      * 何も来ないからといって勝手に終わると、電波が一瞬途切れただけで録画が
      * 落ちることになる。実際に来ていないだけなら待ち続けるのが正しい
      */
-    [Test]
+    [TestMethod]
     public async Task 抜けるよう指示されなければ_来るまで待つ()
     {
         var (stream, write) = Silent();
@@ -117,13 +119,13 @@ public partial class DeviceStreamTests
                 () => stream.Read(buffer, 0, buffer.Length, () => false),
                 CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
-            var waited = await Task.WhenAny(reading, Task.Delay(TimeSpan.FromMilliseconds(600), TestContext.Current!.Execution.CancellationToken));
-            await Assert.That(waited).IsNotSameReferenceAs(reading);
+            var waited = await Task.WhenAny(reading, Task.Delay(TimeSpan.FromMilliseconds(600), TestContext.CancellationToken));
+            Assert.AreNotSame(reading, waited);
 
             // 書けば返ってくる
             var payload = new byte[] { 0x47, 0x01, 0x02 };
-            await Assert.That(Write(write, payload)).IsEqualTo(payload.Length);
-            await Assert.That(await reading.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current!.Execution.CancellationToken)).IsEqualTo(payload.Length);
+            Assert.AreEqual(payload.Length, Write(write, payload));
+            Assert.AreEqual(payload.Length, await reading.WaitAsync(TimeSpan.FromSeconds(2), TestContext.CancellationToken));
         }
     }
 
@@ -132,27 +134,27 @@ public partial class DeviceStreamTests
      * 溜まっているぶんは DMX_START でも消えない。残すと前のチャンネルの PAT が次の選局の先頭に混じり、
      * 衛星の局ロゴが当たりの中継を「外れ」と控えていた
      */
-    [Test]
-    public async Task 捨てると_溜まっていたぶんは読まれず_待たずに戻り_あとから来たものは読める()
+    [TestMethod]
+    public void 捨てると_溜まっていたぶんは読まれず_待たずに戻り_あとから来たものは読める()
     {
         var (stream, write) = Silent();
         using (stream)
         using (write)
         {
             var stale = Enumerable.Repeat((byte)0x11, 188 * 3).ToArray();
-            await Assert.That(Write(write, stale)).IsEqualTo(stale.Length);
+            Assert.AreEqual(stale.Length, Write(write, stale));
 
             var clock = Stopwatch.StartNew();
-            await Assert.That(stream.Discard()).IsEqualTo(stale.Length);
+            Assert.AreEqual(stale.Length, stream.Discard());
             // 空なら待たずに戻る (書き込み側は開いたまま)
-            await Assert.That(stream.Discard()).IsEqualTo(0);
-            await Assert.That(clock.ElapsedMilliseconds < 500).IsTrue().Because($"{clock.ElapsedMilliseconds} ms 掛かった");
+            Assert.AreEqual(0, stream.Discard());
+            Assert.IsTrue(clock.ElapsedMilliseconds < 500, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
 
             var fresh = new byte[] { 0x47, 0x00, 0x00 };
-            await Assert.That(Write(write, fresh)).IsEqualTo(fresh.Length);
+            Assert.AreEqual(fresh.Length, Write(write, fresh));
             var buffer = new byte[188];
             var read = stream.Read(buffer, 0, buffer.Length, () => false);
-            await Assert.That(buffer.AsSpan(0, read).ToArray()).IsEquivalentTo(fresh);
+            Assert.AreSequenceEqual(fresh, buffer.AsSpan(0, read).ToArray(), SequenceOrder.InAnyOrder);
         }
     }
 
@@ -172,8 +174,11 @@ public partial class DeviceStreamTests
  * **合図は済んだ印より少し遅れて届く** (書く側は印を立ててから、ロックの外で合図を呼ぶ)。
  * 読む側は印を見て先に読み進めるので、前の読み出しの合図が次の読み出しを待っている最中に届くことがある
  */
+[TestClass]
 public class DeviceStreamPipedTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     /// <summary>Release を呼ぶまで合図を溜めておく。止めると、来た合図はその場で呼ぶ</summary>
     private sealed class HeldScheduler : PipeScheduler
     {
@@ -212,9 +217,10 @@ public class DeviceStreamPipedTests
         }
     }
 
-    [Test]
-    public async Task 前の読み出しの合図が遅れて届いても_次の読み出しを取り違えない(CancellationToken cancel)
+    [TestMethod]
+    public async Task 前の読み出しの合図が遅れて届いても_次の読み出しを取り違えない()
     {
+        var cancel = TestContext.CancellationToken;
         var scheduler = new HeldScheduler();
         var pipe = new Pipe(new System.IO.Pipelines.PipeOptions(readerScheduler: scheduler, writerScheduler: PipeScheduler.Inline, useSynchronizationContext: false));
         using var stream = new DeviceStream(pipe.Reader);
@@ -225,8 +231,8 @@ public class DeviceStreamPipedTests
         while (stream.Readers == 0) await Task.Delay(5, cancel);
         await Task.Delay(50, cancel);
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x01 }, cancel);
-        await Assert.That(await first.WaitAsync(TimeSpan.FromSeconds(5), cancel)).IsEqualTo(2);
-        await Assert.That(scheduler.Held).IsEqualTo(1);
+        Assert.AreEqual(2, await first.WaitAsync(TimeSpan.FromSeconds(5), cancel));
+        Assert.AreEqual(1, scheduler.Held);
 
         // 2 回目の読み出しが待ちに入ってから、1 回目の合図を届ける
         var second = Task.Run(() => stream.Read(buffer, 0, buffer.Length), cancel);
@@ -234,11 +240,11 @@ public class DeviceStreamPipedTests
         await Task.Delay(100, cancel);
         scheduler.Release();
         await Task.Delay(100, cancel);
-        await Assert.That(second.IsCompleted).IsFalse().Because(second.Exception?.InnerException?.Message ?? "読めるものは無いはず");
+        Assert.IsFalse(second.IsCompleted, message: second.Exception?.InnerException?.Message ?? "読めるものは無いはず");
 
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x02, 0x03 }, cancel);
-        await Assert.That(await second.WaitAsync(TimeSpan.FromSeconds(5), cancel)).IsEqualTo(3);
-        await Assert.That(buffer[..3]).IsEquivalentTo([(byte)0x47, (byte)0x02, (byte)0x03]);
+        Assert.AreEqual(3, await second.WaitAsync(TimeSpan.FromSeconds(5), cancel));
+        Assert.AreSequenceEqual([(byte)0x47, (byte)0x02, (byte)0x03], buffer[..3], SequenceOrder.InAnyOrder);
     }
 
     /*
@@ -248,9 +254,10 @@ public class DeviceStreamPipedTests
      * 確認の間隔を 1 時間にして、戻るのを止めたときだけにする。止めてから戻るまでの時間は測らない。
      * 測っていた頃は、混んだランナーで止めてから読む側のスレッドが動き出すまでに 131 ms (Windows)・172 ms (macOS) 掛かって落ちた
      */
-    [Test]
-    public async Task 止めたら_待っている読む側はすぐ戻る(CancellationToken cancel)
+    [TestMethod]
+    public async Task 止めたら_待っている読む側はすぐ戻る()
     {
+        var cancel = TestContext.CancellationToken;
         var pipe = new Pipe(new System.IO.Pipelines.PipeOptions(readerScheduler: PipeScheduler.Inline, writerScheduler: PipeScheduler.Inline, useSynchronizationContext: false));
         using var stream = new DeviceStream(pipe.Reader, TimeSpan.FromHours(1));
         var reading = Task.Factory.StartNew(
@@ -260,57 +267,60 @@ public class DeviceStreamPipedTests
         stream.Stop();
 
         // 止めても戻らなければ 1 時間戻らない。長く待っても、間隔に紛れて通ることはない
-        await Assert.That(await reading.WaitAsync(TimeSpan.FromSeconds(30), cancel)).IsEqualTo(0);
+        Assert.AreEqual(0, await reading.WaitAsync(TimeSpan.FromSeconds(30), cancel));
     }
 
-    [Test]
-    public async Task 抜けるよう指示されれば_何も来なくても戻り_あとから来たものは次に読む処理に渡る(CancellationToken cancel)
+    [TestMethod]
+    public async Task 抜けるよう指示されれば_何も来なくても戻り_あとから来たものは次に読む処理に渡る()
     {
+        var cancel = TestContext.CancellationToken;
         var pipe = new Pipe(new System.IO.Pipelines.PipeOptions(readerScheduler: PipeScheduler.Inline, writerScheduler: PipeScheduler.Inline, useSynchronizationContext: false));
         using var stream = new DeviceStream(pipe.Reader);
         var buffer = new byte[188];
 
         var clock = Stopwatch.StartNew();
-        await Assert.That(stream.Read(buffer, 0, buffer.Length, () => clock.ElapsedMilliseconds > 300)).IsEqualTo(0);
-        await Assert.That(clock.ElapsedMilliseconds < 1000).IsTrue().Because($"{clock.ElapsedMilliseconds} ms 掛かった");
+        Assert.AreEqual(0, stream.Read(buffer, 0, buffer.Length, () => clock.ElapsedMilliseconds > 300));
+        Assert.IsTrue(clock.ElapsedMilliseconds < 1000, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
 
         // 抜けた側の待っていた読みに届いたものも、次に読む側が受け取る (捨てない)
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x01, 0x02 }, cancel);
-        await Assert.That(stream.Read(buffer, 0, 2, () => false)).IsEqualTo(2);
-        await Assert.That(stream.Read(buffer, 2, 10, () => false)).IsEqualTo(1);
-        await Assert.That(buffer[..3]).IsEquivalentTo([(byte)0x47, (byte)0x01, (byte)0x02]);
+        Assert.AreEqual(2, stream.Read(buffer, 0, 2, () => false));
+        Assert.AreEqual(1, stream.Read(buffer, 2, 10, () => false));
+        Assert.AreSequenceEqual([(byte)0x47, (byte)0x01, (byte)0x02], buffer[..3], SequenceOrder.InAnyOrder);
     }
 
     /*
      * **使い回す前に捨てると、前の利用者が読まなかったぶんは次の利用者に渡らない** (ITuneDevice.DiscardBuffered)。
      * 前の利用者が待っていた読み出しに届いたぶんも捨て、捨てたあとに来たものは読める
      */
-    [Test]
-    public async Task 溜まっていたぶんを捨てると_次の読む側は捨てたあとに来たものから読む(CancellationToken cancel)
+    [TestMethod]
+    public async Task 溜まっていたぶんを捨てると_次の読む側は捨てたあとに来たものから読む()
     {
+        var cancel = TestContext.CancellationToken;
         var pipe = new Pipe(new System.IO.Pipelines.PipeOptions(readerScheduler: PipeScheduler.Inline, writerScheduler: PipeScheduler.Inline, useSynchronizationContext: false));
         using var stream = new DeviceStream(pipe.Reader);
         var buffer = new byte[188];
 
         // 前の利用者: 待っている間に抜け、そのあとで届いたぶんが待っていた読み出しに残る
         var clock = Stopwatch.StartNew();
-        await Assert.That(stream.Read(buffer, 0, buffer.Length, () => clock.ElapsedMilliseconds > 300)).IsEqualTo(0);
+        Assert.AreEqual(0, stream.Read(buffer, 0, buffer.Length, () => clock.ElapsedMilliseconds > 300));
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x01, 0x02 }, cancel);
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x03 }, cancel);
 
-        await Assert.That(stream.DiscardBuffered(TimeSpan.FromSeconds(2))).IsEqualTo(5);
+        Assert.AreEqual(5, stream.DiscardBuffered(TimeSpan.FromSeconds(2)));
         // 何も残っていなければ 0
-        await Assert.That(stream.DiscardBuffered(TimeSpan.FromSeconds(2))).IsEqualTo(0);
+        Assert.AreEqual(0, stream.DiscardBuffered(TimeSpan.FromSeconds(2)));
 
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x04 }, cancel);
-        await Assert.That(stream.Read(buffer, 0, buffer.Length, () => false)).IsEqualTo(2);
-        await Assert.That(buffer[..2]).IsEquivalentTo([(byte)0x47, (byte)0x04]);
+        Assert.AreEqual(2, stream.Read(buffer, 0, buffer.Length, () => false));
+        Assert.AreSequenceEqual([(byte)0x47, (byte)0x04], buffer[..2], SequenceOrder.InAnyOrder);
     }
 
     /// <summary>**前の読む側が中で待っている間は触らず、抜けたら捨てる** (PipeReader は同時に 1 つしか読めない)</summary>
-    [Test]
-    public async Task 前の読む側が抜けるまで待ってから捨てる(CancellationToken cancel)
+    [TestMethod]
+    public async Task 前の読む側が抜けるまで待ってから捨てる()
     {
+        var cancel = TestContext.CancellationToken;
         var pipe = new Pipe(new System.IO.Pipelines.PipeOptions(readerScheduler: PipeScheduler.Inline, writerScheduler: PipeScheduler.Inline, useSynchronizationContext: false));
         using var stream = new DeviceStream(pipe.Reader);
         var leave = false;
@@ -321,15 +331,15 @@ public class DeviceStreamPipedTests
         while (!stream.Waiting) await Task.Delay(5, cancel);
 
         // 中にいる間は捨てられない
-        await Assert.That(stream.DiscardBuffered(TimeSpan.FromMilliseconds(50))).IsNull();
+        Assert.IsNull(stream.DiscardBuffered(TimeSpan.FromMilliseconds(50)));
 
         Volatile.Write(ref leave, true);
-        await Assert.That(await reading.WaitAsync(TimeSpan.FromSeconds(5), cancel)).IsEqualTo(0);
+        Assert.AreEqual(0, await reading.WaitAsync(TimeSpan.FromSeconds(5), cancel));
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x05, 0x06 }, cancel);
-        await Assert.That(stream.DiscardBuffered(TimeSpan.FromSeconds(2))).IsEqualTo(3);
+        Assert.AreEqual(3, stream.DiscardBuffered(TimeSpan.FromSeconds(2)));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 尽きたら理由を添えて例外を送出する()
     {
         var pipe = new Pipe();
@@ -337,6 +347,6 @@ public class DeviceStreamPipedTests
         // 書く側が終わった
         await pipe.Writer.CompleteAsync();
         var error = Assert.Throws<IOException>(() => stream.Read(new byte[188], 0, 188, () => false));
-        await Assert.That(error.Message).Contains("終了しました");
+        Assert.Contains("終了しました", error.Message);
     }
 }

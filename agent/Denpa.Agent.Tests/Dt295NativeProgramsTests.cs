@@ -6,6 +6,7 @@ namespace Denpa.Agent.Tests;
  * PIX-DT295 (dt295:) の FR30 のプログラム (Dt295NativePrograms.cs) を、Fr30Machine で hook から動かして仕様書 (dt295-resident/spec.md) と照らす。
  * 機材の振る舞い (リング・FIFO・確定) は Dt295Fake が仕様書の 8.2・8.3 から決めたもの。
  */
+[TestClass]
 public class Dt295NativeProgramsTests
 {
     private const uint Length = Dt295NativePrograms.RingLength;
@@ -57,29 +58,29 @@ public class Dt295NativeProgramsTests
         fake.Put(Frame + Dt295NativePrograms.StateAligned, 4, aligned ? 1u : 0);
     }
 
-    [Test]
-    public async Task hook_は_body_の入口へ飛ぶ_8_バイトで_元の命令列は仕様書のとおり()
+    [TestMethod]
+    public void hook_は_body_の入口へ飛ぶ_8_バイトで_元の命令列は仕様書のとおり()
     {
         var image = Dt295NativePrograms.Build();
         // LDI:20 #0xE1000,R12 / JMP @R12 / NOP (仕様書 3.2 の例は #0xE14F4。飛び先だけが違う)
-        await Assert.That(Convert.ToHexString(image.HookBytes)).IsEqualTo("9BEC1000970C9FA0");
+        Assert.AreEqual("9BEC1000970C9FA0", Convert.ToHexString(image.HookBytes));
         // 元の 8 バイトの前半 3 語は ldi:8 #0x46,r13 / ldub @(r13,r11),r0 / cmp #1,r0
         var asm = new Fr30Assembler(Dt295NativePrograms.Hook);
         asm.Ldi8(0x46, R13);
         asm.LdubAc(R11, R0);
         asm.CmpI(1, R0);
         var words = asm.Words().SelectMany(word => new[] { (byte)(word >> 8), (byte)word }).ToArray();
-        await Assert.That(words).IsEquivalentTo(Dt295NativePrograms.OriginalHook[..6]);
+        Assert.AreSequenceEqual(Dt295NativePrograms.OriginalHook[..6], words, SequenceOrder.InAnyOrder);
         // BNE +0x2B 語の飛び先は 0xEA75A、手前の落ちる先は 0xEA704 (仕様書 3.2)
         var branch = Dt295NativePrograms.Hook + 6;
-        await Assert.That(branch + 2 + 0x2B * 2).IsEqualTo(Dt295NativePrograms.ContinueWrite);
-        await Assert.That(branch + 2).IsEqualTo(Dt295NativePrograms.ContinueMask);
+        Assert.AreEqual(Dt295NativePrograms.ContinueWrite, branch + 2 + 0x2B * 2);
+        Assert.AreEqual(Dt295NativePrograms.ContinueMask, branch + 2);
         // プログラムは作業域の前に収まる
-        await Assert.That(image.CodeBytes).IsLessThanOrEqualTo((int)(Frame - Dt295NativePrograms.BodyOrigin));
+        Assert.IsLessThanOrEqualTo((int)(Frame - Dt295NativePrograms.BodyOrigin), image.CodeBytes);
     }
 
-    [Test]
-    public async Task 入口の条件が合わない要求は元の分岐先へ戻り_壊すレジスタは_R0_R12_R13_だけ()
+    [TestMethod]
+    public void 入口の条件が合わない要求は元の分岐先へ戻り_壊すレジスタは_R0_R12_R13_だけ()
     {
         foreach (var (low, expectedPc, expectedR0) in new (byte, uint, uint)[] { (1, Dt295NativePrograms.ContinueMask, 1), (0, Dt295NativePrograms.ContinueWrite, 0), (5, Dt295NativePrograms.ContinueWrite, 5) })
         {
@@ -89,81 +90,81 @@ public class Dt295NativeProgramsTests
             fake.Put(0x300000, 4, 0);
             fake.ControlOut(0x40, 0xBC, (ushort)(0x3000 | low), 0, low == 1 ? new byte[8] : new byte[4], 1000);
             var cpu = fake.Cpu!;
-            await Assert.That(cpu.Pc).IsEqualTo(expectedPc);
-            await Assert.That(cpu.R[13]).IsEqualTo(0x46u);
-            await Assert.That(cpu.R[0]).IsEqualTo(expectedR0);
+            Assert.AreEqual(expectedPc, cpu.Pc);
+            Assert.AreEqual(0x46u, cpu.R[13]);
+            Assert.AreEqual(expectedR0, cpu.R[0]);
             for (var i = 1; i < 16; i++)
             {
                 if (i is 12 or 13) continue;
-                await Assert.That(cpu.R[i]).IsEqualTo(i == 11 ? Dt295NativePrograms.Work : i == 15 ? 0xC8000u : 0x11110000u * (uint)i);
+                Assert.AreEqual(i == 11 ? Dt295NativePrograms.Work : i == 15 ? 0xC8000u : 0x11110000u * (uint)i, cpu.R[i]);
             }
         }
     }
 
-    [Test]
-    public async Task 入口の印が合っても_先頭が_DNT1_でなければ元の分岐先へ戻る()
+    [TestMethod]
+    public void 入口の印が合っても_先頭が_DNT1_でなければ元の分岐先へ戻る()
     {
         var fake = Rig();
         var request = new byte[64];
         request[0] = (byte)'X';
         fake.ControlOut(0x40, 0xBC, Dt295NativePrograms.RequestValue, Dt295NativePrograms.RequestIndex, request, 1000);
-        await Assert.That(fake.Cpu!.Pc).IsEqualTo(Dt295NativePrograms.ContinueWrite);
+        Assert.AreEqual(Dt295NativePrograms.ContinueWrite, fake.Cpu!.Pc);
     }
 
-    [Test]
-    public async Task リングの_40_記録を揃えて送り_188_バイトの_TS_だけが隙間なく出る()
+    [TestMethod]
+    public void リングの_40_記録を揃えて送り_188_バイトの_TS_だけが隙間なく出る()
     {
         var fake = Rig();
         fake.Wp = Fill(fake, 0, 40);
         var reply = Kick(fake, 512);
         // 仕様書 8.2.2 のエミュレータの記録: 40 記録 (7680 バイト) で 512 バイトのパケットが 14 個。残りが必要量を下回ったところで止まる
-        await Assert.That(reply.Sent).IsEqualTo(14u);
-        await Assert.That(reply.Result).IsEqualTo(Dt295NativePrograms.ResultIdle);
-        await Assert.That(reply.Aligned).IsEqualTo(1u);
-        await Assert.That(reply.Alignment).IsEqualTo(0u);
+        Assert.AreEqual(14u, reply.Sent);
+        Assert.AreEqual(Dt295NativePrograms.ResultIdle, reply.Result);
+        Assert.AreEqual(1u, reply.Aligned);
+        Assert.AreEqual(0u, reply.Alignment);
         var expected = Expected(40);
-        await Assert.That(Output(fake)).IsEquivalentTo(expected[..(14 * 512)]);
+        Assert.AreSequenceEqual(expected[..(14 * 512)], Output(fake), SequenceOrder.InAnyOrder);
         // 14 × 512 = 7168 バイト = 38 記録 + 24 バイト。読み出し位置は 192 の倍数で進む
-        await Assert.That(reply.ReadPosition).IsEqualTo(38u * 192);
-        await Assert.That(reply.PacketPosition).IsEqualTo(24u);
-        await Assert.That(fake.Get(0x190202C, 4)).IsEqualTo(38u * 192);
+        Assert.AreEqual(38u * 192, reply.ReadPosition);
+        Assert.AreEqual(24u, reply.PacketPosition);
+        Assert.AreEqual(38u * 192, fake.Get(0x190202C, 4));
     }
 
-    [Test]
-    public async Task パケットごとに_保護レジスタ_8_確定_4_戻し_0xF_の順で書き_読み出し位置を更新する()
+    [TestMethod]
+    public void パケットごとに_保護レジスタ_8_確定_4_戻し_0xF_の順で書き_読み出し位置を更新する()
     {
         var fake = Rig();
         fake.Wp = Fill(fake, 0, 40);
         Kick(fake, 512);
         var stores = fake.Stores.Where(s => s.Address is 0xFD814C or 0xFDBD0C or 0x190202C).ToList();
         // FIFO への書き込み (0xFDBD84) はここに入れない。パケット 14 個ぶんの (8, 4, 0xF, 読み出し位置)
-        await Assert.That(stores.Count(s => s.Address == 0xFDBD0C)).IsEqualTo(14);
+        Assert.AreEqual(14, stores.Count(s => s.Address == 0xFDBD0C));
         var first = stores.FindIndex(s => s.Address == 0xFD814C && s.Value == 8);
-        await Assert.That(stores[first + 1]).IsEqualTo((0xFDBD0Cu, 4u));
-        await Assert.That(stores[first + 2]).IsEqualTo((0xFD814Cu, 0xFu));
-        await Assert.That(stores[first + 3].Address).IsEqualTo(0x190202Cu);
+        Assert.AreEqual((0xFDBD0Cu, 4u), stores[first + 1]);
+        Assert.AreEqual((0xFD814Cu, 0xFu), stores[first + 2]);
+        Assert.AreEqual(0x190202Cu, stores[first + 3].Address);
         // 1 つめのパケットの読み出し位置: 512 バイトは 2 記録 + 136 バイトなので 3 記録目の途中。192 × 2 = 384
-        await Assert.That(stores[first + 3].Value).IsEqualTo(384u);
+        Assert.AreEqual(384u, stores[first + 3].Value);
     }
 
-    [Test]
-    public async Task 送ったあとのレジスタ_スタック_RP_は呼ぶ前と同じ()
+    [TestMethod]
+    public void 送ったあとのレジスタ_スタック_RP_は呼ぶ前と同じ()
     {
         var fake = Rig();
         fake.Wp = Fill(fake, 0, 40);
         Kick(fake, 512);
         var cpu = fake.Cpu!;
-        await Assert.That(cpu.Pc).IsEqualTo(Dt295NativePrograms.StatusStage);
+        Assert.AreEqual(Dt295NativePrograms.StatusStage, cpu.Pc);
         foreach (var i in new[] { 8, 9, 10, 11, 13, 14 })
         {
-            await Assert.That(cpu.R[i]).IsEqualTo(i == 11 ? Dt295NativePrograms.Work : 0x11110000u * (uint)i);
+            Assert.AreEqual(i == 11 ? Dt295NativePrograms.Work : 0x11110000u * (uint)i, cpu.R[i]);
         }
-        await Assert.That(cpu.R[15]).IsEqualTo(0xC8000u);
-        await Assert.That(cpu.Rp).IsEqualTo(0xE9999u);
+        Assert.AreEqual(0xC8000u, cpu.R[15]);
+        Assert.AreEqual(0xE9999u, cpu.Rp);
     }
 
-    [Test]
-    public async Task カードの送受信の操作のあとも_レジスタ_スタック_RP_は呼ぶ前と同じで_TS_の状態を変えない()
+    [TestMethod]
+    public void カードの送受信の操作のあとも_レジスタ_スタック_RP_は呼ぶ前と同じで_TS_の状態を変えない()
     {
         var fake = Rig();
         fake.CardResponder = _ => [0x00, 0x00, 0x02, 0x90, 0x00, 0x92];
@@ -174,45 +175,45 @@ public class Dt295NativeProgramsTests
         {
             run();
             var cpu = fake.Cpu!;
-            await Assert.That(cpu.Pc).IsEqualTo(Dt295NativePrograms.StatusStage);
+            Assert.AreEqual(Dt295NativePrograms.StatusStage, cpu.Pc);
             foreach (var i in new[] { 8, 9, 10, 11, 13, 14 })
             {
-                await Assert.That(cpu.R[i]).IsEqualTo(i == 11 ? Dt295NativePrograms.Work : 0x11110000u * (uint)i);
+                Assert.AreEqual(i == 11 ? Dt295NativePrograms.Work : 0x11110000u * (uint)i, cpu.R[i]);
             }
-            await Assert.That(cpu.R[15]).IsEqualTo(0xC8000u);
-            await Assert.That(cpu.Rp).IsEqualTo(0xE9999u);
+            Assert.AreEqual(0xC8000u, cpu.R[15]);
+            Assert.AreEqual(0xE9999u, cpu.Rp);
         }
-        await Assert.That(fake.Get(Frame + Dt295NativePrograms.StateRp, 4)).IsEqualTo(0x1234u);
-        await Assert.That(fake.Get(Frame + Dt295NativePrograms.StatePos, 4)).IsEqualTo(8u);
-        await Assert.That(fake.Get(Frame + Dt295NativePrograms.StateK, 4)).IsEqualTo(2u);
-        await Assert.That(fake.Get(Frame + Dt295NativePrograms.StateAligned, 4)).IsEqualTo(1u);
-        await Assert.That(fake.CardRx).IsEmpty();
+        Assert.AreEqual(0x1234u, fake.Get(Frame + Dt295NativePrograms.StateRp, 4));
+        Assert.AreEqual(8u, fake.Get(Frame + Dt295NativePrograms.StatePos, 4));
+        Assert.AreEqual(2u, fake.Get(Frame + Dt295NativePrograms.StateK, 4));
+        Assert.AreEqual(1u, fake.Get(Frame + Dt295NativePrograms.StateAligned, 4));
+        Assert.IsEmpty(fake.CardRx);
     }
 
-    [Test]
-    [Arguments(100u)]
-    [Arguments(101u)]
-    [Arguments(103u)]
-    [Arguments(0u)]
-    public async Task 先頭に壊れた並びがあっても_0x47_が_192_バイト間隔で_3_つ続く位置に揃え_4_の倍数でない_k_も語をずらして送る(uint k)
+    [TestMethod]
+    [DataRow(100u)]
+    [DataRow(101u)]
+    [DataRow(103u)]
+    [DataRow(0u)]
+    public void 先頭に壊れた並びがあっても_0x47_が_192_バイト間隔で_3_つ続く位置に揃え_4_の倍数でない_k_も語をずらして送る(uint k)
     {
         var fake = Rig();
         // 先頭 k バイトは 0x47 を含まないごみ
         for (var i = 0; i < k; i++) fake.Bytes[Dt295Fake.RingBase + (uint)i] = 0x55;
         fake.Wp = Fill(fake, k, 40);
         var reply = Kick(fake, 512);
-        await Assert.That(reply.Alignment).IsEqualTo(k);
-        await Assert.That(reply.Aligned).IsEqualTo(1u);
-        await Assert.That(reply.Sent).IsGreaterThanOrEqualTo(12u);
+        Assert.AreEqual(k, reply.Alignment);
+        Assert.AreEqual(1u, reply.Aligned);
+        Assert.IsGreaterThanOrEqualTo(12u, reply.Sent);
         var expected = Expected(40);
-        await Assert.That(Output(fake)).IsEquivalentTo(expected[..((int)reply.Sent * 512)]);
+        Assert.AreSequenceEqual(expected[..((int)reply.Sent * 512)], Output(fake), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    [Arguments(0u)]
-    [Arguments(2u)]
-    [Arguments(60u)]
-    public async Task リングの終わりをまたいでも_続けて送る(uint k)
+    [TestMethod]
+    [DataRow(0u)]
+    [DataRow(2u)]
+    [DataRow(60u)]
+    public void リングの終わりをまたいでも_続けて送る(uint k)
     {
         var fake = Rig();
         // 読み出し位置を終わりの 3 記録手前に置き、揃え済みにする
@@ -221,54 +222,54 @@ public class Dt295NativeProgramsTests
         fake.Put(0x190202C, 4, start);
         fake.Wp = Fill(fake, start + k, 30);
         var reply = Kick(fake, 512);
-        await Assert.That(reply.Sent).IsGreaterThanOrEqualTo(9u);
+        Assert.IsGreaterThanOrEqualTo(9u, reply.Sent);
         var expected = Expected(30);
-        await Assert.That(Output(fake)).IsEquivalentTo(expected[..((int)reply.Sent * 512)]);
+        Assert.AreSequenceEqual(expected[..((int)reply.Sent * 512)], Output(fake), SequenceOrder.InAnyOrder);
         // 読み出し位置は長さで折り返している
-        await Assert.That(reply.ReadPosition).IsLessThan(Length);
+        Assert.IsLessThan(Length, reply.ReadPosition);
     }
 
-    [Test]
-    public async Task 要求のパケット数で戻り_次の要求がパケット内の位置から続ける()
+    [TestMethod]
+    public void 要求のパケット数で戻り_次の要求がパケット内の位置から続ける()
     {
         var fake = Rig();
         fake.Wp = Fill(fake, 0, 40);
         var first = Kick(fake, 3);
-        await Assert.That(first.Result).IsEqualTo(Dt295NativePrograms.ResultSent);
-        await Assert.That(first.Sent).IsEqualTo(3u);
-        await Assert.That(fake.Packets.Count).IsEqualTo(3);
+        Assert.AreEqual(Dt295NativePrograms.ResultSent, first.Result);
+        Assert.AreEqual(3u, first.Sent);
+        Assert.AreEqual(3, fake.Packets.Count);
         // 3 パケット = 1536 バイト = 8 記録 + 32 バイト
-        await Assert.That(first.PacketPosition).IsEqualTo(32u);
+        Assert.AreEqual(32u, first.PacketPosition);
         var second = Kick(fake, 512);
-        await Assert.That(second.Sent).IsEqualTo(11u);
-        await Assert.That(Output(fake)).IsEquivalentTo(Expected(40)[..(14 * 512)]);
+        Assert.AreEqual(11u, second.Sent);
+        Assert.AreSequenceEqual(Expected(40)[..(14 * 512)], Output(fake), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task リングが進まないときは待つ回数で戻り_FIFO_が空かないときも送らない()
+    [TestMethod]
+    public void リングが進まないときは待つ回数で戻り_FIFO_が空かないときも送らない()
     {
         var fake = Rig();
         var empty = Kick(fake, 512, idle: 7);
-        await Assert.That(empty.Result).IsEqualTo(Dt295NativePrograms.ResultIdle);
-        await Assert.That(empty.Sent).IsEqualTo(0u);
+        Assert.AreEqual(Dt295NativePrograms.ResultIdle, empty.Result);
+        Assert.AreEqual(0u, empty.Sent);
 
         fake.Wp = Fill(fake, 0, 40);
         fake.FifoReady = false;
         var busy = Kick(fake, 512, idle: 7);
-        await Assert.That(busy.Result).IsEqualTo(Dt295NativePrograms.ResultIdle);
-        await Assert.That(busy.Sent).IsEqualTo(0u);
-        await Assert.That(fake.Stores.Any(s => s.Address == 0xFDBD84)).IsFalse();
+        Assert.AreEqual(Dt295NativePrograms.ResultIdle, busy.Result);
+        Assert.AreEqual(0u, busy.Sent);
+        Assert.IsFalse(fake.Stores.Any(s => s.Address == 0xFDBD84));
     }
 
-    [Test]
-    public async Task 書き込み位置が長さ以上なら_結果_2_で止まる()
+    [TestMethod]
+    public void 書き込み位置が長さ以上なら_結果_2_で止まる()
     {
         var fake = Rig();
         fake.Wp = Length;
         var reply = Kick(fake, 512);
-        await Assert.That(reply.Result).IsEqualTo(Dt295NativePrograms.ResultBadWrite);
-        await Assert.That(reply.Sent).IsEqualTo(0u);
-        await Assert.That(reply.WritePosition).IsEqualTo(Length);
+        Assert.AreEqual(Dt295NativePrograms.ResultBadWrite, reply.Result);
+        Assert.AreEqual(0u, reply.Sent);
+        Assert.AreEqual(Length, reply.WritePosition);
     }
 
     /// <summary>
@@ -302,11 +303,11 @@ public class Dt295NativeProgramsTests
         "aa15e4018b159f8c00fea01404c0b100aa50e5018b059bcd46309f8700fea02cc004aa54e20404701240a414e0fac0009bcc" +
         "462414c0a44c14c49bec1248970c9fa0";
 
-    [Test]
-    public async Task body_は_fr30_elf_as_の出力と同じ語になる()
+    [TestMethod]
+    public void body_は_fr30_elf_as_の出力と同じ語になる()
     {
         var image = Dt295NativePrograms.Build();
         var bytes = image.Words.SelectMany(word => new[] { (byte)(word >> 24), (byte)(word >> 16), (byte)(word >> 8), (byte)word }).ToArray();
-        await Assert.That(Convert.ToHexStringLower(bytes)).IsEqualTo(BodyHex);
+        Assert.AreEqual(BodyHex, Convert.ToHexStringLower(bytes));
     }
 }

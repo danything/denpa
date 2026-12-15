@@ -6,7 +6,7 @@ namespace Denpa.Agent.Tests;
  * Xbox One Digital TV Tuner (XboxOne.cs・Dib0700.cs・Mn88472.cs・Tda18250.cs)。本物の機材は無い。
  * 仕様書の計算 (PLL の分周・C/N・ロック・IF・AGC) と、偽の USB (下の FakeXbox) の上で、初期化・選局・TS の取り出しの制御転送の並びを確かめる。
  */
-[Timeout(60_000)]
+[TestClass]
 public class XboxOneTests
 {
     /// <summary>
@@ -138,104 +138,115 @@ public class XboxOneTests
 
     // ---- 計算 ----
 
-    [Test]
-    [Arguments((byte)0x1D, 500_000u, 2, 0, 5)]  // p = 1 (e = 1)、s = 13: 6,551,350
-    [Arguments((byte)0x1D, 512_000u, 2, 0, 6)]  // 13 × 515,950 = 6,707,350
-    [Arguments((byte)0x27, 500_000u, 3, 1, 2)]  // p = 2 (e = 2)、s = 7: 7,055,300
-    [Arguments((byte)0x0D, 500_000u, 2, 0, 5)]  // e = 0 は p = 1
-    [Arguments((byte)0x6D, 500_000u, 2, 0, 5)]  // e = 6 は p = 1
-    [Arguments((byte)0x5D, 200_000u, 3, 1, 2)]  // e = 5 は p = 16: 16 × 13 × 203,950
-    public async Task PLL_の分周は_fvco_の表のとおり(byte status, uint khz, int r, int n, int c)
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    [DataRow((byte)0x1D, 500_000u, 2, 0, 5)]  // p = 1 (e = 1)、s = 13: 6,551,350
+    [DataRow((byte)0x1D, 512_000u, 2, 0, 6)]  // 13 × 515,950 = 6,707,350
+    [DataRow((byte)0x27, 500_000u, 3, 1, 2)]  // p = 2 (e = 2)、s = 7: 7,055,300
+    [DataRow((byte)0x0D, 500_000u, 2, 0, 5)]  // e = 0 は p = 1
+    [DataRow((byte)0x6D, 500_000u, 2, 0, 5)]  // e = 6 は p = 1
+    [DataRow((byte)0x5D, 200_000u, 3, 1, 2)]  // e = 5 は p = 16: 16 × 13 × 203,950
+    public void PLL_の分周は_fvco_の表のとおり(byte status, uint khz, int r, int n, int c)
     {
-        await Assert.That(Tda18250.Divider(status, khz)).IsEqualTo((r, n, c));
+        Assert.AreEqual((r, n, c), Tda18250.Divider(status, khz));
     }
 
-    [Test]
-    public async Task C_N_は_10_log10_8S_N_で_S_か_N_が_0_なら_0_dB()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void C_N_は_10_log10_8S_N_で_S_か_N_が_0_なら_0_dB()
     {
-        await Assert.That(Mn88472.CnDb(1000, 1000)).IsEqualTo(10 * Math.Log10(8));
-        await Assert.That(Math.Round(Mn88472.CnDb(0x1000, 0x0200), 6)).IsEqualTo(Math.Round(10 * Math.Log10(64), 6));
-        await Assert.That(Mn88472.CnDb(0, 100)).IsEqualTo(0);
-        await Assert.That(Mn88472.CnDb(100, 0)).IsEqualTo(0);
+        Assert.AreEqual(10 * Math.Log10(8), Mn88472.CnDb(1000, 1000));
+        Assert.AreEqual(Math.Round(10 * Math.Log10(64), 6), Math.Round(Mn88472.CnDb(0x1000, 0x0200), 6));
+        Assert.AreEqual(0, Mn88472.CnDb(0, 100));
+        Assert.AreEqual(0, Mn88472.CnDb(100, 0));
     }
 
-    [Test]
-    public async Task ロックは_0x84_の下位_4_ビットが_8_以上()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void ロックは_0x84_の下位_4_ビットが_8_以上()
     {
-        await Assert.That(Mn88472.IsLocked(0x07)).IsFalse();
-        await Assert.That(Mn88472.IsLocked(0xF7)).IsFalse();
-        await Assert.That(Mn88472.IsLocked(0x08)).IsTrue();
-        await Assert.That(Mn88472.IsLocked(0x0F)).IsTrue();
+        Assert.IsFalse(Mn88472.IsLocked(0x07));
+        Assert.IsFalse(Mn88472.IsLocked(0xF7));
+        Assert.IsTrue(Mn88472.IsLocked(0x08));
+        Assert.IsTrue(Mn88472.IsLocked(0x0F));
     }
 
-    [Test]
-    public async Task IF_の値は仕様書の例のとおり()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void IF_の値は仕様書の例のとおり()
     {
-        await Assert.That(Mn88472.IfValue(3_950_000)).IsEqualTo(0x3153ABu);
-        await Assert.That(Tda18250.IfRegister(Tda18250.IfKhz)).IsEqualTo((byte)0x4F);
+        Assert.AreEqual(0x3153ABu, Mn88472.IfValue(3_950_000));
+        Assert.AreEqual((byte)0x4F, Tda18250.IfRegister(Tda18250.IfKhz));
         var rows = Mn88472.Rows(0x3153AB).ToList();
-        await Assert.That(rows.Skip(5).Take(3).Select(row => row.Value)).IsEquivalentTo([(byte)0x31, (byte)0x53, (byte)0xAB]);
-        await Assert.That(rows[^1]).IsEqualTo((Mn88472.Bank2, (byte)0xF8, (byte)0x9F));
+        Assert.AreSequenceEqual([(byte)0x31, (byte)0x53, (byte)0xAB], rows.Skip(5).Take(3).Select(row => row.Value), SequenceOrder.InAnyOrder);
+        Assert.AreEqual((Mn88472.Bank2, (byte)0xF8, (byte)0x9F), rows[^1]);
     }
 
-    [Test]
-    public async Task AGC_は周波数の境目で値を替える()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void AGC_は周波数の境目で値を替える()
     {
         static byte Value(uint hertz, byte register, byte mask) =>
             Tda18250.AgcRows(hertz).First(row => row.Register == register && row.Mask == mask).Value;
-        await Assert.That(Value(99_000_000, 0x0C, 0x07)).IsEqualTo((byte)2);
-        await Assert.That(Value(100_000_000, 0x0C, 0x07)).IsEqualTo((byte)3);
-        await Assert.That(Value(319_000_000, 0x58, 0x1F)).IsEqualTo((byte)26);
-        await Assert.That(Value(320_000_000, 0x58, 0x1F)).IsEqualTo((byte)28);
-        await Assert.That(Value(320_000_000, 0x20, 0x06)).IsEqualTo((byte)0x04);
-        await Assert.That(Value(321_000_000, 0x20, 0x06)).IsEqualTo((byte)0x02);
-        await Assert.That(Value(600_000_000, 0x20, 0x06)).IsEqualTo((byte)0x04);
-        await Assert.That(Value(600_000_000, 0x16, 0x03)).IsEqualTo((byte)3);
-        await Assert.That(Value(800_000_000, 0x12, 0x60)).IsEqualTo((byte)0x20);
-        await Assert.That(Value(801_000_000, 0x12, 0x60)).IsEqualTo((byte)0x40);
+        Assert.AreEqual((byte)2, Value(99_000_000, 0x0C, 0x07));
+        Assert.AreEqual((byte)3, Value(100_000_000, 0x0C, 0x07));
+        Assert.AreEqual((byte)26, Value(319_000_000, 0x58, 0x1F));
+        Assert.AreEqual((byte)28, Value(320_000_000, 0x58, 0x1F));
+        Assert.AreEqual((byte)0x04, Value(320_000_000, 0x20, 0x06));
+        Assert.AreEqual((byte)0x02, Value(321_000_000, 0x20, 0x06));
+        Assert.AreEqual((byte)0x04, Value(600_000_000, 0x20, 0x06));
+        Assert.AreEqual((byte)3, Value(600_000_000, 0x16, 0x03));
+        Assert.AreEqual((byte)0x20, Value(800_000_000, 0x12, 0x60));
+        Assert.AreEqual((byte)0x40, Value(801_000_000, 0x12, 0x60));
     }
 
     // ---- ファームウェア ----
 
-    [Test]
-    public async Task ファームウェアのレコードはアドレスの_2_バイトを入れ替えて送る()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void ファームウェアのレコードはアドレスの_2_バイトを入れ替えて送る()
     {
         byte[] file = [0x03, 0x34, 0x12, 0x00, 0xAA, 0xBB, 0xCC, 0x5E, 0x00, 0x00, 0x00, 0x01, 0xFF];
         var records = Dib0700.Records(file);
-        await Assert.That(records.Count).IsEqualTo(2);
-        await Assert.That(Convert.ToHexString(records[0])).IsEqualTo("031234" + "00AABBCC5E");
-        await Assert.That(Convert.ToHexString(records[1])).IsEqualTo("00000001FF");
-        await Assert.That(() => Dib0700.Records(file.AsSpan(0, 6))).Throws<InvalidDataException>();
-        await Assert.That(() => Dib0700.Records(file.AsSpan(0, 8))).Throws<InvalidDataException>();
+        Assert.AreEqual(2, records.Count);
+        Assert.AreEqual("031234" + "00AABBCC5E", Convert.ToHexString(records[0]));
+        Assert.AreEqual("00000001FF", Convert.ToHexString(records[1]));
+        Assert.Throws<InvalidDataException>(() => Dib0700.Records(file.AsSpan(0, 6)));
+        Assert.Throws<InvalidDataException>(() => Dib0700.Records(file.AsSpan(0, 8)));
     }
 
-    [Test]
-    public async Task 同梱のブリッジのファームウェアは拡張アドレスで始まり終わりのレコードで終わる()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void 同梱のブリッジのファームウェアは拡張アドレスで始まり終わりのレコードで終わる()
     {
         var code = XboxOne.BridgeFirmware();
-        await Assert.That(code.Length).IsEqualTo(33_768);
+        Assert.AreEqual(33_768, code.Length);
         var records = Dib0700.Records(code);
-        await Assert.That(Convert.ToHexString(records[0].AsSpan(0, 6))).IsEqualTo("020000047000");
-        await Assert.That(Convert.ToHexString(records[^1])).IsEqualTo("00000001FF");
-        await Assert.That(records.Sum(record => record.Length)).IsEqualTo(code.Length);
+        Assert.AreEqual("020000047000", Convert.ToHexString(records[0].AsSpan(0, 6)));
+        Assert.AreEqual("00000001FF", Convert.ToHexString(records[^1]));
+        Assert.AreEqual(code.Length, records.Sum(record => record.Length));
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task 復調のファームウェアが無ければ置く場所を理由に出す()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"xbox-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
         try
         {
-            var missing = await Assert.That(() => XboxOne.DemodFirmware([dir, "/nowhere"])).Throws<IOException>();
-            await Assert.That(missing!.Message).Contains(Mn88472.FirmwareName).And.Contains(dir).And.Contains("/nowhere");
+            var missing = Assert.Throws<IOException>(() => XboxOne.DemodFirmware([dir, "/nowhere"]));
+            Assert.Contains(Mn88472.FirmwareName, missing!.Message);
+            Assert.Contains(dir, missing!.Message);
+            Assert.Contains("/nowhere", missing!.Message);
             // Android はエージェントの置き場に利用者が書けないので、アプリが写す元の場所を出す
-            var android = await Assert.That(() => XboxOne.DemodFirmware([dir], XboxOne.AndroidPlace)).Throws<IOException>();
-            await Assert.That(android!.Message).Contains("Android/data/io.github.danything.denpa/files/firmware/").And.DoesNotContain(dir);
-            await File.WriteAllBytesAsync(Path.Combine(dir, Mn88472.FirmwareName), new byte[10]);
-            var wrong = await Assert.That(() => XboxOne.DemodFirmware([dir])).Throws<IOException>();
-            await Assert.That(wrong!.Message).Contains("10 バイト");
-            await Assert.That(Mn88472.CheckFirmware(DemodCode)).Contains("SHA-256");
+            var android = Assert.Throws<IOException>(() => XboxOne.DemodFirmware([dir], XboxOne.AndroidPlace));
+            Assert.Contains("Android/data/io.github.danything.denpa/files/firmware/", android!.Message);
+            Assert.DoesNotContain(dir, android!.Message);
+            await File.WriteAllBytesAsync(Path.Combine(dir, Mn88472.FirmwareName), new byte[10], TestContext.CancellationToken);
+            var wrong = Assert.Throws<IOException>(() => XboxOne.DemodFirmware([dir]));
+            Assert.Contains("10 バイト", wrong!.Message);
+            Assert.Contains("SHA-256", Mn88472.CheckFirmware(DemodCode)!);
         }
         finally
         {
@@ -245,124 +256,132 @@ public class XboxOneTests
 
     // ---- 初期化・選局・TS の制御転送の並び ----
 
-    [Test]
-    public async Task コールドの機材はファームウェアを送ってから電源を入れて初期化する()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void コールドの機材はファームウェアを送ってから電源を入れて初期化する()
     {
         var usb = new FakeXbox();
         using var device = Started(usb);
 
         var records = Dib0700.Records(XboxOne.BridgeFirmware());
-        await Assert.That(usb.Bulk.Count).IsEqualTo(records.Count + 1);
-        await Assert.That(usb.Bulk[0]).IsEquivalentTo(records[0]);
-        await Assert.That(usb.Bulk[^1]).IsEquivalentTo(Dib0700.RunRequest);
+        Assert.AreEqual(records.Count + 1, usb.Bulk.Count);
+        Assert.AreSequenceEqual(records[0], usb.Bulk[0], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(Dib0700.RunRequest, usb.Bulk[^1], SequenceOrder.InAnyOrder);
         // バージョン (失敗) → バージョン → GPIO6 を 0・1、GPIO10 を 1・0・1
         var gpio = usb.Log.Where(line => line.StartsWith("out 0C", StringComparison.Ordinal)).ToList();
-        await Assert.That(gpio).IsEquivalentTo(["out 0C0880", "out 0C08C0", "out 0C0FC0", "out 0C0F80", "out 0C0FC0"]);
-        await Assert.That(usb.Log.Take(2)).IsEquivalentTo(["in 15", "in 15"]);
-        await Assert.That(usb.Log.IndexOf("out 0C0880")).IsGreaterThan(1);
+        Assert.AreSequenceEqual(["out 0C0880", "out 0C08C0", "out 0C0FC0", "out 0C0F80", "out 0C0FC0"], gpio, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(["in 15", "in 15"], usb.Log.Take(2), SequenceOrder.InAnyOrder);
+        Assert.IsGreaterThan(1, usb.Log.IndexOf("out 0C0880"));
 
         // 復調のファームウェアは 21 バイトずつ、最後は残り
-        await Assert.That(usb.DemodFirmware).IsEquivalentTo(DemodCode);
+        Assert.AreSequenceEqual(DemodCode, usb.DemodFirmware, SequenceOrder.InAnyOrder);
         var chunks = usb.Writes.Where(write => write.Address == Mn88472.Bank0 && write.Data[0] == 0xF6).ToList();
-        await Assert.That(chunks.Count).IsEqualTo(96);
-        await Assert.That(chunks[^1].Data.Length).IsEqualTo(1 + 2_012 - 95 * 21);
+        Assert.AreEqual(96, chunks.Count);
+        Assert.AreEqual(1 + 2_012 - 95 * 21, chunks[^1].Data.Length);
         // 復調の初期化の終わりとチューナーの水晶の値
-        await Assert.That(usb.Bank(Mn88472.Bank2)[0x08]).IsEqualTo((byte)0x00);
-        await Assert.That(usb.Bank(Mn88472.Bank0)[0xD9]).IsEqualTo((byte)0xE1);
-        await Assert.That(usb.Writes).Contains(write => write.Address == Tda18250.Address && Convert.ToHexString(write.Data) == "4D69788D801B");
+        Assert.AreEqual((byte)0x00, usb.Bank(Mn88472.Bank2)[0x08]);
+        Assert.AreEqual((byte)0xE1, usb.Bank(Mn88472.Bank0)[0xD9]);
+        Assert.Contains(write => write.Address == Tda18250.Address && Convert.ToHexString(write.Data) == "4D69788D801B", usb.Writes);
         // 復調、チューナーの順
         var demodFirst = usb.Writes.FindIndex(write => write.Address == Mn88472.Bank0 && write.Data[0] == 0xF6);
         var tunerInit = usb.Writes.FindIndex(write => write.Address == Tda18250.Address && write.Data[0] == 0x4D);
-        await Assert.That(demodFirst).IsLessThan(tunerInit);
+        Assert.IsLessThan(tunerInit, demodFirst);
     }
 
-    [Test]
-    public async Task ウォームの機材と動いている復調にはファームウェアを送らない()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void ウォームの機材と動いている復調にはファームウェアを送らない()
     {
         var usb = new FakeXbox { Cold = false };
         usb.Set(Mn88472.Bank0, 0xF5, 0x00);
         using var device = Started(usb);
-        await Assert.That(usb.Bulk).IsEmpty();
-        await Assert.That(usb.DemodFirmware).IsEmpty();
+        Assert.IsEmpty(usb.Bulk);
+        Assert.IsEmpty(usb.DemodFirmware);
     }
 
-    [Test]
-    public async Task 選局はチューナーを合わせてから復調を始め_周波数を_kHz_で書く()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void 選局はチューナーを合わせてから復調を始め_周波数を_kHz_で書く()
     {
         var usb = new FakeXbox();
         using var device = Started(usb);
         usb.Writes.Clear();
-        await Assert.That(device.Tune(557_000_000)).IsTrue();
+        Assert.IsTrue(device.Tune(557_000_000));
 
         var frequency = usb.Writes.FindIndex(write => write.Address == Tda18250.Address && Convert.ToHexString(write.Data) == "27087FC8");
         var ifWrite = usb.Writes.FindIndex(write => write.Address == Tda18250.Address && Convert.ToHexString(write.Data) == "264F");
         var demod = usb.Writes.FindIndex(write => write.Address == Mn88472.Bank2 && Convert.ToHexString(write.Data) == "0066");
-        await Assert.That(ifWrite).IsGreaterThanOrEqualTo(0);
-        await Assert.That(frequency).IsGreaterThan(ifWrite);
-        await Assert.That(demod).IsGreaterThan(frequency);
-        await Assert.That(Convert.ToHexString(usb.Writes[^1].Data)).IsEqualTo("F89F");
+        Assert.IsGreaterThanOrEqualTo(0, ifWrite);
+        Assert.IsGreaterThan(ifWrite, frequency);
+        Assert.IsGreaterThan(frequency, demod);
+        Assert.AreEqual("F89F", Convert.ToHexString(usb.Writes[^1].Data));
         // e = 1、s = 13 で 13 × (557,000 + 3,950) = 7,292,350 なので r = 3、n = 1、c = 2
-        await Assert.That(usb.Bank(Tda18250.Address)[0x4F] & 0xE0).IsEqualTo(0xE0);
-        await Assert.That(usb.Bank(Tda18250.Address)[0x46] & 0x07).IsEqualTo(2);
-        await Assert.That(device.Signal().Locked).IsTrue();
+        Assert.AreEqual(0xE0, usb.Bank(Tda18250.Address)[0x4F] & 0xE0);
+        Assert.AreEqual(2, usb.Bank(Tda18250.Address)[0x46] & 0x07);
+        Assert.IsTrue(device.Signal().Locked);
 
         // 2 回目は同じ IF を書かない
         usb.Writes.Clear();
         device.Tune(557_000_000);
-        await Assert.That(usb.Writes).DoesNotContain(write => write.Address == Tda18250.Address && write.Data[0] == 0x26);
+        Assert.DoesNotContain(write => write.Address == Tda18250.Address && write.Data[0] == 0x26, usb.Writes);
     }
 
-    [Test]
-    public async Task ロックしなければ_false()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void ロックしなければ_false()
     {
         var usb = new FakeXbox();
         using var device = Started(usb);
         usb.Set(Mn88472.Bank1, 0x84, 0x07);
-        await Assert.That(device.Tune(557_000_000)).IsFalse();
-        await Assert.That(device.Signal()).IsEqualTo((false, (double?)null));
+        Assert.IsFalse(device.Tune(557_000_000));
+        Assert.AreEqual((false, (double?)null), device.Signal());
     }
 
-    [Test]
-    public async Task TS_は転送の長さと出力を送ってから読み_止めるときは読み出しを取り消してから出力を止める()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void TS_は転送の長さと出力を送ってから読み_止めるときは読み出しを取り消してから出力を止める()
     {
         var usb = new FakeXbox();
         using var device = Started(usb);
         usb.Log.Clear();
         device.StartTs();
         device.StopTs();
-        await Assert.That(usb.Log).IsEquivalentTo(["out 000015", "out 0F100100", "clear 82", "stream 82 3948x16", "stream stop", "out 0F000000"]);
+        Assert.AreSequenceEqual(["out 000015", "out 0F100100", "clear 82", "stream 82 3948x16", "stream stop", "out 0F000000"], usb.Log, SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task 古いファームウェアは転送の長さを送らず_wMaxPacketSize_の倍数で読む()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void 古いファームウェアは転送の長さを送らず_wMaxPacketSize_の倍数で読む()
     {
         var usb = new FakeXbox { Ram = 0x00010200 };
         using var device = Started(usb);
         usb.Log.Clear();
         device.StartTs();
-        await Assert.That(usb.Log).IsEquivalentTo(["out 0F100100", "clear 82", "stream 82 3584x16"]);
+        Assert.AreSequenceEqual(["out 0F100100", "clear 82", "stream 82 3584x16"], usb.Log, SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task TS_の端点が記述子に無ければ開かない()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void TS_の端点が記述子に無ければ開かない()
     {
         var usb = new FakeXbox { Endpoints = [new(0x01, 2, 512), new(0x81, 2, 64)] };
         var device = new XboxOneDevice(usb, "Xbox 1-2", _ => { }, _ => { });
-        var error = await Assert.That(() => device.Start(XboxOne.BridgeFirmware, () => DemodCode)).Throws<IOException>();
-        await Assert.That(error!.Message).Contains("0x82");
+        var error = Assert.Throws<IOException>(() => device.Start(XboxOne.BridgeFirmware, () => DemodCode));
+        Assert.Contains("0x82", error!.Message);
     }
 
-    [Test]
-    public async Task 閉じるときは_TS_を止められなくてもチューナーと復調をスリープにする()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void 閉じるときは_TS_を止められなくてもチューナーと復調をスリープにする()
     {
         var usb = new FakeXbox();
         var device = Started(usb);
         device.StartTs();
         usb.FailOut = hex => hex == "0F000000";
         device.Dispose();
-        await Assert.That(usb.Bank(Mn88472.Bank2)[0x0C]).IsEqualTo((byte)0x30);
-        await Assert.That(usb.Bank(Tda18250.Address)[0x25] & 0xC0).IsEqualTo(0x80);
-        await Assert.That(usb.Disposed).IsTrue();
+        Assert.AreEqual((byte)0x30, usb.Bank(Mn88472.Bank2)[0x0C]);
+        Assert.AreEqual(0x80, usb.Bank(Tda18250.Address)[0x25] & 0xC0);
+        Assert.IsTrue(usb.Disposed);
     }
 
     // ---- チューナー ----
@@ -380,25 +399,27 @@ public class XboxOneTests
         return data;
     }
 
-    [Test]
-    public async Task チューナーはケーブルだけを受け_ロックしたら_TS_を流す()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void チューナーはケーブルだけを受け_ロックしたら_TS_を流す()
     {
         var usb = new FakeXbox();
-        for (var i = 0; i < 200; i++) usb.Ts.Add(NullPackets(21));
+        for (var i = 0; i < 200; i++) usb.Ts.Add(NullPackets(21), TestContext.CancellationToken);
         using var tuner = new XboxOneTuner("Xbox 1-2", () => Started(usb));
-        await Assert.That(tuner.Accepts(ChannelTable.Parse("T27")!)).IsFalse();
+        Assert.IsFalse(tuner.Accepts(ChannelTable.Parse("T27")!));
 
         tuner.Tune(ChannelTable.Parse("QC13")!);
-        await Assert.That(tuner.Tsmf!.Decision).IsEqualTo(TsmfDecision.Passthrough);
-        await Assert.That(tuner.Tuned).IsTrue();
+        Assert.AreEqual(TsmfDecision.Passthrough, tuner.Tsmf!.Decision);
+        Assert.IsTrue(tuner.Tuned);
         var read = new byte[188];
-        await Assert.That(tuner.Output.Read(read, 0, read.Length)).IsGreaterThan(0);
-        await Assert.That(read[0]).IsEqualTo((byte)0x47);
-        await Assert.That(tuner.Signal()!.Cn).IsNotNull();
+        Assert.IsGreaterThan(0, tuner.Output.Read(read, 0, read.Length));
+        Assert.AreEqual((byte)0x47, read[0]);
+        Assert.IsNotNull(tuner.Signal()!.Cn);
     }
 
-    [Test]
-    public async Task ロックしなければ同期しなかったと返し_機材は閉じない()
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void ロックしなければ同期しなかったと返し_機材は閉じない()
     {
         var usb = new FakeXbox();
         usb.Set(Mn88472.Bank1, 0x84, 0x00);
@@ -408,10 +429,12 @@ public class XboxOneTests
             opened++;
             return Started(usb);
         });
-        var error = await Assert.That(() => tuner.Tune(ChannelTable.Parse("QC13")!)).Throws<IOException>();
-        await Assert.That(error!.Message).IsEqualTo(ITuneDevice.SyncFailed);
-        await Assert.That(usb.Disposed).IsFalse();
-        await Assert.That(() => tuner.Tune(ChannelTable.Parse("QC14")!)).Throws<IOException>();
-        await Assert.That(opened).IsEqualTo(1);
+        var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("QC13")!));
+        Assert.AreEqual(ITuneDevice.SyncFailed, error!.Message);
+        Assert.IsFalse(usb.Disposed);
+        Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("QC14")!));
+        Assert.AreEqual(1, opened);
     }
+
+    public TestContext TestContext { get; set; }
 }

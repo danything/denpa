@@ -4,6 +4,7 @@ namespace Denpa.Agent.Tests;
  * PIX-DT295 (dt295:) を閉じるときに設定を戻す処理 (Dt295NativeDevice.Undo) を、偽の機材 (Dt295Fake) で確かめる。
  * 時間切れは偽物が送出する IOException で、実機の WinUSB の時間切れ (ERROR_SEM_TIMEOUT) と同じ型。
  */
+[TestClass]
 public class Dt295NativeUndoTests
 {
     private const uint OriginalHook = 0xC46D02B0;
@@ -19,19 +20,19 @@ public class Dt295NativeUndoTests
     /// <summary>閉じたあと、hook とチップの設定が起動直後の値で、同じ偽物をもう一度開ける (電源の入れ直しなし)</summary>
     private static async Task AssertReopens(Dt295Fake fake)
     {
-        await Assert.That(fake.Get(Dt295NativePrograms.Hook, 4)).IsEqualTo(OriginalHook);
-        await Assert.That(fake.Get(0x1600004, 4)).IsEqualTo(0x01000000u);
-        await Assert.That(fake.Get(0x1600000, 4)).IsEqualTo(0x000200FFu);
+        Assert.AreEqual(OriginalHook, fake.Get(Dt295NativePrograms.Hook, 4));
+        Assert.AreEqual(0x01000000u, fake.Get(0x1600004, 4));
+        Assert.AreEqual(0x000200FFu, fake.Get(0x1600000, 4));
         var port = NewPort();
         var cycled = 0;
         var again = Open(fake, port, () => cycled++);
-        await Assert.That(again.Faulted).IsFalse();
-        await Assert.That(cycled).IsEqualTo(0);
+        Assert.IsFalse(again.Faulted);
+        Assert.AreEqual(0, cycled);
         again.Release();
         Dt295NativeDevice.CloseIfIdle(port);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 一時的な時間切れで使えなくなった機材も_閉じるときに設定を全部戻し_続けて開き直せる()
     {
         var fake = new Dt295Fake();
@@ -39,15 +40,15 @@ public class Dt295NativeUndoTests
         var device = Open(fake, port);
         fake.FailControls = 1;
         Assert.Throws<IOException>(() => device.Link.Read32(0xFD8010));
-        await Assert.That(device.Faulted).IsTrue();
+        Assert.IsTrue(device.Faulted);
         device.Release();
         await AssertReopens(fake);
-        await Assert.That(Logged(port).Any(line => line.Contains("戻しきれません"))).IsFalse();
+        Assert.IsFalse(Logged(port).Any(line => line.Contains("戻しきれません")));
     }
 
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public async Task 設定を戻す途中で_1_回だけ時間切れになっても_再試行して全部戻し_そのことを_1_行で記録する(bool effective)
     {
         var fake = new Dt295Fake();
@@ -60,12 +61,12 @@ public class Dt295NativeUndoTests
         Dt295NativeDevice.CloseIfIdle(port);
         await AssertReopens(fake);
         var lines = Logged(port);
-        await Assert.That(lines.Count(line => line.Contains("再試行"))).IsEqualTo(1);
-        await Assert.That(lines.Any(line => line.Contains("戻しきれません"))).IsFalse();
+        Assert.AreEqual(1, lines.Count(line => line.Contains("再試行")));
+        Assert.IsFalse(lines.Any(line => line.Contains("戻しきれません")));
     }
 
-    [Test]
-    public async Task ホストが動かす_I2C_の転送は_途中のどこで時間切れになっても_再試行すると同じ転送になる()
+    [TestMethod]
+    public void ホストが動かす_I2C_の転送は_途中のどこで時間切れになっても_再試行すると同じ転送になる()
     {
         // 時間切れが無いときの 1 転送の制御転送の数
         var (clean, cleanI2c) = HostI2c();
@@ -81,8 +82,8 @@ public class Dt295NativeUndoTests
             Assert.Throws<IOException>(() => i2c.Transfer(0x10, [0x01, 0x23], 0));
             fake.I2cLog.Clear();
             i2c.Transfer(0x10, [0x01, 0x45], 0);
-            await Assert.That(fake.I2cLog.LastOrDefault()).IsEqualTo("10 W 0145");
-            await Assert.That(fake.Terrestrial.Regs[0x01]).IsEqualTo((byte)0x45);
+            Assert.AreEqual("10 W 0145", fake.I2cLog.LastOrDefault());
+            Assert.AreEqual((byte)0x45, fake.Terrestrial.Regs[0x01]);
         }
     }
 
@@ -96,8 +97,8 @@ public class Dt295NativeUndoTests
         return (fake, i2c);
     }
 
-    [Test]
-    public async Task 応答しない機材は_閉じるときの時間切れ_2_回で止め_hook_を残して_1_行で記録する()
+    [TestMethod]
+    public void 応答しない機材は_閉じるときの時間切れ_2_回で止め_hook_を残して_1_行で記録する()
     {
         var fake = new Dt295Fake();
         var port = NewPort();
@@ -107,16 +108,16 @@ public class Dt295NativeUndoTests
         var controls = fake.Controls;
         device.Release();
         // 最初の戻しを 1 回と、その再試行を 1 回だけ
-        await Assert.That(fake.Controls - controls).IsEqualTo(Dt295NativeDevice.UndoTransferFailures);
-        await Assert.That(fake.Get(Dt295NativePrograms.Hook, 4)).IsNotEqualTo(OriginalHook);
+        Assert.AreEqual(Dt295NativeDevice.UndoTransferFailures, fake.Controls - controls);
+        Assert.AreNotEqual(OriginalHook, fake.Get(Dt295NativePrograms.Hook, 4));
         var lines = Logged(port).Where(line => line.Contains("戻しきれません")).ToList();
-        await Assert.That(lines.Count).IsEqualTo(1);
-        await Assert.That(lines[0]).Contains("機材が応答しないため");
-        await Assert.That(lines[0]).Contains("hook を残した");
+        Assert.AreEqual(1, lines.Count);
+        Assert.Contains("機材が応答しないため", lines[0]);
+        Assert.Contains("hook を残した", lines[0]);
     }
 
-    [Test]
-    public async Task どの戻しも_1_回目だけ時間切れになる機材は_時間切れ_2_回で止める()
+    [TestMethod]
+    public void どの戻しも_1_回目だけ時間切れになる機材は_時間切れ_2_回で止める()
     {
         var fake = new Dt295Fake();
         var port = NewPort();
@@ -132,13 +133,13 @@ public class Dt295NativeUndoTests
             return true;
         };
         Dt295NativeDevice.CloseIfIdle(port);
-        await Assert.That(failures).IsLessThanOrEqualTo(Dt295NativeDevice.UndoTransferFailures);
-        await Assert.That(Logged(port).Any(line => line.Contains("機材が応答しないため"))).IsTrue();
-        await Assert.That(fake.Get(Dt295NativePrograms.Hook, 4)).IsNotEqualTo(OriginalHook);
+        Assert.IsLessThanOrEqualTo(Dt295NativeDevice.UndoTransferFailures, failures);
+        Assert.IsTrue(Logged(port).Any(line => line.Contains("機材が応答しないため")));
+        Assert.AreNotEqual(OriginalHook, fake.Get(Dt295NativePrograms.Hook, 4));
     }
 
-    [Test]
-    public async Task 機材が初期化されていたら_閉じるときに制御転送を_1_つも出さない()
+    [TestMethod]
+    public void 機材が初期化されていたら_閉じるときに制御転送を_1_つも出さない()
     {
         var fake = new Dt295Fake();
         var port = NewPort();
@@ -146,16 +147,16 @@ public class Dt295NativeUndoTests
         fake.Reboot();
         // 機材のプログラムへの要求で、初期化されたことに気付く
         Assert.Throws<Dt295NativeLostException>(() => device.Link.CardReceive(33));
-        await Assert.That(device.Link.Lost).IsTrue();
+        Assert.IsTrue(device.Link.Lost);
         var controls = fake.Controls;
         device.Release();
-        await Assert.That(fake.Controls).IsEqualTo(controls);
+        Assert.AreEqual(controls, fake.Controls);
     }
 
-    [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task 開く途中のどこで_1_回だけ時間切れになっても_次は開けるか_hook_が残って起動直後でない機材として扱われる(bool effective)
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void 開く途中のどこで_1_回だけ時間切れになっても_次は開けるか_hook_が残って起動直後でない機材として扱われる(bool effective)
     {
         // 時間切れが無いときに開くのにかかる制御転送の数
         var clean = new Dt295Fake();
@@ -217,10 +218,10 @@ public class Dt295NativeUndoTests
     {
         var giveUp = System.Diagnostics.Stopwatch.StartNew();
         while (!device.Link.Dead && giveUp.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(10);
-        await Assert.That(device.Link.Dead).IsTrue();
+        Assert.IsTrue(device.Link.Dead);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 流している途中で_1_回だけ時間切れになっても_取り込みの設定から順に全部戻し_続けて開き直せる()
     {
         var fake = Streaming();
@@ -230,7 +231,7 @@ public class Dt295NativeUndoTests
         try
         {
             tuner.Tune(ChannelTable.Parse("T25")!);
-            await Assert.That(fake.Get(0x1900020, 4)).IsEqualTo(0x22000200u);
+            Assert.AreEqual(0x22000200u, fake.Get(0x1900020, 4));
             fake.FailControls = 1;
             await WaitDead(tuner.Device!);
         }
@@ -239,14 +240,14 @@ public class Dt295NativeUndoTests
             tuner.Dispose();
         }
         // 取り込みの設定も元の値に戻っている (0x1900020 は取り込みの設定で 0x22000200 にする)
-        await Assert.That(fake.Get(0x1900020, 4)).IsEqualTo(r1900020);
-        await Assert.That(fake.CaptureStarted).IsFalse();
-        await Assert.That(Logged(port).Any(line => line.Contains("戻しきれません"))).IsFalse();
+        Assert.AreEqual(r1900020, fake.Get(0x1900020, 4));
+        Assert.IsFalse(fake.CaptureStarted);
+        Assert.IsFalse(Logged(port).Any(line => line.Contains("戻しきれません")));
         await AssertReopens(fake);
     }
 
-    [Test]
-    public async Task 取り込みが止まらなかったら_hook_を残す()
+    [TestMethod]
+    public void 取り込みが止まらなかったら_hook_を残す()
     {
         var fake = Streaming();
         var port = NewPort();
@@ -260,13 +261,13 @@ public class Dt295NativeUndoTests
         {
             tuner.Dispose();
         }
-        await Assert.That(fake.Get(Dt295NativePrograms.Hook, 4)).IsNotEqualTo(OriginalHook);
+        Assert.AreNotEqual(OriginalHook, fake.Get(Dt295NativePrograms.Hook, 4));
         var lines = Logged(port);
-        await Assert.That(lines.Any(line => line.Contains("取り込みの設定 (チューナーが戻しきれていないか") && line.Contains("hook を残した"))).IsTrue();
+        Assert.IsTrue(lines.Any(line => line.Contains("取り込みの設定 (チューナーが戻しきれていないか") && line.Contains("hook を残した")));
     }
 
-    [Test]
-    public async Task 取り込みの開始の書き込みが機材に効いたまま時間切れになったら_hook_を残す()
+    [TestMethod]
+    public void 取り込みの開始の書き込みが機材に効いたまま時間切れになったら_hook_を残す()
     {
         var fake = Streaming();
         var port = NewPort();
@@ -282,14 +283,14 @@ public class Dt295NativeUndoTests
         {
             tuner.Dispose();
         }
-        await Assert.That(failed).IsGreaterThanOrEqualTo(1);
+        Assert.IsGreaterThanOrEqualTo(1, failed);
         // 取り込みが動いたままかもしれないので、起動直後でない印を残す
-        await Assert.That(fake.Get(Dt295NativePrograms.Hook, 4)).IsNotEqualTo(OriginalHook);
-        await Assert.That(Logged(port).Any(line => line.Contains("取り込みの設定 (チューナーが戻しきれていないか"))).IsTrue();
+        Assert.AreNotEqual(OriginalHook, fake.Get(Dt295NativePrograms.Hook, 4));
+        Assert.IsTrue(Logged(port).Any(line => line.Contains("取り込みの設定 (チューナーが戻しきれていないか")));
     }
 
-    [Test]
-    public async Task 取り込みの設定を戻す前に機材を閉じたら_hook_を残す()
+    [TestMethod]
+    public void 取り込みの設定を戻す前に機材を閉じたら_hook_を残す()
     {
         var fake = new Dt295Fake();
         var port = NewPort();
@@ -300,19 +301,19 @@ public class Dt295NativeUndoTests
         Assert.Throws<IOException>(() => device.Link.Read32(0xFD8010));
         // 同じポートを取り直す側 (カードなど) が、古い機材を閉じる
         var other = Open(new Dt295Fake(), port);
-        await Assert.That(other).IsNotSameReferenceAs(device);
+        Assert.AreNotSame(device, other);
         other.Release();
         Dt295NativeDevice.CloseIfIdle(port);
-        await Assert.That(fake.Get(Dt295NativePrograms.Hook, 4)).IsNotEqualTo(OriginalHook);
+        Assert.AreNotEqual(OriginalHook, fake.Get(Dt295NativePrograms.Hook, 4));
         // ほかの戻しは済んでいる
-        await Assert.That(fake.Get(0x1600004, 4)).IsEqualTo(0x01000000u);
+        Assert.AreEqual(0x01000000u, fake.Get(0x1600004, 4));
         var lines = Logged(port).Where(line => line.Contains("戻しきれません")).ToList();
-        await Assert.That(lines.Count).IsEqualTo(1);
-        await Assert.That(lines[0]).Contains("取り込みの設定 (チューナーが戻しきれていないか");
-        await Assert.That(lines[0]).Contains("hook を残した");
+        Assert.AreEqual(1, lines.Count);
+        Assert.Contains("取り込みの設定 (チューナーが戻しきれていないか", lines[0]);
+        Assert.Contains("hook を残した", lines[0]);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 窓を通す読み書きは_別のスレッドと重なっても_それぞれのバンクに届く()
     {
         var fake = new Dt295Fake();
@@ -327,7 +328,9 @@ public class Dt295NativeUndoTests
                 if (link.Read32(address) != value) Interlocked.Increment(ref wrong);
             }
         }
-        await Task.WhenAll(Task.Run(() => Loop(0x1800004, 0x11111111)), Task.Run(() => Loop(0x1A40004, 0x22222222)));
-        await Assert.That(wrong).IsEqualTo(0);
+        await Task.WhenAll(Task.Run(() => Loop(0x1800004, 0x11111111), TestContext.CancellationToken), Task.Run(() => Loop(0x1A40004, 0x22222222), TestContext.CancellationToken));
+        Assert.AreEqual(0, wrong);
     }
+
+    public TestContext TestContext { get; set; }
 }

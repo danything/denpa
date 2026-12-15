@@ -1,5 +1,3 @@
-using TUnit.Assertions.Enums;
-
 namespace Denpa.Agent.Tests;
 
 /*
@@ -9,7 +7,7 @@ namespace Denpa.Agent.Tests;
  *
  * **固まったら失敗にする。** 各テストは最初に `await Task.Yield()` する
  */
-[Timeout(60_000)]
+[TestClass]
 public class DvbCableTests
 {
     /// <summary>
@@ -73,7 +71,8 @@ public class DvbCableTests
         return [.. Enumerable.Range(0, used / 188).Select(i => buffer.AsSpan(i * 188, 188).ToArray())];
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task TSMF_の搬送波から_k_本目の_TS_だけを流す()
     {
         await Task.Yield();
@@ -82,28 +81,29 @@ public class DvbCableTests
         var cable = new DvbCable(dvr.Read, tsmf, new SplitTlv(), "test");
         try
         {
-            await Assert.That(tsmf.Wait(5_000)).IsEqualTo(TsmfDecision.Selected);
+            Assert.AreEqual(TsmfDecision.Selected, tsmf.Wait(5_000));
             // 有効な TS は相対 TS 番号 2 と 3。1 本目 (0 から数える) は 3
-            await Assert.That(tsmf.Relative).IsEqualTo(3);
-            await Assert.That(tsmf.Streams).IsEqualTo(2);
+            Assert.AreEqual(3, tsmf.Relative);
+            Assert.AreEqual(2, tsmf.Streams);
             var packets = Read(cable.Output, 60);
-            await Assert.That(packets.Count).IsEqualTo(60);
-            await Assert.That(packets.All(packet => packet[0] == 0x47 && TsmfFake.Pid(packet) == 0x300)).IsTrue();
+            Assert.AreEqual(60, packets.Count);
+            Assert.IsTrue(packets.All(packet => packet[0] == 0x47 && TsmfFake.Pid(packet) == 0x300));
         }
         finally
         {
             cable.Stop();
         }
         // 止めたら出口を閉じる。読む側は、残っているぶんを読み終えると尽きる (理由は付けない)
-        await Assert.That(cable.Closed).IsTrue();
+        Assert.IsTrue(cable.Closed);
         var rest = new byte[188 * 1024];
         var deadline = DateTime.UtcNow.AddSeconds(5);
         var last = -1;
         while (last != 0 && DateTime.UtcNow < deadline) last = cable.Output.Read(rest, 0, rest.Length);
-        await Assert.That(last).IsEqualTo(0);
+        Assert.AreEqual(0, last);
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task ヘッダーの無い搬送波は_0_本目の指定でそのまま流す()
     {
         await Task.Yield();
@@ -111,11 +111,11 @@ public class DvbCableTests
         var cable = new DvbCable(new FakeDvr(PlainCarrier()).Read, tsmf, new SplitTlv(), "test");
         try
         {
-            await Assert.That(tsmf.Wait(5_000)).IsEqualTo(TsmfDecision.Passthrough);
+            Assert.AreEqual(TsmfDecision.Passthrough, tsmf.Wait(5_000));
             var packets = Read(cable.Output, 30);
-            await Assert.That(packets.Count).IsEqualTo(30);
+            Assert.AreEqual(30, packets.Count);
             // 188 バイトに揃えずに読んだ dvr からも、続きの番号で流れる (途中を落とさない)
-            await Assert.That(packets.Zip(packets.Skip(1)).All(pair => TsmfFake.Number(pair.Second) == ((TsmfFake.Number(pair.First) + 1) & 0x7FFF))).IsTrue();
+            Assert.IsTrue(packets.Zip(packets.Skip(1)).All(pair => TsmfFake.Number(pair.Second) == ((TsmfFake.Number(pair.First) + 1) & 0x7FFF)));
         }
         finally
         {
@@ -123,7 +123,8 @@ public class DvbCableTests
         }
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task dvr_が尽きたら_読む側に理由を伝えて終える()
     {
         await Task.Yield();
@@ -132,7 +133,7 @@ public class DvbCableTests
         var cable = new DvbCable(new FakeDvr(PlainCarrier(chunks: 3)).Read, tsmf, new SplitTlv(), "test");
         try
         {
-            await Assert.That(tsmf.Wait(5_000)).IsEqualTo(TsmfDecision.Passthrough);
+            Assert.AreEqual(TsmfDecision.Passthrough, tsmf.Wait(5_000));
             var buffer = new byte[188 * 1024];
             var error = Assert.Throws<IOException>(() =>
             {
@@ -141,8 +142,8 @@ public class DvbCableTests
                 {
                 }
             });
-            await Assert.That(error.Message).IsEqualTo(DvbCable.Ended);
-            await Assert.That(cable.Closed).IsTrue();
+            Assert.AreEqual(DvbCable.Ended, error.Message);
+            Assert.IsTrue(cable.Closed);
         }
         finally
         {
@@ -150,7 +151,8 @@ public class DvbCableTests
         }
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task TS_が届かなければ判定は決まらず_届かない文で失敗にする()
     {
         await Task.Yield();
@@ -159,9 +161,9 @@ public class DvbCableTests
         try
         {
             var decision = tsmf.Wait(100);
-            await Assert.That(decision).IsEqualTo(TsmfDecision.Pending);
+            Assert.AreEqual(TsmfDecision.Pending, decision);
             // 1 パケットも届かないのは、電波ではなく dvr から先で止まっている。同期しなかった文とは分ける (IT930x の受信機と同じ扱い)
-            await Assert.That(It930xTuner.TsmfFailure(tsmf, decision, DvbTuner.TsMissing)).IsEqualTo(DvbTuner.TsMissing);
+            Assert.AreEqual(DvbTuner.TsMissing, It930xTuner.TsmfFailure(tsmf, decision, DvbTuner.TsMissing));
         }
         finally
         {
@@ -169,108 +171,112 @@ public class DvbCableTests
         }
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task ISDB_C_は_5274_kbaud_で_中心周波数と変調を渡す()
     {
         await Task.Yield();
         var qc51 = ChannelTable.Parse("QC51")!;
         // linux/dvb/frontend.h の番号: DTV_DELIVERY_SYSTEM 17、DTV_FREQUENCY 3、DTV_MODULATION 4 (QAM_64 = 3)、DTV_SYMBOL_RATE 8、DTV_INVERSION 6 (INVERSION_AUTO = 2)、DTV_TUNE 1
-        await Assert.That(DvbTuner.CableProperties(ChannelTable.SysDvbcAnnexA, qc51.Frequency)).IsEquivalentTo(new List<(uint, uint)>
+        Assert.AreSequenceEqual(new List<(uint, uint)>
         {
             (17, 1), (3, 393_000_000), (4, 3), (8, 5_274_000), (6, 2), (1, 0),
-        }, CollectionOrdering.Matching);
-        await Assert.That(DvbTuner.CableProperties(ChannelTable.SysDvbcAnnexC, qc51.Frequency)[0]).IsEqualTo(((uint)17, (uint)18));
+        }, DvbTuner.CableProperties(ChannelTable.SysDvbcAnnexA, qc51.Frequency));
+        Assert.AreEqual(((uint)17, (uint)18), DvbTuner.CableProperties(ChannelTable.SysDvbcAnnexC, qc51.Frequency)[0]);
         // 256QAM (QAM_256 = 5) と QAM_AUTO (6) も渡せる
-        await Assert.That(DvbTuner.CableProperties(ChannelTable.SysDvbcAnnexA, qc51.Frequency, DvbTuner.Qam256)[2]).IsEqualTo(((uint)4, (uint)5));
-        await Assert.That(DvbTuner.CableProperties(ChannelTable.SysDvbcAnnexA, qc51.Frequency, DvbTuner.QamAuto)[2]).IsEqualTo(((uint)4, (uint)6));
+        Assert.AreEqual(((uint)4, (uint)5), DvbTuner.CableProperties(ChannelTable.SysDvbcAnnexA, qc51.Frequency, DvbTuner.Qam256)[2]);
+        Assert.AreEqual(((uint)4, (uint)6), DvbTuner.CableProperties(ChannelTable.SysDvbcAnnexA, qc51.Frequency, DvbTuner.QamAuto)[2]);
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task ISDB_C_の変調は_復調器が見分けられれば_QAM_AUTO_を_見分けられなければ_64QAM_と_256QAM_を試す()
     {
         await Task.Yield();
         // linux/dvb/frontend.h の FE_CAN_QAM_AUTO = 0x10000。J:COM の回線には 256QAM の搬送波 (QC26) があった
-        await Assert.That(DvbTuner.CableModulations(0x10000 | 0x2000)).IsEquivalentTo(new[] { DvbTuner.QamAuto }, CollectionOrdering.Matching);
-        await Assert.That(DvbTuner.CableModulations(0x2000 | 0x8000)).IsEquivalentTo(new[] { DvbTuner.Qam64, DvbTuner.Qam256 }, CollectionOrdering.Matching);
-        await Assert.That(DvbTuner.CableModulations(0)).IsEquivalentTo(new[] { DvbTuner.Qam64, DvbTuner.Qam256 }, CollectionOrdering.Matching);
+        Assert.AreSequenceEqual(new[] { DvbTuner.QamAuto }, DvbTuner.CableModulations(0x10000 | 0x2000));
+        Assert.AreSequenceEqual(new[] { DvbTuner.Qam64, DvbTuner.Qam256 }, DvbTuner.CableModulations(0x2000 | 0x8000));
+        Assert.AreSequenceEqual(new[] { DvbTuner.Qam64, DvbTuner.Qam256 }, DvbTuner.CableModulations(0));
         // dvb_frontend_info の caps は末尾の 4 バイト (168 バイトのうち 164 から)
         var info = new byte[168];
         BitConverter.TryWriteBytes(info.AsSpan(164), 0x10000u);
-        await Assert.That(DeviceProbe.ParseCaps(info)).IsEqualTo(0x10000u);
+        Assert.AreEqual(0x10000u, DeviceProbe.ParseCaps(info));
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task tune_は_ロックした変調を出し_QAM_AUTO_ならドライバが報告した変調を出す()
     {
         await Task.Yield();
         // 64QAM と 256QAM を試す機材は、ロックした変調をそのまま出す
-        await Assert.That(DvbTuner.CableModulationLabel(DvbTuner.Qam64, null, [DvbTuner.Qam64])).IsEqualTo("64QAM");
-        await Assert.That(DvbTuner.CableModulationLabel(DvbTuner.Qam256, null, [DvbTuner.Qam64, DvbTuner.Qam256])).IsEqualTo("256QAM");
+        Assert.AreEqual("64QAM", DvbTuner.CableModulationLabel(DvbTuner.Qam64, null, [DvbTuner.Qam64]));
+        Assert.AreEqual("256QAM", DvbTuner.CableModulationLabel(DvbTuner.Qam256, null, [DvbTuner.Qam64, DvbTuner.Qam256]));
         // QAM_AUTO でロックし、ドライバが受けている変調 (DTV_MODULATION) を返した
-        await Assert.That(DvbTuner.CableModulationLabel(DvbTuner.QamAuto, DvbTuner.Qam256, [DvbTuner.QamAuto]))
-            .IsEqualTo("256QAM (QAM_AUTO でロックし、ドライバが報告した変調)");
+        Assert.AreEqual("256QAM (QAM_AUTO でロックし、ドライバが報告した変調)", DvbTuner.CableModulationLabel(DvbTuner.QamAuto, DvbTuner.Qam256, [DvbTuner.QamAuto]));
         // get_frontend の無いドライバは渡した QAM_AUTO をそのまま返す。ioctl が失敗したときも同じ文を出す
-        await Assert.That(DvbTuner.CableModulationLabel(DvbTuner.QamAuto, DvbTuner.QamAuto, [DvbTuner.QamAuto]))
-            .IsEqualTo("変調は自動 (QAM_AUTO。ドライバが変調を報告しなかった)");
-        await Assert.That(DvbTuner.CableModulationLabel(DvbTuner.QamAuto, null, [DvbTuner.QamAuto]))
-            .IsEqualTo("変調は自動 (QAM_AUTO。ドライバが変調を報告しなかった)");
+        Assert.AreEqual("変調は自動 (QAM_AUTO。ドライバが変調を報告しなかった)", DvbTuner.CableModulationLabel(DvbTuner.QamAuto, DvbTuner.QamAuto, [DvbTuner.QamAuto]));
+        Assert.AreEqual("変調は自動 (QAM_AUTO。ドライバが変調を報告しなかった)", DvbTuner.CableModulationLabel(DvbTuner.QamAuto, null, [DvbTuner.QamAuto]));
         // ロックしなかったら、試した変調を並べる
-        await Assert.That(DvbTuner.CableModulationLabel(null, null, [DvbTuner.Qam64, DvbTuner.Qam256])).IsEqualTo("試した変調 64QAM・256QAM");
-        await Assert.That(DvbTuner.CableModulationLabel(null, null, [DvbTuner.Qam64])).IsEqualTo("試した変調 64QAM");
-        await Assert.That(DvbTuner.CableModulationLabel(null, null, [])).IsEqualTo("変調 -");
+        Assert.AreEqual("試した変調 64QAM・256QAM", DvbTuner.CableModulationLabel(null, null, [DvbTuner.Qam64, DvbTuner.Qam256]));
+        Assert.AreEqual("試した変調 64QAM", DvbTuner.CableModulationLabel(null, null, [DvbTuner.Qam64]));
+        Assert.AreEqual("変調 -", DvbTuner.CableModulationLabel(null, null, []));
         // enum fe_modulation の QAM_16 = 1、QAM_32 = 2、QAM_128 = 4 (linux/dvb/frontend.h)
-        await Assert.That(DvbTuner.ModulationName(1)).IsEqualTo("16QAM");
-        await Assert.That(DvbTuner.ModulationName(4)).IsEqualTo("128QAM");
-        await Assert.That(DvbTuner.ModulationName(9)).IsEqualTo("変調の値 9");
+        Assert.AreEqual("16QAM", DvbTuner.ModulationName(1));
+        Assert.AreEqual("128QAM", DvbTuner.ModulationName(4));
+        Assert.AreEqual("変調の値 9", DvbTuner.ModulationName(9));
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task ロックしなかった変調のあと_FE_HAS_SIGNAL_を読まなければ_ほかの変調を試さない()
     {
         await Task.Yield();
         // linux/dvb/frontend.h の FE_HAS_SIGNAL = 0x01、FE_HAS_CARRIER = 0x02
-        await Assert.That(DvbTuner.TriesOtherModulations(true, 0)).IsFalse();
-        await Assert.That(DvbTuner.TriesOtherModulations(true, 0x02)).IsFalse();
+        Assert.IsFalse(DvbTuner.TriesOtherModulations(true, 0));
+        Assert.IsFalse(DvbTuner.TriesOtherModulations(true, 0x02));
         // 電波が来ていれば、FE_HAS_CARRIER が無くても (変調が違うと立たない復調器がある) ほかの変調を試す
-        await Assert.That(DvbTuner.TriesOtherModulations(true, 0x01)).IsTrue();
+        Assert.IsTrue(DvbTuner.TriesOtherModulations(true, 0x01));
         // FE_HAS_SIGNAL を立てると分かるまで (一度もロックしていない) は、立っていなくても全部試す
-        await Assert.That(DvbTuner.TriesOtherModulations(false, 0)).IsTrue();
+        Assert.IsTrue(DvbTuner.TriesOtherModulations(false, 0));
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task Annex_C_があればそれを_無ければ_Annex_A_を使う()
     {
         await Task.Yield();
         // linux/dvb/frontend.h の enum fe_delivery_system: SYS_DVBC_ANNEX_A 1、SYS_DVBC_ANNEX_B 2、SYS_ISDBT 8、SYS_DVBC_ANNEX_C 18
-        await Assert.That(ChannelTable.SysDvbcAnnexA).IsEqualTo(1);
-        await Assert.That(ChannelTable.SysDvbcAnnexB).IsEqualTo(2);
-        await Assert.That(ChannelTable.SysDvbcAnnexC).IsEqualTo(18);
-        await Assert.That(DeviceProbe.CableSystem([8, 1, 18])).IsEqualTo(18);
-        await Assert.That(DeviceProbe.CableSystem([8, 1])).IsEqualTo(1);
+        Assert.AreEqual(1, ChannelTable.SysDvbcAnnexA);
+        Assert.AreEqual(2, ChannelTable.SysDvbcAnnexB);
+        Assert.AreEqual(18, ChannelTable.SysDvbcAnnexC);
+        Assert.AreEqual(18, DeviceProbe.CableSystem([8, 1, 18]));
+        Assert.AreEqual(1, DeviceProbe.CableSystem([8, 1]));
         // J.83B (Annex B) では受けない
-        await Assert.That(DeviceProbe.CableSystem([8, 2])).IsNull();
+        Assert.IsNull(DeviceProbe.CableSystem([8, 2]));
     }
 
-    [Test]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
     public async Task CATV_は受けられる種別にだけ入れ_見つけたときには選ばない()
     {
         await Task.Yield();
         // ISDB-T と DVB-C (Annex A) を受けられる機材
-        await Assert.That(DeviceProbe.TypesFor([8, 1])).IsEquivalentTo(["GR"], CollectionOrdering.Matching);
-        await Assert.That(DeviceProbe.ReceivableFor([8, 1])).IsEquivalentTo(["GR", ChannelTable.Catv], CollectionOrdering.Matching);
+        Assert.AreSequenceEqual(["GR"], DeviceProbe.TypesFor([8, 1]));
+        Assert.AreSequenceEqual(["GR", ChannelTable.Catv], DeviceProbe.ReceivableFor([8, 1]));
         var both = DeviceProbe.Frontend("adapter0", "/dev/dvb/adapter0/frontend0", ["GR"], ["GR", ChannelTable.Catv])!;
-        await Assert.That(both.Types).IsEquivalentTo(["GR"], CollectionOrdering.Matching);
-        await Assert.That(both.Disabled).IsFalse();
+        Assert.AreSequenceEqual(["GR"], both.Types);
+        Assert.IsFalse(both.Disabled);
         // DVB-C しか受けられない機材は、CATV を選んで「使う」をオフにして並べる
         var cableOnly = DeviceProbe.Frontend("adapter1", "/dev/dvb/adapter1/frontend0", DeviceProbe.TypesFor([1, 3]), DeviceProbe.ReceivableFor([1, 3]))!;
-        await Assert.That(cableOnly.Types).IsEquivalentTo([ChannelTable.Catv], CollectionOrdering.Matching);
-        await Assert.That(cableOnly.Disabled).IsTrue();
+        Assert.AreSequenceEqual([ChannelTable.Catv], cableOnly.Types);
+        Assert.IsTrue(cableOnly.Disabled);
         // 日本の放送のどれも受けられない機材は並べない
-        await Assert.That(DeviceProbe.Frontend("adapter2", "/dev/dvb/adapter2/frontend0", DeviceProbe.TypesFor([3, 16]), DeviceProbe.ReceivableFor([3, 16]))).IsNull();
+        Assert.IsNull(DeviceProbe.Frontend("adapter2", "/dev/dvb/adapter2/frontend0", DeviceProbe.TypesFor([3, 16]), DeviceProbe.ReceivableFor([3, 16])));
     }
 
-    [Test]
-    [NotInParallel(nameof(DeviceProbe))]
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    [DoNotParallelize]
     public async Task 受けられる種別は_見つけたときの種別に_CATV_を足して返す()
     {
         await Task.Yield();
@@ -283,9 +289,9 @@ public class DvbCableTests
             ["/dev/dvb/adapter0/frontend0", "/dev/dvb/adapter1/frontend0"]);
         try
         {
-            await Assert.That(DeviceProbe.Receivable("/dev/dvb/adapter0/frontend0")).IsEquivalentTo(["GR", ChannelTable.Catv], CollectionOrdering.Matching);
-            await Assert.That(DeviceProbe.Receivable("/dev/dvb/adapter1/frontend0")).IsEquivalentTo([ChannelTable.Catv], CollectionOrdering.Matching);
-            await Assert.That(DeviceProbe.Receivable("/dev/dvb/adapter2/frontend0")).IsEquivalentTo(["BS", "CS"], CollectionOrdering.Matching);
+            Assert.AreSequenceEqual(["GR", ChannelTable.Catv], DeviceProbe.Receivable("/dev/dvb/adapter0/frontend0"));
+            Assert.AreSequenceEqual([ChannelTable.Catv], DeviceProbe.Receivable("/dev/dvb/adapter1/frontend0"));
+            Assert.AreSequenceEqual(["BS", "CS"], DeviceProbe.Receivable("/dev/dvb/adapter2/frontend0"));
         }
         finally
         {

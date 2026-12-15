@@ -1,5 +1,3 @@
-using TUnit.Core.Enums;
-
 namespace Denpa.Agent.Tests;
 
 /// <summary>リーダーが返すメッセージの種類 (CCID 1.1 の 6.2)。本体は Seq で応答を見分けるので、偽のリーダーだけが使う</summary>
@@ -18,6 +16,7 @@ internal static class CcidAnswer
  * 偽物は USB の振る舞い (パケットの倍数で終わるメッセージは ZLP が無いと返らない) も再現する。
  * 実機で当てるのは Ccid.Describe() (`denpa-agent --card`)。
  */
+[TestClass]
 public class CcidTests
 {
     private static readonly byte[] BcasAtr = Convert.FromHexString("3BF01200FF9181B17C451F0399");
@@ -75,46 +74,46 @@ public class CcidTests
 
     private static CcidInterface Twin => UsbDescriptors.FindCcid(TwinDescriptors(), 1, 0)!;
 
-    [Test]
-    public async Task PC_Twin_のディスクリプタを読む()
+    [TestMethod]
+    public void PC_Twin_のディスクリプタを読む()
     {
         var blob = TwinDescriptors();
-        await Assert.That(UsbDescriptors.Ids(blob)).IsEqualTo((0x08e6, 0x3437));
+        Assert.AreEqual((0x08e6, 0x3437), UsbDescriptors.Ids(blob));
         var twin = UsbDescriptors.FindCcid(blob, 1, 0);
-        await Assert.That(twin).IsEqualTo(new CcidInterface(0, 0x82, 0x01, 64, 0x00010230, 271, 254, 0x07, 4000));
-        await Assert.That(twin!.Tpdu).IsTrue();
-        await Assert.That(twin.Level).IsEqualTo("TPDU");
+        Assert.AreEqual(new CcidInterface(0, 0x82, 0x01, 64, 0x00010230, 271, 254, 0x07, 4000), twin);
+        Assert.IsTrue(twin!.Tpdu);
+        Assert.AreEqual("TPDU", twin.Level);
         // 構成もインターフェースも番号で選ぶ
-        await Assert.That(UsbDescriptors.FindCcid(blob, 2, 0)).IsNull();
-        await Assert.That(UsbDescriptors.FindCcid(blob, 1, 1)).IsNull();
+        Assert.IsNull(UsbDescriptors.FindCcid(blob, 2, 0));
+        Assert.IsNull(UsbDescriptors.FindCcid(blob, 1, 1));
     }
 
-    [Test]
-    public async Task ioctl_の番号は_64bit_の構造体の大きさで組む()
+    [TestMethod]
+    public void ioctl_の番号は_64bit_の構造体の大きさで組む()
     {
-        await Assert.That(UsbFs.Bulk).IsEqualTo(0xC0185502u);
-        await Assert.That(UsbFs.ClaimInterface).IsEqualTo(0x8004550Fu);
-        await Assert.That(UsbFs.ReleaseInterface).IsEqualTo(0x80045510u);
+        Assert.AreEqual(0xC0185502u, UsbFs.Bulk);
+        Assert.AreEqual(0x8004550Fu, UsbFs.ClaimInterface);
+        Assert.AreEqual(0x80045510u, UsbFs.ReleaseInterface);
     }
 
-    [Test]
-    public async Task メッセージを組んで読む()
+    [TestMethod]
+    public void メッセージを組んで読む()
     {
         var command = CcidMessage.Command(CcidMessage.PowerOn, 5, [], 1);
-        await Assert.That(Convert.ToHexString(command)).IsEqualTo("62000000000005010000");
+        Assert.AreEqual("62000000000005010000", Convert.ToHexString(command));
         var xfr = CcidMessage.Command(CcidMessage.XfrBlock, 0xFF, [0xAA, 0xBB], 0, 0x10, 0x00);
-        await Assert.That(Convert.ToHexString(xfr)).IsEqualTo("6F0200000000FF001000AABB");
+        Assert.AreEqual("6F0200000000FF001000AABB", Convert.ToHexString(xfr));
 
         var reply = CcidMessage.Parse(Convert.FromHexString("80030000000007" + "000001" + "9000FF"));
-        await Assert.That(reply.Type).IsEqualTo(CcidAnswer.DataBlock);
-        await Assert.That(reply.Seq).IsEqualTo((byte)7);
-        await Assert.That(reply.Chain).IsEqualTo((byte)1);
-        await Assert.That(Convert.ToHexString(reply.Data)).IsEqualTo("9000FF");
+        Assert.AreEqual(CcidAnswer.DataBlock, reply.Type);
+        Assert.AreEqual((byte)7, reply.Seq);
+        Assert.AreEqual((byte)1, reply.Chain);
+        Assert.AreEqual("9000FF", Convert.ToHexString(reply.Data));
 
         var absent = CcidMessage.Parse(Convert.FromHexString("81000000000001" + "42FE00"));
-        await Assert.That(absent.Absent).IsTrue();
-        await Assert.That(absent.Failed).IsTrue();
-        await Assert.That(CcidMessage.Describe(absent.Error)).IsEqualTo("カードが応答しません");
+        Assert.IsTrue(absent.Absent);
+        Assert.IsTrue(absent.Failed);
+        Assert.AreEqual("カードが応答しません", CcidMessage.Describe(absent.Error));
         Assert.Throws<IOException>(() => CcidMessage.Parse(Convert.FromHexString("80050000000100000000AA")));
     }
 
@@ -187,46 +186,46 @@ public class CcidTests
         });
     }
 
-    [Test]
-    public async Task PC_Twin_と_B_CAS()
+    [TestMethod]
+    public void PC_Twin_と_B_CAS()
     {
         // ヘッダ 10 + NAD PCB LEN + 50 + LRC = 64 バイト。パケットちょうどで終わる
         var answer = Enumerable.Range(0, 48).Select(i => (byte)i).Concat(new byte[] { 0x90, 0x00 }).ToArray();
         var reader = TwinWithBcas(answer);
         var link = new CcidLink("PC Twin", reader, Twin);
 
-        await Assert.That(Convert.ToHexString(link.Reset())).IsEqualTo(Convert.ToHexString(BcasAtr));
+        Assert.AreEqual(Convert.ToHexString(BcasAtr), Convert.ToHexString(link.Reset()));
         // 電圧は選べないリーダーなので 5V から
-        await Assert.That(reader.Commands.First(c => c.Type == CcidMessage.PowerOn).Status).IsEqualTo((byte)1);
+        Assert.AreEqual((byte)1, reader.Commands.First(c => c.Type == CcidMessage.PowerOn).Status);
         // specific mode なので TA1 (0x12) を渡す。LRC・保護時間 0xFF・BWI 4 / CWI 5・IFSC 0x7C
         var parameters = reader.Commands.Single(c => c.Type == CcidMessage.SetParameters);
-        await Assert.That(parameters.Status).IsEqualTo((byte)1);
-        await Assert.That(Convert.ToHexString(parameters.Data)).IsEqualTo("1210FF45007C00");
+        Assert.AreEqual((byte)1, parameters.Status);
+        Assert.AreEqual("1210FF45007C00", Convert.ToHexString(parameters.Data));
         // IFSD は 271 バイトのメッセージに収まる 254 まで上げる
-        await Assert.That(link.Ifsd).IsEqualTo(254);
+        Assert.AreEqual(254, link.Ifsd);
 
         var response = link.Transmit(Convert.FromHexString("90300000"));
-        await Assert.That(Convert.ToHexString(response)).IsEqualTo(Convert.ToHexString(answer));
-        await Assert.That(Convert.ToHexString(reader.Commands[^1].Data)).IsEqualTo(Convert.ToHexString(T1Protocol.Block(0x00, Convert.FromHexString("90300000"))));
+        Assert.AreEqual(Convert.ToHexString(answer), Convert.ToHexString(response));
+        Assert.AreEqual(Convert.ToHexString(T1Protocol.Block(0x00, Convert.FromHexString("90300000"))), Convert.ToHexString(reader.Commands[^1].Data));
 
         link.Dispose();
-        await Assert.That(reader.Commands[^1].Type).IsEqualTo(CcidMessage.PowerOff);
-        await Assert.That(reader.Disposed).IsTrue();
+        Assert.AreEqual(CcidMessage.PowerOff, reader.Commands[^1].Type);
+        Assert.IsTrue(reader.Disposed);
     }
 
-    [Test]
-    public async Task カードが無ければ例外にする()
+    [TestMethod]
+    public void カードが無ければ例外にする()
     {
         var reader = new FakeReader(command => command.Type == CcidMessage.PowerOn
             ? [Reply(CcidAnswer.SlotStatus, command.Seq, 0x42, CcidMessage.IccMute, [])]
             : [Slot(command, 0x02)]);
         var link = new CcidLink("PC Twin", reader, Twin);
-        await Assert.That(Assert.Throws<IOException>(() => link.Reset()).Message).Contains("挿さっていません");
+        Assert.Contains("挿さっていません", Assert.Throws<IOException>(() => link.Reset()).Message);
     }
 
     /// <summary>**ATR を読めずに失敗しても、電源を入れたなら閉じるときに切る**</summary>
-    [Test]
-    public async Task ATR_が壊れていても閉じるときに電源を切る()
+    [TestMethod]
+    public void ATR_が壊れていても閉じるときに電源を切る()
     {
         var reader = new FakeReader(command => command.Type == CcidMessage.PowerOn
             ? [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, [0x3B, 0xFF])]
@@ -236,12 +235,12 @@ public class CcidTests
 
         var before = reader.Commands.Count;
         link.Dispose();
-        await Assert.That(reader.Commands.Count).IsEqualTo(before + 1);
-        await Assert.That(reader.Commands[^1].Type).IsEqualTo(CcidMessage.PowerOff);
+        Assert.AreEqual(before + 1, reader.Commands.Count);
+        Assert.AreEqual(CcidMessage.PowerOff, reader.Commands[^1].Type);
     }
 
-    [Test]
-    public async Task 電圧を下げて試す()
+    [TestMethod]
+    public void 電圧を下げて試す()
     {
         var reader = new FakeReader(command => command.Type switch
         {
@@ -253,11 +252,11 @@ public class CcidTests
         });
         var link = new CcidLink("PC Twin", reader, Twin);
         link.Reset();
-        await Assert.That(reader.Commands.Where(c => c.Type == CcidMessage.PowerOn).Select(c => c.Status)).IsEquivalentTo([(byte)1, (byte)2]);
+        Assert.AreSequenceEqual([(byte)1, (byte)2], reader.Commands.Where(c => c.Type == CcidMessage.PowerOn).Select(c => c.Status), SequenceOrder.InAnyOrder);
     }
 
-    [Test]
-    public async Task APDU_単位のリーダーは連結して送り受ける()
+    [TestMethod]
+    public void APDU_単位のリーダーは連結して送り受ける()
     {
         // メッセージ 20 バイトまで = 1 回に 10 バイト。15 バイトの APDU は 10 + 5
         var info = Twin with { Features = CcidInterface.ExtendedApduLevel | CcidInterface.AutoParameters | CcidInterface.AutoVoltage, MaxMessage = 20 };
@@ -272,20 +271,20 @@ public class CcidTests
         var link = new CcidLink("APDU", reader, info);
         link.Reset();
         // 自動で決めるリーダーには SetParameters も S(IFS) も送らない。電圧は自動 (0)
-        await Assert.That(reader.Commands.Any(c => c.Type == CcidMessage.SetParameters)).IsFalse();
-        await Assert.That(reader.Commands.Single(c => c.Type == CcidMessage.PowerOn).Status).IsEqualTo((byte)0);
+        Assert.IsFalse(reader.Commands.Any(c => c.Type == CcidMessage.SetParameters));
+        Assert.AreEqual((byte)0, reader.Commands.Single(c => c.Type == CcidMessage.PowerOn).Status);
 
         var apdu = Enumerable.Range(0, 15).Select(i => (byte)i).ToArray();
-        await Assert.That(Convert.ToHexString(link.Transmit(apdu))).IsEqualTo("AABB9000");
+        Assert.AreEqual("AABB9000", Convert.ToHexString(link.Transmit(apdu)));
         // wLevelParameter (bError の位置 = 9 バイト目) が 1 → 2 → 0x10
         var xfr = reader.Commands.Where(c => c.Type == CcidMessage.XfrBlock).ToList();
-        await Assert.That(xfr.Select(c => c.Error)).IsEquivalentTo([(byte)1, (byte)2, (byte)0x10]);
-        await Assert.That(xfr[0].Data.Length).IsEqualTo(10);
+        Assert.AreSequenceEqual([(byte)1, (byte)2, (byte)0x10], xfr.Select(c => c.Error), SequenceOrder.InAnyOrder);
+        Assert.AreEqual(10, xfr[0].Data.Length);
     }
 
-    [Test]
+    [TestMethod]
     // Linux の置き場の形式 (sysfs の名前の「:」、/dev のパス) を見るもの。Windows では作れない
-    [ExcludeOn(OS.Windows)]
+    [OSCondition(ConditionMode.Exclude, OperatingSystems.Windows)]
     public async Task sysfs_から_CCID_のインターフェースだけ探す()
     {
         var root = Path.Combine(Path.GetTempPath(), $"denpa-ccid-{Guid.NewGuid():N}");
@@ -313,9 +312,9 @@ public class CcidTests
             Write("1-2:1.0", "bInterfaceNumber", "00");
 
             var found = Ccid.Find(new SysfsUsbHost(root, Path.Combine(root, "dev")))!;
-            await Assert.That(found.Select(c => c.Name)).IsEquivalentTo(["Gemplus USB SmartCard Reader (usb 4-11)"]);
+            Assert.AreSequenceEqual(["Gemplus USB SmartCard Reader (usb 4-11)"], found.Select(c => c.Name), SequenceOrder.InAnyOrder);
             // 開くのは Open を呼んだときだけ。ここでは /dev/bus/usb/004/007 が無い
-            await Assert.That(Assert.Throws<IOException>(() => found[0].Open()).Message).Contains("004/007");
+            Assert.Contains("004/007", Assert.Throws<IOException>(() => found[0].Open()).Message);
         }
         finally
         {

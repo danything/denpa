@@ -5,6 +5,7 @@ namespace Denpa.Agent.Tests;
 /// 前のエージェントがやり取りの最中に止められると、リーダーは USB からは繋がって見えるのに
 /// 何を送っても応答しなくなる (実機で起きた)。人が unbind / bind していたのをエージェントがする
 /// </summary>
+[TestClass]
 public class CcidResetTests
 {
     private static readonly byte[] Atr = Convert.FromHexString("3BF01200FF9181B17C451F0399");
@@ -47,24 +48,24 @@ public class CcidResetTests
         public void Dispose() { }
     }
 
-    [Test]
-    public async Task 応答しないリーダーはポートをリセットしてやり直す()
+    [TestMethod]
+    public void 応答しないリーダーはポートをリセットしてやり直す()
     {
         var pipe = new Frozen();
         var link = new CcidLink("PC Twin", pipe, Plain);
 
-        await Assert.That(Convert.ToHexString(link.Reset())).IsEqualTo(Convert.ToHexString(Atr));
-        await Assert.That(pipe.Resets).IsEqualTo(1);
+        Assert.AreEqual(Convert.ToHexString(Atr), Convert.ToHexString(link.Reset()));
+        Assert.AreEqual(1, pipe.Resets);
     }
 
-    [Test]
-    public async Task リセットしても応答しないなら例外にする()
+    [TestMethod]
+    public void リセットしても応答しないなら例外にする()
     {
         var pipe = new StillFrozen();
         var link = new CcidLink("PC Twin", pipe, Plain);
 
-        await Assert.That(Assert.Throws<IOException>(() => link.Reset()).Message).Contains("応答しません");
-        await Assert.That(pipe.Resets).IsEqualTo(1);
+        Assert.Contains("応答しません", Assert.Throws<IOException>(() => link.Reset()).Message);
+        Assert.AreEqual(1, pipe.Resets);
     }
 
     private sealed class StillFrozen : IBulkPipe

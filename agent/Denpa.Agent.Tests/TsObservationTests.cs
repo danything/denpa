@@ -6,6 +6,7 @@ namespace Denpa.Agent.Tests;
  * 本物の放送は要らない。PAT・PMT・CAT・NIT・EIT・CDT・ECM・EMM を自分で組んで流す。
  * スカパー！プレミアムの CA_system_id は分かっていないので、B-CAS (0x0005) 以外の値には作り物の 0x000B を使う
  */
+[TestClass]
 public class TsObservationTests
 {
     private const int PmtPid = 0x0101;
@@ -123,8 +124,8 @@ public class TsObservationTests
         return [.. observation.Describe()];
     }
 
-    [Test]
-    public async Task B_CAS_以外の_CA_system_id_を_PMT_と_CAT_から読み_ECM_と_EMM_の_PID_と並べて出す()
+    [TestMethod]
+    public void B_CAS_以外の_CA_system_id_を_PMT_と_CAT_から読み_ECM_と_EMM_の_PID_と並べて出す()
     {
         var lines = Lines(new Ts()
             .Pat(0x0004, (0x0101, PmtPid))
@@ -132,28 +133,28 @@ public class TsObservationTests
             .Pmt(PmtPid, 0x0101, Ca(OtherSystem, EcmPid), [])
             .Cat(Ca(OtherSystem, EmmPid)));
 
-        await Assert.That(lines).Contains("TS  network_id 0x000A  transport_stream_id 0x0004  局 1 (PAT)");
-        await Assert.That(lines).Contains("局 0x0101 (PMT 0x0101)  CA_system_id 0x000B (B-CAS 以外) ECM 0x0901");
-        await Assert.That(lines).Contains("CAT  CA_system_id 0x000B (B-CAS 以外) EMM 0x0020");
-        await Assert.That(lines).Contains("B-CAS (0x0005) 以外の CA_system_id  0x000B");
+        Assert.Contains("TS  network_id 0x000A  transport_stream_id 0x0004  局 1 (PAT)", lines);
+        Assert.Contains("局 0x0101 (PMT 0x0101)  CA_system_id 0x000B (B-CAS 以外) ECM 0x0901", lines);
+        Assert.Contains("CAT  CA_system_id 0x000B (B-CAS 以外) EMM 0x0020", lines);
+        Assert.Contains("B-CAS (0x0005) 以外の CA_system_id  0x000B", lines);
     }
 
-    [Test]
-    public async Task ES_ごとの_CA_記述子も読み_B_CAS_だけなら_B_CAS_以外の行を出さない()
+    [TestMethod]
+    public void ES_ごとの_CA_記述子も読み_B_CAS_だけなら_B_CAS_以外の行を出さない()
     {
         var lines = Lines(new Ts()
             .Pat(0x0004, (0x0101, PmtPid))
             .Pmt(PmtPid, 0x0101, [], Ca(0x0005, EcmPid)));
 
-        await Assert.That(lines).Contains("局 0x0101 (PMT 0x0101)  CA_system_id 0x0005 (B-CAS) ECM 0x0901");
+        Assert.Contains("局 0x0101 (PMT 0x0101)  CA_system_id 0x0005 (B-CAS) ECM 0x0901", lines);
         // NIT と CAT が来ていないことも、そのまま出す
-        await Assert.That(lines).Contains("TS  network_id -  transport_stream_id 0x0004  局 1 (PAT)");
-        await Assert.That(lines).Contains("CAT  来ていません");
-        await Assert.That(lines.Any(line => line.Contains("以外の CA_system_id"))).IsFalse();
+        Assert.Contains("TS  network_id -  transport_stream_id 0x0004  局 1 (PAT)", lines);
+        Assert.Contains("CAT  来ていません", lines);
+        Assert.IsFalse(lines.Any(line => line.Contains("以外の CA_system_id")));
     }
 
-    [Test]
-    public async Task スクランブルされていない_EIT_は自_TS_とほかの_TS_に分けて数える()
+    [TestMethod]
+    public void スクランブルされていない_EIT_は自_TS_とほかの_TS_に分けて数える()
     {
         var lines = Lines(new Ts()
             .Pat(0x0004, (0x0101, PmtPid))
@@ -163,35 +164,35 @@ public class TsObservationTests
             .Eit(0x4F, pid: 0x0026)
             .Cdt());
 
-        await Assert.That(lines).Contains("番組表 (EIT)  読めます  自 TS 2・ほかの TS 2 セクション  スクランブルされたパケット 0");
-        await Assert.That(lines).Contains("ロゴ (CDT)  読めます  1 セクション  スクランブルされたパケット 0");
+        Assert.Contains("番組表 (EIT)  読めます  自 TS 2・ほかの TS 2 セクション  スクランブルされたパケット 0", lines);
+        Assert.Contains("ロゴ (CDT)  読めます  1 セクション  スクランブルされたパケット 0", lines);
     }
 
-    [Test]
-    public async Task スクランブルされた_EIT_と_CDT_は読まずに_パケットの数だけ出す()
+    [TestMethod]
+    public void スクランブルされた_EIT_と_CDT_は読まずに_パケットの数だけ出す()
     {
         var lines = Lines(new Ts()
             .Pat(0x0004, (0x0101, PmtPid))
             .Scrambled(0x0012, 3)
             .Scrambled(0x0029));
 
-        await Assert.That(lines).Contains("番組表 (EIT)  スクランブルされています  自 TS 0・ほかの TS 0 セクション  スクランブルされたパケット 3");
-        await Assert.That(lines).Contains("ロゴ (CDT)  スクランブルされています  0 セクション  スクランブルされたパケット 1");
+        Assert.Contains("番組表 (EIT)  スクランブルされています  自 TS 0・ほかの TS 0 セクション  スクランブルされたパケット 3", lines);
+        Assert.Contains("ロゴ (CDT)  スクランブルされています  0 セクション  スクランブルされたパケット 1", lines);
     }
 
-    [Test]
-    public async Task EIT_も_CDT_も来なければ来ていないと出す()
+    [TestMethod]
+    public void EIT_も_CDT_も来なければ来ていないと出す()
     {
         var lines = Lines(new Ts().Pat(0x0004, (0x0101, PmtPid)));
 
-        await Assert.That(lines).Contains("番組表 (EIT)  来ていません  自 TS 0・ほかの TS 0 セクション  スクランブルされたパケット 0");
-        await Assert.That(lines).Contains("ロゴ (CDT)  来ていません  0 セクション  スクランブルされたパケット 0");
+        Assert.Contains("番組表 (EIT)  来ていません  自 TS 0・ほかの TS 0 セクション  スクランブルされたパケット 0", lines);
+        Assert.Contains("ロゴ (CDT)  来ていません  0 セクション  スクランブルされたパケット 0", lines);
         // PMT が来ていない局も出す
-        await Assert.That(lines).Contains("局 0x0101 (PMT 0x0101)  PMT が来ていません");
+        Assert.Contains("局 0x0101 (PMT 0x0101)  PMT が来ていません", lines);
     }
 
-    [Test]
-    public async Task ECM_と_EMM_の_PID_に来たセクションの_table_id_と長さを数え_CRC_の無い形式と合わないものも数える()
+    [TestMethod]
+    public void ECM_と_EMM_の_PID_に来たセクションの_table_id_と長さを数え_CRC_の無い形式と合わないものも数える()
     {
         // section_syntax_indicator は 1 なのに、末尾が CRC でないセクション (CRC を持つ形かは分かっていない)
         var garbled = Psi(0x86, 0, new byte[20]);
@@ -207,12 +208,12 @@ public class TsObservationTests
             .Section(EmmPid, garbled)
             .Scrambled(EmmPid));
 
-        await Assert.That(lines).Contains("ECM・EMM 0x0020  table_id 0x84 × 1 table_id 0x85 × 1 table_id 0x86 × 1 (32〜203 バイト)  CRC 合う 0・合わない 1  スクランブルされたパケット 1");
-        await Assert.That(lines).Contains("ECM・EMM 0x0901  table_id 0x82 × 2 (112 バイト)  CRC 合う 2・合わない 0  スクランブルされたパケット 0");
+        Assert.Contains("ECM・EMM 0x0020  table_id 0x84 × 1 table_id 0x85 × 1 table_id 0x86 × 1 (32〜203 バイト)  CRC 合う 0・合わない 1  スクランブルされたパケット 1", lines);
+        Assert.Contains("ECM・EMM 0x0901  table_id 0x82 × 2 (112 バイト)  CRC 合う 2・合わない 0  スクランブルされたパケット 0", lines);
     }
 
-    [Test]
-    public async Task CRC_の合わない_PMT_は読まない()
+    [TestMethod]
+    public void CRC_の合わない_PMT_は読まない()
     {
         var pmt = new Ts().Pmt(PmtPid, 0x0101, Ca(OtherSystem, EcmPid), []).Bytes.ToArray();
         // CA_system_id の 1 バイトを変える (CRC が合わなくなる)
@@ -222,12 +223,12 @@ public class TsObservationTests
 
         var lines = Lines(ts);
 
-        await Assert.That(lines).Contains("局 0x0101 (PMT 0x0101)  PMT が来ていません");
-        await Assert.That(lines.Any(line => line.Contains("0x000B"))).IsFalse();
+        Assert.Contains("局 0x0101 (PMT 0x0101)  PMT が来ていません", lines);
+        Assert.IsFalse(lines.Any(line => line.Contains("0x000B")));
     }
 
-    [Test]
-    public async Task decode_file_に書き出す先を渡さなければ_復号せずにずれた並びを合わせ直して数える()
+    [TestMethod]
+    public void decode_file_に書き出す先を渡さなければ_復号せずにずれた並びを合わせ直して数える()
     {
         var ts = new Ts()
             .Pat(0x0004, (0x0101, PmtPid))
@@ -241,8 +242,8 @@ public class TsObservationTests
         Probe.Observe(input, output);
 
         var lines = output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
-        await Assert.That(lines[0]).IsEqualTo("5 パケット  40.0% がスクランブルされています (復号していません)");
-        await Assert.That(lines).Contains("局 0x0101 (PMT 0x0101)  CA_system_id 0x000B (B-CAS 以外) ECM 0x0901");
-        await Assert.That(lines).Contains("番組表 (EIT)  読めます  自 TS 1・ほかの TS 0 セクション  スクランブルされたパケット 0");
+        Assert.AreEqual("5 パケット  40.0% がスクランブルされています (復号していません)", lines[0]);
+        Assert.Contains("局 0x0101 (PMT 0x0101)  CA_system_id 0x000B (B-CAS 以外) ECM 0x0901", lines);
+        Assert.Contains("番組表 (EIT)  読めます  自 TS 1・ほかの TS 0 セクション  スクランブルされたパケット 0", lines);
     }
 }
