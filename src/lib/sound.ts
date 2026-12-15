@@ -76,6 +76,14 @@ export async function playAlert(hidden: boolean): Promise<boolean> {
  */
 const SWITCH_FADE = 0.01;
 
+/**
+ * `<audio>` が鳴り始めてから、裏に回ったときにそちらへ切り替えてよくなるまで (ms)。
+ * Chromium は鳴り始めの `<audio>` の側を、約 9 秒 +10% の早回しにし、約 5 秒は −2% まで下がり過ぎてから戻した
+ * (Windows の Vivaldi・v2.77.0 のトレース。#3721)。早回しの間に切り替えると、高い音がそのまま聞こえた。
+ * −2% の間に切り替えると低く聞こえるはず (確かめていない)。報告では 15 秒待ってから切り替えれば変わらなかったので、15 秒にする
+ */
+const SETTLE_MS = 15_000;
+
 /** `<audio>` を通す出口。**要るまで作らない** (`Outlet.route`) */
 interface Through {
   audio: HTMLAudioElement;
@@ -109,6 +117,10 @@ export class Outlet {
   private using = false;
   /** 音をストリームへ流しているか (`through`) */
   private passing = false;
+  /** `<audio>` が鳴り始めた時刻 (`performance.now()`)。止まっている間は null (`SETTLE_MS`) */
+  private playingSince: number | null = null;
+  /** 落ち着いたら出口を決め直す (`SETTLE_MS`) */
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private gone = false;
 
   /**
@@ -230,12 +242,15 @@ export class Outlet {
    * - **見えている間は、音はページから直に鳴らし、`<audio>` には同じ音を音量 0 で流しておく。**
    *   見えている間もロック画面・車の操作に出すため。聞こえる音を流すと、Chromium は `<audio>` の側に溜まった遅れを
    *   早回しで取り戻し、再生を始めた直後に 10 秒ほど音が高くなった (Windows の Vivaldi。#3721)。
-   *   音量 0 で流しておけば、見えている間が 10 秒ほど続くうちに、その取り戻しは聞こえないまま済むはず (確かめていない)。
-   *   オンにした直後や選局の直後 (canvas の経路は `RawEngine` ごとに作り直す) にすぐ裏へ回すと、まだ聞こえうる。
+   *   音量 0 で流しておけば、その取り戻しは聞こえない。
    *   裏に回ったときに初めて流し始めると、`<audio>` の側が空から溜め直すので、しばらく音が低くなり、
    *   繋ぎ替えた瞬間に途切れた (Vivaldi・Chrome 159。#3721)。両方を繋いだまま、音量だけを入れ替える (`feed`)。
-   *   裏で止めて再開したとき (ロック画面・車の操作) は `<audio>` を再生し直すので、空から溜め直す音の低さが残りうる
-   *   (止めたときにブラウザがバッファを捨てるかは確かめていない)。
+   * - **`<audio>` が鳴り始めてから `SETTLE_MS` の間は、裏に回っても直に鳴らす。** 落ち着いてから切り替える。
+   *   鳴り始めの取り戻しの最中に切り替えると、高い音がそのまま聞こえた (再読み込みの直後。v2.77.0 の Vivaldi。#3721)。
+   *   オンにした直後・選局の直後も `<audio>` が鳴り始めるので、同じになるはず。
+   *   裏で止めて再開したとき (ロック画面・車の操作) も `<audio>` が鳴り始め直すので、同じく待つ
+   *   (再開で早回しが起きるかは確かめていない)。
+   *   Web Audio を裏で止めるブラウザ (テスラ) では、この間は音が止まりうる。
    *   裏では映像をデコードしないので、音が詰まりにくい。
    *   音量 0 で流している `<audio>` でも、見えている間にロック画面・車の操作に出るかは確かめていない
    * - **Safari は通さない**。Audio Session を `playback` にすれば裏でも止まらない
@@ -266,7 +281,9 @@ export class Outlet {
       }
     }
     this.using = true;
-    this.feed(document.visibilityState === "hidden");
+    const since = this.playingSince;
+    const settled = since !== null && performance.now() - since >= SETTLE_MS;
+    this.feed(document.visibilityState === "hidden" && settled);
     if (this.held || !out.audio.paused) return;
     const { audio } = out;
     void audio.play().catch(() => {
@@ -279,6 +296,7 @@ export class Outlet {
     if (this.gone) return;
     this.gone = true;
     document.removeEventListener("visibilitychange", this.onVisibility);
+    this.unsettle();
     const at = live.indexOf(this);
     if (at >= 0) live.splice(at, 1);
     if (this.out !== null) {
@@ -313,6 +331,13 @@ export class Outlet {
     this.passing = stream;
   }
 
+  /** `<audio>` が止まった。鳴り始めの時刻を忘れる (`SETTLE_MS`) */
+  private unsettle(): void {
+    this.playingSince = null;
+    if (this.settleTimer !== null) clearTimeout(this.settleTimer);
+    this.settleTimer = null;
+  }
+
   private makeOut(): Through {
     const destination = this.context.createMediaStreamDestination();
     const gain = this.context.createGain();
@@ -332,6 +357,20 @@ export class Outlet {
     };
     audio.addEventListener("pause", sync);
     audio.addEventListener("play", sync);
+    /*
+     * 止まっていたところから鳴り始めたら数え始める (`SETTLE_MS`)。鳴っている途中の 'playing' (待ちからの戻り) では
+     * 数え直さない (裏でストリームへ流している間に直へ戻さない)。落ち着いたら、裏に回っていればストリームへ切り替える。
+     * 止めた直後で 'pause' がまだ届いていなければ、決め直さない (`route` が `play()` を呼んで、止めた操作を取り消さない)
+     */
+    audio.addEventListener("playing", () => {
+      if (this.gone || this.playingSince !== null) return;
+      this.playingSince = performance.now();
+      this.settleTimer = setTimeout(() => {
+        this.settleTimer = null;
+        if (!audio.paused) this.route();
+      }, SETTLE_MS);
+    });
+    audio.addEventListener("pause", () => this.unsettle());
     this.place(audio);
     return { audio, destination, gain };
   }
