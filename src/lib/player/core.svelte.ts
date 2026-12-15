@@ -1300,8 +1300,11 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (tenth(end) !== newest) newest = tenth(end);
     if (tenth(video.currentTime) !== position)
       position = tenth(video.currentTime);
-    const loaded = tenth(aheadOf(sink.buffered(), video.currentTime));
-    if (loaded !== loadedAhead) loadedAhead = loaded;
+    // 読み込んだぶんは追っかけのシークバーだけが使う (ライブは読まない)
+    if (chase !== null) {
+      const loaded = tenth(aheadOf(sink.buffered(), video.currentTime));
+      if (loaded !== loadedAhead) loadedAhead = loaded;
+    }
 
     /*
      * 片付けは毎回する (止めて見ている間は出す番が来ず、際限なく溜まった)。貼り直しも、
@@ -3708,9 +3711,11 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (engine.thinned !== thinned) thinned = engine.thinned;
     const rounded = running ? tenth(engine.lead) : null;
     if (rounded !== delay) delay = rounded;
-    // 止めている間も読み込んだぶんは伸びるので、`running` を問わず毎回写す (`loadedAhead`)
-    const loaded = tenth(engine.lead);
-    if (loaded !== loadedAhead) loadedAhead = loaded;
+    // 止めている間も読み込んだぶんは伸びるので、`running` を問わず毎回写す (`loadedAhead`。追っかけだけが使う)
+    if (chase !== null) {
+      const loaded = tenth(engine.lead);
+      if (loaded !== loadedAhead) loadedAhead = loaded;
+    }
     if (!live) live = true;
     if (at !== null) {
       const truly = airLag(at);

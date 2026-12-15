@@ -2316,6 +2316,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       clearTimeout(holdGiveUp);
       holdGiveUp = null;
     }
+    // 覆っている間は出していなかった読み込んだぶんを、次のイベントを待たずに出す
+    measureAhead();
   }
 
   function togglePlay(): void {
