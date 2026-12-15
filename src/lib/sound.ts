@@ -70,10 +70,18 @@ export async function playAlert(hidden: boolean): Promise<boolean> {
   return true;
 }
 
+/**
+ * 鳴らす先を切り替えるときに音量を入れ替える速さ (秒。`setTargetAtTime` の時定数。30 ms ほどで入れ替わる)。
+ * 繋ぎ替えると、その瞬間に音が欠けてプツッと鳴るので、両方を繋いだまま音量だけを入れ替える
+ */
+const SWITCH_FADE = 0.01;
+
 /** `<audio>` を通す出口。**要るまで作らない** (`Outlet.route`) */
 interface Through {
   audio: HTMLAudioElement;
   destination: MediaStreamAudioDestinationNode;
+  /** ストリームへ流す音量。見えている間は 0 (`feed`) */
+  gain: GainNode;
 }
 
 /**
@@ -87,15 +95,17 @@ export class Outlet {
   readonly input: GainNode;
   /** 緊急地震速報の音の入力 (`alert`)。音量を掛けずにリミッタへ繋ぐ (`input` は音量 0 で gain が 0 になる) */
   private readonly alertInput: GainNode;
-  /** リミッタが足す大きさを打ち消す (`limiterTrim`)。鳴らす先を差し替えるのはここの後ろ */
+  /** リミッタが足す大きさを打ち消す (`limiterTrim`)。鳴らす先を分けるのはここの後ろ */
   private readonly tail: GainNode;
+  /** ページから直に鳴らす音量。ストリームへ流している間は 0 (`feed`) */
+  private readonly directGain: GainNode;
   /** `<audio>` を通したいか (`want`)。通しているかは `through` */
   private wanted = false;
   /** 止めているか (`hold`)。`<audio>` も止めておく。外から見て「止まっている」と分かるように */
   private held = false;
   /** `<audio>` の出口。一度作ったら破棄するまで使い回す */
   private out: Through | null = null;
-  /** `<audio>` でストリームを鳴らしているか。見えている間は、音を流さないストリームを鳴らす (`route`) */
+  /** `<audio>` でストリームを鳴らしているか。見えている間は、同じ音を音量 0 で流したストリームを鳴らす (`route`) */
   private using = false;
   /** 音をストリームへ流しているか (`through`) */
   private passing = false;
@@ -126,7 +136,9 @@ export class Outlet {
     this.alertInput = context.createGain();
     this.alertInput.connect(limiter);
     limiter.connect(this.tail);
-    this.tail.connect(context.destination);
+    this.directGain = context.createGain();
+    this.tail.connect(this.directGain);
+    this.directGain.connect(context.destination);
     document.addEventListener("visibilitychange", this.onVisibility);
     live.push(this);
   }
@@ -215,10 +227,17 @@ export class Outlet {
    * `<video>` と同じ扱いになる。ロック画面・車の操作にも「再生中」と出て、そこで押された止める・再開は
    * `remote` で伝える。
    *
-   * - **見えている間は、音はページから直に鳴らし、`<audio>` には音を流さないストリームを鳴らしておく。**
-   *   見えている間もロック画面・車の操作に出すため (音を流さなくても出るかは確かめていない)。音を流すと、Chromium は `<audio>` の側に溜まった遅れを
+   * - **見えている間は、音はページから直に鳴らし、`<audio>` には同じ音を音量 0 で流しておく。**
+   *   見えている間もロック画面・車の操作に出すため。聞こえる音を流すと、Chromium は `<audio>` の側に溜まった遅れを
    *   早回しで取り戻し、再生を始めた直後に 10 秒ほど音が高くなった (Windows の Vivaldi。#3721)。
-   *   裏では映像をデコードしないので、音が詰まりにくい
+   *   音量 0 で流しておけば、見えている間が 10 秒ほど続くうちに、その取り戻しは聞こえないまま済むはず (確かめていない)。
+   *   オンにした直後や選局の直後 (canvas の経路は `RawEngine` ごとに作り直す) にすぐ裏へ回すと、まだ聞こえうる。
+   *   裏に回ったときに初めて流し始めると、`<audio>` の側が空から溜め直すので、しばらく音が低くなり、
+   *   繋ぎ替えた瞬間に途切れた (Vivaldi・Chrome 159。#3721)。両方を繋いだまま、音量だけを入れ替える (`feed`)。
+   *   裏で止めて再開したとき (ロック画面・車の操作) は `<audio>` を再生し直すので、空から溜め直す音の低さが残りうる
+   *   (止めたときにブラウザがバッファを捨てるかは確かめていない)。
+   *   裏では映像をデコードしないので、音が詰まりにくい。
+   *   音量 0 で流している `<audio>` でも、見えている間にロック画面・車の操作に出るかは確かめていない
    * - **Safari は通さない**。Audio Session を `playback` にすれば裏でも止まらない
    *   (`playbackSession`。iPhone で確かめてある)。iOS で MediaStream を鳴らすと、出口が
    *   通話の扱いに寄ることがあった
@@ -277,19 +296,29 @@ export class Outlet {
     this.out?.audio.pause();
   }
 
-  /** 音をストリームへ流す (true) か、ページから直に鳴らす (false) */
+  /**
+   * 音をストリームへ流す (true) か、ページから直に鳴らす (false)。**繋ぎ替えずに音量だけを入れ替える**
+   * (`SWITCH_FADE`。ストリームは作ったときから繋いである)
+   */
   private feed(stream: boolean): void {
     const out = this.out;
     if (stream === this.passing || (stream && out === null)) return;
-    this.tail.disconnect();
-    this.tail.connect(
-      stream && out !== null ? out.destination : this.context.destination,
-    );
+    const at = this.context.currentTime;
+    const fade = (gain: GainNode, to: number) => {
+      gain.gain.cancelScheduledValues(at);
+      gain.gain.setTargetAtTime(to, at, SWITCH_FADE);
+    };
+    fade(this.directGain, stream ? 0 : 1);
+    if (out !== null) fade(out.gain, stream ? 1 : 0);
     this.passing = stream;
   }
 
   private makeOut(): Through {
     const destination = this.context.createMediaStreamDestination();
+    const gain = this.context.createGain();
+    gain.gain.value = 0;
+    this.tail.connect(gain);
+    gain.connect(destination);
     const audio = document.createElement("audio");
     audio.setAttribute("data-testid", this.testid);
     audio.srcObject = destination.stream;
@@ -304,6 +333,6 @@ export class Outlet {
     audio.addEventListener("pause", sync);
     audio.addEventListener("play", sync);
     this.place(audio);
-    return { audio, destination };
+    return { audio, destination, gain };
   }
 }

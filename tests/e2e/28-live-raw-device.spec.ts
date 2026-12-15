@@ -26,7 +26,8 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
    * **バックグラウンド再生を入れたら、裏に回ったときに生の音を `<audio>` から鳴らす** (`#lib/sound.ts` の `Outlet.route`)。
    * Web Audio のまま鳴らすと、ブラウザによっては効果音の扱いで裏へ回すと止まる (テスラの
    * 車載ブラウザ)。AudioContext の出口をストリームにして `<audio>` に渡し、メディアの再生にする。
-   * 見えている間は、音はページから直に鳴らし、`<audio>` は音を流さずに鳴らしておく (#3721)。
+   * 見えている間は、音はページから直に鳴らし、`<audio>` には同じ音を音量 0 で流しておく。
+   * 裏に回ったら、繋ぎ替えずに 2 つの音量だけを入れ替える (#3721)。
    *
    * 裏に回すのは別のタブを前に出し、`visibilityState` も差し替えて通知を送る (ヘッドレスは
    * タブを移っても `visible` のまま)。裏でも音は進み続け、**映像はデコードしない** (CPU を使わない。戻れば出す) こと、`<audio>` が鳴って
@@ -43,7 +44,13 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
       document.addEventListener("securitypolicyviolation", (event) =>
         seen.push(`${event.violatedDirective} ${event.blockedURI}`),
       );
-      // 音をどこへ流したか (ページの出口か `<audio>` へのストリームか)。最後に繋いだ先を残す
+      /*
+       * 2 つの出口の手前にある音量 (ページの出口・`<audio>` へのストリーム)。繋いだ先で見分けて残す。
+       * ページの出口へは `<video>` 用の出口やデータ放送の音も繋ぐので、全部残して、読むときに
+       * ストリームと同じ AudioContext のものを選ぶ
+       */
+      const gains: { page: GainNode[]; stream?: GainNode } = { page: [] };
+      Object.assign(globalThis, { soundGains: gains });
       const connect = AudioNode.prototype.connect as (
         this: AudioNode,
         ...args: unknown[]
@@ -53,10 +60,13 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
         ...args: unknown[]
       ) {
         const [to] = args;
-        if (to instanceof AudioDestinationNode)
-          Object.assign(globalThis, { soundOut: "page" });
-        if (to instanceof MediaStreamAudioDestinationNode)
-          Object.assign(globalThis, { soundOut: "stream" });
+        if (this instanceof GainNode && to instanceof AudioDestinationNode)
+          gains.page.push(this);
+        if (
+          this instanceof GainNode &&
+          to instanceof MediaStreamAudioDestinationNode
+        )
+          gains.stream = this;
         return connect.apply(this, args);
       } as typeof AudioNode.prototype.connect;
     });
@@ -89,9 +99,20 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
       ),
     ).toBe(1);
     const out = () =>
-      page.evaluate(() => (globalThis as { soundOut?: string }).soundOut);
-    // 見えている間は、音はページから直に鳴らす。`<audio>` には音を流さない (#3721)
-    expect(await out()).toBe("page");
+      page.evaluate(() => {
+        const { soundGains } = globalThis as unknown as {
+          soundGains: { page: GainNode[]; stream?: GainNode };
+        };
+        const { stream } = soundGains;
+        const direct = soundGains.page.findLast(
+          (gain) => gain.context === stream?.context,
+        );
+        const level = (gain: GainNode | undefined) =>
+          Math.round(gain?.gain.value ?? -1);
+        return { page: level(direct), stream: level(stream) };
+      });
+    // 見えている間は、音はページから直に鳴らす。`<audio>` には同じ音を音量 0 で流す (#3721)
+    await expect.poll(out).toEqual({ page: 1, stream: 0 });
 
     // 裏に回す
     const other = await context.newPage();
@@ -103,8 +124,8 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
       });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    // 裏に回ったら、音を `<audio>` へのストリームへ流す
-    await expect.poll(out).toBe("stream");
+    // 裏に回ったら、音量を入れ替えて `<audio>` から鳴らす
+    await expect.poll(out).toEqual({ page: 0, stream: 1 });
     // 数は 1 秒ごとに書き出される。隠す前のぶんが出そろってから数え始める
     await page.waitForTimeout(1_500);
     const heard = await count("audio");
@@ -128,8 +149,8 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
       });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    // 戻ったら、音はまたページから直に鳴らす。`<audio>` は音を流さずに鳴らし続ける
-    await expect.poll(out).toBe("page");
+    // 戻ったら、音はまたページから直に鳴らす。`<audio>` は音量 0 で鳴らし続ける
+    await expect.poll(out).toEqual({ page: 1, stream: 0 });
     expect(await paused()).toBe(false);
     // 戻れば映像も出す (いちばん新しいキーフレームから)
     const back = await count("shown");
