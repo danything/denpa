@@ -1398,8 +1398,7 @@ denpa の `PesDemuxer`・`AdtsSplitter`・`YuvRenderer` と Dockerfile と同じ
 **バックグラウンド再生をオンにしている間と、押して小窓を開いている間は、裏に回したときに音を `<audio>` から鳴らします**
 (`#lib/sound.ts` の `Outlet.route`。Safari は除く。そちらは Audio Session を `playback` にする。理由は
 [watch.md](watch.md#裏に回したら止めます))。`createMediaStreamDestination()` のストリームを `<audio>` の `srcObject` に渡して
-鳴らしておき、裏に回ったら (`<audio>` が鳴り始めて 15 秒たってから)、直に鳴らす音量とストリームへ流す音量を
-30 ms ほどで入れ替えます (`feed`。時定数 10 ms)。
+鳴らしておき、裏に回ったら、直に鳴らす音量とストリームへ流す音量を 30 ms ほどで入れ替えます (`feed`。時定数 10 ms)。
 予約の仕方も時計の物差し (`context.currentTime`) も変わりません。変わるのは**耳に届くまでの遅れ**です。
 
 - **見えている間は、音はページから直に鳴らし、`<audio>` には同じ音を音量 0 で流しておく。**
@@ -1414,7 +1413,7 @@ denpa の `PesDemuxer`・`AdtsSplitter`・`YuvRenderer` と Dockerfile と同じ
   高い音がそのまま聞こえた (再読み込みの直後。v2.77.0 の Vivaldi。#3721)。15 秒待ってから入れ替えれば変わらなかった。
   オンにした直後・選局の直後も `<audio>` が鳴り始めるので、同じになるはず。
   裏で止めて再開したとき (ロック画面・車の操作) も `<audio>` が鳴り始め直すので、同じく待つ (再開で早回しが起きるかは確かめていない)。
-  Web Audio を裏で止めるブラウザ (テスラ) では、この 15 秒の間は音が止まりうる
+  Web Audio を裏で止めるブラウザ (テスラ) では、この 15 秒の間は音が止まるはず
 - ストリームへ出した音はページの出口の遅れ (`baseLatency + outputLatency`) を通らず、代わりに `<audio>` の
   出口の遅れが掛かる (ヘッドレスの Chromium で、直に鳴らしたときより 84 ms 早くストリームに入った)
 - `<audio>` の出口の遅れはページから読めないので **見込み (`STREAM_OUT` = 30 ms) で置く**。
