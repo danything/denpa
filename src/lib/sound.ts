@@ -137,8 +137,9 @@ export class Outlet {
   };
 
   /**
-   * **緊急地震速報の音を鳴らせるか** (`playAlert`)。AudioContext が動いていて (`running`)、再生を止めて裏に回っている
-   * (見えていないタブ。音をストリームへ流しているのも裏に回っている間だけ) のでないとき
+   * **緊急地震速報の音を鳴らせるか** (`playAlert`)。AudioContext が動いていて (`running`)、
+   * 再生を止めていない (`held` でない) か、止めていても見えているタブ (`hidden` でなく、ストリームへも流していない) のとき。
+   * 音をストリームへ流すのは裏に回っている間だけなので、`passing` も裏に回っていることを表す
    */
   alertable(hidden: boolean): boolean {
     if (this.gone || this.context.state !== "running") return false;
