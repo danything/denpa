@@ -87,6 +87,8 @@ interface RemuxOptions {
   state(state: StreamState, reason?: string): void;
   /** 応答を受けるたびに呼ぶ */
   heard?(stream: StreamHeard): void;
+  /** 塊を MSE に足し終えるたびに呼ぶ (読み込んだぶんをシークバーに出し直す) */
+  appended?(): void;
 }
 
 export interface RemuxPlayer {
@@ -268,6 +270,7 @@ export function remuxPlayer(
       // 大きな塊は 1 MB ずつに分けて足す (`mse-sink.ts` の `APPEND_MOST`)
       await sink.append(value, still(mine));
       place();
+      options.appended?.();
       retry.flowing();
       // 後ろを捨てるのは足したついでに。捨てる長さが溜まってから (毎回は削らない)
       if (position() - (buffered()[0]?.[0] ?? position()) > BEHIND * 2)

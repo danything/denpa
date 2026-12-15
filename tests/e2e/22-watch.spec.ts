@@ -209,6 +209,26 @@ test.describe("録画を観る", () => {
     expect(cm.played).toBe("rgb(255, 179, 0)");
     expect(cm.played).not.toBe(main.played);
     expect(cm.width).toBe("100%");
+
+    /*
+     * **読み込んだぶんは、観たぶんの続きから切れ目なく読み込んだ先まで。** 中身の無いファイルは読めないので、
+     * 200〜500 秒を読み込んだことにして `progress` を流す。CM を跨いでも部分ごとに塗り、観終えた先頭の CM には塗らない
+     */
+    await page.getByTestId("watch-video").evaluate((video) => {
+      Object.defineProperty(video, "buffered", {
+        value: { length: 1, start: () => 0, end: () => 500 },
+      });
+      video.dispatchEvent(new Event("progress"));
+    });
+    const loaded = (part: number) =>
+      parts
+        .nth(part)
+        .locator("[data-loaded]")
+        .evaluateAll((els) => els.map((el) => (el as HTMLElement).style.width));
+    await expect.poll(() => loaded(1)).toEqual(["51.28%"]);
+    expect(await loaded(0)).toEqual([]);
+    expect(await loaded(2)).toEqual(["100%"]);
+    expect(await loaded(3)).toEqual(["12.28%"]);
   });
 
   /**

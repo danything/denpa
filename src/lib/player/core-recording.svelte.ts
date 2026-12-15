@@ -174,6 +174,9 @@ export interface RecordingPlaybackOptions {
   hooks: RecordingHooks;
 }
 
+/** 0.1 秒刻みにする (読み込んだぶんが変わるたびにシークバーを描き直さない) */
+const tenth = (value: number): number => Math.round(value * 10) / 10;
+
 export function recordingPlayback(options: RecordingPlaybackOptions) {
   const { hooks } = options;
   const rec = $derived(options.recording());
@@ -606,6 +609,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     drawingLocal = false;
     canvasCodec = null;
     playing = false;
+    ahead = null;
     flowing();
   }
 
@@ -698,6 +702,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     if (canvas === null) return;
     const now = canvas.currentTime;
     if (Math.abs(now - at) >= 0.05) at = now;
+    // 読み込んだぶんは位置が動かなくても (止めている間も) 伸びるので、毎回測る
+    const next = tenth(canvas.lead);
+    if (next !== ahead) ahead = next;
     // 自動再生で断られて音を出せていない。消音にしておき、押して出してもらう (ライブと同じ)
     if (!muted && canvas.blocked && !canvas.paused) muted = true;
     // 飛んだ先に着いた (流れ出した) か。CM を跨ぐのを待つのをやめる (画面の `arrive`)
@@ -729,6 +736,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       // `<video>` の `seeking` と同じく、飛んだあとは測り直す。段は持ち越す
       adapt.reset();
       at = to;
+      // 飛んだ先はまだ読み込んでいない。次の刻み (`canvasTick`) で測り直す
+      ahead = null;
       paint();
       feedData();
       return;
@@ -737,6 +746,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       video.currentTime = to;
       // 時刻の表示も飛んだ先へ。`timeupdate` を待つと、つまみを離したあと一瞬元の時刻に戻って見える
       at = to;
+      ahead = null;
     }
   }
 
@@ -939,6 +949,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       audio: streamAudio(audioIndex),
       state: streamState,
       heard: streamHeard,
+      appended: measureAhead,
     });
   });
 
@@ -1135,6 +1146,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
             if (done) streamHeard(stream);
             else heard = stream;
           },
+          // 入れ替えるまでは裏の側なので、映している側 (`video`) を測り直しても変わらない
+          appended: measureAhead,
         });
       } else if (fresh.way === "file") {
         spare.addEventListener("loadedmetadata", seat);
@@ -1216,6 +1229,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     spare.muted = muted;
     length = Number.isFinite(spare.duration) ? spare.duration : length;
     at = spare.currentTime;
+    measureAhead();
     if (play) void spare.play().catch(() => undefined);
     else playing = false;
     unslip.seeked(spare);
@@ -1584,6 +1598,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     if (canvas !== null || canvasCodec !== null) stopCanvas();
     remux?.destroy();
     remux = null;
+    ahead = null;
     // 端末のコピーは自動のときだけ (主のエンコード済み)
     if (localSrc !== null) {
       URL.revokeObjectURL(localSrc);
@@ -1821,6 +1836,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
 
   let playing = $state(false);
   let at = $state(0);
+  /**
+   * `at` から先に、切れ目なく読み込んでいる長さ (秒。0.1 秒刻み。シークバーの読み込んだぶん)。
+   * 飛んだ直後と作り直している最中 (`holding`) は null
+   */
+  let ahead = $state<number | null>(null);
   let length = $state(0);
   let muted = $state(false);
   /**
@@ -2296,6 +2316,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       clearTimeout(holdGiveUp);
       holdGiveUp = null;
     }
+    // 覆っている間は出していなかった読み込んだぶんを、次のイベントを待たずに出す
+    measureAhead();
   }
 
   function togglePlay(): void {
@@ -2599,6 +2621,19 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     return target === video ? target : null;
   }
 
+  /**
+   * 映している `<video>` が、いまの位置から先に切れ目なく読み込んでいる長さを測り直す (`ahead`)。
+   * 作り直している最中 (`holding`) は位置を時計に出していないので、null にする。canvas は刻み (`canvasTick`) で測る
+   */
+  function measureAhead(): void {
+    if (canvas !== null) return;
+    const next =
+      video === null || holding
+        ? null
+        : tenth(aheadOf(rangesOf(video.buffered), video.currentTime));
+    if (next !== ahead) ahead = next;
+  }
+
   /** `<video>` のイベント。2 つとも同じものを渡し、映している側のものだけ受ける (`fromFront`) */
   const events = {
     play(event: Event): void {
@@ -2669,6 +2704,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       settle(target, "timeupdate");
       // 作り直している最中の位置 (0 に戻る) は時計に出さない (`hold`)
       if (!holding) at = target.currentTime;
+      measureAhead();
       hooks.frame(undefined, null);
       paint();
       feedData();
@@ -2691,7 +2727,14 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       feedData();
     },
     suspend(event: Event): void {
-      if (fromFront(event) !== null) suspendAt = Date.now();
+      if (fromFront(event) === null) return;
+      suspendAt = Date.now();
+      // 読むのを止めた。止めている間は `timeupdate` が来ないので、読み込んだぶんはここで出す
+      measureAhead();
+    },
+    /** ファイルの直再生で読み進めた。止めている間も伸びるのを出す (ストリームは足すたび。`appended`) */
+    progress(event: Event): void {
+      if (fromFront(event) !== null) measureAhead();
     },
     /**
      * 動画を読み込みはじめた。映した時間を数え直す (`unslipper` の `begin`)。
@@ -2797,6 +2840,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     },
     get at() {
       return at;
+    },
+    /** `at` から先に、切れ目なく読み込んでいる長さ (秒)。分からなければ null */
+    get ahead() {
+      return ahead;
     },
     get length() {
       return length;

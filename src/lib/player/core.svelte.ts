@@ -131,7 +131,7 @@ import {
   pickMediaSource,
 } from "#lib/ts/media-source.js";
 import { pacing, steeringWhen } from "#lib/ts/pacing.js";
-import { StreamRetry } from "#lib/ts/playback.js";
+import { aheadOf, StreamRetry } from "#lib/ts/playback.js";
 import { MAX_LEVEL } from "#lib/volume.js";
 
 type LiveState = "idle" | "connecting" | "playing" | "error";
@@ -326,6 +326,12 @@ export function playbackCore(options: PlaybackCoreOptions) {
   let oldest = $state(0);
   let newest = $state(0);
   let position = $state(0);
+  /**
+   * いまの位置から先に、切れ目なく読み込んでいる長さ (秒。追っかけのシークバー)。
+   * `delay` は最後の区間の終わりまでで、再生していない間は null。こちらは飛んだ先の手前で切れたら
+   * そこまでにし、止めている間も出す (止めている間も受け取り続けて伸びるのを見せる)
+   */
+  let loadedAhead = $state<number | null>(null);
   /** 選べる音声。1 つしか無ければ画面は切り替えを出さない */
   let audios = $state<AudioTrack[]>([]);
   /** いま鳴らしている音声 (`AudioTrack.id`) */
@@ -1294,6 +1300,11 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (tenth(end) !== newest) newest = tenth(end);
     if (tenth(video.currentTime) !== position)
       position = tenth(video.currentTime);
+    // 読み込んだぶんは追っかけのシークバーだけが使う (ライブは読まない)
+    if (chase !== null) {
+      const loaded = tenth(aheadOf(sink.buffered(), video.currentTime));
+      if (loaded !== loadedAhead) loadedAhead = loaded;
+    }
 
     /*
      * 片付けは毎回する (止めて見ている間は出す番が来ず、際限なく溜まった)。貼り直しも、
@@ -1763,6 +1774,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     oldest = 0;
     newest = 0;
     position = 0;
+    loadedAhead = null;
     slip = 0;
     slipMost = 0;
     decodeLag.reset();
@@ -1846,7 +1858,12 @@ export function playbackCore(options: PlaybackCoreOptions) {
       if (ahead > RESUME_LEFT && Date.now() - movedAt < RESUME_STUCK) return;
       stopResuming();
       // <video> の位置は届いたときにしか写していない (`pace`)。もう届かないので、ここで写す
-      if (!onCanvas) position = tenth(element.currentTime);
+      if (!onCanvas) {
+        position = tenth(element.currentTime);
+        loadedAhead = tenth(
+          aheadOf(sink?.buffered() ?? [], element.currentTime),
+        );
+      }
       if (wait) reconnect();
       else reopenChase();
     }, RESUME_EVERY);
@@ -3694,6 +3711,11 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (engine.thinned !== thinned) thinned = engine.thinned;
     const rounded = running ? tenth(engine.lead) : null;
     if (rounded !== delay) delay = rounded;
+    // 止めている間も読み込んだぶんは伸びるので、`running` を問わず毎回写す (`loadedAhead`。追っかけだけが使う)
+    if (chase !== null) {
+      const loaded = tenth(engine.lead);
+      if (loaded !== loadedAhead) loadedAhead = loaded;
+    }
     if (!live) live = true;
     if (at !== null) {
       const truly = airLag(at);
@@ -4030,6 +4052,10 @@ export function playbackCore(options: PlaybackCoreOptions) {
     /** 追っかけの再生位置 (秒)。再エンコードをまたいで通しで数える */
     get chasePosition() {
       return chase === null ? 0 : chase.base + position;
+    },
+    /** 追っかけの位置から先に、切れ目なく読み込んでいる長さ (秒)。まだ何も無ければ null */
+    get chaseAhead() {
+      return chase === null ? null : loadedAhead;
     },
     /** 追っかけの物差し。右端は送られた時点の値。録画中は画面が壁時計で伸ばす */
     get chaseTimeline() {

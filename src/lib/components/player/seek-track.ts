@@ -67,3 +67,23 @@ export function playedIn(part: TrackPart, at: number): number {
   if (at >= part.to) return 1;
   return round((at - part.from) / (part.to - part.from));
 }
+
+/**
+ * 部分の中で、読み込んだぶんが占める所 (部分の中の比 0〜1)。`at` は観ている位置、`loaded` は読み込んだ先で、
+ * どちらもバー全体での比。観たぶん (`playedIn`) の続きから、読み込んだ先までを塗る。バーの外へはみ出たぶんは切る。
+ * 読み込んだ先が分からない (null)・観ている位置より手前・この部分に掛からないときは null
+ */
+export function loadedIn(
+  part: TrackPart,
+  at: number,
+  loaded: number | null,
+): { from: number; width: number } | null {
+  if (loaded === null) return null;
+  const start = Math.max(at, part.from, 0);
+  const end = Math.min(loaded, part.to, 1);
+  if (!(end > start)) return null;
+  const span = part.to - part.from;
+  const from = round((start - part.from) / span);
+  const width = round((end - start) / span);
+  return width > 0 ? { from, width } : null;
+}
