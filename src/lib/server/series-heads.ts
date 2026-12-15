@@ -28,6 +28,7 @@ import {
   strictSeries,
   titleKey,
 } from "./series";
+import { sanitizeFileName } from "./title";
 
 const DAY = 24 * 60 * 60_000;
 /**
@@ -93,6 +94,20 @@ export function seriesParts(
 /** **番組のシリーズ名。** 録画のフォルダ名・「まとめて表示」・「ルールを作る」の下書きはどれもこれで決める */
 export function seriesName(name: string): string {
   return split(name).series;
+}
+
+/**
+ * 「まとめて表示」の単位 (ホームと `GET /api/recordings` の `groupKey`・`groupName`)。
+ * **番組名からシリーズ名を決め、ファイル名と同じ寄せ方 (`sanitizeFileName`) でまとめる**。
+ * エンコードしたものを置くフォルダと同じ決め方だが、録画の列 (`recordings.series`) は見ない。
+ * 列は録ったときの名前のままなので、あとで学んだ先頭 (`ダークサイドミステリー`) で前に録った回もまとめるため。
+ * 見出しに出すのは寄せる前のシリーズ名
+ */
+export function seriesGroup(name: string): { key: string; name: string } {
+  const shown = seriesName(name).trim();
+  const key = sanitizeFileName(shown);
+  // 名前が空白だけのときはフォルダ名 (`untitled`) を出す。見出しが「N 本」だけになるため
+  return { key, name: shown === "" ? key : shown };
 }
 
 let enabled = false;
