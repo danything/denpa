@@ -44,8 +44,12 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
       document.addEventListener("securitypolicyviolation", (event) =>
         seen.push(`${event.violatedDirective} ${event.blockedURI}`),
       );
-      // 2 つの出口の手前にある音量 (ページの出口・`<audio>` へのストリーム)。繋いだ先で見分けて残す
-      const gains: Record<string, GainNode> = {};
+      /*
+       * 2 つの出口の手前にある音量 (ページの出口・`<audio>` へのストリーム)。繋いだ先で見分けて残す。
+       * ページの出口へは `<video>` 用の出口やデータ放送の音も繋ぐので、全部残して、読むときに
+       * ストリームと同じ AudioContext のものを選ぶ
+       */
+      const gains: { page: GainNode[]; stream?: GainNode } = { page: [] };
       Object.assign(globalThis, { soundGains: gains });
       const connect = AudioNode.prototype.connect as (
         this: AudioNode,
@@ -57,7 +61,7 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
       ) {
         const [to] = args;
         if (this instanceof GainNode && to instanceof AudioDestinationNode)
-          gains.page = this;
+          gains.page.push(this);
         if (
           this instanceof GainNode &&
           to instanceof MediaStreamAudioDestinationNode
@@ -97,11 +101,15 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
     const out = () =>
       page.evaluate(() => {
         const { soundGains } = globalThis as unknown as {
-          soundGains: Record<string, GainNode | undefined>;
+          soundGains: { page: GainNode[]; stream?: GainNode };
         };
-        const level = (name: string) =>
-          Math.round(soundGains[name]?.gain.value ?? -1);
-        return { page: level("page"), stream: level("stream") };
+        const { stream } = soundGains;
+        const direct = soundGains.page.findLast(
+          (gain) => gain.context === stream?.context,
+        );
+        const level = (gain: GainNode | undefined) =>
+          Math.round(gain?.gain.value ?? -1);
+        return { page: level(direct), stream: level(stream) };
       });
     // 見えている間は、音はページから直に鳴らす。`<audio>` には同じ音を音量 0 で流す (#3721)
     await expect.poll(out).toEqual({ page: 1, stream: 0 });
