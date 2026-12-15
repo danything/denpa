@@ -596,7 +596,8 @@ public class SianoTests
     public async Task 通知_827_でもロックとして扱い_828_で消す()
     {
         var usb = new FakeSianoUsb { Mode = 6, Signal = false };
-        using var device = SianoFake.Started(usb);
+        // 827 を送るまでに期限 (Fast の 400 ms) が過ぎると、遅い CI (macOS) で選局が先に時間切れになった
+        using var device = SianoFake.Started(usb, timings: SianoFake.Fast with { LockMs = 2_000 });
         var tuning = Task.Run(() => device.Tune(473_142_857));
         await WaitFor(() => usb.SentOf(SianoMessage.StatsNew).Count >= 2);
         usb.Deliver(SianoMessage.SignalFound);
