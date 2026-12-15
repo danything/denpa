@@ -19,7 +19,7 @@
     </ItemGroup>
 
     <ItemGroup>
-        <PackageReference Include="TUnit" Version="1.94.0" />
+        <PackageReference Include="TUnit" Version="1.94.1" />
     </ItemGroup>
 
 </Project>
