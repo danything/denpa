@@ -1398,8 +1398,7 @@ denpa の `PesDemuxer`・`AdtsSplitter`・`YuvRenderer` と Dockerfile と同じ
 **バックグラウンド再生をオンにしている間と、押して小窓を開いている間は、裏に回したときに音を `<audio>` から鳴らします**
 (`#lib/sound.ts` の `Outlet.route`。Safari は除く。そちらは Audio Session を `playback` にする。理由は
 [watch.md](watch.md#裏に回したら止めます))。`createMediaStreamDestination()` のストリームを `<audio>` の `srcObject` に渡して
-鳴らしておき、裏に回ったら (`<audio>` が鳴り始めて 15 秒たってから)、直に鳴らす音量とストリームへ流す音量を
-30 ms ほどで入れ替えます (`feed`。時定数 10 ms)。
+鳴らしておき、裏に回ったら、直に鳴らす音量とストリームへ流す音量を 30 ms ほどで入れ替えます (`feed`。時定数 10 ms)。
 予約の仕方も時計の物差し (`context.currentTime`) も変わりません。変わるのは**耳に届くまでの遅れ**です。
 
 - **見えている間は、音はページから直に鳴らし、`<audio>` には同じ音を音量 0 で流しておく。**
