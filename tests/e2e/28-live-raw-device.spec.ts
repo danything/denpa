@@ -49,7 +49,11 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
        * ページの出口へは `<video>` 用の出口やデータ放送の音も繋ぐので、全部残して、読むときに
        * ストリームと同じ AudioContext のものを選ぶ
        */
-      const gains: { page: GainNode[]; stream?: GainNode } = { page: [] };
+      const gains: {
+        page: GainNode[];
+        stream?: GainNode;
+        delays: DelayNode[];
+      } = { page: [], delays: [] };
       Object.assign(globalThis, { soundGains: gains });
       const connect = AudioNode.prototype.connect as (
         this: AudioNode,
@@ -67,6 +71,8 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
           to instanceof MediaStreamAudioDestinationNode
         )
           gains.stream = this;
+        // 直に鳴らす音の遅れ (`Outlet` の `catchUp`。`<audio>` から戻したときだけ 0 でない)
+        if (this instanceof DelayNode) gains.delays.push(this);
         return connect.apply(this, args);
       } as typeof AudioNode.prototype.connect;
     });
@@ -111,8 +117,23 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
           Math.round(gain?.gain.value ?? -1);
         return { page: level(direct), stream: level(stream) };
       });
+    // 直に鳴らす音のいまの遅れ (秒)。ストリームと同じ AudioContext のもの
+    const lag = () =>
+      page.evaluate(() => {
+        const { soundGains } = globalThis as unknown as {
+          soundGains: { stream?: GainNode; delays: DelayNode[] };
+        };
+        const { stream } = soundGains;
+        return (
+          soundGains.delays.findLast(
+            (delay) => delay.context === stream?.context,
+          )?.delayTime.value ?? -1
+        );
+      });
     // 見えている間は、音はページから直に鳴らす。`<audio>` には同じ音を音量 0 で流す (#3721)
     await expect.poll(out).toEqual({ page: 1, stream: 0 });
+    // ふだんは直の音を遅らせない
+    expect(await lag()).toBe(0);
 
     // 裏に回す
     const other = await context.newPage();
@@ -155,6 +176,12 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
     });
     // 戻ったら、音はまたページから直に鳴らす。`<audio>` は音量 0 で鳴らし続ける
     await expect.poll(out).toEqual({ page: 1, stream: 0 });
+    // 戻すときは直の音を遅らせてそろえ (60 ms)、ゆっくり遅れを無くす。そのまま戻すと音が先へ飛んだ (#3721)
+    const caught = await lag();
+    expect(caught).toBeGreaterThan(0.03);
+    expect(caught).toBeLessThanOrEqual(0.06);
+    await page.waitForTimeout(1_000);
+    expect(await lag()).toBeLessThan(caught);
     expect(await paused()).toBe(false);
     // 戻れば映像も出す (いちばん新しいキーフレームから)
     const back = await count("shown");

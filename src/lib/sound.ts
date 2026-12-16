@@ -84,6 +84,19 @@ const SWITCH_FADE = 0.01;
  */
 const SETTLE_MS = 15_000;
 
+/**
+ * `<audio>` から直に戻すとき、直の音を遅らせておく秒数 (`feed`)。`<audio>` の経路は直より遅れて鳴るので、
+ * そのまま戻すと差のぶん音が先へ飛ぶ。差は 47〜78 ms (平均 54〜64 ms) だった (Windows の Vivaldi・出力 44.1 kHz・v2.78.0 のトレース。
+ * #3721)。その真ん中あたりに置く。外れても十数 ms で、入れ替えのフェード (`SWITCH_FADE`) に紛れる
+ */
+const CATCH_UP_FROM = 0.06;
+
+/**
+ * 遅らせた直の音を、遅れ 0 まで戻す長さ (ms)。その間は音がわずかに速く進む。60 ms を 20 秒で詰めると +0.3% (約 5 セント) で、
+ * 聞き分けられない幅に収まる
+ */
+const CATCH_UP_MS = 20_000;
+
 /** `<audio>` を通す出口。**要るまで作らない** (`Outlet.route`) */
 interface Through {
   audio: HTMLAudioElement;
@@ -107,6 +120,8 @@ export class Outlet {
   private readonly tail: GainNode;
   /** ページから直に鳴らす音量。ストリームへ流している間は 0 (`feed`) */
   private readonly directGain: GainNode;
+  /** 直に鳴らす音の遅れ。ふだんは 0。`<audio>` から戻したときだけ遅らせてから 0 へ戻す (`CATCH_UP_FROM`) */
+  private readonly catchUp: DelayNode;
   /** `<audio>` を通したいか (`want`)。通しているかは `through` */
   private wanted = false;
   /** 止めているか (`hold`)。`<audio>` も止めておく。外から見て「止まっている」と分かるように */
@@ -148,8 +163,10 @@ export class Outlet {
     this.alertInput = context.createGain();
     this.alertInput.connect(limiter);
     limiter.connect(this.tail);
+    this.catchUp = context.createDelay(0.2);
     this.directGain = context.createGain();
-    this.tail.connect(this.directGain);
+    this.tail.connect(this.catchUp);
+    this.catchUp.connect(this.directGain);
     this.directGain.connect(context.destination);
     document.addEventListener("visibilitychange", this.onVisibility);
     live.push(this);
@@ -214,6 +231,11 @@ export class Outlet {
     return this.passing;
   }
 
+  /** **直に鳴らす音のいまの遅れ (秒)。** `<audio>` から戻した直後だけ 0 でない (`CATCH_UP_FROM`)。canvas の時計が引く (`RawEngine.clock`) */
+  get lag(): number {
+    return this.catchUp.delayTime.value;
+  }
+
   /** `<audio>` を通したいか (バックグラウンド再生・小窓)。音を流すのは裏に回っている間だけ (`route`) */
   want(on: boolean): void {
     this.wanted = on;
@@ -251,6 +273,9 @@ export class Outlet {
    *   オンにした直後・選局の直後は `<audio>` が鳴り始め、裏で止めて再開したとき (ロック画面・車の操作) は鳴り始め直すので、
    *   同じく待つ (オンにした直後・選局の直後も早回しが起きるはず。再開で早回しが起きるかは確かめていない)。
    *   Web Audio を裏で止めるブラウザ (テスラ) では、この間は音が止まるはず
+   * - **`<audio>` から直に戻すときは、直の音を遅らせてから入れ替える** (`CATCH_UP_FROM`)。`<audio>` の経路は直より遅れて鳴るので、
+   *   そのまま戻すと音が先へ飛んだ (約 0.1 秒。#3721)。遅れは 20 秒かけて無くす。直から `<audio>` へ回すときは、同じ差のぶん
+   *   音が繰り返されるはず (確かめていない)。`<audio>` の遅れは縮められないので、こちらは直さない
    * - **Safari は通さない**。Audio Session を `playback` にすれば裏でも止まらない
    *   (`playbackSession`。iPhone で確かめてある)。iOS で MediaStream を鳴らすと、出口が
    *   通話の扱いに寄ることがあった
@@ -324,6 +349,17 @@ export class Outlet {
       gain.gain.cancelScheduledValues(at);
       gain.gain.setTargetAtTime(to, at, SWITCH_FADE);
     };
+    /*
+     * `<audio>` から戻すときは、直の音を遅らせてそろえてから入れ替え、ゆっくり遅れを無くす (`CATCH_UP_FROM`)。
+     * 置き直すのは直の音量がほぼ 0 の今だけ。裏へ回すときは触らない (遅れが残っていても直の音量は 0 へ向かう。
+     * 途中で取り消すと値が跳んでクリックになる)
+     */
+    if (!stream) {
+      const delay = this.catchUp.delayTime;
+      delay.cancelScheduledValues(at);
+      delay.setValueAtTime(CATCH_UP_FROM, at);
+      delay.linearRampToValueAtTime(0, at + CATCH_UP_MS / 1000);
+    }
     fade(this.directGain, stream ? 0 : 1);
     if (out !== null) fade(out.gain, stream ? 1 : 0);
     this.passing = stream;
