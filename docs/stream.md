@@ -1416,10 +1416,18 @@ denpa の `PesDemuxer`・`AdtsSplitter`・`YuvRenderer` と Dockerfile と同じ
   Web Audio を裏で止めるブラウザ (テスラ) では、この 15 秒の間は音が止まるはず
 - ストリームへ出した音はページの出口の遅れ (`baseLatency + outputLatency`) を通らず、代わりに `<audio>` の
   出口の遅れが掛かる (ヘッドレスの Chromium で、直に鳴らしたときより 84 ms 早くストリームに入った)
-- `<audio>` の出口の遅れはページから読めないので **見込み (`STREAM_OUT` = 30 ms) で置く**。
-  時計は `getOutputTimestamp()` の組のまま、PTS を `baseLatency + outputLatency − STREAM_OUT` だけ先へずらす。
+- `<audio>` の出口の遅れはページから読めないので **見込み (`STREAM_OUT` = 90 ms) で置く**。
+  Windows の Vivaldi (出力 44.1 kHz) のトレースでは、ストリームに入ってから鳴るまで 106〜116 ms だった
+  (10 ms 単位の詰め直し、AudioShifter の 58〜79 ms、`<audio>` の出口の 41 ms。v2.78.0。#3721)。
+  時計は `getOutputTimestamp()` の組のまま、PTS を `baseLatency + outputLatency − STREAM_OUT` だけずらす (負なら後ろへ)。
   見込みは**少なめ**に置く。外れると音が映像より遅れる側に倒れる (人は音が先に来るほうに気づきやすい)
 - 音量を入れ替えたとき (裏に回って落ち着いたとき・戻ってきたとき) は、そのたびに差のぶん時計が飛ぶ (映像が 1〜数コマ止まるか飛ぶ)
+- **`<audio>` から直に戻すときは、直の音を 60 ms (`CATCH_UP_FROM`) 遅らせてから入れ替え、20 秒 (`CATCH_UP_MS`) かけて遅れを無くす。**
+  `<audio>` の経路は直より 47〜78 ms (平均 54〜64 ms) 遅れて鳴るので、そのまま戻すと、戻した瞬間に音が 0.1 秒ほど先へ飛んだ
+  (2 分ほど裏に置いてから戻したとき。v2.78.0 の Vivaldi。#3721)。遅れを無くす間は音が +0.3% (約 5 セント) 速く進む。
+  canvas の時計は遅れのぶんを引く (`Outlet.lag`)。`<video>` の経路は要素が自分の時計で映像を出すので、戻した直後は音が
+  最大 60 ms ほど余計に遅れ、20 秒で元に戻る。直から `<audio>` へ回すときは、同じ差のぶん音が繰り返されるはず (確かめていない)。
+  `<audio>` の遅れは縮められないので、こちらは直さない
 - **止める・再開は `<audio>` にも写す。** ロック画面・車の操作・ブラウザの再生中の通知は
   `<audio>` を直に止めるので、それも操作バーに反映する (`RawEvents.remote`)
 - CSP には掛からない (`srcObject` は URL を読まない)
