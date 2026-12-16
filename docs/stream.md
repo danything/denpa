@@ -1419,7 +1419,7 @@ denpa の `PesDemuxer`・`AdtsSplitter`・`YuvRenderer` と Dockerfile と同じ
 - `<audio>` の出口の遅れはページから読めないので **見込み (`STREAM_OUT` = 90 ms) で置く**。
   Windows の Vivaldi (出力 44.1 kHz) のトレースでは、ストリームに入ってから鳴るまで 106〜116 ms だった
   (10 ms 単位の詰め直し、AudioShifter の 58〜79 ms、`<audio>` の出口の 41 ms。v2.78.0。#3721)。
-  時計は `getOutputTimestamp()` の組のまま、PTS を `baseLatency + outputLatency − STREAM_OUT` だけ先へずらす。
+  時計は `getOutputTimestamp()` の組のまま、PTS を `baseLatency + outputLatency − STREAM_OUT` だけずらす (負なら後ろへ)。
   見込みは**少なめ**に置く。外れると音が映像より遅れる側に倒れる (人は音が先に来るほうに気づきやすい)
 - 音量を入れ替えたとき (裏に回って落ち着いたとき・戻ってきたとき) は、そのたびに差のぶん時計が飛ぶ (映像が 1〜数コマ止まるか飛ぶ)
 - **`<audio>` から直に戻すときは、直の音を 60 ms (`CATCH_UP_FROM`) 遅らせてから入れ替え、20 秒 (`CATCH_UP_MS`) かけて遅れを無くす。**

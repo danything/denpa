@@ -564,7 +564,7 @@ export class RawEngine {
    * **`<audio>` を通している間は、引くものを差し替える** (`Outlet.route`)。音は組んだその場でストリームに
    * 乗るので、ページの出口の遅れ (`baseLatency + outputLatency`) は掛からず、`<audio>` の
    * 出口の遅れ (`STREAM_OUT`) が掛かる。滑らかさは `getOutputTimestamp` の組のまま使い、
-   * PTS をその差だけ先へずらす。`<audio>` から直に戻した直後は、直の音を遅らせている (`Outlet.lag`) ので、そのぶん後ろへずらす
+   * PTS をその差だけずらす (負なら後ろへ)。`<audio>` から直に戻した直後は、直の音を遅らせている (`Outlet.lag`) ので、そのぶん後ろへずらす
    */
   private clock(): { pts: number; at: number } | null {
     if (this.wall) {
