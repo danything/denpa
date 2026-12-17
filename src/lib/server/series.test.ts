@@ -51,6 +51,23 @@ describe("segmentsOf", () => {
     ]);
   });
 
+  test("丸括弧で囲んだ話数の前でも区切る", () => {
+    expect(
+      segmentsOf(
+        strictSeries(
+          "会話が続く！リアル旅英語（１０５）ホリデーショップ「飾り方を聞く」",
+        ),
+      ),
+    ).toEqual(["会話が続く！リアル旅英語", "（１０５）ホリデーショップ"]);
+    expect(
+      segmentsOf(
+        strictSeries(
+          "アニメ　響け！ユーフォニアム３（１２）さいごのソリスト[字]",
+        ),
+      ),
+    ).toEqual(["響け！ユーフォニアム３", "（１２）さいごのソリスト"]);
+  });
+
   test("先頭の枠の印の後ろで区切る", () => {
     expect(segmentsOf("【KNTV】愛だと言って")).toEqual([
       "【KNTV】",
@@ -85,6 +102,16 @@ describe("learnHeads / splitSeries", () => {
     });
     // 先頭だけの名前 (先頭を学んだあとに来たもの) も同じシリーズ
     expect(seriesOf(rows, "おんがく交差点")).toBe("おんがく交差点");
+  });
+
+  test("丸括弧で囲んだ話数にその回のタイトルが続くときは、丸括弧の前までをシリーズ名にする", () => {
+    const titles = [
+      "会話が続く！リアル旅英語（１０５）ホリデーショップ「飾り方を聞く」",
+      "会話が続く！リアル旅英語（１０６）ホテル「チェックインする」",
+      "会話が続く！リアル旅英語（９０）老舗レストラン（２）「値段を聞く」",
+    ];
+    const rows = titles.map((title) => row(strictSeries(title)));
+    expect(seriesOf(rows, titles[0]!)).toBe("会話が続く！リアル旅英語");
   });
 
   test("「選」(NHK の再放送の印) は、外した先頭がほかにもあるときだけ外す", () => {
