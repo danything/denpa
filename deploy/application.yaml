@@ -64,8 +64,6 @@ spec:
           # oauth2-proxy (bootstrap/auth/) の --trusted-proxy-ip とそろえてある
           # 網全体を信じるかわりに、denpa に届く相手を Gateway とノードに絞る (deploy/network-policy.yaml)
           trustedProxies: 10.42.0.0/16,fd42::/64
-          # 同じ denpa を 2 つの名前で出しているので、ホーム画面の名前を分ける
-          pwaNames: dp.doany.io=denpa,dp.l.doany.io=denpa 宅内
           # OIDC。中身は SopsSecret (deploy/secrets.sops.yaml) が作る Secret
           oidcSecretName: denpa-oidc
           # M2TS → AV1 は ffmpeg が処理する。録画後エンコードとその場の変換の本数は、測った値と
@@ -142,9 +140,8 @@ spec:
                 name: agent-config-dst,
               }
 
-        # Cilium Gateway (danything/gitops の bootstrap/gateway/) に付ける。
-        # dp.doany.io は `*.doany.io` の、dp.l.doany.io は `*.l.doany.io` の
-        # リスナーに載るので、parentRef を 2 つに分ける (段数ごとに証明書が違うため)
+        # Cilium Gateway (danything/gitops の bootstrap/gateway/) の `*.doany.io` のリスナーに付ける。
+        # 宅内からも同じ名前で来る (AdGuard が宅内の問い合わせにノードのアドレスを返す)
         httpRoute:
           enabled: true
           # Cloudflare を通さない (映像の配信と遅延。アドレスの判定も接続元の IP に頼る)。
@@ -156,12 +153,8 @@ spec:
             - name: doany
               namespace: kube-system
               sectionName: https
-            - name: doany
-              namespace: kube-system
-              sectionName: https-lan
           hostnames:
             - dp.doany.io
-            - dp.l.doany.io
   syncPolicy:
     automated:
       prune: true
