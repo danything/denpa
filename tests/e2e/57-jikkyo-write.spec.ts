@@ -35,7 +35,7 @@ async function watchViolations(page: Page): Promise<() => Promise<string[]>> {
 /** ライブを MPEG-2 で観て (放送時刻が進むように)、右端の列のボタンでコメントの一覧を開く (下に書き込む 1 行が付く) */
 async function openWriting(
   page: Page,
-  idle = "NX-Jikkyo に書きます",
+  idle = "denpa-hub に書きます",
 ): Promise<void> {
   await deviceOn(page);
   await goto(page, `/live?service=${MX.id}`);
@@ -288,7 +288,7 @@ test.describe("ライブで実況に書き込む", () => {
         "true",
       );
       await expect(page.getByTestId("jikkyo-compose-line")).toHaveText(
-        "NX-Jikkyo に書きます",
+        "denpa-hub に書きます",
         { timeout: 20_000 },
       );
       await input.fill("全画面から");

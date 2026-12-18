@@ -239,7 +239,7 @@
               method="POST"
               action="?/toggle"
               class="switch"
-              use:submitting={switched}
+              use:submitting={switched()}
             >
               <input type="hidden" name="id" value={rule.id} />
               <input

@@ -73,23 +73,28 @@ export function submitting(node: HTMLFormElement, submit?: SubmitFunction) {
 }
 
 /**
- * スイッチ (`role="switch"`) 1 つのフォームを送るときに `submitting` へ渡す (ルールの一覧・ルールとして保存・通知先)。
- * **送っている間は押せなくする** (連打で何度も切り替わらない)。断られたら見た目を戻す
+ * スイッチ (`role="switch"`) 1 つのフォームを送るときに `submitting` へ渡す (ルールの一覧・ルールとして保存・通知先・設定の「その他」)。
+ * **送っている間は押せなくする** (連打で何度も切り替わらない)。断られたら見た目を戻す。
+ *
+ * `saved` を渡すと、送ったあとにフォームを戻さず (`reset: false`)、断られたらスイッチをサーバの値 (`saved()`) にする。
+ * 世帯の設定のスイッチ (季節の演出・ロゴの記録) はフォームを戻すと、再描画までスイッチが一瞬もとに戻って見えるため
  */
-export const switched: SubmitFunction = ({ formElement }) => {
-  const box = formElement.querySelector<HTMLInputElement>(
-    'input[role="switch"]',
-  );
-  if (box !== null) box.disabled = true;
-  return async ({ result, update }) => {
-    await update();
-    if (box !== null) {
-      if (result.type !== "success" && result.type !== "redirect")
-        box.checked = !box.checked;
-      box.disabled = false;
-    }
+export function switched(saved?: () => boolean): SubmitFunction {
+  return ({ formElement }) => {
+    const box = formElement.querySelector<HTMLInputElement>(
+      'input[role="switch"]',
+    );
+    if (box !== null) box.disabled = true;
+    return async ({ result, update }) => {
+      await (saved === undefined ? update() : update({ reset: false }));
+      if (box !== null) {
+        if (result.type !== "success" && result.type !== "redirect")
+          box.checked = saved === undefined ? !box.checked : saved();
+        box.disabled = false;
+      }
+    };
   };
-};
+}
 
 /**
  * ドラッグで動かせるスクロール。番組表は縦横どちらにも長いので、

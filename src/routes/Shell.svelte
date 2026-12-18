@@ -1128,7 +1128,7 @@
   ul.links :global(.fresh-dot) {
     position: absolute;
     top: 0.5rem;
-    right: 0.3rem;
+    right: var(--dp-space-1);
   }
   /* チャンネルのお知らせの印 (上の `entryMark`。`app.css` の `.alert-dot`)。タブは点と同じく字の右上 */
   .tabbar :global(.tab > span > .alert-dot) {
