@@ -2,6 +2,8 @@ import { PROBE_MOST, probeSize } from "#lib/live-adapt.js";
 import { clientAddress } from "#lib/server/auth.js";
 import { PROBE_GAP, ProbeGate } from "#lib/server/probe-gate.js";
 
+import type { RequestHandler } from "./$types";
+
 /** 回数の制限 (`ProbeGate`)。利用者ごとに間を置く */
 const gate = new ProbeGate();
 
@@ -26,7 +28,7 @@ function filled(): Uint8Array<ArrayBuffer> {
  * 届く速さを測る (`player/core.svelte.ts` の `probeLink`)。ライブのストリームは実時間でしか届かないので、それだけでは回線の余裕が
  * 分からないため。量は `PROBE_LEAST`〜`PROBE_MOST` に丸める。キャッシュさせない
  */
-export function GET(event) {
+export const GET: RequestHandler = (event) => {
   const { url, locals } = event;
   // ログインしていれば利用者、していなければ (信頼するネットワークから) 送り元ごとに数える。送り元が読めなければ
   // (`clientAddress` が空)、読めないもの全部を 1 人として数える (通すと、送り元を隠すだけで制限を抜けられる)
@@ -52,4 +54,4 @@ export function GET(event) {
       "Cache-Control": "no-store",
     },
   });
-}
+};

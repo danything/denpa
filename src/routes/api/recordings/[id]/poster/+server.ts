@@ -6,6 +6,8 @@ import { sidecarPaths } from "#lib/server/metadata.js";
 import { recordingOr404 } from "#lib/server/recording.js";
 import { etagMatches, fileEtag } from "#lib/server/serve.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * 録画のポスターを返す。**一覧のサムネイル用。**
  *
@@ -19,7 +21,7 @@ import { etagMatches, fileEtag } from "#lib/server/serve.js";
  * **持たせてよいが、毎回確かめさせる** (チャプターと同じ)。再エンコードすると同じ名前に書き直し、CM の検出が変われば取る位置も変わる。
  * `no-cache` + ETag (ファイルの大きさと更新時刻) にして、変わっていなければ 304
  */
-export function GET({ params, request }) {
+export const GET: RequestHandler = ({ params, request }) => {
   const recording = recordingOr404(params.id);
   if (recording.library_path === null) error(404, "ポスターがありません");
 
@@ -35,4 +37,4 @@ export function GET({ params, request }) {
   if (etagMatches(request, headers.ETag))
     return new Response(null, { status: 304, headers });
   return new Response(readFileSync(poster), { headers });
-}
+};

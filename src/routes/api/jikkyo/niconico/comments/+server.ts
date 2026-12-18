@@ -5,6 +5,7 @@ import { refusal } from "#lib/jikkyo/post.js";
 import { niconicoLive } from "#lib/server/niconico-live.js";
 
 import { readBody } from "../../request.server";
+import type { RequestHandler } from "./$types";
 
 /**
  * **公式の実況に書き込む** (ニコニコと連携しているとき。docs/api.md)。
@@ -12,7 +13,7 @@ import { readBody } from "../../request.server";
  * いつも匿名 (184)。本文の決まりは denpa-hub に書くときと同じ (`post.ts` の `refusal`。違えば 400)。
  * 返すのは `{"result":"sent"|"unknown"|"not-on-air"|"rejected"|"closed"|"unlinked"|"wait"}`
  */
-export async function POST(event) {
+export const POST: RequestHandler = async (event) => {
   const body = await readBody(event);
   const text = typeof body["text"] === "string" ? body["text"] : "";
   const refused = refusal(text);
@@ -22,4 +23,4 @@ export async function POST(event) {
   return json({
     result: await niconicoLive.post(body.channel, text.trim(), style),
   });
-}
+};

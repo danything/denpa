@@ -3,6 +3,8 @@ import { channelAlert } from "#lib/server/channel-alert.js";
 import { settings } from "#lib/server/settings.js";
 import { updateAvailable } from "#lib/server/update.js";
 
+import type { LayoutServerLoad } from "./$types";
+
 /**
  * ログインしているかどうか。**OIDC かアクセストークンで入ったときに入る。**
  *
@@ -23,7 +25,7 @@ import { updateAvailable } from "#lib/server/update.js";
  *
  * 埋め込みのページ (`/embed/…`) は土台を置かない (`+layout.svelte`) ので、`channelAlert` と `seasonal` を読まない
  */
-export function load({ locals, url, route }) {
+export const load = (({ locals, url, route }) => {
   const bare =
     isOpenPath(url.pathname) || (route.id?.startsWith("/embed/") ?? false);
   return {
@@ -32,4 +34,4 @@ export function load({ locals, url, route }) {
     channelAlert: bare ? null : channelAlert(),
     seasonal: bare ? false : settings().seasonal,
   };
-}
+}) satisfies LayoutServerLoad;

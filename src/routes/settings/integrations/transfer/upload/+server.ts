@@ -7,9 +7,10 @@ import {
 } from "#lib/server/transfer.js";
 
 import { failure, migrating, refuse } from "../guard.server";
+import type { RequestHandler } from "./$types";
 
 /** **送り始める。** 名前・大きさ・更新時刻を言う。同じファイルを送りかけていれば続きの位置が返る */
-export async function POST(event) {
+export const POST: RequestHandler = async (event) => {
   const refused = refuse(event) ?? migrating();
   if (refused !== null) return refused;
   try {
@@ -24,13 +25,13 @@ export async function POST(event) {
   } catch (error) {
     return failure(error);
   }
-}
+};
 
 /**
  * **続きを送る** (`?offset=<n>`、本文は `application/octet-stream`)。位置が合わなければ 409 と今の位置を返すので、
  * 画面はそこから送り直す
  */
-export async function PUT(event) {
+export const PUT: RequestHandler = async (event) => {
   const refused = refuse(event);
   if (refused !== null) return refused;
   const offset = Number(event.url.searchParams.get("offset"));
@@ -45,4 +46,4 @@ export async function PUT(event) {
   } catch (error) {
     return failure(error);
   }
-}
+};

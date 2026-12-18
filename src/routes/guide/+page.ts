@@ -2,6 +2,8 @@ import { resolve } from "$app/paths";
 
 import type { GuideSheet } from "#lib/types.js";
 
+import type { PageLoad } from "./$types";
+
 /**
  * 番組表のマスを取る。**外枠 (`+page.server.ts`) とは別の取得にして、promise のまま渡す。**
  *
@@ -15,7 +17,7 @@ import type { GuideSheet } from "#lib/types.js";
  * **失敗しても例外を投げない。** 拒否のままだと骨組みで止まるうえ、先読みしたぶんは誰も受け取らない。
  * 理由を中身として返す (`GuideSheet.failed`)
  */
-export function load({ data, fetch }) {
+export const load = (({ data, fetch }) => {
   return {
     ...data,
     sheet:
@@ -23,7 +25,7 @@ export function load({ data, fetch }) {
         ? sheetOf(fetch, data.type, data.start)
         : null,
   };
-}
+}) satisfies PageLoad;
 
 async function sheetOf(
   fetch: typeof globalThis.fetch,

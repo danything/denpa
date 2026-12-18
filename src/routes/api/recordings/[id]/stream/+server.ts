@@ -1,6 +1,8 @@
 import { streamResponse } from "#lib/server/playback.js";
 import { recordingOr404 } from "#lib/server/recording.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **録画をその場で流す** (`server/playback.ts`)。
  *
@@ -15,6 +17,6 @@ import { recordingOr404 } from "#lib/server/recording.js";
  * `?rung=1〜3` は回線に合わせて下げた段で、コーデックは `?playable=` からサーバが選ぶ (応答ヘッダ `X-Denpa-Codec`)。
  * 送り出しの具合は応答ヘッダ `X-Denpa-Pace` の id で `GET /api/playback/pace?id=` から読む
  */
-export function GET({ params, url }) {
+export const GET: RequestHandler = ({ params, url }) => {
   return streamResponse(recordingOr404(params.id), url.searchParams);
-}
+};

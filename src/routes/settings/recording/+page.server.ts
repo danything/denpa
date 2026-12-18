@@ -36,6 +36,8 @@ import { listVolumes } from "#lib/server/storage-volumes.js";
 import { choosable } from "#lib/server/storage.js";
 import { concurrencyView } from "#lib/server/transcode.js";
 
+import type { Actions } from "./$types";
+
 /**
  * 画面に渡す形式。GPU ごとの一言 (`summary`) と、エンコーダの選び方 (`choice`。「自動 (…)」に出す自動で選んだものと注意。
  * `server/encode-choice.ts`) を添える
@@ -255,4 +257,4 @@ export const actions = {
     requestMeasure();
     return { success: true, measuring: true };
   },
-};
+} satisfies Actions;

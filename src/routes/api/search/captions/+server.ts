@@ -2,6 +2,8 @@ import { json } from "@sveltejs/kit";
 
 import { searchCaptions, searchQuery } from "#lib/server/search.js";
 
+import type { RequestHandler } from "./$types";
+
 /** 返す録画の数の既定と上限 */
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
@@ -10,7 +12,7 @@ const MAX_LIMIT = 100;
  * **録画の字幕で探す** (docs/api.md)。読み方は結果の画面 (`/search?q=`) の節「録画の字幕」と同じ (`search.searchCaptions`)。
  * 観る先は denpa のルートからの相対 (`watch/12?at=812.0`。ほかの API と同じ)。観られない録画 (ファイルが無い・録画が失敗した) は null
  */
-export function GET({ url }) {
+export const GET: RequestHandler = ({ url }) => {
   const q = searchQuery(url.searchParams.get("q"));
   const asked = Number(url.searchParams.get("limit"));
   const limit =
@@ -48,4 +50,4 @@ export function GET({ url }) {
       };
     }),
   });
-}
+};

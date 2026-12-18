@@ -17,12 +17,14 @@ import { emit } from "#lib/server/events.js";
 import { recordingOr404 } from "#lib/server/recording.js";
 import { parseFileSource } from "#lib/source.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * 切り抜きを探す。新しい順に 60 件ずつ (`?before=` で続き)。条件は `#lib/clips.ts` の `ClipQuery`
  */
-export function GET({ url }) {
+export const GET: RequestHandler = ({ url }) => {
   return json(findClips(parseClipQuery(url.searchParams)));
-}
+};
 
 /** URL の数。無い・読めないなら null */
 function number(url: URL, name: string): number | null {
@@ -47,7 +49,7 @@ function number(url: URL, name: string): number | null {
  *
  * 番組の情報はサーバが引く (`server/clips.ts`)。返事は 201 と `Clip`。本文が大きすぎれば 413、画像でなければ 415
  */
-export async function POST({ url, request }) {
+export const POST: RequestHandler = async ({ url, request }) => {
   const length = Number(request.headers.get("content-length"));
   // 読む前に断れるものは断る (本文の上限より小さい所で切る)
   if (Number.isFinite(length) && length > CLIP_BYTES_MOST)
@@ -99,10 +101,10 @@ export async function POST({ url, request }) {
     if (thrown instanceof ClipError) error(thrown.status, thrown.message);
     throw thrown;
   }
-}
+};
 
 /** まとめて消す (`?ids=1,2,3`)。消せた数を返す。もう無いものは数えない */
-export function DELETE({ url }) {
+export const DELETE: RequestHandler = ({ url }) => {
   const ids = (url.searchParams.get("ids") ?? "")
     .split(",")
     .map(parseId)
@@ -119,4 +121,4 @@ export function DELETE({ url }) {
   }
   if (deleted > 0) emit("clips");
   return json({ deleted });
-}
+};

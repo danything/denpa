@@ -6,6 +6,8 @@ import { parseId } from "#lib/id.js";
 import { parseRung } from "#lib/rungs.js";
 import { liveCaptions, sideForm } from "#lib/server/live.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **ライブの字幕と時計をアプリへ流す** (docs/api.md)。`live` を観ているアプリが、字幕 (文字の配置) と時計 (`clock`) を
  * 映像と同じ物差しの時刻のまま受け取る。字幕は映像に重ね、時計は映しているコマの放送時刻を出すのに使う (実況のコメントを合わせる)。
@@ -18,7 +20,7 @@ import { liveCaptions, sideForm } from "#lib/server/live.js";
  * いま流しているセッションを脇から共有するだけ (`live.ts` の `liveCaptions`)。
  * 共有する相手が無ければ 404。映像を開いてからリクエストする
  */
-export function GET({ params, url }) {
+export const GET: RequestHandler = ({ params, url }) => {
   const serviceId = parseId(params.serviceId);
   if (serviceId === null) error(400, "局 ID が不正です");
   const form = sideForm(url.searchParams.get("codec"));
@@ -37,4 +39,4 @@ export function GET({ params, url }) {
       "Cache-Control": "no-store",
     },
   });
-}
+};

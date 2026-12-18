@@ -4,6 +4,7 @@ import { sameOrigin, tokenRefusal } from "#lib/server/auth.js";
 import { finishLink } from "#lib/server/niconico.js";
 
 import { takeFlow, who } from "../flow.server";
+import type { RequestHandler } from "./$types";
 
 /**
  * **連携の結果を受け取って保存する** (戻り先の画面 `../return` がフラグメントから読んで送ってくる)。
@@ -11,7 +12,7 @@ import { takeFlow, who } from "../flow.server";
  *
  * JSON の送信には SvelteKit の Origin の確認が掛からないので、同じサイトからの呼び出しかを自分で見る
  */
-export async function POST(event) {
+export const POST: RequestHandler = async (event) => {
   const { request, cookies, url } = event;
   const refused = tokenRefusal(event.locals);
   if (refused !== null) return json({ message: refused }, { status: 403 });
@@ -27,4 +28,4 @@ export async function POST(event) {
   return done.ok
     ? json({ ok: true })
     : json({ message: done.message }, { status: 400 });
-}
+};

@@ -15,7 +15,7 @@ const { POST } = await import("./+server");
 
 const secret = issueEewSecret();
 
-function call(
+async function call(
   given: string,
   body: string,
   headers: Record<string, string> = {},

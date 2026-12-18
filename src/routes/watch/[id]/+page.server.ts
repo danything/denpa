@@ -19,6 +19,8 @@ import { tsPathOf } from "#lib/source.js";
 import { fromTsTime } from "#lib/ts/watch.js";
 import type { Recording } from "#lib/types.js";
 
+import type { PageServerLoad } from "./$types";
+
 /**
  * 録画を観る画面。一覧のポップアップではなく 1 枚の画面にするのは、端末の「戻る」がそのまま効き、URL が残るため。
  * 何で観るかは開いてから決める (`api/recordings/<id>/playback`。`ts/playback.ts`)。録っている最中だけ追っかけ再生
@@ -30,7 +32,7 @@ interface WatchRow extends Recording {
   encode_error: string | null;
 }
 
-export async function load({ params, url }) {
+export const load = (async ({ params, url }) => {
   const id = parseId(params.id);
   if (id === null) error(404, "録画が見つかりません");
 
@@ -122,4 +124,4 @@ export async function load({ params, url }) {
       path: config.encodedDir,
     },
   };
-}
+}) satisfies PageServerLoad;

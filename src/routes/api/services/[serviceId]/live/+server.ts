@@ -21,6 +21,8 @@ import {
 } from "#lib/ts/playback.js";
 import { undecodableReason } from "#lib/types.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **ライブを HTTP で流す** (画面の外のもの向けの API。docs/api.md)。
  *
@@ -40,7 +42,7 @@ import { undecodableReason } from "#lib/types.js";
  * 画面の視聴者と同じチューナーの取り合いに加わり、閉じれば抜ける (live.ts の liveStream)。
  * 復号できない局 (`services.decodable`。スカパー！プレミアムと、B-CAS 以外の方式でスクランブルされたケーブルの局と、ACAS でスクランブルされたケーブルの 4K の局) は 409 で断る
  */
-export async function GET({ params, url, request }) {
+export const GET: RequestHandler = async ({ params, url, request }) => {
   const serviceId = parseId(params.serviceId);
   if (serviceId === null) error(400, "局 ID が不正です");
   // 復号できない局は選局せずに断る。流してもスクランブルされたままで映らない
@@ -103,4 +105,4 @@ export async function GET({ params, url, request }) {
       ...(format === "raw" ? {} : { [RUNG_HEADER]: String(rung) }),
     },
   });
-}
+};

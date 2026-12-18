@@ -2,6 +2,7 @@
 import "#lib/server/log-buffer.js";
 
 import { redirect } from "@sveltejs/kit";
+import type { Handle } from "@sveltejs/kit/hooks";
 
 import { PHONE_FORM } from "#lib/phone-form.js";
 import {
@@ -37,7 +38,7 @@ const PAGE = {
     html.replace("%denpa.phone-form%", PHONE_FORM),
 };
 
-export async function handle({ event, resolve }) {
+export const handle: Handle = async ({ event, resolve }) => {
   const { pathname, search } = event.url;
 
   /*
@@ -173,7 +174,7 @@ export async function handle({ event, resolve }) {
   }
 
   return finish(await resolve(event, PAGE));
-}
+};
 
 function finish(response: Response): Response {
   /*

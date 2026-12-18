@@ -4,6 +4,7 @@ import { hubFetch } from "#lib/server/jikkyo-hub.js";
 import { settings } from "#lib/server/settings.js";
 
 import { CHANNEL } from "../request.server";
+import type { RequestHandler } from "./$types";
 
 /** 1 回に取ってよい長さ (過去ログ API の決まり) */
 const MAX_SPAN = 3 * 24 * 60 * 60_000;
@@ -12,7 +13,7 @@ const MAX_SPAN = 3 * 24 * 60 * 60_000;
  * **録画の実況のコメント** (過去ログ。docs/api.md)。`?channel=jk1&from=<unix ms>&to=<unix ms>` (3 日まで) を denpa-hub にそのまま渡し、
  * 返事 `{"comments":[…],"complete":bool}` をそのまま返す。hub に届かなければ 503。世帯の設定がオフなら 403
  */
-export async function GET({ url }) {
+export const GET: RequestHandler = async ({ url }) => {
   if (!settings().jikkyo) error(403, "実況はオフです");
   const channel = url.searchParams.get("channel") ?? "";
   const from = Number(url.searchParams.get("from"));
@@ -38,4 +39,4 @@ export async function GET({ url }) {
   const body: unknown = res.ok ? await res.json().catch(() => null) : null;
   if (body === null) error(503, "いまは過去ログを読めません");
   return json(body);
-}
+};

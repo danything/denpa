@@ -1,5 +1,7 @@
 import { manifest } from "#lib/server/manifest.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * PWA のマニフェスト。**静的ファイルではなく、ここで組み立てる。**
  *
@@ -7,7 +9,7 @@ import { manifest } from "#lib/server/manifest.js";
  * 置いたままだと、外向きと LAN 用で同じものが返り、ホーム画面に同じ名前の
  * アイコンが 2 つ並ぶ。
  */
-export function GET({ url, setHeaders }) {
+export const GET: RequestHandler = ({ url, setHeaders }) => {
   /*
    * **覚えさせない。** 名前を変えたときに、古い名前のまま入れ直されるのを
    * 避ける。1 回きりの小さな JSON なので、毎回聞かせても困らない
@@ -18,4 +20,4 @@ export function GET({ url, setHeaders }) {
   return new Response(JSON.stringify(manifest(url.hostname, theme)), {
     headers: { "content-type": "application/manifest+json" },
   });
-}
+};

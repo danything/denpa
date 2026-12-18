@@ -5,6 +5,8 @@ import { parseId } from "#lib/id.js";
 import { parseRung } from "#lib/rungs.js";
 import { liveData, sideForm } from "#lib/server/live.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **ライブのデータ放送をアプリへ流す** (docs/api.md)。`live` を観ているアプリが、ブラウザのライブと同じデータ放送 (0x30) を受け取り、
  * 描く側 (`/embed/data`) へそのまま渡す。繋いでいる間が受信の意思で、オン/オフの指示は無い。
@@ -14,7 +16,7 @@ import { liveData, sideForm } from "#lib/server/live.js";
  * いま流しているセッションを脇から共有するだけ (`live.ts` の `liveData`)。
  * 共有する相手が無ければ 404。映像を開いてからリクエストする
  */
-export function GET({ params, url }) {
+export const GET: RequestHandler = ({ params, url }) => {
   const serviceId = parseId(params.serviceId);
   if (serviceId === null) error(400, "局 ID が不正です");
   const form = sideForm(url.searchParams.get("codec"));
@@ -32,4 +34,4 @@ export function GET({ params, url }) {
       "Cache-Control": "no-store",
     },
   });
-}
+};

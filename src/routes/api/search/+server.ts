@@ -8,6 +8,8 @@ import {
   searchRules,
 } from "#lib/server/search.js";
 
+import type { RequestHandler } from "./$types";
+
 /** 節ごとに返す数の既定と上限。打つそばから出すぶんなので少しでよい */
 const DEFAULT_LIMIT = 4;
 const MAX_LIMIT = 10;
@@ -19,7 +21,7 @@ const MAX_LIMIT = 10;
  * 行は候補に出すぶんだけの形にする (詳細や操作は結果の画面で)。録画の観る先・予約の追っかけ再生の先は
  * denpa のルートからの相対 (`watch/12`) で返す (ほかの API と同じ)
  */
-export function GET({ url }) {
+export const GET: RequestHandler = ({ url }) => {
   const q = searchQuery(url.searchParams.get("q"));
   const asked = Number(url.searchParams.get("limit"));
   const limit =
@@ -85,4 +87,4 @@ export function GET({ url }) {
       })),
     },
   });
-}
+};

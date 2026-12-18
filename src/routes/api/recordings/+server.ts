@@ -14,6 +14,8 @@ import { recordedTransport, tsPathOf } from "#lib/source.js";
 import { fromTsTime } from "#lib/ts/watch.js";
 import { hasVideo } from "#lib/types.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **観られる録画の一覧** (画面の外のもの向けの API。docs/api.md)。新しい順。
  *
@@ -29,7 +31,7 @@ import { hasVideo } from "#lib/types.js";
  * `groupKey`・`groupName` はホームの「まとめて表示」と同じ番組のまとめ (`seriesGroup`)。
  * `?limit=` と `?offset=` で区切れる (既定は全部)
  */
-export function GET({ url }) {
+export const GET: RequestHandler = ({ url }) => {
   const limit = Number(url.searchParams.get("limit") ?? NaN);
   const offset = Number(url.searchParams.get("offset") ?? 0);
   const query = orm()
@@ -160,4 +162,4 @@ export function GET({ url }) {
       };
     }),
   );
-}
+};

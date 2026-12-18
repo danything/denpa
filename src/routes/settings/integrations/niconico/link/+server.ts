@@ -5,6 +5,7 @@ import { startLink } from "#lib/server/niconico.js";
 import { publicBase, relative } from "#lib/server/paths.js";
 
 import { setFlow } from "../flow.server";
+import type { RequestHandler } from "./$types";
 
 /**
  * **ニコニコとの連携を始める** (設定の「連携」の「実況」にある「ニコニコと連携」のリンク)。
@@ -13,7 +14,7 @@ import { setFlow } from "../flow.server";
  * フォームの送信にしないのは、CSP の `form-action 'self'` が送ったあとの外への移動も止めるため
  * (`/login` と同じく、画面の移動で hub へ送る)
  */
-export async function GET(event) {
+export const GET: RequestHandler = async (event) => {
   const { url, cookies, request } = event;
   const back = (message: string) =>
     redirect(
@@ -36,4 +37,4 @@ export async function GET(event) {
   setFlow(cookies, url, flow);
   // 行き先は denpa-hub (よその origin)。宛先は利用者の入力ではなく、設定の hub の場所から組み立てたもの
   redirect(302, authorize, { external: true });
-}
+};

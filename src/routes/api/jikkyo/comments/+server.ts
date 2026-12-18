@@ -11,6 +11,7 @@ import {
 } from "#lib/server/jikkyo-hub.js";
 
 import { readBody } from "../request.server";
+import type { RequestHandler } from "./$types";
 
 /** 書いた人の鍵の Cookie の長さ (秒。ブラウザの上限の 400 日) */
 const AUTHOR_COOKIE_AGE = 400 * 24 * 60 * 60;
@@ -22,7 +23,7 @@ const AUTHOR_COOKIE_AGE = 400 * 24 * 60 * 60;
  *
  * 書いた人の ID は、ログインの subject (OIDC・アクセストークン) から、無ければ端末の Cookie (`denpa_jikkyo`) から作る (`jikkyo-hub.ts`)
  */
-export async function POST(event) {
+export const POST: RequestHandler = async (event) => {
   const body = await readBody(event);
   const text = typeof body["text"] === "string" ? body["text"] : "";
   const refused = refusal(text);
@@ -83,4 +84,4 @@ export async function POST(event) {
           ? "closed"
           : "unknown";
   return json({ result });
-}
+};

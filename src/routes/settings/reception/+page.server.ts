@@ -2,6 +2,7 @@ import { type Agent, listAgents } from "#lib/server/agents.js";
 import { tokenRefusal } from "#lib/server/auth.js";
 import { tunerList } from "#lib/server/tuner.js";
 
+import type { Actions, PageServerLoad } from "./$types";
 import * as agents from "./agents.server";
 import * as broadcast from "./broadcast.server";
 import * as channels from "./channels.server";
@@ -15,7 +16,7 @@ import * as tuners from "./tuners.server";
  * **エージェントごとのチューナーの一覧は 1 度だけ取得し**、エージェントの節 (台数) とチューナーの節 (表) で分け合う。
  * アクセストークンにはどちらの節も返さないので、エージェントを呼ばない
  */
-export async function load({ locals }) {
+export const load = (async ({ locals }) => {
   let all: Agent[] = [];
   try {
     if (tokenRefusal(locals) === null) all = listAgents();
@@ -32,7 +33,7 @@ export async function load({ locals }) {
     ...logos.load(),
     ...broadcast.load(),
   };
-}
+}) satisfies PageServerLoad;
 
 export const actions = {
   ...agents.actions,
@@ -40,4 +41,4 @@ export const actions = {
   ...channels.actions,
   ...logos.actions,
   ...broadcast.actions,
-};
+} satisfies Actions;

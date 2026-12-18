@@ -26,7 +26,7 @@ import { settings } from "#lib/server/settings.js";
 import { issue } from "#lib/server/tickets.js";
 import { liveStart, readKept, viewingOptions } from "#lib/server/viewing.js";
 
-import type { Actions } from "./$types";
+import type { Actions, PageServerLoad } from "./$types";
 
 /**
  * ライブ視聴で選べる局と、いま流れている番組。
@@ -75,7 +75,7 @@ export interface LiveChannel {
   } | null;
 }
 
-export function load(event) {
+export const load = ((event) => {
   const { url, cookies } = event;
   const at = Date.now();
   // テレビと同じ並び (SERVICE_TYPE_ORDER / SERVICE_ORDER)
@@ -208,7 +208,7 @@ export function load(event) {
     /** ニコニコと連携しているか (世帯で 1 つ)。しているときは、書き込みを公式のニコニコ実況へ送り、公式のコメントも受ける (`server/niconico-live.ts`) */
     niconico: linkState().state === "linked",
   };
-}
+}) satisfies PageServerLoad;
 
 export const actions = {
   /**
