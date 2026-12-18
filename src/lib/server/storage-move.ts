@@ -25,6 +25,7 @@ import { now, orm } from "./db";
 import { emit } from "./events";
 import { retireMissing } from "./files";
 import type { LibraryCleanup, LibraryFile, LibraryMove } from "./library-file";
+import { watchingNow } from "./live";
 import { status as migrateStatus } from "./migrate";
 import { activeRecordingIds, placingRecordings } from "./recorder";
 import { captionIndex, encodeJobs, recordings, reservations } from "./schema";
@@ -60,7 +61,6 @@ import { fat32Message, freeAndTotal } from "./storage-volumes";
 import { probe, storageState } from "./storage-watch";
 import { busy as transferBusy, restartSoon } from "./transfer";
 import { running as importRunning } from "./ts-import";
-import { openConnections } from "./ws";
 
 /**
  * 保存先を移す (設定の「録画」にある「保存先」の「変更」)。
@@ -633,7 +633,7 @@ export function waitingFor(at: number = Date.now()): string | null {
     .where(eq(encodeJobs.state, "running"))
     .get();
   if (encoding !== undefined) labels.push("エンコード");
-  if (openConnections().size > 0) labels.push("ライブ視聴");
+  if (watchingNow()) labels.push("ライブ視聴・追っかけ");
   if (clipsBusy()) labels.push("切り抜き");
   if (migrateStatus().state === "running") labels.push("引き継ぎ");
   if (importRunning()) labels.push("録画ファイルの取り込み");

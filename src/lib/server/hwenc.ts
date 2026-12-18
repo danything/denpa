@@ -16,6 +16,7 @@ import {
   type HwCodec,
   type HwKind,
 } from "../hw";
+import { escapeRegExp } from "../redact";
 import { config } from "./config";
 import { run } from "./stream";
 
@@ -1396,10 +1397,6 @@ export function findNvidia(dir = config.nvidiaDir): string[] {
     .filter((entry) => /^nvidia\d+$/.test(entry))
     .sort((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
     .map((entry) => `${dir}/${entry}`);
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**

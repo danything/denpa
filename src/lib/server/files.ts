@@ -23,6 +23,7 @@ import {
 
 import { HW_CODECS, type HwCodec } from "#lib/hw.js";
 
+import { escapeRegExp } from "../redact";
 import { ownsTs } from "../source";
 import type { Recording } from "../types";
 import { dropCaptionIndex, pruneCaptionIndex } from "./caption-index";
@@ -46,7 +47,7 @@ import {
 import { chosenLibrary, reachable, unreachableReason } from "./storage";
 
 const SIDECAR_ORPHAN = new RegExp(
-  `^(.+?)(?:${SIDECAR_SUFFIXES.map((suffix) => suffix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`,
+  `^(.+?)(?:${SIDECAR_SUFFIXES.map(escapeRegExp).join("|")})$`,
   "i",
 );
 

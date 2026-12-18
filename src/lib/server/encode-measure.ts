@@ -30,7 +30,13 @@ import { basename, join } from "node:path";
 
 import { and, desc, eq, max, ne } from "drizzle-orm";
 
-import { HW_CODECS, type HwCodec, type HwKind, SOFTWARE_CODECS } from "../hw";
+import {
+  HW_CODECS,
+  HW_SOFTWARE,
+  type HwCodec,
+  type HwKind,
+  SOFTWARE_CODECS,
+} from "../hw";
 import type { Rung } from "../rungs";
 import { probeVideo } from "./cm";
 import { config } from "./config";
@@ -202,7 +208,7 @@ function recordCandidate(
   return {
     purpose: "record",
     codec,
-    encoder: device?.path ?? "software",
+    encoder: device?.path ?? HW_SOFTWARE,
     kind: way?.kind ?? "software",
     identity: device === null ? "" : identityOf(device),
     rung: 0,
@@ -240,7 +246,7 @@ function liveCandidate(
   return {
     purpose: "live",
     codec,
-    encoder: device?.path ?? "software",
+    encoder: device?.path ?? HW_SOFTWARE,
     kind: hw?.way.kind ?? "software",
     identity: device === null ? (ladder ? cpuName() : "") : identityOf(device),
     rung,
@@ -671,7 +677,7 @@ function taskLabel(task: Task): string {
         : candidate.purpose === "live"
           ? "ライブ"
           : "録画";
-  return `${candidate.encoder === "software" ? "ソフトウェア" : `${basename(candidate.encoder)} の ${candidate.kind}`} (${candidate.codec}・${what}・${task.point} 秒の所)`;
+  return `${candidate.encoder === HW_SOFTWARE ? "ソフトウェア" : `${basename(candidate.encoder)} の ${candidate.kind}`} (${candidate.codec}・${what}・${task.point} 秒の所)`;
 }
 
 function failed(task: Task, reason: string): void {
@@ -842,7 +848,7 @@ async function measureParallel(task: Task, material: Material): Promise<void> {
 /** 1 つ測る。止められたら結果を捨てて (行を書かずに) true を返す */
 async function runTask(task: Task, kind: MeasureKind): Promise<boolean> {
   const device =
-    task.candidate.encoder === "software" ? null : task.candidate.encoder;
+    task.candidate.encoder === HW_SOFTWARE ? null : task.candidate.encoder;
   const own: Current = {
     task,
     kind,
@@ -990,7 +996,7 @@ async function step(): Promise<void> {
     const wait = measureGate(
       gateInput(
         kind,
-        task.candidate.encoder === "software" ? null : task.candidate.encoder,
+        task.candidate.encoder === HW_SOFTWARE ? null : task.candidate.encoder,
       ),
     );
     if (wait !== null) {
@@ -999,7 +1005,7 @@ async function step(): Promise<void> {
       if (reason === null) {
         reason = wait;
         reasonSoftware = candidate.ladder;
-        reasonGpu = task.candidate.encoder !== "software";
+        reasonGpu = task.candidate.encoder !== HW_SOFTWARE;
       }
       continue;
     }

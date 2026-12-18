@@ -384,3 +384,9 @@ export const config = {
 /** 外のサービス (ニコニコ・NX-Jikkyo・hub) に名乗る User-Agent */
 export const userAgent = (): string =>
   `denpa/${config.version} (+https://github.com/danything/denpa)`;
+
+/**
+ * denpa-hub (`hubUrl`) を待つ上限 (ms)。ニコニコの連携・公式の実況の接続先 (`niconico.ts`・`niconico-live.ts`) と番組ランキング (`ranking.ts`)。
+ * hub はニコニコを 15 秒で打ち切るので、それより長くする。実況のコメントの中継は別の上限 (`jikkyo-hub.ts`)
+ */
+export const HUB_TIMEOUT = 20_000;

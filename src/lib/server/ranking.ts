@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 
 import { and, desc, eq, gt, inArray, lte, not } from "drizzle-orm";
 
-import { config, userAgent } from "./config";
+import { config, HUB_TIMEOUT, userAgent } from "./config";
 import { now, orm } from "./db";
 import { typeRank } from "./epg";
 import {
@@ -66,8 +66,6 @@ const MAX_NAME = 120;
 const MAX_SERVICE_NAME = 40;
 /** 番組の長さの上限 (秒。hub と同じ) */
 const MAX_DURATION = 24 * 60 * 60;
-/** hub を待つ上限 (ms) */
-const HUB_TIMEOUT = 20_000;
 /** 送る時刻が来たかを見る間隔 (ms。runtime.ts が呼ぶ) */
 export const CHECK_EVERY = 60_000;
 
@@ -238,7 +236,8 @@ export function plan(current: Candidate[], sent: SentRow[], at = now()): Plan {
   for (const row of sent) {
     if (currentKeys.has(keyOf(row))) continue;
     const id = idOf(row);
-    // 終わりを持たない行 (列を足す前) は、前のバージョンと同じく始まりで見る
+    // 終わりが 0 の行は v2.55.0 より前に送った控え。列を足したマイグレーション (0043) は既定の 0 のままで、
+    // 終わりを持っていないので埋められない。前のバージョンと同じく始まりで見る (始まりを過ぎれば控えから消える)
     if ((row.end_at > 0 ? row.end_at : row.start_at) <= at) drop.push(id);
     else if (remove.length < MAX_REMOVE) remove.push(id);
   }
