@@ -10,6 +10,8 @@ import {
 import { publicBase, relative } from "#lib/server/paths.js";
 import { COOKIE, create, PENDING_COOKIE } from "#lib/server/session.js";
 
+import type { RequestHandler } from "./$types";
+
 function failed(message: string): Response {
   // ここは人が見る画面。何が起きたか読めないと、設定のどこが悪いのか追えない
   return new Response(`ログインできませんでした: ${message}`, {
@@ -28,7 +30,7 @@ function failed(message: string): Response {
  * **`state` が合うことが「自分が始めたログイン」の証拠**になる。比べる元の state は
  * Cookie にしか無いので、他所のサイトから貼られたリンクでは通らない。
  */
-export async function GET({ url, cookies, request }) {
+export const GET: RequestHandler = async ({ url, cookies, request }) => {
   if (!enabled())
     return new Response("OIDC が設定されていません", { status: 404 });
 
@@ -75,4 +77,4 @@ export async function GET({ url, cookies, request }) {
     maxAge: Math.floor(config.oidcSessionTtl / 1000),
   });
   redirect(303, relative(url, pending.to));
-}
+};

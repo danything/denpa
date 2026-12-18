@@ -3,6 +3,8 @@ import { error, json } from "@sveltejs/kit";
 import { guideOf, programRange } from "#lib/server/guide.js";
 import { GUIDE_TYPES } from "#lib/types.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **外から使う番組表** (テレビのアプリの番組表。docs/api.md)。
  *
@@ -10,7 +12,7 @@ import { GUIDE_TYPES } from "#lib/types.js";
  * 種別は省かせない (どの種別の表かを呼ぶ側が決める)。範囲は `programRange` (省けば今日の放送日、24 時間まで)。
  * `subchannels=1` のときだけサブチャンネルの列も返す (ほかの値と省いたときは本チャンネルだけ)
  */
-export function GET({ url }) {
+export const GET: RequestHandler = ({ url }) => {
   const type = GUIDE_TYPES.find((t) => t === url.searchParams.get("type"));
   if (type === undefined)
     error(400, `type は ${GUIDE_TYPES.join("・")} のどれかです`);
@@ -28,4 +30,4 @@ export function GET({ url }) {
       url.searchParams.get("subchannels") === "1",
     ),
   );
-}
+};

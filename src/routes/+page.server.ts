@@ -67,6 +67,8 @@ import type {
   ReservationState,
 } from "#lib/types.js";
 
+import type { Actions, PageServerLoad } from "./$types";
+
 interface RecordingRow extends Recording {
   /** 直近のエンコード失敗の理由。詳細で見せる */
   encode_error: string | null;
@@ -186,7 +188,7 @@ interface ReservationRow extends Omit<Reservation, "state"> {
  *
  * **番組名で探すのはここではない** (全体の検索 `/search?q=`)。ホームは絞り込みのボタンだけで絞る
  */
-export function load({ url, cookies }) {
+export const load = (({ url, cookies }) => {
   const showFinished = url.searchParams.get("all") === "1";
   const showDeleted = url.searchParams.get("deleted") === "1";
 
@@ -386,7 +388,7 @@ export function load({ url, cookies }) {
     /** 録画ごとの切り抜きの数。詳細の「この録画の切り抜き (n)」 */
     clipCounts: clipCountsByRecording(),
   };
-}
+}) satisfies PageServerLoad;
 
 /** フォームの `id`。ID として読めなければ null (`parseId`) */
 async function formId(request: Request): Promise<number | null> {
@@ -546,4 +548,4 @@ export const actions = {
     if (!result.ok) return fail(result.status, { message: result.message });
     return { success: true };
   },
-};
+} satisfies Actions;

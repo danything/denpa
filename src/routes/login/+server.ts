@@ -4,6 +4,8 @@ import { enabled, redirectUri, safeReturn, start } from "#lib/server/oidc.js";
 import { publicBase } from "#lib/server/paths.js";
 import { PENDING_COOKIE, PENDING_TTL } from "#lib/server/session.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * ログインを始める。IdP (Entra ID など) へ送るだけで、こちらでは何も決めない。
  *
@@ -11,7 +13,7 @@ import { PENDING_COOKIE, PENDING_TTL } from "#lib/server/session.js";
  * DB にも置けるが、Cookie なら**捨て忘れが残らない**。期限を切っておけば、
  * 途中でやめたぶんはブラウザが消す。
  */
-export async function GET({ url, cookies, request }) {
+export const GET: RequestHandler = async ({ url, cookies, request }) => {
   // 設定していないのにここへ来た。入口が無いことを隠さない
   if (!enabled())
     return new Response("OIDC が設定されていません", { status: 404 });
@@ -30,4 +32,4 @@ export async function GET({ url, cookies, request }) {
   // 行き先は IdP (よその origin)。SvelteKit 3 からは外へ送ると明示しないと止められる。
   // 宛先は利用者の入力ではなく、IdP の discovery から組み立てたもの
   redirect(302, authorize, { external: true });
-}
+};

@@ -22,6 +22,8 @@ import { cancelProgram, reserveFromForm } from "#lib/server/reservations.js";
 import { storedSubchannels, SUBCHANNELS_COOKIE } from "#lib/subchannels.js";
 import { GUIDE_TYPES, guideTabs } from "#lib/types.js";
 
+import type { Actions, PageServerLoad } from "./$types";
+
 /**
  * 時間×局のグリッドの外枠。並びを眺めて選ぶとき用
  * (言葉で探すのはサイト全体の検索 `/search` に寄せてある)。
@@ -30,7 +32,7 @@ import { GUIDE_TYPES, guideTabs } from "#lib/types.js";
  * 局の並び・日付・時刻は番組より先に決まるので、局名の行と時刻の列は本物を先に描き、
  * マスのところだけ骨組みにしておける。届いたときに表の位置が動かない
  */
-export function load({ url, cookies }) {
+export const load = (({ url, cookies }) => {
   const type =
     GUIDE_TYPES.find((t) => t === url.searchParams.get("type")) ?? "GR";
 
@@ -79,7 +81,7 @@ export function load({ url, cookies }) {
       ? null
       : channelNotice(all, listedServices(), agentCount()),
   };
-}
+}) satisfies PageServerLoad;
 
 export const actions = {
   /** 番組表から予約を止める。予約一覧まで行かずに済むように */
@@ -108,4 +110,4 @@ export const actions = {
     // 有料の番組で、録ってよい局と確かめていなければ知らせる (予約はそのまま。`contracts.reserveWarning`)
     return { success: true, warning: reserveWarning(reserved.programId) };
   },
-};
+} satisfies Actions;

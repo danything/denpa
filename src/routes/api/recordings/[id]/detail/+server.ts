@@ -3,6 +3,8 @@ import { json } from "@sveltejs/kit";
 import { recordingOr404 } from "#lib/server/recording.js";
 import { displayTitle } from "#lib/server/title.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **番組の中身** (テレビのアプリの詳細で出す。docs/api.md)。
  *
@@ -12,7 +14,7 @@ import { displayTitle } from "#lib/server/title.js";
  *
  * 説明は録り始めに `recordings` へ写してあるので、番組表から消えた録画でも出る
  */
-export function GET({ params }) {
+export const GET: RequestHandler = ({ params }) => {
   const recording = recordingOr404(params.id);
   return json({
     id: recording.id,
@@ -21,4 +23,4 @@ export function GET({ params }) {
     description: recording.description,
     extended: recording.extended ?? {},
   });
-}
+};

@@ -21,7 +21,7 @@ import type { PageServerLoad } from "./$types";
  * 観るのはライブと同じプレイヤーで、サーバが再エンコードするか元の TS のまま (MPEG-2) WebSocket で運ぶ
  * (`server/live.ts` の `openChase`)。どちらにするかの決め方もライブと同じ (`#lib/live-choice.ts`)。
  */
-export const load: PageServerLoad = ({ params, url }) => {
+export const load = (({ params, url }) => {
   const id = parseId(params.id);
   if (id === null) error(404, "録画が見つかりません");
 
@@ -80,4 +80,4 @@ export const load: PageServerLoad = ({ params, url }) => {
     /** 元の TS の先頭の放送時刻 (unix ms。観る画面と同じ `tsHeadOf`)。年越しのカウントダウン (季節の演出) が再生位置に足す */
     head: tsHeadOf(rec),
   };
-};
+}) satisfies PageServerLoad;

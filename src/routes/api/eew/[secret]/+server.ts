@@ -6,6 +6,8 @@ import {
   receiveEew,
 } from "#lib/server/eew.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **sonae から緊急地震速報を受ける** (docs/api.md の「緊急地震速報を受ける」)。認証の前に通すパス (`auth.ts` の `OPEN_PATHS`) で、
  * 許可証は URL の秘密だけ (`eew.ts`)。
@@ -15,7 +17,7 @@ import {
  * - 形式に合わない本文は 400、読めたら 204 (`event` が無いもの・切り替えないものも)
  * - URL を書いたログを出さない (秘密がログに残る)。失敗の記録は `[eew]` と理由だけにする
  */
-export async function POST({ params, request }) {
+export const POST: RequestHandler = async ({ params, request }) => {
   if (!eewSecretMatches(params.secret)) error(404, "Not Found");
 
   const declared = Number(request.headers.get("content-length") ?? "");
@@ -39,7 +41,7 @@ export async function POST({ params, request }) {
     return Response.json({ error: outcome.message }, { status: 400 });
   }
   return new Response(null, { status: 204 });
-}
+};
 
 function tooLarge(): Response {
   return Response.json(

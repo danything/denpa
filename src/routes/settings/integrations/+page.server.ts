@@ -1,3 +1,4 @@
+import type { Actions, PageServerLoad } from "./$types";
 import * as eew from "./eew.server";
 import * as jikkyo from "./jikkyo.server";
 import * as migrate from "./migrate.server";
@@ -12,7 +13,7 @@ import * as tv from "./tv.server";
  * 読み込みと保存 (actions) は節ごとのファイルが持ち、ここでまとめる。
  * 返す値の名前と action の名前は節どうしで重ならない
  */
-export function load({ locals, request }) {
+export const load = (({ locals, request }) => {
   return {
     ...notifications.load(locals),
     ...eew.load(request),
@@ -23,7 +24,7 @@ export function load({ locals, request }) {
     ...tsImport.load(),
     ...transfer.load(),
   };
-}
+}) satisfies PageServerLoad;
 
 export const actions = {
   ...notifications.actions,
@@ -33,4 +34,4 @@ export const actions = {
   ...ranking.actions,
   ...migrate.actions,
   ...tsImport.actions,
-};
+} satisfies Actions;

@@ -3,6 +3,7 @@ import { json } from "@sveltejs/kit";
 import { chooseTransferStorage } from "#lib/server/transfer-storage.js";
 
 import { failure, migrating, refuse } from "../guard.server";
+import type { RequestHandler } from "./$types";
 
 /**
  * **録画をコピーせずに使う保存先を選ぶ** (`{ volume }` か、Windows だけ `{ unc }`。`{ volume: "default" }` で選ぶ前に戻す)。
@@ -10,7 +11,7 @@ import { failure, migrating, refuse } from "../guard.server";
  * `library.json` を書くのは、取り込んだあとの起動の最初 (`transfer.swapAtBoot`)。
  * 選べるのは、確かめ終えたまだ使っていない denpa だけ (`transfer.storageRefusal`)
  */
-export async function POST(event) {
+export const POST: RequestHandler = async (event) => {
   const refused = refuse(event) ?? migrating();
   if (refused !== null) return refused;
   const choice = readChoice(
@@ -26,7 +27,7 @@ export async function POST(event) {
   } catch (error) {
     return failure(error);
   }
-}
+};
 
 /** 本文を読む。`volume` か `unc` のどちらか 1 つだけが文字列であるものを受ける。形が違えば null */
 function readChoice(

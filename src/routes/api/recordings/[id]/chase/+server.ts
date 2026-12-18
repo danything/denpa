@@ -12,6 +12,8 @@ import {
   RUNG_HEADER,
 } from "#lib/ts/playback.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **追っかけ再生を HTTP で流す** (画面の外のもの向けのエンドポイント。docs/api.md)。テレビのアプリが、
  * 録画中 (とエンコードが終わる前) の録画を観るのに使う。
@@ -30,7 +32,7 @@ import {
  * TS で送る 4K の局の録画 (`.m2ts`。録画の PMT で分かる) は、`hevc` が放送の HEVC を写したもの (枠を使わない)、`raw` が元の TS。
  * どちらも `auto` と段の選び方は 4K の局のもの (`viewing.askedFormat` の `broadcast`。`live.chaseMedia`)
  */
-export function GET({ params, url }) {
+export const GET: RequestHandler = ({ params, url }) => {
   const id = parseId(params.id);
   if (id === null) error(400, "録画 ID が不正です");
   const { transport, broadcast } = chaseMedia(id);
@@ -65,4 +67,4 @@ export function GET({ params, url }) {
       ...(codec === "raw" ? {} : { [RUNG_HEADER]: String(rung) }),
     },
   });
-}
+};

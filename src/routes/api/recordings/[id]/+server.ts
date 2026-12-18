@@ -5,6 +5,8 @@ import { recordingJikkyo } from "#lib/server/jikkyo.js";
 import { encodedFile } from "#lib/server/library.js";
 import { recordingOr404 } from "#lib/server/recording.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * 録画の状態を返す。**追っかけ再生の画面が「エンコードが終わったか」を問い合わせる API。**
  * 開いたまま録り終えても追っかけで観続けられるが、エンコードが終われば普通の観る画面
@@ -18,7 +20,7 @@ import { recordingOr404 } from "#lib/server/recording.js";
  * `jikkyo` は実況のチャンネルと、元の TS の先頭と録画の終わりの放送時刻 (`{ channel, head, end }`。`server/jikkyo.ts`)。
  * 世帯の設定がオフ・実況の無い局は null。コメントは端末が過去ログ API から直接取得する
  */
-export function GET({ params }) {
+export const GET: RequestHandler = ({ params }) => {
   const recording = recordingOr404(params.id);
   return json({
     id: recording.id,
@@ -27,7 +29,7 @@ export function GET({ params }) {
     durationMs: recording.duration_ms,
     jikkyo: recordingJikkyo(recording),
   });
-}
+};
 
 /**
  * 録画を消す。**オフライン視聴の後片付けの API** ([docs/offline.md](../../../../../docs/offline.md))。
@@ -40,7 +42,7 @@ export function GET({ params }) {
  * 既に消えているもの (deleted) には 204 を返して「済んだ」と伝える。
  * 行そのものが無ければ 404 (呼んだ側はこれも「済んだ」と読む)。
  */
-export async function DELETE({ params }) {
+export const DELETE: RequestHandler = async ({ params }) => {
   // 消した行も引く (deleted)。「もう消えている」を 204 で伝えるため
   const recording = recordingOr404(params.id, true);
   if (recording.deleted_at !== null) return new Response(null, { status: 204 });
@@ -48,4 +50,4 @@ export async function DELETE({ params }) {
   const refused = removeRecording(recording, "端末から削除");
   if (refused !== null) error(409, refused);
   return new Response(null, { status: 204 });
-}
+};

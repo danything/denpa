@@ -6,6 +6,8 @@ import { recordingOr404 } from "#lib/server/recording.js";
 import { parseFormats, viewingOptions } from "#lib/server/viewing.js";
 import { autoPick } from "#lib/ts/playback.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **この録画を何で観られるか** (取り決めは `ts/playback.ts`、決め方は `server/playback.ts`)。
  * 尺・時刻の物差し・音声・出せるもの。どれを使うかは観る画面が決める。
@@ -15,7 +17,7 @@ import { autoPick } from "#lib/ts/playback.js";
  * データ放送を取り出してあれば `data` に入口の自動起動の指定を入れる (`recordedData`。無ければ null)。
  * エンコード済みも元の TS も無ければ 404
  */
-export async function GET({ params, url }) {
+export const GET: RequestHandler = async ({ params, url }) => {
   const recording = recordingOr404(params.id);
   const plan = await playbackPlan(recording);
   if (plan === null) error(404, "再生できるファイルがありません");
@@ -38,4 +40,4 @@ export async function GET({ params, url }) {
                 }),
         };
   return Response.json(body, { headers: { "Cache-Control": "no-store" } });
-}
+};

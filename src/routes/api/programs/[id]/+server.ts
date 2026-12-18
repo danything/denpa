@@ -6,6 +6,8 @@ import { orm } from "#lib/server/db.js";
 import { programs, services } from "#lib/server/schema.js";
 import type { ProgramDetail } from "#lib/types.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * 番組の詳細。番組表のマス・一覧の行・テレビのアプリのライブの詳細から、開いた 1 件だけ取る。
  *
@@ -15,7 +17,7 @@ import type { ProgramDetail } from "#lib/types.js";
  * EPG は古い番組を消していくので、録画からは引けないことがある。
  * その場合は 404 を返し、画面は録画が持っている分だけを出す。番組 ID が整数でなければ 400 (`/record` と同じ)。
  */
-export function GET({ params }) {
+export const GET: RequestHandler = ({ params }) => {
   const id = parseId(params.id);
   if (id === null) error(400, "番組 ID が不正です");
 
@@ -44,4 +46,4 @@ export function GET({ params }) {
   if (program === undefined) error(404, "番組が見つかりません");
 
   return json(program);
-}
+};

@@ -9,6 +9,8 @@ import { etagMatches, fileEtag } from "#lib/server/serve.js";
 import { run } from "#lib/server/stream.js";
 import { parseChapters } from "#lib/ts/watch.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * エンコードしたものに入っているチャプターを返す。**CM 飛ばしの行き先。**
  *
@@ -45,7 +47,7 @@ import { parseChapters } from "#lib/ts/watch.js";
  * `no-cache` + ETag (ファイルの大きさと更新時刻) にして、変わっていなければ ffprobe も走らせずに 304 で返す
  */
 
-export async function GET({ params, request }) {
+export const GET: RequestHandler = async ({ params, request }) => {
   const recording = recordingOr404(params.id);
   const path = encodedFile(recording);
   // エンコードが終われば中身が変わるので控えさせない
@@ -92,4 +94,4 @@ export async function GET({ params, request }) {
   }
 
   return Response.json({ chapters: parseChapters(out) }, { headers });
-}
+};
