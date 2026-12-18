@@ -108,9 +108,50 @@ test.describe("録画を観る", () => {
     await page.getByTestId("watch-delete").click();
     await page.getByTestId("watch-delete-confirm").click();
 
-    // 消えたら一覧へ戻る。消したものの画面に留まっても見るものが無い
+    // 押したらすぐ一覧へ戻り、消すのは一覧で裏で待つ (`background-delete.svelte.ts`)。消し終われば行が消える
     await expect(page).toHaveURL(/\/$/);
     await expect(page.locator(`[data-recording-id="${id}"]`)).toHaveCount(0);
+  });
+
+  /**
+   * **断られたら、一覧に理由を出して行を戻す。** 消している間は行の「削除を確定」を回す
+   * (`background-delete.svelte.ts`)。断られる場面 (録画中・保存先に繋がっていない) は作りにくいので、返事を差し替える
+   */
+  test("観る画面で消して断られたら、一覧に理由を出す", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { id } = await recordOne(page, request);
+
+    await page.route("**/?/delete", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          type: "failure",
+          status: 409,
+          data: JSON.stringify([{ message: 1 }, "録画中は消せません"]),
+        }),
+      });
+    });
+
+    await goto(page, `/watch/${id}`);
+    await wakeControls(page, "watch-stage");
+    await page.getByTestId("watch-delete").click();
+    await page.getByTestId("watch-delete-confirm").click();
+
+    await expect(page).toHaveURL(/\/$/);
+    const row = page.locator(`[data-recording-id="${id}"]`);
+    await expect(row.getByTestId("delete-confirm")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+
+    await expect(
+      page.locator('.toast[data-testid^="background-delete-"]'),
+    ).toHaveText(/録画中は消せません/);
+    await expect(row.getByTestId("delete-button")).toBeVisible();
   });
 
   /**

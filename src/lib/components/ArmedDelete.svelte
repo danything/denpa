@@ -25,6 +25,7 @@
     icon = false,
     label = "削除",
     confirmLabel = "削除を確定",
+    busy = false,
   }: {
     deleting: Arming;
     armKey: number;
@@ -43,6 +44,11 @@
     label?: string;
     /** 2 回目のボタンの名前。「<操作の名前>を確定」の形にする */
     confirmLabel?: string;
+    /**
+     * ほかの画面から送った削除を待っている (観る画面から消した録画。`background-delete.svelte.ts`)。
+     * 2 回目のボタンを回したまま押せなくする (ここで押して送ったときと同じ見た目)
+     */
+    busy?: boolean;
   } = $props();
 
   /** 送り終えたら 2 回押しを戻す。断られて行が残ったとき、「削除を確定」を出したままにしない */
@@ -60,8 +66,14 @@
   {#each Object.entries(fields) as [name, value] (name)}
     <input type="hidden" {name} {value} />
   {/each}
-  {#if deleting.armed === armKey}
-    <button type="submit" class="{size} danger" data-testid={confirmTestid}>
+  {#if busy || deleting.armed === armKey}
+    <button
+      type="submit"
+      class="{size} danger"
+      disabled={busy}
+      aria-busy={busy ? "true" : undefined}
+      data-testid={confirmTestid}
+    >
       {#if icon}<Icon icon={Trash} size="size-4" />{/if}<span class="btn-label"
         >{confirmLabel}</span
       >

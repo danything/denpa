@@ -3,8 +3,8 @@
   import { resolve } from "$app/paths";
   import { onMount, untrack } from "svelte";
 
-  import { submitting } from "#lib/actions.js";
   import { arming } from "#lib/arming.svelte.js";
+  import { deleteInBackground } from "#lib/background-delete.svelte.js";
   import { captionWords } from "#lib/caption-words.js";
   import DriveNotice from "#lib/components/DriveNotice.svelte";
   import CloseLink from "#lib/components/player/CloseLink.svelte";
@@ -62,10 +62,7 @@
   import VolumeNote from "#lib/components/player/VolumeNote.svelte";
   import { playerWiring } from "#lib/components/player/wiring.svelte.js";
   import ProgramFacts from "#lib/components/ProgramFacts.svelte";
-  import Toasts, {
-    errorNotice,
-    type Notice,
-  } from "#lib/components/Toasts.svelte";
+  import Toasts, { type Notice } from "#lib/components/Toasts.svelte";
   import { programDetail, recordingFacts } from "#lib/detail.svelte.js";
   import { eewActive, eewScreen } from "#lib/eew-alert.svelte.js";
   import {
@@ -79,7 +76,7 @@
   import { read as stored, write as remind } from "#lib/keep.js";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
   import { fixedMediaVolume } from "#lib/native-audio-choice.js";
-  import { offline, removeLocal } from "#lib/offline.svelte.js";
+  import { offline } from "#lib/offline.svelte.js";
   import { recordingPlayback } from "#lib/player/core-recording.svelte.js";
   import { BRIEF_NOTE, Note } from "#lib/player/notes.svelte.js";
   import { keepResume, keepResuming } from "#lib/resume.js";
@@ -103,7 +100,7 @@
     toTsTime,
   } from "#lib/ts/watch.js";
 
-  let { data, form } = $props();
+  let { data } = $props();
   const rec = $derived(data.recording);
   /** 観るものがあるか。エンコード済みか、録り終えた元の TS (`+page.server.ts`) */
   const ready = $derived(data.playable);
@@ -586,9 +583,8 @@
     return false;
   }
 
-  /** 削除は断られたときだけ知らせる (消せたら一覧へ戻る) */
+  /** 削除を断られたときは一覧に出す (`background-delete.svelte.ts`) ので、ここには無い */
   const notices = $derived<Notice[]>([
-    ...errorNotice(form, "watch-delete"),
     ...shooter.notices,
     ...pip.notices,
     ...(tuneRefused === null ? [] : [tuneRefused]),
@@ -806,40 +802,29 @@
           {/if}
           <!--
             観終わったその場で消せるように。2 回目も同じ大きさの丸 (`icons.ts` の `OVERLAY_DANGER`)。
-            消せたら端末のコピーも片付け (一覧の行の削除と同じ)、断られたら 2 回押しを戻す (`ArmedDelete` と同じ)
+            2 回目を押したらすぐ一覧へ戻り、消すのは一覧で裏で待つ (`background-delete.svelte.ts`)。
+            消せたら端末のコピーも片付け、断られたら一覧に理由を出す (どちらも一覧の行の削除と同じ)
           -->
-          <form
-            method="POST"
-            action="?/delete"
-            use:submitting={() =>
-              async ({ result, update }) => {
-                if (result.type === "redirect") {
-                  if (offline.entries[rec.id] !== undefined)
-                    void removeLocal(rec.id);
-                } else deleting.fire();
-                await update();
+          {#if deleting.armed !== null}
+            <ControlButton
+              icon={CHECK}
+              label={offline.entries[rec.id] === undefined
+                ? "削除を確定"
+                : "端末とサーバから削除"}
+              danger
+              testid="watch-delete-confirm"
+              onclick={() => {
+                void deleteInBackground(rec.id, goto(resolve("/")));
               }}
-          >
-            <input type="hidden" name="id" value={rec.id} />
-            {#if deleting.armed !== null}
-              <ControlButton
-                icon={CHECK}
-                label={offline.entries[rec.id] === undefined
-                  ? "削除を確定"
-                  : "端末とサーバから削除"}
-                danger
-                submit
-                testid="watch-delete-confirm"
-              />
-            {:else}
-              <ControlButton
-                icon={TRASH}
-                label="削除"
-                testid="watch-delete"
-                onclick={() => deleting.arm(rec.id)}
-              />
-            {/if}
-          </form>
+            />
+          {:else}
+            <ControlButton
+              icon={TRASH}
+              label="削除"
+              testid="watch-delete"
+              onclick={() => deleting.arm(rec.id)}
+            />
+          {/if}
         </ControlBar>
 
         <!-- 下端の操作バー。並びは 3 画面で同じ (`ControlBar`・`ControlRow`) -->
@@ -1141,7 +1126,6 @@
 
 <Toasts
   {notices}
-  source={form}
   ondismiss={(key) => {
     shooter.dismiss(key);
     pip.dismiss(key);
