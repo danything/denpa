@@ -51,7 +51,7 @@
 
   const listId = $derived(`${testid}-list`);
   let groups = $state<SuggestGroup[]>([]);
-  /** 候補を出しているときの言葉。結果の画面へのリンクと「一致するものはありません」に使う */
+  /** 候補を出しているときの言葉。結果の画面へのリンクと「当てはまるものはありません」に使う */
   let answered = $state("");
   let open = $state(false);
   let active = $state(-1);
@@ -305,7 +305,7 @@
       {/each}
       {#if groups.length === 0}
         <div class="suggest-empty small muted">
-          「{answered}」に一致するものはありません
+          「{answered}」に当てはまるものはありません
         </div>
       {/if}
       {@render option(allIndex, null)}

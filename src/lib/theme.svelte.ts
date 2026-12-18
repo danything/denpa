@@ -70,7 +70,7 @@ export const theme = {
   },
 
   /**
-   * 画面に出たら `app.html` が当てた値を読み、端末側の設定の変化を見はじめる。返すのは止める関数
+   * 画面に出たら `app.html` が当てた値を読み、端末側の設定の変化を受け取り始める。返すのは止める関数
    */
   start(): () => void {
     const shown = document.documentElement.dataset["themeMode"];

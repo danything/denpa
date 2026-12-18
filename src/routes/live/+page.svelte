@@ -704,7 +704,7 @@
                 pressD(player.showData, dataButton, (on) => player.setData(on))}
             />
           {/if}
-          <!-- MPEG-2 でも切り抜ける (worker の canvas から 1 枚もらう。`snapshot.grabbedFrame`) -->
+          <!-- MPEG-2 でも切り抜ける (worker の canvas から 1 コマ受け取る。`snapshot.grabbedFrame`) -->
           <ControlButton
             icon={shooter.saved ? CHECK : CAMERA}
             label="この場面を切り抜く"

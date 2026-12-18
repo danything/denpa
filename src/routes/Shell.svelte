@@ -489,7 +489,7 @@
 
   /*
    * **季節の演出** (`#lib/season.ts`。docs/screens.md「季節の演出」)。出すかは世帯の設定 (load の `seasonal`)、日付はサーバの時計。
-   * サーバの時刻は開いたときに 1 回だけもらう (`season.load`)。ロゴの飾りは分ごとに見直す
+   * サーバの時刻は開いたときに 1 回だけ受け取る (`season.load`)。ロゴの飾りは分ごとに見直す
    */
   $effect(() => {
     season.on = data.seasonal;

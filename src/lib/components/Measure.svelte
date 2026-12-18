@@ -39,7 +39,7 @@
    * `.shell` の実際の姿。
    *
    * **塞いであるはずのものが塞がっていないことがある。** 二段組の画面では
-   * `.shell` (`.shell.fill`、Shell.svelte) に 1000px 以上で `height: 100%; overflow: hidden`
+   * `.shell` (`.shell.fill`、Shell.svelte) に 1000px 以上 (横にしたスマホは 768px 以上) で `height: 100%; overflow: hidden`
    * が当たっていて、当たっていればページごと動きようがない。**はみ出しが出ているのに当たっている**なら、
    * はみ出させているのは `.shell` の外にいるもの (`position: fixed` は塞ぎを
    * すり抜ける)

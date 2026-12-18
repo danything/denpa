@@ -152,7 +152,7 @@
 </dialog>
 
 <style>
-  /* 数を 2 列に並べる (狭い画面は 1 列)。1 つずつ淡い面に置く (ダイアログの中なので浮かせない) */
+  /* 数を幅に合わせて並べる (広い画面は 3 列、狭い画面は 1 列)。1 つずつ淡い面に置く (ダイアログの中なので浮かせない) */
   .numbers {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
