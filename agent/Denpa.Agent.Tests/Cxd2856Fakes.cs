@@ -19,7 +19,7 @@ internal sealed class FakeCxdReceiver(byte address)
     public byte TunerCpu { get; set; }
 
     /// <summary>VCO の電流の元の値 (チューナーの 19)</summary>
-    public byte Vco { get; set; } = 0xA5;
+    public const byte Vco = 0xA5;
 
     /// <summary>ISDB-T のロックの状態 (T のバンク 60 の 10)。読むたびに呼ぶ (引数は読んだ回数)</summary>
     public Func<int, byte> Status { get; set; } = _ => 0x03;

@@ -10,7 +10,7 @@ namespace Denpa.Agent;
 /// <para>
 /// 開くときは起動直後の機材に設定を書く。起動直後でなければ (途中で止まった前の実行が書いた hook が残っている、ほかのファームウェアが動いたあと)、
 /// Linux はポートの電源を 1 回入れ直してからやり直し、ほかの OS は挿し直しを求めて断る。
-/// 閉じるときは書いたものを逆順に戻すので、続けて開き直せる (実機で確かめた)。制御転送が一時的に失敗したあとも戻すのを試し、戻しきれなければ hook を残す (<see cref="Undo"/>)。外部メモリーの有効化 (仕様書 3.3) と USB のレジスタ (仕様書 8.4) は戻さない。エージェントが動いている間は開いたまま (Zd1jBoard と同じ)
+/// 閉じるときは書いたものを逆順に戻すので、続けて開き直せる (実機で確かめた)。制御転送が一時的に失敗したあとも戻すのを試し、戻しきれなければ hook を残す (<see cref="Undo"/>)。外部メモリの有効化 (仕様書 3.3) と USB のレジスタ (仕様書 8.4) は戻さない。エージェントが動いている間は開いたまま (Zd1jBoard と同じ)
 /// </para>
 /// </summary>
 public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
@@ -263,7 +263,7 @@ public sealed class Dt295NativeDevice : PortOwner<Dt295NativeDevice>
             var frontend = new Dt295NativeFrontend(i2c, sleep ?? Thread.Sleep, timeline);
             using (timeline.Step("窓を既定にする", "仕様書 3.1")) link.ResetWindows();
             using (timeline.Step("起動直後の確認", "仕様書 3.1。hook と 0x82008 を読む")) board.Preflight();
-            using (timeline.Step("外部メモリーの有効化", "仕様書 3.3")) board.EnableExternalMemory();
+            using (timeline.Step("外部メモリの有効化", "仕様書 3.3")) board.EnableExternalMemory();
             // 戻し方は、その手順を始める前に積む。手順の途中で失敗しても (制御転送の時間切れも)、書いた所までを戻すため。
             // hook を戻す処理は最初に積むので、実行は最後になる (Undo)
             undo.Push((RemoveHookStep, board.RemoveHook));

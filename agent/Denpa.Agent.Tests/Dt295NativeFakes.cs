@@ -132,7 +132,7 @@ internal sealed class Dt295Fake : IUsbDevice
 
     /// <summary>
     /// 開いたままの機材が初期化された様子 (OS のスリープからの復帰で、USB のハンドルは残ったまま機材がリセットされた)。
-    /// 取り込みのリングより前のメモリーとレジスタは起動直後の値に戻り、置いたプログラムは動かない。カードの電源も切れ、受けたバイトは消える。
+    /// 取り込みのリングより前のメモリとレジスタは起動直後の値に戻り、置いたプログラムは動かない。カードの電源も切れ、受けたバイトは消える。
     /// 復調とチューナーのレジスタ (I2C の先) はそのまま
     /// </summary>
     public void Reboot()
@@ -145,7 +145,7 @@ internal sealed class Dt295Fake : IUsbDevice
         CaptureStarted = false;
     }
 
-    /// <summary>起動直後のメモリーとレジスタの読み値</summary>
+    /// <summary>起動直後のメモリとレジスタの読み値</summary>
     private void PowerOn()
     {
         Put(0xEA3D8, 4, 0x00F00000);

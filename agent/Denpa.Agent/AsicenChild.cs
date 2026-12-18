@@ -31,6 +31,14 @@ public sealed class AsicenChild
     /// <summary>子プロセスが終わった (こちらで決めた番号。ストリームの終わりと選局の失敗に使う)</summary>
     public const int ChildExited = 1000;
 
+    /// <summary>上流の TunerStreamTerminal (TS が終わった理由)。denpa_asicen.h の denpa_asicen_read と同じ番号</summary>
+    public const int ConsumerTooSlow = 1;
+    public const int UsbFailed = 2;
+    public const int SyncLost = 3;
+    public const int BridgeFailed = 4;
+    public const int StopRequested = 5;
+    public const int Unplugged = 6;
+
     public const int IsdbT = 1;
     public const int IsdbS = 2;
 
@@ -116,12 +124,12 @@ public sealed class AsicenChild
     /// <summary>TS が終わった理由 (上流の TunerStreamTerminal と <see cref="ChildExited"/>)</summary>
     public static string Terminal(int terminal) => terminal switch
     {
-        1 => "読み出しが追いつきませんでした",
-        2 => "USB の読み書きに失敗しました",
-        3 => "同期が外れました",
-        4 => "機材の内部で失敗しました",
-        5 => "止めました",
-        6 => "機材が抜けました",
+        ConsumerTooSlow => "読み出しが追いつきませんでした",
+        UsbFailed => "USB の読み書きに失敗しました",
+        SyncLost => "同期が外れました",
+        BridgeFailed => "機材の内部で失敗しました",
+        StopRequested => "止めました",
+        Unplugged => "機材が抜けました",
         ChildExited => "子プロセスが終了しました",
         _ => $"理由 {terminal}",
     };
@@ -500,7 +508,7 @@ public sealed class AsicenChannel(AsicenChild child, int id)
             _queued += chunk.Length;
             if (_queued > Backlog)
             {
-                _terminal = 1;
+                _terminal = AsicenChild.ConsumerTooSlow;
                 overflow = true;
             }
             Monitor.PulseAll(_gate);
@@ -519,7 +527,7 @@ public sealed class AsicenChannel(AsicenChild child, int id)
 
     internal void Stopped()
     {
-        End(5);
+        End(AsicenChild.StopRequested);
         _stopped.Set();
     }
 
