@@ -120,7 +120,7 @@ public sealed class CcidLink : ICardLink
 
     /// <summary>
     /// 時間延長の応答 (カードがまだ処理している) を読み直し続ける上限 (ms)。延長を返し続けるリーダーで、カードのロックを持ったまま戻らなくならないように。
-    /// B-CAS の 1 回の応答の待ち (BWT) は 6.4 秒ほどなので、十分に長い
+    /// B-CAS で 1 回の転送を待つのは 6.4 秒ほど (5 秒 + BWT) なので、十分に長い
     /// </summary>
     private const long TimeExtensionLimitMs = 30_000;
 

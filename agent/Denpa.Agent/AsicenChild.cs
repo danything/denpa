@@ -31,16 +31,28 @@ public sealed class AsicenChild
     /// <summary>子プロセスが終わった (こちらで決めた番号。ストリームの終わりと選局の失敗に使う)</summary>
     public const int ChildExited = 1000;
 
+    /// <summary>上流の TunerStreamTerminal (TS が終わった理由)。denpa_asicen.h の denpa_asicen_read と同じ番号</summary>
+    public const int ConsumerTooSlow = 1;
+    public const int UsbFailed = 2;
+    public const int SyncLost = 3;
+    public const int BridgeFailed = 4;
+    public const int StopRequested = 5;
+    public const int Unplugged = 6;
+
     public const int IsdbT = 1;
     public const int IsdbS = 2;
 
     /// <summary>上流の Error の番号のうち、こちらが見分けるもの</summary>
     public const int InvalidArgument = 1;
+    public const int NotFound = 3;
     public const int Busy = 4;
+    public const int NotReady = 5;
     public const int Timeout = 6;
     public const int UsbIo = 7;
     public const int Disconnected = 8;
+    public const int FirmwareRejected = 10;
     public const int Unsupported = 11;
+    public const int Internal = 255;
 
     /// <summary>開き終えるまで待つ上限。ファームウェアの流し込みと、機材がつながり直すのを待つぶん</summary>
     private static readonly TimeSpan OpenLimit = TimeSpan.FromSeconds(90);
@@ -95,15 +107,15 @@ public sealed class AsicenChild
     {
         0 => "OK",
         InvalidArgument => "INVALID_ARGUMENT",
-        3 => "NOT_FOUND",
+        NotFound => "NOT_FOUND",
         Busy => "BUSY",
-        5 => "NOT_READY",
+        NotReady => "NOT_READY",
         Timeout => "TIMEOUT",
         UsbIo => "USB_IO",
         Disconnected => "DISCONNECTED",
-        10 => "FIRMWARE_REJECTED",
+        FirmwareRejected => "FIRMWARE_REJECTED",
         Unsupported => "UNSUPPORTED",
-        255 => "INTERNAL",
+        Internal => "INTERNAL",
         Loaded => "LOADED",
         ChildExited => "CHILD_EXITED",
         _ => code.ToString(CultureInfo.InvariantCulture),
@@ -112,12 +124,12 @@ public sealed class AsicenChild
     /// <summary>TS が終わった理由 (上流の TunerStreamTerminal と <see cref="ChildExited"/>)</summary>
     public static string Terminal(int terminal) => terminal switch
     {
-        1 => "読み出しが追いつきませんでした",
-        2 => "USB の読み書きに失敗しました",
-        3 => "同期が外れました",
-        4 => "機材の内部で失敗しました",
-        5 => "止めました",
-        6 => "機材が抜けました",
+        ConsumerTooSlow => "読み出しが追いつきませんでした",
+        UsbFailed => "USB の読み書きに失敗しました",
+        SyncLost => "同期が外れました",
+        BridgeFailed => "機材の内部で失敗しました",
+        StopRequested => "止めました",
+        Unplugged => "機材が抜けました",
         ChildExited => "子プロセスが終了しました",
         _ => $"理由 {terminal}",
     };
@@ -201,7 +213,7 @@ public sealed class AsicenChild
                 catch (Exception error) when (error is System.Text.Json.JsonException or InvalidOperationException or FormatException)
                 {
                     child.Kill();
-                    throw new AsicenError(255, $"開いた筐体の応答が読めません ({error.Message})");
+                    throw new AsicenError(Internal, $"開いた筐体の応答が読めません ({error.Message})");
                 }
                 return child;
             case 'L':
@@ -210,7 +222,7 @@ public sealed class AsicenChild
                 return null;
             default:
                 child.Close();
-                var code = first.Body.Length >= 4 ? BinaryPrimitives.ReadInt32LittleEndian(first.Body) : 255;
+                var code = first.Body.Length >= 4 ? BinaryPrimitives.ReadInt32LittleEndian(first.Body) : Internal;
                 var message = first.Body.Length > 4 ? Encoding.UTF8.GetString(first.Body, 4, first.Body.Length - 4) : "";
                 throw new AsicenError(code, $"{message} ({ErrorName(code)})");
         }
@@ -496,7 +508,7 @@ public sealed class AsicenChannel(AsicenChild child, int id)
             _queued += chunk.Length;
             if (_queued > Backlog)
             {
-                _terminal = 1;
+                _terminal = AsicenChild.ConsumerTooSlow;
                 overflow = true;
             }
             Monitor.PulseAll(_gate);
@@ -515,7 +527,7 @@ public sealed class AsicenChannel(AsicenChild child, int id)
 
     internal void Stopped()
     {
-        End(5);
+        End(AsicenChild.StopRequested);
         _stopped.Set();
     }
 

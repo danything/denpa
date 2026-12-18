@@ -1140,7 +1140,14 @@ public sealed class TunerPool(
     {
         get
         {
-            lock (_gate) return _leases.Values.Any(lease => lease.Sinks.Any(sink => sink.Use == "rec" || sink.Use.StartsWith("rec ", StringComparison.Ordinal)));
+            // Sinks はほかの所と同じく lock (Sinks) の中で回す (配る側のスレッドが足し引きするので、素で回すと列挙の途中で変わる)
+            lock (_gate)
+            {
+                return _leases.Values.Any(lease =>
+                {
+                    lock (lease.Sinks) return lease.Sinks.Any(sink => sink.Use == "rec" || sink.Use.StartsWith("rec ", StringComparison.Ordinal));
+                });
+            }
         }
     }
 
@@ -1230,8 +1237,9 @@ public sealed class Sink(string use, int priority, Action<Sink> onLeave)
     public void Push(byte[] chunk)
     {
         if (_left != 0) return;
-        Interlocked.Add(ref _pending, chunk.Length);
+        // 書けたぶんだけ数える (Close と重なって書けなかった塊は読まれないので、遅れに入れない)
         if (!_queue.Writer.TryWrite(chunk)) return;
+        Interlocked.Add(ref _pending, chunk.Length);
 
         /*
          * **録画は落とさない**方針なので遅れは溜める。ただし際限なく溜めると

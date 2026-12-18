@@ -396,7 +396,7 @@ public static class AsicenUserland
     /// 設定に書いてある筐体は、開くときに流し込まれる。ここで扱うのは、まだ設定に無い機材を自動検出で挙げるとき。
     /// ファームウェア待ちの間は機種も受信機も分からないので、流し込んでから一覧を取る。
     /// **ファームウェアが無ければ流さずに「ファームウェアがありません」と残す。** すでに開いている筐体は飛ばす。
-    /// Android は流し込んだあとの機材を追えないので、流し込んだら閉じる。つながり直した機材は別の VID・PID でアプリから届く
+    /// Android は流し込んだあとの機材を追えないので、流し込んだら閉じる。つながり直した機材は別の VID・PID でアプリから届く。
     /// 流し込んだ筐体があれば true (一覧を取り直す)
     /// </para>
     /// </summary>
@@ -743,10 +743,10 @@ public sealed class AsicenEnclosure(string id, Func<AsicenEnclosure.Selection> s
     private static string Hint(int code) => code switch
     {
         AsicenChild.InvalidArgument => "。機材の組み合わせが合いません",
-        3 or 5 => "。筐体が見つからないか開けません (抜けたか、ほかのソフトが使っている?)",
+        AsicenChild.NotFound or AsicenChild.NotReady => "。筐体が見つからないか開けません (抜けたか、ほかのソフトが使っている?)",
         AsicenChild.Busy => "。ほかのソフトが使っています",
         AsicenChild.UsbIo or AsicenChild.Disconnected => "。USB の読み書きに失敗しました (抜けた? Windows ではドライバが WinUSB か)",
-        10 => "。ファームウェアを受け付けません",
+        AsicenChild.FirmwareRejected => "。ファームウェアを受け付けません",
         _ => "",
     };
 }

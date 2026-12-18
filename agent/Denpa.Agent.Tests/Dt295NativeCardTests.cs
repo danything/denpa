@@ -156,7 +156,7 @@ public class Dt295NativeCardTests
             first.Release();
             Assert.IsTrue(first.Link.CardProgram);
 
-            // T=1 の取り決めが済んだあと (準備した ATR をそのまま返す道) でも、初期化に気付く
+            // T=1 の取り決めが済んだあと (準備した ATR をそのまま返す経路) でも、初期化に気付く
             fake.Reboot();
             Assert.AreSequenceEqual(BcasAtr, handle.Reset(), SequenceOrder.InAnyOrder);
             Assert.IsTrue(first.Faulted);

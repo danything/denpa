@@ -88,7 +88,7 @@ public static class AcAnalysis
     /// 2 つの値を行き来するバイトを探す (isdbt-ac の仕様書 §5.2)。上位 2 つの値で写しの <paramref name="minShare"/> 以上を占め、2 つ目の値も 2 割以上あり、
     /// 値の変わる平均の間隔が 1 フレームの 0.65〜1.45 倍のものを返す。値が 4 回より少なく変わるものは返さない
     /// </summary>
-    public static IReadOnlyList<AcAlternating> Alternating(IReadOnlyList<AcSample> samples, int start = 0, double minShare = 0.9)
+    public static IReadOnlyList<AcAlternating> Alternating(IReadOnlyList<AcSample> samples, double minShare = 0.9)
     {
         var found = new List<AcAlternating>();
         if (samples.Count < 8) return found;
@@ -116,13 +116,13 @@ public static class AcAnalysis
             if (share < minShare || counts[second] < samples.Count * 0.2) continue;
             var interval = span / (double)changes;
             if (interval < FrameMs * 0.65 || interval > FrameMs * 1.45) continue;
-            found.Add(new AcAlternating(start + address, (byte)first, (byte)second, share, changes, interval));
+            found.Add(new AcAlternating(address, (byte)first, (byte)second, share, changes, interval));
         }
         return found;
     }
 
     /// <summary>値が 1 回でも変わったアドレスと、そのアドレスに出た値の種類の数</summary>
-    public static IReadOnlyList<(int Address, int Distinct)> Changing(IReadOnlyList<AcSample> samples, int start = 0)
+    public static IReadOnlyList<(int Address, int Distinct)> Changing(IReadOnlyList<AcSample> samples)
     {
         var found = new List<(int, int)>();
         if (samples.Count == 0) return found;
@@ -130,7 +130,7 @@ public static class AcAnalysis
         for (var address = 0; address < length; address++)
         {
             var distinct = samples.Select(sample => sample.Data[address]).Distinct().Count();
-            if (distinct > 1) found.Add((start + address, distinct));
+            if (distinct > 1) found.Add((address, distinct));
         }
         return found;
     }
@@ -172,7 +172,7 @@ public static class AcAnalysis
     /// 写し 1 つから決まった形を探す (isdbt-ac の仕様書 §5.2)。バイトの中のビットを上位から並べた場合と下位から並べた場合の両方で、どのビットの位置からでも探す。
     /// AC の待機の形は、放送事業者の識別が全部 1 のもの (レジスタの既定の <c>FF</c> と見分けられない) を返さない。形ごとに <paramref name="limit"/> 個まで
     /// </summary>
-    public static IReadOnlyList<AcPatternMatch> FindPatterns(byte[] data, int start = 0, int limit = 4)
+    public static IReadOnlyList<AcPatternMatch> FindPatterns(byte[] data, int limit = 4)
     {
         var found = new List<AcPatternMatch>();
         foreach (var lsb in new[] { false, true })
@@ -189,7 +189,7 @@ public static class AcAnalysis
                 for (var at = 0; at + pattern.Length <= bits.Length && count < limit; at++)
                 {
                     if (!Matches(bits, at, pattern)) continue;
-                    found.Add(new AcPatternMatch(name, start + at / 8, at % 8, lsb));
+                    found.Add(new AcPatternMatch(name, at / 8, at % 8, lsb));
                     count++;
                 }
             }
@@ -202,7 +202,7 @@ public static class AcAnalysis
                 for (var i = 0; i < IdleIdBits; i++) id = (id << 1) | (bits[at + IdleOnesBefore + i] & 1);
                 if (id == (1 << IdleIdBits) - 1) continue;
                 // 識別の先頭が B56。形の先頭 (B17) の位置で返す
-                found.Add(new AcPatternMatch("AC の待機の形", start + at / 8, at % 8, lsb, $"放送事業者の識別 {id:X3}"));
+                found.Add(new AcPatternMatch("AC の待機の形", at / 8, at % 8, lsb, $"放送事業者の識別 {id:X3}"));
                 idle++;
             }
         }
@@ -252,12 +252,12 @@ public static class AcAnalysis
     }
 
     /// <summary>16 バイトずつの 16 進の行。先頭にアドレス</summary>
-    public static IEnumerable<string> Hex(byte[] data, int start = 0)
+    public static IEnumerable<string> Hex(byte[] data)
     {
         for (var offset = 0; offset < data.Length; offset += 16)
         {
             var row = data.AsSpan(offset, Math.Min(16, data.Length - offset));
-            yield return $"{start + offset:X2}: {Convert.ToHexString(row)}";
+            yield return $"{offset:X2}: {Convert.ToHexString(row)}";
         }
     }
 }

@@ -255,7 +255,7 @@ public class AsicenTests
 
 /// <summary>
 /// 偽の機材で組んだ子プロセス (<c>agent/asicen/build.sh --mock</c>) を起動して通す。**ASICEN_CHILD に組んだものがあるときだけ**
-/// (CI の agent-asicen-mock・agent-windows・agent-macos、または手元のコンテナ)。偽の TS は CC を進めた null パケット。**偽の機材は実機ではない。**
+/// (CI の agent-asicen-mock・agent-asicen-windows・agent-macos、または手元のコンテナ)。偽の TS は CC を進めた null パケット。**偽の機材は実機ではない。**
 /// </summary>
 [TestClass]
 public class AsicenChildTests

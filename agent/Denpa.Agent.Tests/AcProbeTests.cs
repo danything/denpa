@@ -84,9 +84,9 @@ public class AcProbeTests
             data[11] = ms / 1000 % 2 == 1 ? (byte)0x01 : (byte)0x00;
             samples.Add(new AcSample(ms, data));
         }
-        var found = AcAnalysis.Alternating(samples, start: 0x20);
+        var found = AcAnalysis.Alternating(samples);
         Assert.AreEqual(1, found.Count);
-        Assert.AreEqual(0x25, found[0].Address);
+        Assert.AreEqual(5, found[0].Address);
         Assert.AreEqual((byte)0xFF, found[0].Xor);
         Assert.IsGreaterThan(200, found[0].IntervalMs);
         Assert.IsLessThan(260, found[0].IntervalMs);
@@ -99,9 +99,9 @@ public class AcProbeTests
     {
         var data = new byte[32];
         Put(data, 8 * 4 + 3, "0011010111101110");
-        var found = AcAnalysis.FindPatterns(data, start: 0x40);
+        var found = AcAnalysis.FindPatterns(data);
         var sync = found.Single(match => match.Pattern == "TMCC の同期 35EE");
-        Assert.AreEqual(0x44, sync.Address);
+        Assert.AreEqual(4, sync.Address);
         Assert.AreEqual(3, sync.Bit);
         Assert.IsFalse(sync.LsbFirst);
     }
@@ -167,7 +167,7 @@ public class AcProbeTests
     [TestMethod]
     public void Hex_は_16_バイトずつアドレスを付けて並べる()
     {
-        var lines = AcAnalysis.Hex([.. Enumerable.Range(0, 20).Select(i => (byte)i)], start: 0x30).ToList();
-        Assert.AreSequenceEqual(new[] { "30: 000102030405060708090A0B0C0D0E0F", "40: 10111213" }, lines, SequenceOrder.InAnyOrder);
+        var lines = AcAnalysis.Hex([.. Enumerable.Range(0, 20).Select(i => (byte)i)]).ToList();
+        Assert.AreSequenceEqual(new[] { "00: 000102030405060708090A0B0C0D0E0F", "10: 10111213" }, lines, SequenceOrder.InAnyOrder);
     }
 }

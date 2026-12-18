@@ -37,6 +37,12 @@ public sealed class TlvObservation
     private readonly SortedSet<int> _cids = [];
     private readonly SortedDictionary<int, PidStat> _pids = [];
     private readonly Dictionary<int, List<byte>> _fragments = [];
+
+    /// <summary>
+    /// 組み立て中の信号メッセージの上限 (1 MiB)。読む表 (MPT・TLV-NIT・MH-SDT・MH-EIT) は 1 つのセクションが 4 KiB 前後で、
+    /// 集約しても十分に収まる。終わり (3) が来ないまま途中 (2) だけが続く packet_id で、メモリを使い続けないため
+    /// </summary>
+    private const int MaxFragments = 1024 * 1024;
     private readonly SortedDictionary<int, long> _messages = [];
     private readonly SortedDictionary<int, long> _otherTables = [];
     /// <summary>MPT のアクセス制御記述子 (CA_system_id と ECM の packet_id)。package とアセットのもの</summary>
@@ -216,7 +222,10 @@ public sealed class TlvObservation
                 _fragments[pid] = [.. body];
                 return;
             case 2:
-                if (_fragments.TryGetValue(pid, out var middle)) middle.AddRange(body);
+                if (!_fragments.TryGetValue(pid, out var middle)) return;
+                // 次の始まり (1) が来れば置き換わるが、途中 (2) だけが続くと伸び続けるので、上限を超えたら捨てる
+                if (middle.Count + body.Length > MaxFragments) _fragments.Remove(pid);
+                else middle.AddRange(body);
                 return;
             default:
                 if (!_fragments.Remove(pid, out var first)) return;

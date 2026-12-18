@@ -6,7 +6,7 @@
  * 同じ組み方でつなぎ、ソケットの代わりに関数で出す。上流にライブラリの API (L3) はまだ無いので、ここで包む。
  * 作りは docs/agent.md「asicen-userland の作り」。この層は GPL-2.0-only (agent/asicen/COPYING)。
  *
- * 決まり:
+ * 呼ぶときの決まり
  * - 戻り値の int は 0 が成功、それ以外は dtv-userland-core の Error の番号 (TIMEOUT 6、USB_IO 7、DISCONNECTED 8 など)。
  *   名前は denpa_asicen_error_name で引く
  * - 同じストリームの read と stop を同時に呼ばない (main.cpp は選局ごとのスレッドで読んで止める)。ほかの組み合わせは同時に呼んでよい
@@ -46,7 +46,7 @@ DENPA_ASICEN_API const char* denpa_asicen_error_name(int code);
 DENPA_ASICEN_API int denpa_asicen_list_json(char* output, size_t capacity, size_t* length);
 
 /*
- * 筐体を開く。args は asicend と同じ機材の引数 (先頭はプログラム名を置かずに、引数だけ):
+ * 筐体を開く。args は asicend と同じ機材の引数で、次のどちらか (先頭にプログラム名を置かず、引数だけ)。
  *   --device usb:<ポート>[,<ポート>] --firmware <ファイル> [--allow-lnb-power]
  *   --fd <番号> [--fd <番号>] --firmware <ファイル> [--allow-lnb-power]
  * ファームウェア待ちの機材には流し込み、つながり直すのを待ってから開く。--fd は流し込んだあとの機材を追えないので、

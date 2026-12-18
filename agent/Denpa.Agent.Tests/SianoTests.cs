@@ -6,8 +6,8 @@ namespace Denpa.Agent.Tests;
 /*
  * エージェントが USB を直に持つ Siano の機材 (SianoMessage.cs・SianoFirmware.cs・SianoTs.cs・SianoDevice.cs・Siano.cs)。
  *
- * 本物の機材は無い。仕様書 (denpa-spec の siano/spec.md) の手順を、偽の USB (SianoFakes.cs) の上で確かめる:
- * 送るメッセージのバイト列と順、応答の読み方、時間切れ、中身が転送の途中から始まるメッセージ、TS の余りのつなぎ方、失敗の分岐。
+ * 本物の機材は無い。仕様書 (denpa-spec の siano/spec.md) の手順を、偽の USB (SianoFakes.cs) の上で確かめる。
+ * 確かめるのは、送るメッセージのバイト列と順、応答の読み方、時間切れ、中身が転送の途中から始まるメッセージ、TS の余りのつなぎ方、失敗の分岐。
  * 仕様書が「食い違い」「推定」「未確認」としている所は、選んだ側と、もう一方が届いても壊れないことを見る。
  */
 [TestClass]

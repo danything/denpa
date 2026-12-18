@@ -201,7 +201,7 @@ internal sealed class AsicenStream
                 if (ended)
                 {
                     // 抜けた・USB の読み書きに失敗した・子プロセスが終わった筐体は、次に要ったときに開き直す
-                    if (terminal is 2 or 6 or AsicenChild.ChildExited) _lost();
+                    if (terminal is AsicenChild.UsbFailed or AsicenChild.Unplugged or AsicenChild.ChildExited) _lost();
                     End($"TS が止まりました ({AsicenChild.Terminal(terminal)})");
                     return;
                 }
