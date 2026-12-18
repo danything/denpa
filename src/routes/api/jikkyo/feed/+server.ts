@@ -4,6 +4,7 @@ import { jikkyoLive } from "#lib/server/jikkyo-live.js";
 import { niconicoLive } from "#lib/server/niconico-live.js";
 
 import { readBody } from "../request.server";
+import type { RequestHandler } from "./$types";
 
 function cursor(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
@@ -20,7 +21,7 @@ function cursor(value: unknown): number | null {
  * 同じ返事の `official` に入れる (端末から denpa のサーバへのロングポーリングを 1 本にするため)。どちらかに続きが来たら、両方の今を返す。
  * 世帯の設定がオフなら 403
  */
-export async function POST(event) {
+export const POST: RequestHandler = async (event) => {
   const body = await readBody(event);
   const official = body["official"];
   const stop = new AbortController();
@@ -47,4 +48,4 @@ export async function POST(event) {
   }
   const [h, n] = await Promise.all([hub, niconico]);
   return json({ ...h, official: n });
-}
+};

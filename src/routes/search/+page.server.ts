@@ -53,6 +53,8 @@ import {
   searchRules,
 } from "#lib/server/search.js";
 
+import type { Actions, PageServerLoad } from "./$types";
+
 /** 画面が受け取る下見の形 (`rule-preview.ts`) */
 export type { Preview, PreviewRow, Verdict } from "#lib/server/rule-preview.js";
 /** 画面が受け取る人気の番組の形 (`ranking.ts`) */
@@ -130,7 +132,7 @@ function ruleById(raw: unknown) {
  * - `?from=program:<ID>` / `?from=recording:<ID>` 詳細の「ルールを作る」から。シリーズ名を言葉にして出直す
  * - `?keyword=` `?serviceIds=` など書く欄の名前。その値で書く欄を始める (前のルールの画面のリンク)
  */
-export function load({ url, locals }) {
+export const load = (({ url, locals }) => {
   const params = url.searchParams;
   const q = searchQuery(params.get("q"));
 
@@ -247,7 +249,7 @@ export function load({ url, locals }) {
             },
     },
   };
-}
+}) satisfies PageServerLoad;
 
 export const actions = {
   /**
@@ -350,4 +352,4 @@ export const actions = {
     if (id === null) return fail(400, { message: "ルール ID が不正です" });
     return { deletedRule: { canceled: await deleteRule(id) } };
   },
-};
+} satisfies Actions;

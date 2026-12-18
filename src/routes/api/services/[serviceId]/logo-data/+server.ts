@@ -3,6 +3,8 @@ import { error } from "@sveltejs/kit";
 import { parseId } from "#lib/id.js";
 import { readLearnedLogo } from "#lib/server/logo-data.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * その局について CM 検出のために**覚えたロゴ**を画像にして返す。
  *
@@ -13,7 +15,7 @@ import { readLearnedLogo } from "#lib/server/logo-data.js";
  *
  * 線の向きの揃い方を明るさにした白黒 (縁が白)。原寸は小さいので、出す側で拡大する。
  */
-export function GET({ params }) {
+export const GET: RequestHandler = ({ params }) => {
   const serviceId = parseId(params.serviceId);
   if (serviceId === null) error(400, "局 ID が不正です");
   const logo = readLearnedLogo(serviceId);
@@ -26,4 +28,4 @@ export function GET({ params }) {
       "Cache-Control": "no-cache",
     },
   });
-}
+};

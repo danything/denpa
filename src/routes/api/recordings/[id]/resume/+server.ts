@@ -15,6 +15,8 @@ import {
   watchedToEnd,
 } from "#lib/ts/watch.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * どこまで観たかを覚える。**続きから観るためだけの目印。**
  *
@@ -45,7 +47,7 @@ import {
  * 15 秒おきに届く位置は、番組ランキングに送る「録画で観た」の長さにも使う (`ranking-watch.timeshiftPlayed`)。
  * 参加していなければ何も貯めない
  */
-export async function POST({ params, request }) {
+export const POST: RequestHandler = async ({ params, request }) => {
   const recording = recordingOr404(params.id);
 
   let at: unknown;
@@ -84,4 +86,4 @@ export async function POST({ params, request }) {
   timeshiftPlayed(recording.id, at);
 
   return Response.json({ resume: keep, edge: RESUME_EDGE });
-}
+};

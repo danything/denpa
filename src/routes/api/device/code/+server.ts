@@ -7,11 +7,13 @@ import {
   POLL_INTERVAL_MS,
 } from "#lib/server/device-auth.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * **ペアリングコードを出す** (device-auth.ts。テレビはまだ何も持っていないので、資格は要らない)。
  * URL は denpa のルートからの相対。テレビは `verificationUriComplete` を QR にして出す
  */
-export async function POST(event) {
+export const POST: RequestHandler = async (event) => {
   const { request } = event;
   let name: unknown;
   try {
@@ -35,4 +37,4 @@ export async function POST(event) {
     expiresIn: CODE_TTL_MS / 1000,
     interval: POLL_INTERVAL_MS / 1000,
   });
-}
+};

@@ -6,6 +6,8 @@ import {
   viewCode,
 } from "#lib/server/device-auth.js";
 
+import type { Actions, PageServerLoad } from "./$types";
+
 /**
  * **テレビのペアリングを済ませる画面** (device-auth.ts)。テレビが出した QR で開く。
  *
@@ -19,7 +21,7 @@ import {
  * **アクセストークン (`Authorization: Bearer`) で来た相手には済ませない** (403)。盗まれたアクセストークンで
  * 別のものを作れると、元のものを取り消しても作ったものが生き残る。許すのはブラウザ (信頼するネットワークか OIDC) だけ
  */
-export function load({ url, locals }) {
+export const load = (({ url, locals }) => {
   const raw = url.searchParams.get("code") ?? "";
   const code = normalizeUserCode(raw);
   const viaToken = locals.token !== undefined;
@@ -27,7 +29,7 @@ export function load({ url, locals }) {
     viaToken,
     view: code === null || viaToken ? null : viewCode(code),
   };
-}
+}) satisfies PageServerLoad;
 
 export const actions = {
   default: async ({ request, locals }) => {
@@ -41,4 +43,4 @@ export const actions = {
         : approve(code, locals.user?.subject ?? "trusted-network");
     return { view };
   },
-};
+} satisfies Actions;

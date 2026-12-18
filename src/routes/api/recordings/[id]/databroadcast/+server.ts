@@ -4,6 +4,8 @@ import { sidecarPaths } from "#lib/server/metadata.js";
 import { loadRecordedBml, withProgramInfo } from "#lib/server/recorded-bml.js";
 import { recordingOr404 } from "#lib/server/recording.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * 録画のデータ放送 (再生位置つきの変化ログ)。**d ボタンで開いたときに読む。**
  *
@@ -11,7 +13,7 @@ import { recordingOr404 } from "#lib/server/recording.js";
  * ここは録画 ID から場所を引いて、そのまま JSON で配るだけ。持っていない録画
  * (データ放送の無い局・古い録画) は空を返す。画面はそれを見て「出せない」と出す。
  */
-export function GET({ params }) {
+export const GET: RequestHandler = ({ params }) => {
   const recording = recordingOr404(params.id);
   // サイドカーは主 (library_path) の隣。保存先に置くまでは持っていない
   if (recording.library_path === null) return json([]);
@@ -23,4 +25,4 @@ export function GET({ params }) {
       recording,
     ),
   );
-}
+};

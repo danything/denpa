@@ -13,6 +13,8 @@ import {
   tsPathOf,
 } from "#lib/source.js";
 
+import type { RequestHandler } from "./$types";
+
 /** **音声だけ** (`?audio=only`。中身は `playback.fileAudioBody`) */
 async function audioOnly(
   path: string,
@@ -92,12 +94,12 @@ function respond(
 }
 
 // HEAD も同じ処理 (中身を出すかは serveFile が request.method で決める)
-export function GET({ params, request, url }) {
+export const GET: RequestHandler = ({ params, request, url }) => {
   return respond(
     params.id,
     request,
     parseFileSource(url.searchParams.get("source")),
     url.searchParams.get("audio") === "only",
   );
-}
+};
 export const HEAD = GET;

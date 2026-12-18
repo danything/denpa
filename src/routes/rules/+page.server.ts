@@ -8,6 +8,8 @@ import { listRules, ruleSummary } from "#lib/server/rule-list.js";
 import { orphanedRules, remapRule } from "#lib/server/rule-remap.js";
 import { services as serviceTable } from "#lib/server/schema.js";
 
+import type { Actions, PageServerLoad } from "./$types";
+
 /**
  * 書く欄の名前。前のルールの画面は `/rules?keyword=…` のように条件を URL に載せて書く欄を開いていた。
  * 書く欄は検索の画面 (`/search` の「ルールとして保存」) に移したので、同じ値を持ってそちらへ送る
@@ -59,7 +61,7 @@ function movedTo(params: URLSearchParams): string | null {
  * **ルールの一覧と管理** (`/rules`)。並べて見比べ、スイッチで止める・戻す、2 回押しで消す。
  * 作る・直すのは検索の画面 (行を押すと `/search?rule=<ID>`)
  */
-export function load({ url }) {
+export const load = (({ url }) => {
   const moved = movedTo(url.searchParams);
   if (moved !== null) redirect(303, relative(url, moved));
 
@@ -75,7 +77,7 @@ export function load({ url }) {
     // 選局できなくなった局を指すルールのうち、付け替える候補があるもの (`rule-remap.ts`)
     orphans: orphanedRules().filter((orphan) => orphan.candidates.length > 0),
   };
-}
+}) satisfies PageServerLoad;
 
 export const actions = {
   /** 有効と無効を入れ替える (行のスイッチ) */
@@ -107,4 +109,4 @@ export const actions = {
     if (id === null) return fail(400, { message: "ルール ID が不正です" });
     return { success: true, canceled: await deleteRule(id) };
   },
-};
+} satisfies Actions;

@@ -3,6 +3,8 @@ import { redirect } from "@sveltejs/kit";
 import { relative } from "#lib/server/paths.js";
 import { COOKIE, destroy } from "#lib/server/session.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * ログアウト。**こちらの控えを消すだけ**で、Entra 側からは出さない。
  *
@@ -15,8 +17,8 @@ import { COOKIE, destroy } from "#lib/server/session.js";
  * **POST だけ。** GET でも出られると、よそのページに `<img src=".../logout">` を置くだけで
  * 勝手にログアウトさせられる。POST なら SvelteKit がよそからの送信を断る
  */
-export function POST({ url, cookies }) {
+export const POST: RequestHandler = ({ url, cookies }) => {
   destroy(cookies.get(COOKIE));
   cookies.delete(COOKIE, { path: "/" });
   redirect(303, relative(url, "/login/out"));
-}
+};

@@ -4,13 +4,14 @@ import { relative } from "#lib/server/paths.js";
 import { exportArchive } from "#lib/server/transfer.js";
 
 import { migrating, refuse } from "../guard.server";
+import type { RequestHandler } from "./$types";
 
 /**
  * **書き出す** (フォームの送信)。tar.zst を `Content-Disposition: attachment` で流し、進み具合はブラウザの
  * ダウンロードの表示に任せる。GET にしないのは、先読みで重い処理を走らせないため。
  * 断ったときは設定の画面へ戻し、理由を出す (フォームの送信なので JSON を返すと画面が置き換わる)
  */
-export async function POST(event) {
+export const POST: RequestHandler = async (event) => {
   const refused = refuse(event) ?? migrating();
   let message: string;
   if (refused === null) {
@@ -34,4 +35,4 @@ export async function POST(event) {
     303,
     `${relative(event.url, "/settings/integrations")}?transfer_error=${encodeURIComponent(message)}#transfer`,
   );
-}
+};

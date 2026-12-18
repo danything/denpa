@@ -9,6 +9,7 @@ import {
 } from "#lib/server/session.js";
 import { saveSettings, settings } from "#lib/server/settings.js";
 
+import type { Actions, PageServerLoad } from "./$types";
 import * as diagnostics from "./diagnostics.server";
 
 /**
@@ -22,7 +23,7 @@ import * as diagnostics from "./diagnostics.server";
  * **エージェントを待たずに画面を返す。** チューナーの一覧は promise のまま渡し (`diagnostics.server.ts` の `tuners`)、
  * ライブのチューナーの選択肢もそこから作る
  */
-export function load({ cookies, url, locals }) {
+export const load = (({ cookies, url, locals }) => {
   const session = find(cookies.get(COOKIE));
   return {
     /** この端末の控えのほかに生きているログインの数。控えで入っていなければ null */
@@ -32,7 +33,7 @@ export function load({ cookies, url, locals }) {
     logoRecords: logoRecordList(50),
     ...diagnostics.load(url, locals),
   };
-}
+}) satisfies PageServerLoad;
 
 export const actions = {
   /** **季節の演出を出すか** (`server/season.ts`)。世帯の設定で、既定はオン。今の値は土台の load (`seasonal`) が渡す */
@@ -59,4 +60,4 @@ export const actions = {
       });
     return { success: true, loggedOut: destroyOthers(session.id) };
   },
-};
+} satisfies Actions;

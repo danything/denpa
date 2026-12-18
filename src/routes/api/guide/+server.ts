@@ -9,6 +9,8 @@ import {
 import type { GuideSheet } from "#lib/types.js";
 import { GUIDE_TYPES } from "#lib/types.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * 番組表のマス (`guide/+page.ts` が取る)。**外枠 (局の並び・日付) とは別に取る。**
  *
@@ -18,7 +20,7 @@ import { GUIDE_TYPES } from "#lib/types.js";
  * **失敗しても 500 の本文に理由を入れて返す。** 画面は骨組みのまま止めずに理由を出す
  * (本当の理由はサーバのログにも残す)
  */
-export function GET({ url }) {
+export const GET: RequestHandler = ({ url }) => {
   const type =
     GUIDE_TYPES.find((t) => t === url.searchParams.get("type")) ?? "GR";
   const start = requestedDay(url.searchParams.get("start"));
@@ -33,4 +35,4 @@ export function GET({ url }) {
       status: 500,
     });
   }
-}
+};

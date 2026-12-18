@@ -15,6 +15,8 @@ import {
 import { recordingOr404 } from "#lib/server/recording.js";
 import { etagMatches, fileEtag } from "#lib/server/serve.js";
 
+import type { RequestHandler } from "./$types";
+
 /**
  * 録画の字幕を**文字の配置**で渡す (docs/api.md)。観る画面がライブと同じやり方で描く
  * (`components/player/caption-draw.ts`)。取り出し方は `recording-captions.ts` (字幕で探すためのインデックスと同じ)。
@@ -77,7 +79,7 @@ function sidecar(path: string, request: Request): Response {
   return new Response(Bun.file(path), { headers });
 }
 
-export async function GET({ params, request }) {
+export const GET: RequestHandler = async ({ params, request }) => {
   const recording = recordingOr404(params.id);
   const source = await captionSource(recording);
   if (source.kind === "none") error(404, MISSING);
@@ -126,4 +128,4 @@ export async function GET({ params, request }) {
   if ("missing" in result) error(404, MISSING);
 
   return new Response(result.json, { headers });
-}
+};
