@@ -8,7 +8,7 @@
  */
 
 /**
- * 合図の種類。`material` は測る素材を切り出し終えたとき (`measure-material.ts`)。
+ * 合図の種類。`material` は測る素材を切り出し終えたとき (`encoder.runJob` が `measure-material.cutMaterial` のあとで送る)。
  * `encode-blocked` は、始められる録画のエンコードのジョブを、デバイスかメモリの空き待ちで飛ばしたとき (`encoder.pump`)
  */
 export type MeasureSignal =

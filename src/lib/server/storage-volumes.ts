@@ -89,7 +89,7 @@ export const fat32Message = () =>
 
 /** FAT32 (と FAT) か。4 GB を超えるファイルを置けない */
 export function isFat32(fs: string): boolean {
-  return /^(?:fat|fat32|ms-dos.*|msdos)$/i.test(fs.trim()) || /fat32/i.test(fs);
+  return /^(?:fat|ms-dos.*|msdos)$/i.test(fs.trim()) || /fat32/i.test(fs);
 }
 
 const wide = (text: string) => Buffer.from(`${text}\0`, "utf16le");

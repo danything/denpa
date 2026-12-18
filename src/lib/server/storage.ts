@@ -31,8 +31,6 @@ import {
  * `config.encodedDir` も起動のときに同じファイルから決める (`config.ts`)
  */
 
-export { selectable };
-
 /** 起動のときに決めた保存先。繋がっているかの判定に使う */
 export interface Library {
   /** 保存先の絶対パス */

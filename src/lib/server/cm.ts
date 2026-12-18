@@ -753,7 +753,7 @@ export function decideFromMaterial(material: CmMaterial): CmDetection {
 
   // ロゴを使わずに、CM の尺 (15 秒の倍数) だけで決める
   const cm = decideCm(input);
-  // 落ちた理由まで書く。**この文言から「ロゴで判定できなかった」と画面に出すかを決める** (format.logoUnusable)
+  // ロゴを使えなかった理由まで書く。**この文言から「ロゴで判定できなかった」と画面に出すかを決める** (format.logoUnusable)
   return {
     cm: tooMuchCm(cm, duration, missing) ? [] : cm,
     duration,

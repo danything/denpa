@@ -74,7 +74,6 @@ export async function reserve(programId: number): Promise<Reservation> {
     .get();
   if (service !== undefined && !service.decodable)
     throw new Error(undecodableReason(service.type, service.transport));
-  const priority = MANUAL_PRIORITY;
   // 録画のしかたは全体で 1 つ。「エンコードするか否か」は予約時の設定を写す (録り終えたときの設定が「エンコードしない」なら、こちらが true でもエンコードしない)。
   // エンコードの細目 (元の TS を残すか・コーデック) はエンコードするときに settings を見る
   const encode = settings().encode;
@@ -89,7 +88,7 @@ export async function reserve(programId: number): Promise<Reservation> {
       description: program.description,
       start_at: program.start_at,
       end_at: program.end_at,
-      priority,
+      priority: MANUAL_PRIORITY,
       manual: true,
       encode,
       state: "scheduled",

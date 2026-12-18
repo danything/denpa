@@ -123,20 +123,33 @@ export function deviceIdentity(
   link: (path: string) => string | null,
 ): string {
   const parts = [device.label];
-  const render = /\/dev\/dri\/(renderD\d+)$/.exec(device.path);
-  if (render !== null) {
-    const base = `/sys/class/drm/${render[1]}/device`;
-    parts.push(
-      read(`${base}/vendor`)?.trim() ?? "",
-      read(`${base}/device`)?.trim() ?? "",
-      link(`${base}/driver`) ?? "",
-    );
-  } else if (/\/dev\/nvidia\d+$/.test(device.path)) {
+  const drm = drmParts(device.path, read, link);
+  if (drm !== null) parts.push(...drm);
+  else if (/\/dev\/nvidia\d+$/.test(device.path)) {
     parts.push(
       read("/proc/driver/nvidia/version")?.split("\n")[0]?.trim() ?? "",
     );
   }
   return parts.join(" ");
+}
+
+/**
+ * `/dev/dri/renderD*` の sysfs の PCI の作り手と型番 (`vendor`・`device`) と、カーネルのドライバの名前 (`driver` のリンク先)。
+ * 読めなかったものは空。`/dev/dri/renderD*` でなければ null
+ */
+function drmParts(
+  path: string,
+  read: (path: string) => string | null,
+  link: (path: string) => string | null,
+): string[] | null {
+  const render = /\/dev\/dri\/(renderD\d+)$/.exec(path);
+  if (render === null) return null;
+  const base = `/sys/class/drm/${render[1]}/device`;
+  return [
+    read(`${base}/vendor`)?.trim() ?? "",
+    read(`${base}/device`)?.trim() ?? "",
+    link(`${base}/driver`) ?? "",
+  ];
 }
 
 /**
@@ -149,15 +162,10 @@ export function deviceModel(
   read: (path: string) => string | null,
   link: (path: string) => string | null,
 ): string | null {
-  const render = /\/dev\/dri\/(renderD\d+)$/.exec(device.path);
-  if (render === null) return null;
-  const base = `/sys/class/drm/${render[1]}/device`;
-  const parts = [
-    read(`${base}/vendor`)?.trim() ?? "",
-    read(`${base}/device`)?.trim() ?? "",
-    link(`${base}/driver`) ?? "",
-  ];
-  return parts.every((p) => p !== "") ? parts.join(" ") : null;
+  const parts = drmParts(device.path, read, link);
+  return parts !== null && parts.every((p) => p !== "")
+    ? parts.join(" ")
+    : null;
 }
 
 /** 上限なしとみなす値。cgroup v1 は上限なしを 2^63 に近い数 (ページの大きさで切り捨てたもの) で書く */

@@ -14,10 +14,8 @@ export function removeIfExists(path: string | null | undefined): void {
  * encodedDir 自身より上には絶対に遡らない。encodedDir の外 (名前の先頭が同じだけの隣のフォルダも) には触らない
  */
 export function pruneEmptyDirs(path: string): void {
-  const inside = (dir: string) => {
-    const rel = relative(config.encodedDir, dir);
-    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-  };
+  const inside = (dir: string) =>
+    relative(config.encodedDir, dir) !== "" && within(config.encodedDir, dir);
   let dir = dirname(path);
   while (inside(dir)) {
     try {

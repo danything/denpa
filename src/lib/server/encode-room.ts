@@ -1,6 +1,6 @@
 /**
  * **同時に動かす本数を決める純粋な関数** (録画のエンコードの上限・GPU に載せる録画の本数・その場の変換の残り)。
- * 測った値と、いま動いているものを受け取り、ファイルも時計も DB も見ずに決める。数えるのは `transcode.ts`、
+ * 測った値と、いま動いているものを受け取り、ファイルも時計も DB も見ずに決める。動いているものを数えるのは `device-use.ts`、
  * 考え方は docs/encode.md「同時に動かす本数」
  */
 
@@ -30,7 +30,7 @@ export const CPU = HW_SOFTWARE;
  *
  * - `live` … 段 0 を変換しているライブ (同じ局を何人で観ていてもエンコードが 1 本なら 1)
  * - `transcode` … その場の変換・追っかけ・段を下げたライブ (枠を取って断るもの)
- * - `record` … 録画のエンコード (GPU のデバイスでだけ数える)
+ * - `record` … 録画のエンコード (ソフトウェアも `CPU` に数えるが、本数を見るのは GPU のデバイスだけ。CPU の本数は `encode-slots.ts`)
  * - `measure` … エンコーダを測っている GPU の ffmpeg
  */
 export type Use = "live" | "transcode" | "record" | "measure";
@@ -100,7 +100,8 @@ export interface RoomInput {
 /** 変換のうち、CPU の AV1 (svt-av1) に許す本数。x264 より重く nice も付かないので、今の既定の本数まで */
 const CPU_AV1_MOST = TRANSCODE_DEFAULT.cpu;
 
-const isConversion = (u: Usage) => u.use === "live" || u.use === "transcode";
+/** 変換 (段 0 のライブと、枠を取る変換) か */
+export const isConversion = (use: Use) => use === "live" || use === "transcode";
 
 /** 場所ごとの数 */
 function countOn(
@@ -116,7 +117,7 @@ const floorOf = (value: number) => Math.floor(value + 1e-9);
 
 /** 動いているもの 1 つが使う CPU (x264 の段 0 の 1 本を 1 とする)。CPU は測った重さか 1 本、GPU は `share` */
 function cpuOf(input: RoomInput, u: Usage): number {
-  if (!isConversion(u)) return 0;
+  if (!isConversion(u.use)) return 0;
   if (u.place === CPU) return u.load?.weight ?? 1;
   return input.share.get(u.place) ?? 0;
 }
@@ -197,7 +198,7 @@ export function transcodeRoom(
   if (one === null || !(one > 0)) return room;
   let used = 0;
   for (const u of input.uses)
-    if (isConversion(u)) used += u.load?.rss ?? transcode ?? 0;
+    if (isConversion(u.use)) used += u.load?.rss ?? transcode ?? 0;
   return Math.min(room, floorOf((half - held - used) / one));
 }
 

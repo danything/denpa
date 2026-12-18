@@ -43,6 +43,7 @@ import {
 } from "./device-use";
 import {
   largestRss,
+  memoryHalf,
   recordRss,
   setMeasuring,
   transcodeRss,
@@ -101,7 +102,6 @@ import {
   setEncoders,
   setMeasureRig,
   usableCores,
-  usableMemory,
 } from "./measure-store";
 import { encodeMeasurements } from "./schema";
 import { run } from "./stream";
@@ -397,7 +397,7 @@ function gateInput(kind: MeasureKind, device: string | null): GateInput {
       estimate: largest,
       // 録画のエンコードと測る ffmpeg に使ってよい量。半分から、その場の変換の下限 2 本ぶんと、段 0 を変換しているライブのぶんを先に引く
       budget: recordBudget({
-        half: usableMemory() / 2,
+        half: memoryHalf(),
         transcode,
         measure: 0,
         lives: liveRssInUse(),
@@ -818,7 +818,7 @@ async function measureParallel(task: Task, material: Material): Promise<void> {
       count,
       speeds,
       firstRss,
-      memoryHalf: usableMemory() / 2,
+      memoryHalf: memoryHalf(),
       most: PARALLEL_MOST,
     });
     if (done === null) {

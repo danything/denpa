@@ -1075,7 +1075,7 @@ export function openWhenFree(
   /** 局の行の形式 (`services.transport`) */
   expected: Transport,
   pin: string | null = null,
-  /** 観る局 (放送の service_id)。`openChannelStream` の `service` */
+  /** 観る局 (放送の service_id)。`openChannel` の `service` */
   service: number | null = null,
   /** 1 回のリクエストで答えを待つ上限 (ms)。`openChannel` の `answerWithin` */
   answerWithin: number | null = null,

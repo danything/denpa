@@ -880,9 +880,9 @@ export const recordings = sqliteTable(
 );
 
 /**
- * **録れた録画** (録画中も入る)。ルールの「録ってある回」と「denpa の 1 年」の数が使う。
+ * **録れた録画** (録画中も入る)。ルールの「録ってある回」、ルールの一覧の数と「denpa の 1 年」の数が使う。
  * 消したかどうかは見ない (観て消した回をまた録らない)。失敗した録画は、消したあとも入らない。
- * `rule-list.ts` の生 SQL は同じ条件を `v.error IS NULL` で書いている
+ * `rule-list.ts` は SQL を文字列で書く所で、同じ条件を `v.error IS NULL` と書いている
  */
 export function recordedRecording() {
   return sql`${recordings.error} IS NULL`;

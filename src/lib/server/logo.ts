@@ -251,9 +251,19 @@ export function cdtVerdict(
   openedMs: number,
 ): boolean | null {
   if (cdtSections > 0) return true;
-  return ranOut && timeout >= SWEEP_TIMEOUT && openedMs >= NO_CDT_WINDOW
-    ? false
-    : null;
+  return readWholeWindow(ranOut, timeout, openedMs) ? false : null;
+}
+
+/**
+ * 来なかったことの証拠にできる回か。6 分 (`SWEEP_TIMEOUT`) の上限まで開けていて、実際に `NO_CDT_WINDOW` 以上読んだとき
+ * (`cdtVerdict`・`markGaveUp`)
+ */
+function readWholeWindow(
+  ranOut: boolean,
+  timeout: number,
+  openedMs: number,
+): boolean {
+  return ranOut && timeout >= SWEEP_TIMEOUT && openedMs >= NO_CDT_WINDOW;
 }
 
 /**
@@ -969,12 +979,7 @@ async function collect(
    * 実際に `NO_CDT_WINDOW` 以上読めた回だけを証拠にする (ケーブルの `cdtVerdict` と同じ)
    */
   const readMs = openedAt === null ? 0 : Date.now() - openedAt;
-  if (
-    !satellite &&
-    ranOut &&
-    timeout >= SWEEP_TIMEOUT &&
-    readMs >= NO_CDT_WINDOW
-  )
+  if (!satellite && readWholeWindow(ranOut, timeout, readMs))
     markGaveUp(target.channel);
   /*
    * ケーブルの TS は CDT を流しているかが分かっていない (`NO_CDT_RETRY`)。6 分開いて 1 つも来なければ控え、

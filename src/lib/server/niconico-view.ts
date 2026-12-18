@@ -8,7 +8,7 @@
  * - view の失敗 (503・届かない・途中で切れた・止まった) は、1 秒・2 秒…30 秒で頭打ちのバックオフで `at=now` から取り直す。
  *   失敗したらすぐ「受けられていない」にする (`receiving(false)`)。読めたら戻す
  * - view の 403・404 はこの view では直らない。`fatal` を呼び、接続ごと受け取り直してもらう
- * - セグメントの失敗は 1 秒・2 秒で 3 回まで試し直す。それでも読めなければ捨てて、受けられていないことにする
+ * - セグメントは 1 秒・2 秒あけて 3 回まで試す。それでも読めなければ捨てて、受けられていないことにする
  * - `stop` で読んでいるものを全部止める
  *
  * URL は記録に書かない (資格情報が入っていることがある)
@@ -215,7 +215,7 @@ export class ViewReader {
   }
 
   private async readSegment(uri: string, until: number): Promise<void> {
-    for (let i = 0; i < SEGMENT_TRIES; i++) {
+    for (let i = 0; ; i++) {
       const left = Math.max(0, until - this.deps.now()) + STALL;
       const status = await this.stream(
         uri,
@@ -223,9 +223,15 @@ export class ViewReader {
         left,
       );
       if (this.stopped || status === 200) return;
-      // 区間を十分過ぎた・パスが無い。試し直しても読めない
-      if (status === 404 || this.deps.now() > until + STALL) break;
+      // 試し切った・区間を十分過ぎた・パスが無い。試し直しても読めない
+      if (
+        i + 1 >= SEGMENT_TRIES ||
+        status === 404 ||
+        this.deps.now() > until + STALL
+      )
+        break;
       await this.sleep(1_000 * 2 ** i);
+      if (this.stopped) return;
     }
     this.mark(false);
   }

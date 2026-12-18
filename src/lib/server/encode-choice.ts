@@ -2,7 +2,7 @@
  * **録画とライブのエンコーダを選ぶ** (設定 `hwChoice`・`liveHwChoice` と、測った結果 `encode_measurements`)。
  * 決め方は純粋な関数 (`encode-choose.ts`) にあり、ここは DB・設定・GPU の見立てから材料を集めて渡す。考え方は docs/encode.md「エンコーダの選び方」。
  *
- * - 録画 (`recordWays`): コーデックごとに、手で選んでいればそれ。自動なら同じ画質のうちいちばん小さいもの。追いつかないときと、
+ * - 録画 (`recordSteps`): コーデックごとに、手で選んでいればそれ。自動なら同じ画質のうちいちばん小さいもの。追いつかないときと、
  *   待ち行列が `RAW_DIR` を埋めつつあるときだけ速いものに替える
  * - ライブ・追っかけ・その場の変換 (`liveDevices`): 手で選んでいればそれ。自動なら実時間に間に合う GPU、無ければ x264
  */
@@ -274,7 +274,7 @@ function recordPlan(
   });
 }
 
-/** 同じ型番の GPU と「GPU を順番に使う」を回す番。1 本エンコードするごとに進める */
+/** 同じ型番の GPU と「GPU を順番に使う」を回す番。始める方式を選ぶたびに進める (`recordSteps` の `advance`) */
 let turn = 0;
 
 /**
@@ -293,17 +293,23 @@ interface RecordSteps {
 }
 
 /**
- * **録画をエンコードするときに試す段、順に** (`encoder.ts` の `pump`・`encodeWays`)。先頭が選んだもの。
+ * **録画をエンコードするときに試す段、順に** (`encoder.ts` の `pickWay`・`encodeWays`)。先頭が選んだもの。
+ * `advance` を偽にすると回す番を進めない。始めたあとで試す順を引き直すとき (`encodeWays`) に進めると、
+ * 次のジョブがいつも同じ GPU から選ぶことになる (2 枚なら、始める方式を選ぶのと引き直すので 1 周する)
  *
  * **4K の局の録画は測らないので、今までの決め方** (AV1 はソフトウェアだけ。ほかは手で選んだもの、無ければ GPU → ソフトウェア)。
  * GPU の経路は 8 ビット (nv12) で組んであり、2160p・10 ビットのまま GPU に渡す組み方を確かめていないため
  */
-export function recordSteps(codec: HwCodec, uhd: boolean): RecordSteps {
+export function recordSteps(
+  codec: HwCodec,
+  uhd: boolean,
+  advance = true,
+): RecordSteps {
   const devices = hwEncode().devices;
   const software = SOFTWARE_CODECS.includes(codec)
     ? [{ ways: [undefined], good: true }]
     : [];
-  const step = turn++;
+  const step = advance ? turn++ : turn;
   const choice = manualChoice(
     settings().hwChoice,
     devices,
@@ -348,14 +354,6 @@ export function recordSteps(codec: HwCodec, uhd: boolean): RecordSteps {
     return [{ ways, good: ranked?.quality !== "poor" }];
   });
   return { steps, manual: found.manual };
-}
-
-/** **録画をエンコードするときに試す方式、順に** (`recordSteps` を並べたもの)。`undefined` はソフトウェア */
-export function recordWays(
-  codec: HwCodec,
-  uhd: boolean,
-): (HwWay | undefined)[] {
-  return recordSteps(codec, uhd).steps.flatMap((s) => s.ways);
 }
 
 /** 録画のエンコードの上限を出す材料 (`encode-room.recordLimit`。コアの数と、選んだエンコーダの値は `encode-choose.setLimit` が足す) */
@@ -549,7 +547,6 @@ function perHour(speed: number | null): string {
 export function choiceView(
   waiting: "conversion" | "encode" | "memory" | "material" | null,
   software = false,
-  /** 待っているのが GPU のエンコーダか (`encode-measure.measureStatus`) */
   gpu = false,
 ): ChoiceView {
   const devices = hwEncode().devices;

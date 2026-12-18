@@ -162,11 +162,7 @@ const CODEC_SUFFIX: Record<HwCodec, string> = {
  * 含めて片付けるために使う (残っていると `libraryPath` がそれを「衝突」と読む)。
  */
 export function libraryFamily(rec: LibraryNameInput): string[] {
-  const exts = HW_CODECS.flatMap((codec) => [
-    CODEC_SUFFIX[codec],
-    ` [${rec.id}]${CODEC_SUFFIX[codec]}`,
-  ]);
-  return exts.map((ext) => join(config.encodedDir, libraryRelPath(rec, ext)));
+  return HW_CODECS.flatMap((codec) => encodedCandidates(rec, codec));
 }
 
 /** 元の録画の置き場 (TS の局は `.m2ts`、4K の局は `.mmts`)。保存先と違い人が見るものではないので平置きでよい */

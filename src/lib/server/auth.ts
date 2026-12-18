@@ -3,6 +3,7 @@ import { type NetworkInterfaceInfo, networkInterfaces } from "node:os";
 import { localName } from "../host";
 import { inAny, networks, normalize, overlaps, unreadable } from "./address";
 import { config } from "./config";
+import { selectable } from "./library-file";
 import { pwaNames } from "./manifest";
 import { enabled as oidcEnabled } from "./oidc";
 
@@ -277,16 +278,11 @@ export function sharedNetworks(
 
 /**
  * 前段と同じネットワークを信頼していそうなら (`sharedNetworks`)、起動ログに出す。
- * **Mac・Windows・Android では見ない。** OS の上でそのまま動くので自分のインターフェースは LAN そのもので、
+ * **Mac・Windows・Android では見ない (`library-file.selectable`)。** OS の上でそのまま動くので自分のインターフェースは LAN そのもので、
  * インストーラ (Android はアプリの denpa.env) の既定の `TRUSTED_NETWORKS` と必ず重なる (前段を同じネットワークに置く構成ではない)
  */
 export function warnIfProxyHidden(): void {
-  if (
-    process.platform === "win32" ||
-    process.platform === "darwin" ||
-    process.platform === "android"
-  )
-    return;
+  if (selectable()) return;
   const shared = sharedNetworks(
     config.trustedNetworks,
     config.trustedProxies,

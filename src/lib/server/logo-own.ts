@@ -93,7 +93,7 @@ interface Limits {
 }
 
 /** 覚えられない・当てられない理由の文。録画の覚え書き (`cm_note`) に入り、画面と API に出る */
-export function failureText(reason: LearnFailure | TrackFailure): string {
+function failureText(reason: LearnFailure | TrackFailure): string {
   switch (reason) {
     case "no-area":
       return "ロゴの位置を特定できませんでした";

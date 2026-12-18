@@ -350,7 +350,7 @@ export function videoArgs(
      * **GPU (VA-API・NVENC・QSV・AMF・VideoToolbox・MediaCodec・Rockchip MPP・V4L2 M2M)。** インタレ解除も引き伸ばしも CPU のフィルタで
      * 済ませ、エンコードするところだけ GPU に渡す。引数と画質の決め方は hwenc.hwArgs
      * (Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M は出す高さとコマ数でビットレートを決める)。
-     * 使うかどうかは `encode-choice.recordWays` (起動時の試しのエンコード・設定・測った結果)。**落ちたら次の方式か
+     * 使うかどうかは `encode-choice.recordSteps` (起動時の試しのエンコード・設定・測った結果)。**落ちたら次の方式か
      * ソフトウェアで再エンコードする** (runJob) ので、ここで保険はかけない
      */
     const hw = hwArgs(hardware, codec, {
@@ -475,7 +475,7 @@ interface EncodeOptions {
   mediaTitle?: string;
   /**
    * GPU でエンコードする経路 (どのデバイスを `vaapi` / `rkmpp` / `nvenc` / `qsv` / `amf` / `videotoolbox` / `mediacodec` / `v4l2m2m` のどれで)。使えるかどうかは
-   * `encode-choice.recordWays` が決めていて、runJob がその順に渡す。落ちたら次へ。ソフトウェアは undefined
+   * `encode-choice.recordSteps` が決めていて、runJob がその順に渡す。落ちたら次へ。ソフトウェアは undefined
    */
   hardware?: HwWay | undefined;
   /**
@@ -1810,7 +1810,7 @@ function saveCm(recordingId: number, detection: CmDetection): void {
 }
 
 /**
- * **1 本エンコードするときに ffmpeg を起動する順** (`runJob` の `encodeWays`)。方式の順は選び方が決める (`encode-choice.recordWays`。
+ * **1 本エンコードするときに ffmpeg を起動する順** (`runJob` の `encodeWays`)。方式の順は選び方が決める (`encode-choice.recordSteps`。
  * `undefined` はソフトウェア)。**どの方式も「素のまま → 先頭を少し捨てて」の 2 回だけ**。
  * 1 回の実行の中の起動し直しはこの並びで尽きる (`encode_jobs.attempts` に数えない理由)
  */
@@ -2218,7 +2218,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * 録画開始直後の数百 ms だけ壊れている録画は、これでエンコードできる (buildArgs のコメント)。
    * 別の理由での失敗もここに来るが、もう一度同じ理由で落ちるだけなので無害。
    *
-   * **その 2 回とも落ちたら次の方式 (`encode-choice.recordWays` の順。H.265 のほかはソフトウェアも入る) で
+   * **その 2 回とも落ちたら次の方式 (`encode-choice.recordSteps` の順。H.265 のほかはソフトウェアも入る) で
    * 同じ 2 回をやり直す。** 起動時の試しのエンコードは通っても、素材しだいで落ちることは
    * ありうる (ドライバの対応していない大きさなど)。GPU で落ちただけで録画が
    * 失敗になるのは避けたい。GPU の失敗は初期化で落ちるので、やり直しは速い
@@ -2241,7 +2241,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
      * **4K の局の AV1 は GPU を使わない。** GPU の経路は 8 ビット (nv12) で組んであり、2160p・10 ビットのまま GPU に渡す組み方を
      * 確かめていない。H.264・H.265 は 1080p の 8 ビットに縮めてから渡すので、今までどおり GPU を使う
      */
-    const { steps, manual } = recordSteps(codec, uhd);
+    // 番は進めない (始める方式は選んであり、ここは試す順を引き直すだけ)
+    const { steps, manual } = recordSteps(codec, uhd, false);
     const ways =
       steps.length === 0
         ? []
@@ -3292,6 +3293,16 @@ function forgetUhd(): void {
   for (const id of uhdOfJob.keys()) if (!queued.has(id)) uhdOfJob.delete(id);
 }
 
+/** ジョブの録画の行。無ければ undefined */
+function jobRecording(jobId: number): Recording | undefined {
+  return orm()
+    .select(getTableColumns(recordings))
+    .from(recordings)
+    .innerJoin(encodeJobs, eq(encodeJobs.recording_id, recordings.id))
+    .where(eq(encodeJobs.id, jobId))
+    .get();
+}
+
 /** ジョブの 1 本目のコーデック (`runJob` と同じ決め方)。どのジョブも同じ。選んでいなければ undefined */
 function leadCodec(): HwCodec | undefined {
   return encodeOrder(settings().codecs, hwChain("hevc").length > 0)[0];
@@ -3308,12 +3319,7 @@ function planStart(
   if (codec === undefined) return null;
   const known = uhdOfJob.get(jobId);
   if (known !== undefined) return { codec, uhd: known };
-  const recording = orm()
-    .select(getTableColumns(recordings))
-    .from(recordings)
-    .innerJoin(encodeJobs, eq(encodeJobs.recording_id, recordings.id))
-    .where(eq(encodeJobs.id, jobId))
-    .get();
+  const recording = jobRecording(jobId);
   if (recording === undefined) return null;
   const input = encodeSource(recording);
   if (input === null || !existsSync(input)) return null;
@@ -3377,12 +3383,7 @@ export function pump(): void {
     // して後ろを進める。failed の確定は runJob を呼ぶ前なので、直後にまた落ちても
     // 同じジョブを取り直すことはない
     if (next.attempts >= ENCODE_MAX_ATTEMPTS) {
-      const recording = orm()
-        .select(getTableColumns(recordings))
-        .from(recordings)
-        .innerJoin(encodeJobs, eq(encodeJobs.recording_id, recordings.id))
-        .where(eq(encodeJobs.id, next.id))
-        .get();
+      const recording = jobRecording(next.id);
       const what = next.kind === "cm" ? "CM 検出" : "エンコード";
       const reason = `${what}を ${next.attempts} 回試しましたが、完了しませんでした`;
       if (recording === undefined) {

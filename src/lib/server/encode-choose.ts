@@ -156,8 +156,8 @@ export function x264Unit(
     )
     .map((r) => r.cpu_seconds as number);
   if (values.length === 0) return null;
-  const mean = values.reduce((a, b) => a + b, 0) / values.length;
-  return mean > 0 ? mean : null;
+  const unit = mean(values);
+  return unit > 0 ? unit : null;
 }
 
 /**
@@ -367,7 +367,7 @@ export interface RecordInput {
  * **選んだ組の、録画のエンコードの上限** (`encode-room.recordLimit`)。1 本が使うコアの数は分かっているものの平均、
  * メモリは選んだものの maxrss と実際のジョブのピークのいちばん大きいもの
  */
-export function setLimit(
+function setLimit(
   chosen: readonly (RecordCandidate | undefined)[],
   o: { cores: number; limits: Omit<LimitInput, "avgCores" | "cores"> },
 ): Limit {

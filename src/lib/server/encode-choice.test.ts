@@ -32,8 +32,11 @@ afterAll(() => {
 
 const { orm } = await import("./db");
 const { encodeJobs, recordings, reservations } = await import("./schema");
-const { dailySeconds, queuePressure, recordWays } =
+const { dailySeconds, queuePressure, recordSteps } =
   await import("./encode-choice");
+/** 試す方式を順に並べたもの。`undefined` はソフトウェア */
+const recordWays = (codec: "av1" | "h264", uhd: boolean) =>
+  recordSteps(codec, uhd).steps.flatMap((s) => s.ways);
 const { hwEncode } = await import("./hwenc");
 const { saveSettings } = await import("./settings");
 
@@ -190,7 +193,7 @@ const A: HwDevice = {
 };
 const B: HwDevice = { ...A, path: "/dev/dri/renderD129", label: "B" };
 
-describe("recordWays", () => {
+describe("recordSteps", () => {
   test("4K の局の AV1 はソフトウェアだけ。ほかは手で選んだもの、無ければ GPU → ソフトウェア", () => {
     hwEncode().devices.splice(0, Infinity, A, B);
     saveSettings({ hwChoice: { h264: B.path } });
@@ -213,6 +216,20 @@ describe("recordWays", () => {
     expect(new Set(firsts)).toEqual(new Set([A.path, B.path]));
     const ways = recordWays("h264", false);
     expect(ways.at(-1)).toBeUndefined();
+    hwEncode().devices.splice(0);
+  });
+
+  test("引き直すとき (advance が偽) は番を進めない", () => {
+    hwEncode().devices.splice(0, Infinity, A, B);
+    saveSettings({ hwChoice: {} });
+    free = 1000;
+    const first = (advance: boolean) =>
+      recordSteps("h264", false, advance).steps[0]?.ways[0]?.device;
+    const next = first(false);
+    expect(first(false)).toBe(next);
+    // 選ぶとき (`pickWay`) は同じ先頭から選び、そこで番を進める
+    expect(first(true)).toBe(next);
+    expect(first(false)).not.toBe(next);
     hwEncode().devices.splice(0);
   });
 });

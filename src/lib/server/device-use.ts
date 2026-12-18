@@ -16,7 +16,7 @@
  * 動いている間に測り直しても、動いているものの重さは変えない
  */
 
-import type { Usage, Use } from "./encode-room";
+import { isConversion, type Usage, type Use } from "./encode-room";
 import { usageLoad, type UseForm } from "./live-load";
 import {
   measureYield,
@@ -39,8 +39,6 @@ export interface Held {
   /** 変換に譲る測定が終わるまで (`measure-signals.measureYield`)。GPU のエンコーダを開く前に待つ */
   settled: Promise<void>;
 }
-
-const isConversion = (use: Use) => use === "live" || use === "transcode";
 
 /** 減ったことを伝える。数えている最中の呼び出しに割り込まないよう、あとで呼ぶ */
 function tellFreed(): void {

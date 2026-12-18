@@ -10,15 +10,15 @@
  * - 端末に呼ばれなくなって 30 秒たったら、hub への購読を閉じて控えも捨てる。世帯の設定で実況をオフにしたら全部閉じる (`closeAll`)
  * - hub が局を扱っていない (`unknown_channel`) と答えたら、その局は 10 分のあいだ繋ぎ直さない
  *
- * コメントの形は hub と同じ (denpa-hub の docs/jikkyo.md の「コメントの形」)。トークンは記録に書かない
+ * コメントの形式は hub と同じ (denpa-hub の docs/jikkyo.md の「コメントの形」)。トークンは記録に書かない
  */
 import { randomBytes } from "node:crypto";
 
 import { blocks } from "./agent-events";
 import { hubFetch } from "./jikkyo-hub";
 
-/** 配るコメント (hub と同じ形) */
-export interface LiveComment {
+/** 配るコメント (hub と同じ形式) */
+interface LiveComment {
   at: number;
   text: string;
   mail?: string;
@@ -39,16 +39,16 @@ interface FeedResult {
 }
 
 /** 控えに持つ長さと件数 */
-export const KEEP = 15 * 60_000;
+const KEEP = 15 * 60_000;
 const KEEP_COUNT = 1000;
 /** 新しいものが無いとき、返事を待つ長さ (ms) */
-export const LONG_POLL = 20_000;
+const LONG_POLL = 20_000;
 /** 呼ばれなくなってから hub への購読を閉じるまで (ms) */
 export const IDLE = 30_000;
 /** hub が扱っていない局を繋ぎ直さない長さ (ms) */
 const UNKNOWN_WAIT = 10 * 60_000;
 /** 局を開いたときに、hub に繋がるのを待つ上限 (ms) */
-export const CONNECT_WAIT = 3_000;
+const CONNECT_WAIT = 3_000;
 const RETRY_MIN = 1_000;
 const RETRY_MAX = 60_000;
 
@@ -69,7 +69,7 @@ const real: LiveDeps = {
   clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
 };
 
-/** コメントの形を確かめる。違えば null (hub のバージョンが変わっても読めたものだけ使う) */
+/** コメントの形式を確かめる。違えば null (hub のバージョンが変わっても読めたものだけ使う) */
 function readComment(raw: unknown): LiveComment | null {
   if (raw === null || typeof raw !== "object") return null;
   const c = raw as Record<string, unknown>;

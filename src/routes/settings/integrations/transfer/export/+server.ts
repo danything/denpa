@@ -28,7 +28,6 @@ export const POST: RequestHandler = async (event) => {
       message = error instanceof Error ? error.message : String(error);
     }
   } else {
-    if (refused.status === 403) return refused;
     message = ((await refused.json()) as { message: string }).message;
   }
   redirect(

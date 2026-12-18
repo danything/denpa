@@ -24,18 +24,18 @@ import { run } from "./stream";
  *
  * `ffmpeg -encoders` に載っているかでは「動くか」は分からないので、`HW_DEVICES`
  * (既定 `/dev/dri/renderD*`) に当たるデバイスを全部探し、**デバイスごとに** VA-API で
- * 3 つのコーデックを `nullsrc` で実際に 1 コマエンコードして確かめる。結果は
+ * 3 つのコーデックを `nullsrc` の短い素材 (`PROBE_SOURCE`) で実際にエンコードして確かめる。結果は
  * 設定の「エンコード」に出る。どれを使うかは、測った結果と設定 `hwChoice` (録画)・`liveHwChoice` (ライブ) で決める
  * (`encode-choice.ts`)。**Linux では Intel も VA-API だけで、QSV は使わない。** QSV は VA-API の上に
  * かぶさる層で速さは同じ。QSV にしか無い先読みなどは使っておらず、Tiger Lake より前の世代では
  * QSV のランタイムが動かない (docs/encode.md「QSV を使わない理由」)。
  *
  * **Rockchip (RK3588 / RK3588S) は別のデバイス** (`/dev/mpp_service`。`config.rkmppDevice`)。あれば
- * そのデバイスで h264_rkmpp / hevc_rkmpp を同じく 1 コマ試す (RK3588 は AV1 をエンコードできないので H.264 と H.265 だけ)。
+ * そのデバイスで h264_rkmpp / hevc_rkmpp を同じく試しにエンコードする (RK3588 は AV1 をエンコードできないので H.264 と H.265 だけ)。
  * 画質の決め方は `hwBitrate`。
  *
  * **NVIDIA の GPU も別のデバイス** (`/dev/nvidia0`・`/dev/nvidia1` …。`config.nvidiaDir`)。あれば
- * 1 枚ごとに h264_nvenc / hevc_nvenc / av1_nvenc を同じく 1 コマ試す (AV1 は RTX 40 以降だけで、通るかは試しのエンコードで決まる)。
+ * 1 枚ごとに h264_nvenc / hevc_nvenc / av1_nvenc を同じく試しにエンコードする (AV1 は RTX 40 以降だけで、通るかは試しのエンコードで決まる)。
  * ffmpeg は GPU を番号 (`-gpu N`) で受けるので、番号はデバイスファイルの並びから決める (`findNvidia`)。
  * 消費者向けの GPU は同時に開けるエンコードの数に上限がある (`nvencBusy`)。
  *
@@ -45,19 +45,19 @@ import { run } from "./stream";
  * (Windows の Intel の GPU で使えるエンコーダは QSV だけ。docs/encode.md「Windows でエンコードする」)。
  *
  * **Mac は VideoToolbox だけ** (`probeMac`)。ハードウェアのエンコーダ (Apple Silicon のメディアエンジン、Intel の Mac は Intel の GPU か T2) は 1 つの方式 (`videotoolbox`) で、
- * 番号もデバイスファイルも無い。H.264 と H.265 を 1 コマずつ試す (VideoToolbox に AV1 のエンコーダは無い。
+ * 番号もデバイスファイルも無い。H.264 と H.265 を試しにエンコードする (VideoToolbox に AV1 のエンコーダは無い。
  * docs/encode.md「Mac でエンコードする」)。
  *
  * **Android は MediaCodec だけ** (`probeAndroid`)。Mac と同じく 1 つの方式 (`mediacodec`) で、アプリが
  * `MediaCodecList` で集めたハードウェアのエンコーダの名前 (`config.mediacodecEncoders`) があるコーデックだけを、
- * その名前を指定して 1 コマ試す (docs/encode.md「Android でエンコードする」)。
+ * その名前を指定して試しにエンコードする (docs/encode.md「Android でエンコードする」)。
  *
- * **V4L2 M2M (Raspberry Pi 4 などの SBC) も 1 つの方式で 1 行** (`v4l2m2m`)。`/dev/video*` が 1 つでもあれば H.264 と H.265 を 1 コマずつ試す。
+ * **V4L2 M2M (Raspberry Pi 4 などの SBC) も 1 つの方式で 1 行** (`v4l2m2m`)。`/dev/video*` が 1 つでもあれば H.264 と H.265 を試しにエンコードする。
  * FFmpeg の h264_v4l2m2m・hevc_v4l2m2m は、`/dev` の `video*` を自分で順に開いて、そのコーデックをエンコードできる最初のデバイスを使う
  * (デバイスを指定する引数が無い)。通ったものが無ければ行を作らない (カメラなど、エンコーダでない `/dev/video*` しか無い機械のため。
  * docs/encode.md「V4L2 M2M でエンコードする」)。
  *
- * **録画の H.265 (`hevc`) は GPU でだけエンコードする。** 試しのエンコードは AV1・H.264 と同じく方式ごとに 1 コマ試す。
+ * **録画の H.265 (`hevc`) は GPU でだけエンコードする。** 試しのエンコードは AV1・H.264 と同じく方式ごとにする。
  * 録画はソフトウェアのエンコーダを使わない。ライブは、GPU に載るか、ソフトウェアの x265 で流せると測ったときだけ H.265 を出す (`live.liveHevc`)。
  * 追っかけ・その場の変換は段 0 で H.265 を出さない (回線に合わせて段を下げるときは、GPU かソフトウェアで出せれば出す。`live.rungCodec`)。
  *
@@ -903,7 +903,7 @@ export function liveHw(
  * 2 倍まで許すと動きの多い場面で回線を超える。平均 (`-b:v`) も段の値にする (MPP だけは下のとおり 16/17)。
  * 例外は V4L2 M2M で、FFmpeg が上限もレート制御の方式も渡さないので平均だけを段の値にする
  *
- * - NVENC・AMF は同じ VBR のまま、平均と上限に段の値を渡す (`vbrRate` の `peak`)
+ * - NVENC・AMF は同じ VBR のまま、平均と上限に段の値を渡す (NVENC は `vbrRate` の `peak`、AMF は `-maxrate`)
  * - Rockchip MPP は上限 (`rc:bps_max`) を目指すので、上限が段の値になるように目標を 16/17 にする (`rkmppRate`)
  * - QSV は ICQ をやめて、`-b:v` と `-maxrate` に段の値を渡す。FFmpeg の qsvenc.c は 2 つが同じだと CBR を選ぶ
  * - VA-API は CQP をやめて **VBR で上限を決める** (`-b:v` と `-maxrate:v` に同じ値)。CQP は量を場面に任せるので、回線に収まる保証が無い
@@ -1223,7 +1223,7 @@ const D3D11_USING = /Using device [0-9a-f]{4}:[0-9a-f]{4} /i;
  * 同じ GPU が `qsv0`・`qsv2`・`qsv3` の 3 行に出て、その場の変換の本数を 3 倍に数えていた (#3615)。
  * 番号を選んだ行の数が、アダプタを取れた行より多ければ、無い番号だったと読む。
  * 同じ型の GPU を 2 枚挿したときは、どちらの番号もアダプタを取れるので、2 行のまま残る。
- * 行の形が変わって `Selecting …` が出ないときは、外さずに今までどおり使う
+ * 行の形式が変わって `Selecting …` が出ないときは、外さずに今までどおり使う
  */
 export function missingAdapter(stderr: string): number | null {
   let selected: number | null = null;
@@ -1472,7 +1472,7 @@ async function probeOnce(): Promise<HwEncode> {
 }
 
 /**
- * **Mac は VideoToolbox で H.264 と H.265 を 1 コマずつ試す。** 行は `videotoolbox` の 1 つだけ
+ * **Mac は VideoToolbox で H.264 と H.265 を試しにエンコードする。** 行は `videotoolbox` の 1 つだけ
  * (ハードウェアのエンコーダは VideoToolbox が選ぶので、番号もデバイスファイルも無い)。
  * どちらも落ちれば (ハードウェアのエンコーダが見えない) 行は 0 になり、ソフトウェアでエンコードする (Windows と同じ)
  */
@@ -1487,7 +1487,7 @@ async function probeMac(): Promise<HwDevice[]> {
 }
 
 /**
- * **Android は MediaCodec で、アプリが名前を渡したコーデックだけ 1 コマずつ試す。** 行は `mediacodec` の 1 つだけ (Mac と同じ)。
+ * **Android は MediaCodec で、アプリが名前を渡したコーデックだけ試しにエンコードする。** 行は `mediacodec` の 1 つだけ (Mac と同じ)。
  *
  * FFmpeg の MediaCodec のエンコーダは、名前が無ければ MIME の種類で選ぶ。ハードウェアのエンコーダが無い端末でもソフトウェアの
  * `c2.android.*` が開いて試しのエンコードが通ってしまうので、名前を指定して試す。名前は、アプリ (Kotlin) が `MediaCodecList` の
@@ -1520,7 +1520,7 @@ const WINDOWS_GPUS = 4;
 
 /**
  * **Windows は NVENC・QSV・AMF を、番号ごとに試す。** Windows には `/dev` のデバイスファイルが無く、GPU の一覧を
- * ffmpeg に問い合わせる方法も無いので、番号 0 から順に 1 コマエンコードして、通った番号だけを行にする
+ * ffmpeg に問い合わせる方法も無いので、番号 0 から順に試しにエンコードして、通った番号だけを行にする
  * (`nvidia0`・`qsv0`・`amf0`。Linux の NVIDIA の行 `nvidia0` と同じ名前)。
  *
  * - 番号ごとに **まず H.264 を試し**、落ちたらその番号に GPU は無いとして、AV1・H.265 は試さない。
@@ -1572,7 +1572,7 @@ async function probeWindows(): Promise<HwDevice[]> {
 }
 
 /**
- * Windows のデバイスで 1 コマ試す。QSV は GPU のメモリへ移す形が落ちたら CPU のメモリのまま渡す形でも試し (`HwDevice.qsvSystem`)、
+ * Windows のデバイスで試しにエンコードする。QSV は GPU のメモリへ移す形が落ちたら CPU のメモリのまま渡す形でも試し (`HwDevice.qsvSystem`)、
  * AMF は高画質の指定が落ちたら古い世代向けの指定でも試し、
  * そちらで通ったコーデックに印を付ける (`HwDevice.amfTranscoding`)
  */
@@ -1698,12 +1698,12 @@ export function findV4l2(dir = config.v4l2Dir): string[] {
     .map((entry) => `${dir}/${entry}`);
 }
 
-/** 録画と同じ引数で 1 コマエンコードしてみて、通ったかを返す */
+/** 録画と同じ引数で試しにエンコードして、通ったかを返す */
 async function tryWay(way: HwWay, codec: HwCodec): Promise<boolean> {
   return (await tryWayFor(way, codec)) === "ok";
 }
 
-/** 録画と同じ引数で 1 コマエンコードしてみる。落ちた理由も返す (`Trial`) */
+/** 録画と同じ引数で試しにエンコードする。落ちた理由も返す (`Trial`) */
 function tryWayFor(way: HwWay, codec: HwCodec): Promise<Trial> {
   const hw = hwArgs(way, codec);
   return trial(

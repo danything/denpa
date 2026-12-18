@@ -1224,7 +1224,7 @@ async function placeOne(recordingId: number): Promise<boolean> {
       console.log(
         `[recorder] 録画 ${recording.id} は ${dest} に置いてあったので、それを使います`,
       );
-      if (existsSync(ts)) removeIfExists(ts);
+      removeIfExists(ts);
     }
   } catch (error) {
     if (error instanceof StorageUnreachable) {

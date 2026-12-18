@@ -1378,7 +1378,7 @@ async function runScan(
   );
   running = scanners;
   try {
-    push("チャンネルを探しています...", {}, { phase: "スキャン中" });
+    push("チャンネルを探しています…", {}, { phase: "スキャン中" });
     // 1 台が例外で終わったら、ほかのエージェントのスキャンも止める (回し続けてチューナーを使わない)
     const results = await Promise.all(
       scanners.map(async (scanner) => {
@@ -1420,7 +1420,7 @@ async function runScan(
       );
     }
 
-    push("チャンネルを保存しています...", {}, { phase: "保存" });
+    push("チャンネルを保存しています…", {}, { phase: "保存" });
     for (const { scanner, found } of results) {
       if (found.length === 0) {
         push(
@@ -1585,7 +1585,7 @@ export function stop(): { stopped: boolean; message: string } {
     return { stopped: false, message: "実行中ではありません" };
   }
   for (const scanner of running) scanner.stop();
-  push("中断しています...", {}, { phase: "中断中" });
+  push("中断しています…", {}, { phase: "中断中" });
   return { stopped: true, message: "チャンネルスキャンを中断しています" };
 }
 

@@ -7,7 +7,7 @@
  * ルールの「前の回は録らない」(`earlierAirings`) も、同じ回の読み方 (`episodeOf`) を使うのでここに置く。
  *
  * 判定は DB に触らない純粋な計算にしてある (単体テストで固定する)。
- * DB を読むのは呼ぶ側 (`rules.planRules` (予約を立てるときと、ルールの下見)・`rules.duplicateAtStart`)。
+ * DB を読むのは呼ぶ側 (予約を立てるときとルールの下見の `rules.planRules`、`rules.duplicateAtStart`)。
  */
 import { toHalfWidth } from "../fold";
 import { origin } from "../types";

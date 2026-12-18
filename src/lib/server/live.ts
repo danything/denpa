@@ -1547,7 +1547,19 @@ function findLiveHw(
   turn: number,
   devices: HwDevice[],
 ): LiveHw | null {
-  const found = liveHw(codec, turn, liveDevices(codec, devices));
+  return usableHw(
+    codec,
+    interlaced,
+    liveHw(codec, turn, liveDevices(codec, devices)),
+  );
+}
+
+/** 見つけた経路を入力に合わせ (エンコード済みならデコードからは GPU に載せない)、最近落ちていなければ返す */
+function usableHw(
+  codec: LiveCodec,
+  interlaced: boolean,
+  found: LiveHw | null,
+): LiveHw | null {
   if (found === null) return null;
   const hw = interlaced ? found : { ...found, full: false };
   return liveHwFailed(codec, hw) ? null : hw;
@@ -1569,10 +1581,7 @@ function hwOn(
 ): LiveHw | null {
   const device = liveDevices(codec).find((d) => d.path === path);
   if (device === undefined) return null;
-  const found = liveHw(codec, 0, [device]);
-  if (found === null) return null;
-  const hw = interlaced ? found : { ...found, full: false };
-  return liveHwFailed(codec, hw) ? null : hw;
+  return usableHw(codec, interlaced, liveHw(codec, 0, [device]));
 }
 
 /**
@@ -1688,7 +1697,7 @@ export const NO_SLOT: Slot = {
   settled: Promise.resolve(),
 };
 
-/** 数えたもの (`transcode.holdUse`) を枠にする */
+/** 数えたもの (`device-use.holdUse`) を枠にする */
 function slotOf(held: Held, hw: LiveHw | null): Slot {
   return {
     held: true,
@@ -1916,7 +1925,7 @@ class Session {
    * ffmpeg に渡すときも同じ fMP4 なので、`start:` を引けばエンコードしたものの物差しになる
    */
   private mmtAnchor: Anchor | null = null;
-  /** 絞ったあとを 188 バイトに切るもの。データ放送・時計・Hybridcast・EIT[p/f]・自動起動の指定・PMT の音声・スクランブルの判定で分け合う (`tap`) */
+  /** 絞ったあとを 188 バイトに切るもの。データ放送・時計・Hybridcast・EIT[p/f]・自動起動の指定・PMT の音声・スクランブルの判定・PAT と PMT (`psi`) で分け合う (`tap`) */
   private readonly packets = new PacketStream();
   /**
    * 入口の部品に自動起動の指定があるか (`tap`。ライブだけ)。PMT だけ読み、決まったときと変わったときに `autoStart` で知らせる。
@@ -3135,7 +3144,7 @@ class Session {
   /**
    * **スクランブルされたまま届いたことを、理由を添えて伝えて終える。** ffmpeg の指定の失敗
    * (`Failed to set value … for option 'map'`) や「映像を出せませんでした」では、契約が無いことが分からない。
-   * 理由はカードと契約の状態から決める (`contracts.scrambledLiveMessage`)
+   * 理由はカードと契約の状態から決める (`contracts.scrambledLiveNotice`)
    */
   private async endScrambled(scrambled: number, total: number): Promise<void> {
     // 4K の局のスクランブルは ACAS で、まだ復号できない (`types.DESCRAMBLABLE`)。カードと契約の状態は関係ない
@@ -3312,13 +3321,13 @@ class Session {
 
   /**
    * 届いた塊を 1 局に絞り (`pump` の説明)、**絞ったあとを** データ放送・時計・
-   * Hybridcast・EIT[p/f]・自動起動の指定 (`AutoStartWatch`)・PMT の音声 (`PmtAudioWatch`)・スクランブルの判定の読み取りへ分ける。データ放送は誰も出していなければデコードしない (`wantData`)
+   * Hybridcast・EIT[p/f]・自動起動の指定 (`AutoStartWatch`)・PMT の音声 (`PmtAudioWatch`)・スクランブルの判定・PAT と PMT (`psi`) の読み取りへ分ける。データ放送は誰も出していなければデコードしない (`wantData`)
    */
   private tap(filter: ServiceFilter | null, chunk: Uint8Array): Uint8Array {
     const out = filter === null ? chunk : filter.filter(chunk);
     if (filter !== null) this.tsid = filter.transportStreamId;
     if (out.length === 0) return out;
-    // **188 バイトに切るのは 1 回だけ** (7 つの読み取りで使い回す。ライブの処理でいちばん重いところ)
+    // **188 バイトに切るのは 1 回だけ** (すべての読み取りで使い回す。ライブの処理でいちばん重いところ)
     const receivedAt = Date.now();
     const data = this.data;
     const ait =
