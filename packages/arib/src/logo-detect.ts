@@ -688,7 +688,8 @@ export function decodeModel(bytes: Uint8Array): LogoModel | null {
 }
 
 /**
- * 流れてくるバイト列を、1 コマずつに区切って渡す。チャンクの境目はコマの境目と揃わない
+ * 流れてくるバイト列を、1 コマずつに区切って渡す。チャンクの境目はコマの境目と揃わない。
+ * 渡すコマは毎回同じ置き場で、呼び返しのあとに上書きされる
  */
 export function framer(
   size: number,

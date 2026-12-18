@@ -32,7 +32,7 @@ export interface ScanLogo {
   filter: string;
   /** 1 コマのバイト数 (枠の幅 × 高さ) */
   size: number;
-  /** 1 コマ届くたびに呼ぶ。`index` は `times` と同じ並び */
+  /** 1 コマ届くたびに呼ぶ。`index` は `times` と同じ並び。`frame` は毎回同じ置き場で、呼び返しのあとに上書きされる */
   onFrame: (frame: Uint8Array, index: number) => void;
 }
 
