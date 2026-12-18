@@ -78,6 +78,8 @@ export async function deleteInBackground(
   // goto が失敗して観る画面に残ったときもここ。理由は次に一覧を開いたときに出る
   try {
     if (page.route.id === "/") await refreshAll();
+  } catch {
+    // 読み直せなくても、一覧は録画の通知 (`liveUpdates` の recordings) でもう一度読み直す
   } finally {
     backgroundDelete.deleting.delete(id);
   }
