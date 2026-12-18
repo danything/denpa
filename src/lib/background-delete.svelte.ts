@@ -13,7 +13,7 @@ import { offline, removeLocal } from "#lib/offline.svelte.js";
  * 一覧の行で消したときと同じく、消せたら端末のコピーも片付ける。
  *
  * 断られた理由は一覧にだけ出す (`+page.svelte`)。押したらすぐ一覧へ戻るので、たいていはそこで出る。
- * 先に別の画面へ移ったときは、次に一覧を開いたときに出る
+ * 先に別の画面へ移ったときは、次に一覧を開いたときに出る。続けて断られたら新しい理由だけを出す
  */
 export const backgroundDelete = $state<{
   /** 消している最中の録画の ID */
@@ -67,14 +67,18 @@ export async function deleteInBackground(
   ]);
   if (refused === null && offline.entries[id] !== undefined)
     void removeLocal(id);
-  // 消えた行を一覧から外してから回すのを止める (止めてから外すと、一瞬ふつうの行に戻って見える)。
-  // 一覧の外にいるなら読み直さない (一覧は開いたときに読む)
-  if (page.route.id === "/") await refreshAll();
-  backgroundDelete.deleting.delete(id);
   if (refused !== null)
     backgroundDelete.refused = {
       key: `background-delete-${id}-${Date.now()}`,
       kind: "error",
       text: refused,
     };
+  // 消えた行を一覧から外してから回すのを止める (止めてから外すと、一瞬ふつうの行に戻って見える)。
+  // 一覧の外にいるなら読み直さない (一覧は開いたときに読む)。
+  // goto が失敗して観る画面に残ったときもここ。理由は次に一覧を開いたときに出る
+  try {
+    if (page.route.id === "/") await refreshAll();
+  } finally {
+    backgroundDelete.deleting.delete(id);
+  }
 }

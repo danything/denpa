@@ -66,20 +66,14 @@
   {#each Object.entries(fields) as [name, value] (name)}
     <input type="hidden" {name} {value} />
   {/each}
-  {#if busy}
+  {#if busy || deleting.armed === armKey}
     <button
-      type="button"
+      type="submit"
       class="{size} danger"
-      disabled
-      aria-busy="true"
+      disabled={busy}
+      aria-busy={busy ? "true" : undefined}
       data-testid={confirmTestid}
     >
-      {#if icon}<Icon icon={Trash} size="size-4" />{/if}<span class="btn-label"
-        >{confirmLabel}</span
-      >
-    </button>
-  {:else if deleting.armed === armKey}
-    <button type="submit" class="{size} danger" data-testid={confirmTestid}>
       {#if icon}<Icon icon={Trash} size="size-4" />{/if}<span class="btn-label"
         >{confirmLabel}</span
       >
