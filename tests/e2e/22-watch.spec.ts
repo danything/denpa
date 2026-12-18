@@ -108,7 +108,7 @@ test.describe("録画を観る", () => {
     await page.getByTestId("watch-delete").click();
     await page.getByTestId("watch-delete-confirm").click();
 
-    // 消えたら一覧へ戻る。消したものの画面に留まっても見るものが無い
+    // 押したらすぐ一覧へ戻り、消すのは一覧で裏で待つ (`background-delete.svelte.ts`)。消し終われば行が消える
     await expect(page).toHaveURL(/\/$/);
     await expect(page.locator(`[data-recording-id="${id}"]`)).toHaveCount(0);
   });

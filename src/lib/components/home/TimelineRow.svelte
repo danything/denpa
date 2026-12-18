@@ -14,6 +14,7 @@
   import X from "~icons/lucide/x";
 
   import { submitting } from "#lib/actions.js";
+  import { backgroundDelete } from "#lib/background-delete.svelte.js";
   import ActionButton from "#lib/components/ActionButton.svelte";
   import ArmedDelete from "#lib/components/ArmedDelete.svelte";
   import Menu from "#lib/components/Menu.svelte";
@@ -376,6 +377,8 @@
   {@const shown = rowState(rec)}
   {@const held = offline.entries[rec.id]}
   {@const canDelete = rec.deleted_at === null && rec.job_id === null}
+  <!-- 観る画面から消して、裏で待っている (`background-delete.svelte.ts`) -->
+  {@const removing = backgroundDelete.deleting.has(rec.id)}
   {@const openDetail = () => ctx.openRecording(rec)}
   <!--
     **途中まで観たものは残りを出す。** 観た位置は続きから始めるために持っていて、末尾まで観たものは
@@ -469,6 +472,8 @@
                 type="button"
                 class="ghost icon"
                 title="操作"
+                disabled={removing}
+                aria-busy={removing ? "true" : undefined}
                 data-testid="row-more"
               >
                 <Icon icon={Ellipsis} size="size-4" /><span
@@ -575,6 +580,7 @@
               fields={{ id: rec.id }}
               submit={deleteWithLocal(rec.id)}
               testid="delete-button"
+              busy={removing}
               confirmTestid="delete-confirm"
               confirmLabel={held === undefined
                 ? "削除を確定"

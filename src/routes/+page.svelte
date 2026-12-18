@@ -32,6 +32,7 @@
   import "#lib/components/home/home.css";
   import { resolve } from "$app/paths";
 
+  import { backgroundDelete } from "#lib/background-delete.svelte.js";
   import { markDays } from "#lib/calendar.js";
   import HomeAside from "#lib/components/home/HomeAside.svelte";
   import {
@@ -107,6 +108,7 @@
    */
   function dropNote(key: string): void {
     if (offlineNote?.key === key) offlineNote = null;
+    if (backgroundDelete.refused?.key === key) backgroundDelete.refused = null;
   }
 
   /** 裏で失敗した保存 (Background Fetch)。何も出さずに消えると「無かったことになった」ように見える */
@@ -124,6 +126,8 @@
   const notices = $derived.by(() => {
     const list: Notice[] = [];
     if (offlineNote !== null) list.push(offlineNote);
+    // 観る画面から消して断られたとき (`background-delete.svelte.ts`)
+    if (backgroundDelete.refused !== null) list.push(backgroundDelete.refused);
     list.push(...errorNotice(form, "dashboard-error"));
     if (form?.reconcile) {
       /*

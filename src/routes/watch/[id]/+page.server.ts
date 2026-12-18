@@ -1,17 +1,16 @@
-import { error, fail, redirect } from "@sveltejs/kit";
+import { error, redirect } from "@sveltejs/kit";
 import { eq, getTableColumns } from "drizzle-orm";
 
 import { parseId } from "#lib/id.js";
 import { countClips, sceneTime } from "#lib/server/clips.js";
 import { config } from "#lib/server/config.js";
 import { orm } from "#lib/server/db.js";
-import { removeRecording } from "#lib/server/files.js";
 import { recordingJikkyo } from "#lib/server/jikkyo.js";
 import { encodedFile } from "#lib/server/library.js";
 import { relative } from "#lib/server/paths.js";
 import { rulerOf } from "#lib/server/playback.js";
 import { recordedData } from "#lib/server/recorded-bml.js";
-import { recordingFromForm, tsHeadOf } from "#lib/server/recording.js";
+import { tsHeadOf } from "#lib/server/recording.js";
 import { lastEncodeError, recordings } from "#lib/server/schema.js";
 import { settings } from "#lib/server/settings.js";
 import { reachable } from "#lib/server/storage.js";
@@ -124,20 +123,3 @@ export async function load({ params, url }) {
     },
   };
 }
-
-export const actions = {
-  /** 観終わったその場で消す (末尾はたいてい CM なので、流したまま消せる。2 回押させるのは一覧と同じ) */
-  delete: async ({ request, url }) => {
-    const form = await request.formData();
-    const recording = recordingFromForm(form);
-    if (recording === undefined)
-      return fail(400, { message: "録画が見つかりません" });
-    const refused = removeRecording(recording, "手動削除");
-    if (refused !== null) return fail(409, { message: refused });
-    /*
-     * 消したら一覧へ戻す。ここで返すと SvelteKit が `load` を回し直し、消えた録画に 410 を返して
-     * 観ていた画面がエラー画面に変わる
-     */
-    redirect(303, relative(url, "/"));
-  },
-};
