@@ -814,8 +814,7 @@
               danger
               testid="watch-delete-confirm"
               onclick={() => {
-                void deleteInBackground(rec.id);
-                void goto(resolve("/"));
+                void deleteInBackground(rec.id, goto(resolve("/")));
               }}
             />
           {:else}
