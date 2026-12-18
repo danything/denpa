@@ -36,11 +36,15 @@ public sealed class AsicenChild
 
     /// <summary>上流の Error の番号のうち、こちらが見分けるもの</summary>
     public const int InvalidArgument = 1;
+    public const int NotFound = 3;
     public const int Busy = 4;
+    public const int NotReady = 5;
     public const int Timeout = 6;
     public const int UsbIo = 7;
     public const int Disconnected = 8;
+    public const int FirmwareRejected = 10;
     public const int Unsupported = 11;
+    public const int Internal = 255;
 
     /// <summary>開き終えるまで待つ上限。ファームウェアの流し込みと、機材がつながり直すのを待つぶん</summary>
     private static readonly TimeSpan OpenLimit = TimeSpan.FromSeconds(90);
@@ -95,15 +99,15 @@ public sealed class AsicenChild
     {
         0 => "OK",
         InvalidArgument => "INVALID_ARGUMENT",
-        3 => "NOT_FOUND",
+        NotFound => "NOT_FOUND",
         Busy => "BUSY",
-        5 => "NOT_READY",
+        NotReady => "NOT_READY",
         Timeout => "TIMEOUT",
         UsbIo => "USB_IO",
         Disconnected => "DISCONNECTED",
-        10 => "FIRMWARE_REJECTED",
+        FirmwareRejected => "FIRMWARE_REJECTED",
         Unsupported => "UNSUPPORTED",
-        255 => "INTERNAL",
+        Internal => "INTERNAL",
         Loaded => "LOADED",
         ChildExited => "CHILD_EXITED",
         _ => code.ToString(CultureInfo.InvariantCulture),
@@ -201,7 +205,7 @@ public sealed class AsicenChild
                 catch (Exception error) when (error is System.Text.Json.JsonException or InvalidOperationException or FormatException)
                 {
                     child.Kill();
-                    throw new AsicenError(255, $"開いた筐体の応答が読めません ({error.Message})");
+                    throw new AsicenError(Internal, $"開いた筐体の応答が読めません ({error.Message})");
                 }
                 return child;
             case 'L':
@@ -210,7 +214,7 @@ public sealed class AsicenChild
                 return null;
             default:
                 child.Close();
-                var code = first.Body.Length >= 4 ? BinaryPrimitives.ReadInt32LittleEndian(first.Body) : 255;
+                var code = first.Body.Length >= 4 ? BinaryPrimitives.ReadInt32LittleEndian(first.Body) : Internal;
                 var message = first.Body.Length > 4 ? Encoding.UTF8.GetString(first.Body, 4, first.Body.Length - 4) : "";
                 throw new AsicenError(code, $"{message} ({ErrorName(code)})");
         }

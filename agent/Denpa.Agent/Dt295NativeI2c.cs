@@ -47,9 +47,9 @@ public sealed class Dt295NativeI2c(Dt295NativeLink link, Action<string>? trace =
     /// <summary>
     /// 準備 (仕様書 6.4。値は 6.4 と、実機の常駐イメージの観測による): 0xFD8010 |= 0x10、0xFD8014 &amp;= ~0x10、0xFD80B0 |= 1、0xFD80C0 = 0、
     /// 0xFD8FF8 = 6、0xFD8FF4 = 0x10、0xFD8FE8 = 0x3C、0xFD8FE4 = 0x42。読み戻しは確かめず、記録に出す。<see cref="Alive"/> を決める。
-    /// 元の値を返すので、終わったら <see cref="Restore"/> で戻す
+    /// 書く前の値を控えるので、終わったら <see cref="RestorePrepared"/> で戻す
     /// </summary>
-    public IReadOnlyList<(uint Address, uint Value)> Prepare()
+    public void Prepare()
     {
         _saved.Clear();
         // 実機の 0xFD8010 は 4 で、0x10 をそのまま書くと USB の制御が止まった (bit2 が要る)。足して書く。
@@ -70,20 +70,16 @@ public sealed class Dt295NativeI2c(Dt295NativeLink link, Action<string>? trace =
         _control = 0x42;
         Alive = (link.Read32(Control) & ~1u) == 0x42 && link.Read32(0xFD8FF8) == 6 && link.Read32(0xFD8FF4) == 0x10;
         trace?.Invoke($"I2C の準備のあと: 制御 0x{link.Read32(Control):X}、0xFD8FE8 = 0x{link.Read32(0xFD8FE8):X}、{(Alive ? "書いた値で読めました" : "書いた値で読めません")}");
-        return [.. _saved];
-    }
-
-    /// <summary>準備の前の値に戻す (仕様書 6.4 の「終わったら元の値に戻す」)。逆の順に書く</summary>
-    public void Restore(IReadOnlyList<(uint Address, uint Value)> saved)
-    {
-        foreach (var (address, value) in saved.Reverse()) link.Write32(address, value);
     }
 
     /// <summary>
-    /// <see cref="Prepare"/> が書く前に控えた値 (途中で失敗したときは、そこまでのもの) を逆の順に戻す。
+    /// <see cref="Prepare"/> が書く前に控えた値 (途中で失敗したときは、そこまでのもの) を逆の順に戻す (仕様書 6.4 の「終わったら元の値に戻す」)。
     /// 機材を開くとき、準備の前に戻し方に積む (準備の途中で制御転送が失敗しても、書いた所までを戻すため)
     /// </summary>
-    public void RestorePrepared() => Restore([.. _saved]);
+    public void RestorePrepared()
+    {
+        for (var i = _saved.Count - 1; i >= 0; i--) link.Write32(_saved[i].Address, _saved[i].Value);
+    }
 
     private readonly List<(uint Address, uint Value)> _saved = [];
 

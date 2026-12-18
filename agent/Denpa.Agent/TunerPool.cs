@@ -1140,7 +1140,14 @@ public sealed class TunerPool(
     {
         get
         {
-            lock (_gate) return _leases.Values.Any(lease => lease.Sinks.Any(sink => sink.Use == "rec" || sink.Use.StartsWith("rec ", StringComparison.Ordinal)));
+            // Sinks はほかの所と同じく lock (Sinks) の中で回す (配る側のスレッドが足し引きするので、素で回すと列挙の途中で変わる)
+            lock (_gate)
+            {
+                return _leases.Values.Any(lease =>
+                {
+                    lock (lease.Sinks) return lease.Sinks.Any(sink => sink.Use == "rec" || sink.Use.StartsWith("rec ", StringComparison.Ordinal));
+                });
+            }
         }
     }
 

@@ -5,7 +5,7 @@
 // - 起動の手順 (引数・ファームウェアの流し込みと再列挙の待ち・筐体の組み合わせの確認・claim) は、上流の
 //   userland/tools/asicend_hardware.cpp をファイルごと読み込み (変えずに)、その中の関数を使う。手順の本体 (run_asicend_hardware) は
 //   下の open_hardware に写して、最後のソケットの待ち受けの代わりに claim した機材を返すように直した。
-//   直した所: Windows の標準入力の見張り (エージェントとのやりとりは main.cpp が持つ) を落とした・識別のロック (acquire_identity_lease) を写さない (同じ筐体を別のソフトが使っていれば
+//   直した所: Windows の標準入力の監視 (エージェントとのやりとりは main.cpp が持つ) を落とした・識別のロック (acquire_identity_lease) を写さない (同じ筐体を別のソフトが使っていれば
 //   claim が断る)・終了コードの代わりに Error を返す・メッセージを呼んだ側のバッファに書く・シグナルのハンドラを入れない
 // - エンジンは上流のデーモン (run_core_server と AsicenEnclosureFamily) と同じ組み方:
 //   LibusbW3u3Hardware → (shutdown を後に回す前段) → HardwareStreamService → TunerService (+ configure_strict_capabilities)。
@@ -94,7 +94,7 @@ public:
     }
 };
 
-// 上流の DeferredHardwareShutdown (card_only_service.cpp。ファイルの中だけのもの) と同じ: HardwareStreamService の前段で、
+// 上流の DeferredHardwareShutdown (card_only_service.cpp。ファイルの中だけのもの) と同じもの。HardwareStreamService の前段で、
 // 機材の shutdown だけを後に回す (機材の後片付けは筐体を閉じるときに 1 度だけ)。ほかは素通し
 class DeferredShutdown final : public px4::userland::TunerServiceBackend {
 public:
@@ -423,7 +423,7 @@ int open_hardware(Options& options, Core& out, Message& message)
                    options.expected_model != nullptr &&
                    options.expected_model->expected_runtime_functions == 1U &&
                    options.firmware.empty()) {
-            // 上流と同じ: 渡された fd 1 つの機材をそのまま使う
+            // 上流と同じく、渡された fd 1 つの機材をそのまま使う
         } else if (selected.value() != identity.value()) {
             message.write("refusing functions from different enclosures");
             return code(Error::INVALID_ARGUMENT);
@@ -566,7 +566,6 @@ int open_hardware(Options& options, Core& out, Message& message)
     if (assembled != Error::OK) return fail(assembled, "assemble");
     return 0;
 }
-
 
 }  // namespace
 }  // namespace denpa_asicen

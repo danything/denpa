@@ -10,7 +10,7 @@ namespace Denpa.Agent.Tests;
 public class XboxOneTests
 {
     /// <summary>
-    /// 偽の機材。ブリッジの制御転送を仕様書の形で受け、I2C のレジスタを覚える (復調のバンク 0・1・2 とチューナー)。
+    /// 偽の機材。ブリッジの制御転送を仕様書の形式で受け、I2C のレジスタを覚える (復調のバンク 0・1・2 とチューナー)。
     /// バンク 0 の 0xF6 はアドレスが進まないレジスタとして、書かれたバイトを <see cref="DemodFirmware"/> に溜める
     /// </summary>
     private sealed class FakeXbox : IUsbDevice

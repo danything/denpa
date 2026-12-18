@@ -338,10 +338,10 @@ public class Dt295NativeTests
         var link = new Dt295NativeLink(fake);
         foreach (var register in Dt295NativeI2c.ClockRegisters) link.AllowedCoreWrites.Add(register);
         var bus = new Dt295NativeI2c(link);
-        var saved = bus.Prepare();
+        bus.Prepare();
         Assert.AreSequenceEqual(new[] { 0x0F3F000Bu }, fake.Stores.Where(s => s.Address == 0xFD8014).Select(s => s.Value), SequenceOrder.InAnyOrder);
         // 戻すと元の値 (bit4 が立った値) に戻る
-        bus.Restore(saved);
+        bus.RestorePrepared();
         Assert.AreEqual(0x0F3F001Bu, fake.Get(0xFD8014, 4));
     }
 
@@ -778,8 +778,8 @@ public class Dt295NativeTests
         var waits = new List<int>();
         var device = Dt295NativeDevice.Acquire(port, () => fake, null, waits.Add, 2000);
         // 仕様書 7.2.2 の表の順 (T25 = 545143 kHz → N = 0x8849。f ≦ 699999 なので 31=81・7C=1F)。
-        // 読み変更書きは、チューナーが「FEC0FB <reg>」→「FEC1」→ 1 バイト読み → 書き、復調が「<reg>」→ 1 バイト読み → 書き。
-        // 読み変更書きで書く値は、偽の機材が返した値に仕様書のマスクを当てたもの
+        // リード・モディファイ・ライトは、チューナーが「FEC0FB <reg>」→「FEC1」→ 1 バイト読み → 書き、復調が「<reg>」→ 1 バイト読み → 書き。
+        // リード・モディファイ・ライトで書く値は、偽の機材が返した値に仕様書のマスクを当てたもの
         string[] Terrestrial(int demod0E) =>
         [
             "10 W FEC00B01",                                                // t=1 0B=01 (前に地上波を選んでいないときだけ)
