@@ -489,7 +489,7 @@
 
   /*
    * **季節の演出** (`#lib/season.ts`。docs/screens.md「季節の演出」)。出すかは世帯の設定 (load の `seasonal`)、日付はサーバの時計。
-   * サーバの時刻は開いたときに 1 回だけもらう (`season.load`)。ロゴの飾りは分ごとに見直す
+   * サーバの時刻は開いたときに 1 回だけ受け取る (`season.load`)。ロゴの飾りは分ごとに見直す
    */
   $effect(() => {
     season.on = data.seasonal;
@@ -1128,7 +1128,7 @@
   ul.links :global(.fresh-dot) {
     position: absolute;
     top: 0.5rem;
-    right: 0.3rem;
+    right: var(--dp-space-1);
   }
   /* チャンネルのお知らせの印 (上の `entryMark`。`app.css` の `.alert-dot`)。タブは点と同じく字の右上 */
   .tabbar :global(.tab > span > .alert-dot) {

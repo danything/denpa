@@ -9,8 +9,8 @@
   import { byteScale, dateTime } from "#lib/format.js";
   import type { VolumeView } from "#lib/server/storage-check.js";
   import type { CheckResult } from "#lib/server/transfer.js";
-  import { volumeFacts } from "#lib/storage-text.js";
 
+  import VolumeList, { fetchVolumes } from "../recording/VolumeList.svelte";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -219,37 +219,19 @@
   /**
    * **録画をコピーせずに使う保存先** (古い機械から挿し替えた HDD。Windows は NAS の共有も)。選んだ場所は
    * 取り込むまで `transfer/storage.json` にだけ持ち、サーバが確かめ直した結果 (`CheckResult`) が返る。
-   * 一覧は設定の「録画」にある「保存先」と同じもの (`GET /settings/recording/storage/volumes`)
+   * 一覧は設定の「録画」にある「保存先」と同じもの (`VolumeList.svelte`)
    */
   let volumes = $state<VolumeView[] | null>(null);
   let storageBusy = $state<"list" | "choose" | null>(null);
   let storageError = $state<string | null>(null);
-  let unc = $state("");
 
   async function loadVolumes(): Promise<void> {
     storageError = null;
     storageBusy = "list";
-    try {
-      const response = await fetch(
-        resolve("settings/recording/storage/volumes"),
-      );
-      if (!response.ok) {
-        // 断った理由は SvelteKit の `error` が返す JSON の `message` にある
-        const body = (await response.json().catch(() => null)) as {
-          message?: unknown;
-        } | null;
-        throw new Error(
-          typeof body?.message === "string"
-            ? body.message
-            : `HTTP ${response.status}`,
-        );
-      }
-      volumes = (await response.json()) as VolumeView[];
-    } catch (failure) {
-      storageError = `ボリュームの一覧を読めませんでした (${failure instanceof Error ? failure.message : String(failure)})`;
-    } finally {
-      storageBusy = null;
-    }
+    const listed = await fetchVolumes();
+    if (typeof listed === "string") storageError = listed;
+    else volumes = listed;
+    storageBusy = null;
   }
 
   async function chooseStorage(
@@ -562,70 +544,16 @@
                   </button>
                 </div>
               {:else}
-                <div
-                  class="side-list volumes"
-                  role="group"
-                  aria-label="ボリューム"
-                  data-testid="transfer-volumes"
-                >
-                  {#each volumes as volume (volume.volume)}
-                    <button
-                      type="button"
-                      class="side-item volume"
-                      aria-pressed={pressed(volume)}
-                      disabled={!volume.usable || busy || storageBusy !== null}
-                      onclick={() =>
-                        void chooseStorage({ volume: volume.volume })}
-                      data-testid="transfer-volume"
-                    >
-                      <span class="volume-label">{volume.label}</span>
-                      <span class="small muted">{volumeFacts(volume)}</span>
-                    </button>
-                  {/each}
-                </div>
-                <div class="cluster reload">
-                  <button
-                    type="button"
-                    class="small secondary outline"
-                    disabled={busy || storageBusy !== null}
-                    onclick={() => void loadVolumes()}
-                    data-testid="transfer-volumes-reload"
-                  >
-                    {storageBusy === "list"
-                      ? "読み込んでいます…"
-                      : "再読み込み"}
-                  </button>
-                </div>
-                {#if status.storageWindows}
-                  <form
-                    class="unc"
-                    onsubmit={(event) => {
-                      event.preventDefault();
-                      void chooseStorage({ unc: unc.trim() });
-                    }}
-                  >
-                    <label class="field">
-                      <span class="field-label">ネットワークの共有</span>
-                      <input
-                        bind:value={unc}
-                        name="unc"
-                        autocomplete="off"
-                        spellcheck="false"
-                        class="mono"
-                        placeholder="\\nas\share\denpa"
-                        data-testid="transfer-unc"
-                      />
-                    </label>
-                    <button
-                      type="submit"
-                      class="small secondary outline"
-                      disabled={unc.trim() === "" ||
-                        busy ||
-                        storageBusy !== null}
-                      data-testid="transfer-unc-check">確認</button
-                    >
-                  </form>
-                {/if}
+                <VolumeList
+                  {volumes}
+                  {pressed}
+                  busy={busy || storageBusy !== null}
+                  reloading={storageBusy === "list"}
+                  windows={status.storageWindows}
+                  onpick={(target) => void chooseStorage(target)}
+                  onreload={() => void loadVolumes()}
+                  testid="transfer"
+                />
               {/if}
               {#if storageBusy === "choose"}
                 <p class="small muted">確かめています…</p>
@@ -725,42 +653,5 @@
   }
   .storage p {
     overflow-wrap: anywhere;
-  }
-  /* ボリュームは 1 行 1 件。設定の「録画」にある「保存先」(Storage.svelte) と同じ形 */
-  .volumes {
-    margin-top: var(--dp-space-2);
-  }
-  .volume {
-    flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: 0;
-    padding-block: var(--dp-space-2);
-  }
-  .reload {
-    margin-top: var(--dp-space-2);
-  }
-  .volume:disabled {
-    opacity: 1;
-    cursor: default;
-  }
-  .volume:disabled .volume-label {
-    color: var(--dp-muted);
-  }
-  .volume-label {
-    font-size: var(--dp-text-base);
-  }
-  .unc {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--dp-space-2);
-    margin-top: var(--dp-space-3);
-  }
-  .unc .field {
-    flex: 1;
-    margin: 0;
-  }
-  .unc button {
-    margin: 0;
   }
 </style>

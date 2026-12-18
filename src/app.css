@@ -14,7 +14,7 @@
  * **ここ (全部の画面) で読むのは、どの画面にも要る土台だけ。** 並びは Pico の `pico/_index.css` と同じ (後に読んだものが勝つので崩さない)。
  * group は上の検索欄 (`SearchField`、Shell.svelte) で毎回要る。card は下で `--pico-card-*` を上書きし、
  * loading は `--pico-icon-loading` を下で使う (変数は部品のほうにある) のでここに置く。
- * checkbox-radio-switch はチェックと切り替え (`role="switch"`) が一覧 (表示の切り替え)・予約・設定とほとんどの画面にあるうえ、
+ * checkbox-radio-switch はチェックと切り替え (`role="switch"`) がルール・設定とほとんどの画面にあるうえ、
  * 指の形 (`cursor`) が utilities の `[disabled]` と同じ詳細度でぶつかり、後ろに読むと Pico の並びと勝ち負けが逆になるので、ここに置く。
  *
  * **限られた画面にしか出ない部品は、それを描くコンポーネントが <script> で読む**

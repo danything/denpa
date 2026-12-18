@@ -84,7 +84,7 @@
                 method="POST"
                 action="?/toggleWebhook"
                 class="switch"
-                use:submitting={switched}
+                use:submitting={switched()}
               >
                 <input type="hidden" name="id" value={webhook.id} />
                 <input

@@ -592,7 +592,7 @@
 
   /**
    * いまの 1 コマを字幕・コメントごと切り抜いてサーバに保存する (3 画面共通。[shot.svelte.ts](../../../lib/components/player/shot.svelte.ts))。
-   * canvas に描いているときはプレイヤーから 1 枚もらう (`<video>` は空)
+   * canvas に描いているときはプレイヤーから 1 コマ受け取る (`<video>` は空)
    */
   function snapshot(): void {
     const captions = player.captions;

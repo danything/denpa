@@ -70,7 +70,7 @@
    * **ルールとして保存** (検索画面の右の列。スマホの形では下から出す)。
    *
    * 探した言葉から始めて条件を詰め、その場でルールにする。条件を変えるたびに少し待ってから
-   * `?/preview` に送り、結果の一覧の行ごとに「録る / 録らない (理由) / 予約済み」を返してもらう
+   * `?/preview` に送り、結果の一覧の行ごとに「録る / 録らない (理由) / 予約済み」を受け取る
    * (`rule-preview.ts`。予約を立てるときと同じ判定)。返事は `preview` で画面に渡す。
    *
    * **サーバに重ねて送らない。** 送るのは打つのが止まってから `PREVIEW_DELAY` 後。返事を待つ間に
@@ -692,7 +692,7 @@
           有効・無効はスイッチ (1 つのことのオン/オフ。docs/design.md の「オン/オフと選ぶもの」。ルールの一覧の行と同じ)。
           送ったあとは読み直した `draft.editing.enabled` が位置を決め、断られたら `switched` が戻す (e2e の 47-search-rule)
         -->
-        <form method="POST" action="?/toggleRule" use:submitting={switched}>
+        <form method="POST" action="?/toggleRule" use:submitting={switched()}>
           <input type="hidden" name="id" value={draft.editing.id} />
           <label class="check-row">
             <input

@@ -710,15 +710,17 @@
                         >
                       {/if}
                       <!-- 空いているチューナーで 5 秒ほど受信する。結果はこのチャンネルの行の下 -->
-                      <ActionButton
-                        action="?/measureSignal"
-                        fields={{
-                          type: channel.type,
-                          channel: channel.channel,
-                        }}
-                        class="xs secondary outline"
-                        testid="signal-measure">測定</ActionButton
-                      >
+                      <span class="row-actions">
+                        <ActionButton
+                          action="?/measureSignal"
+                          fields={{
+                            type: channel.type,
+                            channel: channel.channel,
+                          }}
+                          class="secondary outline"
+                          testid="signal-measure">測定</ActionButton
+                        >
+                      </span>
                     </td>
                   {/if}
                   <td class="small">
@@ -749,18 +751,22 @@
                         >
                       {/if}
                       {#if !service.sub}
-                        <ActionButton
-                          action="?/hideService"
-                          fields={{
-                            id: service.id,
-                            hidden: service.hidden ? 0 : 1,
-                          }}
-                          class="xs secondary outline"
-                          testid={service.hidden
-                            ? "service-show"
-                            : "service-hide"}
-                          >{service.hidden ? "再表示" : "非表示"}</ActionButton
-                        >
+                        <span class="row-actions">
+                          <ActionButton
+                            action="?/hideService"
+                            fields={{
+                              id: service.id,
+                              hidden: service.hidden ? 0 : 1,
+                            }}
+                            class="secondary outline"
+                            testid={service.hidden
+                              ? "service-show"
+                              : "service-hide"}
+                            >{service.hidden
+                              ? "再表示"
+                              : "非表示"}</ActionButton
+                          >
+                        </span>
                       {/if}
                     </span>
                   </td>

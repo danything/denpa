@@ -832,13 +832,13 @@
     width: 1%;
     white-space: nowrap;
   }
-  /* スイッチと「⋯」は押す的を広く取る (指で押す端末では 44px 角) */
+  /* スイッチと「⋯」は行の中のボタンと同じく 40px 四方 (指で押す端末では 44px 四方。app.css の `.row-actions`) */
   .hit {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 2.25rem;
-    min-height: 2rem;
+    min-width: 2.5rem;
+    min-height: 2.5rem;
     margin: 0;
     cursor: pointer;
   }
@@ -849,8 +849,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 2rem;
-    min-height: 2rem;
+    min-width: 2.5rem;
+    min-height: 2.5rem;
     margin: 0;
     padding: var(--dp-space-1);
     color: var(--dp-muted);

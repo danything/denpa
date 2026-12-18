@@ -1,8 +1,7 @@
 <script lang="ts">
-  import type { SubmitFunction } from "$app/forms";
   import { resolve } from "$app/paths";
 
-  import { submitting } from "#lib/actions.js";
+  import { submitting, switched } from "#lib/actions.js";
   import { arming } from "#lib/arming.svelte.js";
   import ArmedDelete from "#lib/components/ArmedDelete.svelte";
   import Lead from "#lib/components/Lead.svelte";
@@ -97,27 +96,6 @@
    * 押す場所は 1 つなので、`armKey` は 0 で足りる
    */
   const confirming = arming('[data-testid^="logout-others"]');
-
-  /**
-   * 世帯の設定のスイッチ (季節の演出・ロゴの記録) を送る。送ったあとにフォームを戻すと、再描画までスイッチが一瞬もとに戻って見える。
-   * 断られたら見た目をサーバの値 (`saved`) に戻す (load が同じ値を返すと DOM は書き換わらない。ルールの行のスイッチと同じ)。
-   * `use:enhance` ではなく `submitting` で送る (今の画面のまま。`#lib/actions.ts`)
-   */
-  const keepSwitch =
-    (saved: () => boolean): SubmitFunction =>
-    ({ formElement }) =>
-    async ({ result, update }) => {
-      await update({ reset: false });
-      const box = formElement.querySelector<HTMLInputElement>(
-        'input[role="switch"]',
-      );
-      if (
-        box !== null &&
-        result.type !== "success" &&
-        result.type !== "redirect"
-      )
-        box.checked = saved();
-    };
 </script>
 
 <svelte:window onclick={confirming.stand} />
@@ -158,7 +136,7 @@
     </section>
     <!--
       **季節の演出** (`server/season.ts`。docs/screens.md「季節の演出」)。世帯の設定で、既定はオン。
-      送り方は上の `keepSwitch` (断られたらサーバの値に戻す)
+      送り方は `switched` にサーバの値を渡す (断られたらその値に戻す)
     -->
     <section class="section" data-testid="seasonal">
       <div class="section-head">
@@ -167,7 +145,7 @@
       <form
         method="POST"
         action="?/seasonal"
-        use:submitting={keepSwitch(() => data.seasonal)}
+        use:submitting={switched(() => data.seasonal)}
       >
         <label class="check">
           <input
@@ -301,7 +279,7 @@
       <form
         method="POST"
         action="?/recordLogo"
-        use:submitting={keepSwitch(() => data.recordLogo)}
+        use:submitting={switched(() => data.recordLogo)}
       >
         <label class="check">
           <input

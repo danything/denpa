@@ -21,15 +21,14 @@ function shrink(size: GrabSize): ImageBitmapOptions {
  * アンビエントモード。**映像の色を、枠の周りにぼかして広げる。3 画面 (ライブ・追っかけ・観る画面) で同じもの。既定はオン。**
  *
  * 光を描くのは `AmbientGlow.svelte` (舞台 `PlayerStage` が枠の周りに置く。テーブルトップの間は代わりに
- * 反射の `FoldReflection.svelte`)。ここが持つのは
- * オン/オフと、いまのコマを小さく写す手立て。
+ * 反射の `FoldReflection.svelte`)。ここが持つのはオン/オフと、いまのコマを小さく写す手立て。
  *
  * - `<video>` で観ているとき … コマ (`VideoFrame`) を worker に渡して縮めてもらう (`glance-worker.ts`)。
  *   `VideoFrame` の無いブラウザは画面の側で `createImageBitmap` で縮める
  * - canvas に描いているとき (放送のままの MPEG-2・互換モード) … 映像は worker の canvas にあって
  *   画面の側からは読めないので、その worker に縮めたものを 1 枚もらう (`RawEngine.grab` の `size`)
  *
- * どちらも同じオリジンから流しているので、写しても汚れ (CORS) は付かない
+ * どちらも同じオリジンから流しているので、写したコマの画素は CORS に断られずに読める
  */
 interface Options {
   /** 再生しているか。止めている間は写さない (光は残す) */

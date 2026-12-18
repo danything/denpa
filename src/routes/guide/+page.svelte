@@ -1012,7 +1012,7 @@
         </div>
       {:else if data.typeEmpty}
         <!-- 局がまだ無い。上の案内と同じことを、ほかの空の状態と同じ並びで表の場所の真ん中に (上の案内はこのとき出さない) -->
-        <p class="bold">{typeWord}のチャンネルがありません</p>
+        <p class="bold">{typeWord}の局がありません</p>
         <p class="small muted">チャンネルスキャンをしてください</p>
         <div class="actions">
           <a

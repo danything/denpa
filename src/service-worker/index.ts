@@ -4,7 +4,7 @@
  *
  * 録画一覧も番組表も**サーバの今の状態**が要るので、中身はキャッシュしない。
  * 古い一覧を見せるくらいなら、繋がらないと分かるほうがまし。
- * ここで持つのはアプリの殻(JS/CSS/アイコン)と、オフラインの入口 (`/offline`) だけ。
+ * ここで持つのはアプリの殻 (JS/CSS/アイコン) と、オフラインの入口 (`/offline`) だけ。
  *
  * オフライン視聴で足すのは **Background Fetch の受け取り**だけ。ブラウザに
  * 預けたダウンロードが終わったら IndexedDB へ移す。配信のキャッシュはしない。
@@ -135,7 +135,7 @@ worker.addEventListener("fetch", (event) => {
   /*
    * 画面への移動は**サーバ優先、繋がらなければオフラインの入口**。
    * 一覧や番組表を古いまま見せない方針はそのままに、電波の無いところでは
-   * 真っ白なエラーではなく、落としてある録画の一覧に落ちる
+   * 真っ白なエラーではなく、端末に保存した録画の一覧を出す
    */
   if (request.mode === "navigate") {
     event.respondWith(
@@ -176,7 +176,7 @@ worker.addEventListener("fetch", (event) => {
 
 /* ---------- オフライン視聴: Background Fetch の受け取り ---------- */
 
-/** 画面へ「変わったよ」と伝える。開いていなければ何も起きない (次に開いたとき読む) */
+/** 画面へ変わったことを伝える。開いていなければ何も起きない (次に開いたとき読む) */
 async function tellClients(message: unknown): Promise<void> {
   for (const client of await worker.clients.matchAll())
     client.postMessage(message);
