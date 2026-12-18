@@ -55,7 +55,7 @@ function inject(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   define: {
     "import.meta.env.DENPA_FONT_VERSION": JSON.stringify(denpaFontVersion),
   },
@@ -65,6 +65,11 @@ export default defineConfig({
      */
     sveltekit({
       preprocess: vitePreprocess(),
+      // Svelte の警告 (a11y など) が出たらビルドを失敗にする。vite-plugin-svelte は警告を Vite の logger ではなく console.warn に出す
+      onwarn(warning, handler) {
+        handler(warning);
+        if (command === "build") process.exitCode = 1;
+      },
       /*
        * adapter-bun の出力を bun で動かす。サーバ側では bun:sqlite などの
        * bun 組み込みモジュールをそのまま使える。
@@ -166,4 +171,4 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ["bun:sqlite"],
   },
-});
+}));
