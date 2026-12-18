@@ -471,7 +471,9 @@ test.describe("録画を観る", () => {
     // 当たらない言葉なら「当てはまるものはありません」
     await goto(page, `/clips?q=${encodeURIComponent("どこにも無い言葉")}`);
     await expect(card).toHaveCount(0);
-    await expect(page.getByText("当てはまるものはありません")).toBeVisible();
+    await expect(
+      page.getByTestId("clips").getByText("当てはまるものはありません"),
+    ).toBeVisible();
 
     // 広い形のヘッダーから開く
     await page.getByTestId("nav-clips").click();

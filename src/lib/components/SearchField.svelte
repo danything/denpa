@@ -303,7 +303,8 @@
           {/each}
         </div>
       {/each}
-      {#if groups.length === 0}
+      <!-- 開いている間だけ置く (閉じた候補に残すと、隠れていても画面の同じ文言と並んで見つかる) -->
+      {#if open && groups.length === 0}
         <div class="suggest-empty small muted">
           「{answered}」に当てはまるものはありません
         </div>
