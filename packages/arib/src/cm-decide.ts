@@ -673,7 +673,7 @@ function logoIndex(input: CmInput, spans: Range[], joints: number[]) {
   );
   /**
    * 0 から `t` までのロゴの区間の秒 / そのうち見えないまま持ち越された秒 (欠けた所は除く) /
-   * 映像の欠けた秒 / そのうちロゴの区間に入る秒 / ロゴの区間の外で判断できなかった秒 (CM 1 本より長い所 / それまでの所)
+   * 映像の欠けた秒 / そのうちロゴの区間に入る秒 / ロゴの区間の外で判断できなかった秒 (CM 2 本より長い所 / それまでの所)
    */
   const coveredTo = measure(merged);
   const tailTo = measure(subtract(tails, missing));
@@ -748,7 +748,7 @@ const BLIND_MAX = 30 + CM_TOLERANCE;
 const BLIND_SLIVER = Math.min(...SPOTS);
 
 /**
- * **判断できなかった所が CM 1 本より長いかは、端のはみ出しを除いて測る** (`logoIndex`)。
+ * **判断できなかった所が CM 2 本 (`BLIND_MAX`) より長いかは、端のはみ出しを除いて測る** (`logoIndex`)。
  * 中にある継ぎ目 (無音の切れ目。`joints`) のうち、最初の継ぎ目より前と最後の継ぎ目より後ろが `BLIND_SLIVER` 秒に届かなければ、
  * そこは長さに入れない。CM は 15 秒より長いものもあり、終わりの白い背景の画面が CM 1 本より少し長く続くことがある。
  * 全体の長さで測っていた頃は、ロゴが見えた秒に数えて CM を番組にしていた (本番の BS-TBS の映画で、60 秒の通販の CM の
