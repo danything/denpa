@@ -822,7 +822,7 @@ describe("HTTP で流すところ (sessionStream)", () => {
   });
 
   /** 保存先の切り替えが待つ (`storage-move.waitingFor`)。閉じた応答を数え続けると、いつまでも切り替わらない */
-  test("応答を読み切るか閉じるまで、観ている人として数える (watchingNow)", async () => {
+  test("流し終えるか応答を閉じるまで、観ている人として数える (watchingNow)", async () => {
     expect(watchingNow()).toBe(false);
     let send:
       ((kind: number, pts: bigint, payload: Uint8Array) => void) | null = null;
@@ -832,16 +832,20 @@ describe("HTTP で流すところ (sessionStream)", () => {
     });
     const cancelled = sessionStream(() => null);
     expect(watchingNow()).toBe(true);
-    const reader = ended.getReader();
+    // 相手が読まずに止まっていても、流し終えた時点で外す (残りが読まれるのを待たない)
+    send!(CHANNEL.videoMedia, 0n, new Uint8Array([1, 2, 3]));
     send!(
       CHANNEL.control,
       0n,
       new TextEncoder().encode(JSON.stringify({ type: "ended" })),
     );
-    expect((await reader.read()).done).toBe(true);
     expect(watchingNow()).toBe(true);
     await cancelled.cancel();
     expect(watchingNow()).toBe(false);
+    // 残りはそのまま読める
+    const reader = ended.getReader();
+    expect((await reader.read()).value).toEqual(new Uint8Array([1, 2, 3]));
+    expect((await reader.read()).done).toBe(true);
   });
 });
 

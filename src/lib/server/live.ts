@@ -4681,10 +4681,13 @@ export function chaseStream(
         ? tlvStart(path, plan.offset)
         : plan.offset;
     return {
-      stream: counted(
-        followFile(path, offset, plan.paceBytesPerSec, () =>
-          recordingDone(rec.id),
-        ),
+      // 録り終えて末尾まで読んだら `followFile` が閉じる。その時点で数から外す
+      stream: counted((ended) =>
+        followFile(path, offset, plan.paceBytesPerSec, () => {
+          if (!recordingDone(rec.id)) return false;
+          ended();
+          return true;
+        }),
       ),
       codec,
     };
@@ -5078,54 +5081,56 @@ export function sessionStream(
     session = null;
   };
   return counted(
-    new ReadableStream<Uint8Array>(
-      {
-        start(controller) {
-          const close = () => {
+    (ended) =>
+      new ReadableStream<Uint8Array>(
+        {
+          start(controller) {
+            const close = () => {
+              closed = true;
+              leave();
+              controller.close();
+              ended();
+            };
+            viewer.connection = {
+              send(kind, _pts, payload) {
+                if (closed) return;
+                if (
+                  kind === CHANNEL.videoInit ||
+                  kind === CHANNEL.videoMedia ||
+                  kind === CHANNEL.rawTs
+                ) {
+                  if ((controller.desiredSize ?? 0) < -LIVE_STREAM_BACKLOG)
+                    return close();
+                  controller.enqueue(payload);
+                  return;
+                }
+                if (kind !== CHANNEL.control) return;
+                const notice = JSON.parse(
+                  new TextDecoder().decode(payload),
+                ) as Notice;
+                // 外された (`lost`)・作り直す (`restart`) ときも閉じる。リクエストし直すのは観ている側 (テレビのアプリは閉じたらリクエストし直す)
+                if (
+                  notice.type === "error" ||
+                  notice.type === "ended" ||
+                  notice.type === "lost" ||
+                  notice.type === "restart"
+                )
+                  close();
+              },
+            };
+            session = open(
+              viewer,
+              () => (controller.desiredSize ?? 0) < -CHASE_STREAM_HOLD,
+            );
+            if (closed) leave();
+          },
+          cancel() {
             closed = true;
             leave();
-            controller.close();
-          };
-          viewer.connection = {
-            send(kind, _pts, payload) {
-              if (closed) return;
-              if (
-                kind === CHANNEL.videoInit ||
-                kind === CHANNEL.videoMedia ||
-                kind === CHANNEL.rawTs
-              ) {
-                if ((controller.desiredSize ?? 0) < -LIVE_STREAM_BACKLOG)
-                  return close();
-                controller.enqueue(payload);
-                return;
-              }
-              if (kind !== CHANNEL.control) return;
-              const notice = JSON.parse(
-                new TextDecoder().decode(payload),
-              ) as Notice;
-              // 外された (`lost`)・作り直す (`restart`) ときも閉じる。リクエストし直すのは観ている側 (テレビのアプリは閉じたらリクエストし直す)
-              if (
-                notice.type === "error" ||
-                notice.type === "ended" ||
-                notice.type === "lost" ||
-                notice.type === "restart"
-              )
-                close();
-            },
-          };
-          session = open(
-            viewer,
-            () => (controller.desiredSize ?? 0) < -CHASE_STREAM_HOLD,
-          );
-          if (closed) leave();
+          },
         },
-        cancel() {
-          closed = true;
-          leave();
-        },
-      },
-      new ByteLengthQueuingStrategy({ highWaterMark: 1024 * 1024 }),
-    ),
+        new ByteLengthQueuingStrategy({ highWaterMark: 1024 * 1024 }),
+      ),
   );
 }
 
@@ -5133,31 +5138,32 @@ export function sessionStream(
 let httpStreams = 0;
 
 /**
- * HTTP の応答を、閉じるか読み切るまで `httpStreams` に数える。読まれた分だけ中から読む (`highWaterMark` 0) ので、
- * 中のストリームの溜まり方 (`sessionStream` の `hold`・閉じる量、`followFile` の待ち) は変わらない
+ * HTTP の応答を、中のストリームが終わるか応答を閉じるまで `httpStreams` に数える。読まれた分だけ中から読む (`highWaterMark` 0) ので、
+ * 中のストリームの溜まり方 (`sessionStream` の `hold`・閉じる量、`followFile` の待ち) は変わらない。
+ *
+ * 中のストリームが閉じても、残りを相手が読み切るまでは `reader.closed` が決まらない。読まずに止まっている相手のために、
+ * 中を作る側が終えた時点で `ended` を呼ぶ。エラーは `reader.closed` がすぐ失敗するので、そこで外す
  */
 function counted(
-  inner: ReadableStream<Uint8Array>,
+  open: (ended: () => void) => ReadableStream<Uint8Array>,
 ): ReadableStream<Uint8Array> {
-  const reader = inner.getReader();
-  let open = true;
+  let counting = true;
   httpStreams++;
   const end = () => {
-    if (!open) return;
-    open = false;
+    if (!counting) return;
+    counting = false;
     httpStreams--;
   };
+  const reader = open(end).getReader();
+  reader.closed.then(end, end);
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
         try {
           const { done, value } = await reader.read();
-          if (done) {
-            end();
-            controller.close();
-          } else controller.enqueue(value);
+          if (done) controller.close();
+          else controller.enqueue(value);
         } catch (error) {
-          end();
           controller.error(error);
         }
       },

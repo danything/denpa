@@ -294,7 +294,7 @@ interface RecordSteps {
 
 /**
  * **録画をエンコードするときに試す段、順に** (`encoder.ts` の `pickWay`・`encodeWays`)。先頭が選んだもの。
- * `advance` を偽にすると回す番を進めない。始めたあとで試す順を引き直すとき (`encodeWays`) に進めると、
+ * `advance: false` なら回す番を進めない。始めたあとで試す順を引き直すとき (`encodeWays`) に進めると、
  * 次のジョブがいつも同じ GPU から選ぶことになる (2 枚なら、始める方式を選ぶのと引き直すので 1 周する)
  *
  * **4K の局の録画は測らないので、今までの決め方** (AV1 はソフトウェアだけ。ほかは手で選んだもの、無ければ GPU → ソフトウェア)。
@@ -303,7 +303,7 @@ interface RecordSteps {
 export function recordSteps(
   codec: HwCodec,
   uhd: boolean,
-  advance = true,
+  { advance = true }: { advance?: boolean } = {},
 ): RecordSteps {
   const devices = hwEncode().devices;
   const software = SOFTWARE_CODECS.includes(codec)

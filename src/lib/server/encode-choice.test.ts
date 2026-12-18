@@ -219,12 +219,12 @@ describe("recordSteps", () => {
     hwEncode().devices.splice(0);
   });
 
-  test("引き直すとき (advance が偽) は番を進めない", () => {
+  test("引き直すとき (`advance: false`) は番を進めない", () => {
     hwEncode().devices.splice(0, Infinity, A, B);
     saveSettings({ hwChoice: {} });
     free = 1000;
     const first = (advance: boolean) =>
-      recordSteps("h264", false, advance).steps[0]?.ways[0]?.device;
+      recordSteps("h264", false, { advance }).steps[0]?.ways[0]?.device;
     const next = first(false);
     expect(first(false)).toBe(next);
     // 選ぶとき (`pickWay`) は同じ先頭から選び、そこで番を進める

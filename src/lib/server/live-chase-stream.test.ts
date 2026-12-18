@@ -31,7 +31,7 @@ mock.module("./transcode", () => ({
 
 const { now, orm } = await import("./db");
 const { recordings } = await import("./schema");
-const { chaseStream } = await import("./live");
+const { chaseStream, watchingNow } = await import("./live");
 
 const at = now();
 orm()
@@ -60,5 +60,22 @@ describe("HTTP の追っかけが送る形式 (chaseStream)", () => {
         .map((u) => u.codec),
     ).toEqual(["h264"]);
     await opened.stream.cancel();
+  });
+});
+
+/**
+ * 元の TS の追っかけ (`codec=raw`) も、観ている人として数える (`watchingNow`。保存先の切り替えが待つ)。
+ * 録り終えた録画を末尾まで読んだら、相手が終わりを読みに来る前に外す
+ */
+describe("元の TS の追っかけを数える (watchingNow)", () => {
+  test("録り終えた録画を末尾まで読んだら外す", async () => {
+    const opened = chaseStream(1, "raw", 0);
+    if (opened === null || opened === "busy") throw new Error("開けない");
+    expect(watchingNow()).toBe(true);
+    const reader = opened.stream.getReader();
+    expect((await reader.read()).value?.length).toBe(188 * 16);
+    for (let i = 0; i < 100 && watchingNow(); i++) await Bun.sleep(10);
+    expect(watchingNow()).toBe(false);
+    await reader.cancel();
   });
 });

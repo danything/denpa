@@ -2242,7 +2242,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
      * 確かめていない。H.264・H.265 は 1080p の 8 ビットに縮めてから渡すので、今までどおり GPU を使う
      */
     // 番は進めない (始める方式は選んであり、ここは試す順を引き直すだけ)
-    const { steps, manual } = recordSteps(codec, uhd, false);
+    const { steps, manual } = recordSteps(codec, uhd, { advance: false });
     const ways =
       steps.length === 0
         ? []
