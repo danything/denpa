@@ -32,7 +32,7 @@ import {
 /** 1 回に読む量。小さすぎると read の回数だけ損する */
 const READ_SIZE = 256 * 1024;
 
-/** 書き足されるのを待つ間隔 (ms)。放送は約 2MB/秒なので、これで十分細かい */
+/** 書き足されるのを待つ間隔 (ms)。放送は約 2 MB/秒なので、これで十分細かい */
 const WAIT_MORE = 300;
 
 /** 読む側が詰まっているときに、空くのを待つ間隔 (ms) */
@@ -252,7 +252,7 @@ export function followFile(
 const heads = new Map<string, number>();
 /** 控えごとに覚えておく数 (`heads`・`unreadable`・`spans`)。追っかけと字幕で同時に読む録画はいくつもない */
 const HEADS_MOST = 32;
-/** 読めなかったパスと、次に読み直してよい時刻 (ms)。録り始めの数秒は先頭が揃わないので、シークのたびに 4MB 読み直さない */
+/** 読めなかったパスと、次に読み直してよい時刻 (ms)。録り始めの数秒は先頭が揃わないので、シークのたびに 4 MB 読み直さない */
 const unreadable = new Map<string, number>();
 /** 読めなかったあと、読み直すまで控える長さ (ms) */
 const HEAD_RETRY = 5_000;
@@ -277,7 +277,7 @@ function readRange(
  * **録り終えた元の TS の尺 (秒)。** 先頭の PTS (`tsHead`) から最後の映像の PES まで (映像の無い録画は最後の音声の PES まで。`lastMediaPts`)。観る画面の物差し
  * (`playback.ts` の `probeTs`) と同じ測り方。読めない・PES が見つからなければ null。
  *
- * 追っかけと録画の字幕は、呼ばれたその場で読み始める位置を決めるので同期で読む (先頭と末尾の 4MB ずつ)。
+ * 追っかけと録画の字幕は、呼ばれたその場で読み始める位置を決めるので同期で読む (先頭と末尾の 4 MB ずつ)。
  * 測ったものは控える (シークのたびに読み直さない)
  */
 export function finishedTsSec(path: string): number | null {
@@ -344,7 +344,7 @@ export function recordedSec(
 }
 
 /**
- * **元の TS の先頭の PTS** (90kHz。`ts/seek.ts` の `readHead`)。追っかけを元の TS で送るとき、画面が再生位置を
+ * **元の TS の先頭の PTS** (90 kHz。`ts/seek.ts` の `readHead`)。追っかけを元の TS で送るとき、画面が再生位置を
  * 出す物差しの 0 (`live.ts` の `openChase`)。読めたものは覚える。録り始めたばかりで先頭の PES が揃わない・読めなければ
  * null で、`HEAD_RETRY` の間は読み直さずに null を返す
  */

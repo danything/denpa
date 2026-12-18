@@ -83,7 +83,7 @@ function tally(rows: PerService[]): {
  * - あとで消したものは入れる (録ったことは変わらない)。行を消したあとは控え (`deleted_recordings`) から数える
  * - 長さは実際に録れた長さ (`duration_ms`)。測れていない古い行は番組の尺
  * - いちばん録った局は本数で選ぶ。同じ本数なら長いほう、それも同じなら名前の順
- * - 観終えた録画は、観終えた時刻 (`watched_at`) がその年の録れた録画 (録り終えたもの。控えに写すものと同じ)。いちばん観た局も同じ本数で選ぶ
+ * - 観終えた数は、観終えた時刻 (`watched_at`) がその年にある録れた録画 (録り終えたもの。控えに写すものと同じ) を数える。いちばん観た局も本数で選ぶ
  */
 export function yearSummary(year: number): YearSummary {
   const from = newYearOf(year);

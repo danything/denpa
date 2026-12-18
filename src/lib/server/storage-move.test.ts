@@ -1307,3 +1307,16 @@ describe("UNC の前の保存先", () => {
     });
   });
 });
+
+/** テレビのアプリは HTTP で観る。画面の WebSocket だけを見ると、観ている最中に再起動する (docs/library.md「移すとき」) */
+describe("待っているもの (waitingFor)", () => {
+  test("HTTP のライブ・追っかけも、応答を閉じるまで待つ", async () => {
+    const { sessionStream } = await import("./live");
+    const label = "ライブ視聴・追っかけ";
+    expect(move.waitingFor() ?? "").not.toContain(label);
+    const stream = sessionStream(() => null);
+    expect(move.waitingFor()).toContain(label);
+    await stream.cancel();
+    expect(move.waitingFor() ?? "").not.toContain(label);
+  });
+});

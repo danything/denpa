@@ -57,13 +57,16 @@ export interface Observed {
   logo: Arrival;
 }
 
+/** CA_system_id を重なりなし・小さい順に (`caSystemIds`・`caSystemIdsOf`) */
+function sortedIds(entries: readonly { caSystemId: number }[]): number[] {
+  return [...new Set(entries.map((entry) => entry.caSystemId))].sort(
+    (a, b) => a - b,
+  );
+}
+
 /** 見た CA_system_id (重なりなし・小さい順) */
 export function caSystemIds(observed: Observed): number[] {
-  return [
-    ...new Set(
-      [...observed.ecm, ...observed.emm].map((entry) => entry.caSystemId),
-    ),
-  ].sort((a, b) => a - b);
+  return sortedIds([...observed.ecm, ...observed.emm]);
 }
 
 export const hex = (value: number) =>
@@ -156,11 +159,7 @@ export class CaObserver {
    * その局の PMT の CA 記述子にあった CA_system_id (重なりなし・小さい順)。CA 記述子が無い・PMT が来なかった局は空
    */
   caSystemIdsOf(serviceId: number): number[] {
-    return [
-      ...new Set(
-        (this.ecm.get(serviceId) ?? []).map((entry) => entry.caSystemId),
-      ),
-    ].sort((a, b) => a - b);
+    return sortedIds(this.ecm.get(serviceId) ?? []);
   }
 
   result(): Observed {

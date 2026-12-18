@@ -20,7 +20,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { RETURN_PATH } from "../niconico";
-import { config, userAgent } from "./config";
+import { config, HUB_TIMEOUT, userAgent } from "./config";
 import { now, orm } from "./db";
 import { pruneExpired } from "./expiring";
 import { randomToken } from "./oidc";
@@ -34,8 +34,6 @@ const MAX_FLOWS = 16;
 const REFRESH_BEFORE = 5 * 60_000;
 /** 応答に期限が無かったときのアクセストークンの長さ (秒)。短めに見て早く更新する */
 const DEFAULT_EXPIRES_IN = 30 * 60;
-/** hub を待つ上限 (ms)。hub はニコニコを 15 秒で打ち切る */
-export const HUB_TIMEOUT = 20_000;
 /** hub が結果の暗号化に使う HKDF の info (denpa-hub との約束) */
 const INFO = new TextEncoder().encode("denpa-hub niconico token v1");
 

@@ -10,6 +10,7 @@
  */
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 
+import { networks } from "./address";
 import { forgetMissingAgents } from "./agent-channels";
 import { config } from "./config";
 import { orm } from "./db";
@@ -54,21 +55,13 @@ export function parseAgentUrl(raw: string): AgentTarget {
   return { origin, pair: pair && pair.length > 0 ? pair : null };
 }
 
-/** `TUNER_AGENT_URL` の項目 (カンマ区切り。空の項目は飛ばす) */
-function entries(raw: string): string[] {
-  return raw
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry !== "");
-}
-
 /**
  * `TUNER_AGENT_URL` を全部読む。空なら環境変数のエージェントは無い。
  * 同じ URL を 2 回書いたものは、前のものだけを使う
  */
 export function parseAgentUrls(raw: string): AgentTarget[] {
   const out: AgentTarget[] = [];
-  for (const entry of entries(raw)) {
+  for (const entry of networks(raw)) {
     const target = parseAgentUrl(entry);
     if (out.some((t) => t.origin === target.origin)) continue;
     out.push(target);
@@ -79,7 +72,7 @@ export function parseAgentUrls(raw: string): AgentTarget[] {
 /** 不具合報告で伏せる値 (合言葉)。読めない項目があっても、読める項目の合言葉は伏せる */
 export function agentSecrets(): string[] {
   const out: string[] = [];
-  for (const entry of entries(config.agentUrl)) {
+  for (const entry of networks(config.agentUrl)) {
     const hash = entry.indexOf("#");
     if (hash < 0) continue;
     const pair = new URLSearchParams(entry.slice(hash + 1)).get("pair");
@@ -91,7 +84,7 @@ export function agentSecrets(): string[] {
 /** エージェントの宛先のホスト名 (不具合報告で伏せるため)。環境変数に書いたものと、DB の全部の行 */
 export function agentHostnames(): string[] {
   const out = new Set<string>();
-  for (const entry of entries(config.agentUrl)) {
+  for (const entry of networks(config.agentUrl)) {
     try {
       out.add(new URL(parseAgentUrl(entry).origin).hostname);
     } catch {

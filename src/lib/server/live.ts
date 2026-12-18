@@ -1547,7 +1547,19 @@ function findLiveHw(
   turn: number,
   devices: HwDevice[],
 ): LiveHw | null {
-  const found = liveHw(codec, turn, liveDevices(codec, devices));
+  return usableHw(
+    codec,
+    interlaced,
+    liveHw(codec, turn, liveDevices(codec, devices)),
+  );
+}
+
+/** 見つけた経路を入力に合わせ (エンコード済みならデコードからは GPU に載せない)、最近落ちていなければ返す */
+function usableHw(
+  codec: LiveCodec,
+  interlaced: boolean,
+  found: LiveHw | null,
+): LiveHw | null {
   if (found === null) return null;
   const hw = interlaced ? found : { ...found, full: false };
   return liveHwFailed(codec, hw) ? null : hw;
@@ -1569,10 +1581,7 @@ function hwOn(
 ): LiveHw | null {
   const device = liveDevices(codec).find((d) => d.path === path);
   if (device === undefined) return null;
-  const found = liveHw(codec, 0, [device]);
-  if (found === null) return null;
-  const hw = interlaced ? found : { ...found, full: false };
-  return liveHwFailed(codec, hw) ? null : hw;
+  return usableHw(codec, interlaced, liveHw(codec, 0, [device]));
 }
 
 /**
@@ -1688,7 +1697,7 @@ export const NO_SLOT: Slot = {
   settled: Promise.resolve(),
 };
 
-/** 数えたもの (`transcode.holdUse`) を枠にする */
+/** 数えたもの (`device-use.holdUse`) を枠にする */
 function slotOf(held: Held, hw: LiveHw | null): Slot {
   return {
     held: true,
@@ -1916,7 +1925,7 @@ class Session {
    * ffmpeg に渡すときも同じ fMP4 なので、`start:` を引けばエンコードしたものの物差しになる
    */
   private mmtAnchor: Anchor | null = null;
-  /** 絞ったあとを 188 バイトに切るもの。データ放送・時計・Hybridcast・EIT[p/f]・自動起動の指定・PMT の音声・スクランブルの判定で分け合う (`tap`) */
+  /** 絞ったあとを 188 バイトに切るもの。データ放送・時計・Hybridcast・EIT[p/f]・自動起動の指定・PMT の音声・スクランブルの判定・PAT と PMT (`psi`) で分け合う (`tap`) */
   private readonly packets = new PacketStream();
   /**
    * 入口の部品に自動起動の指定があるか (`tap`。ライブだけ)。PMT だけ読み、決まったときと変わったときに `autoStart` で知らせる。
@@ -3135,7 +3144,7 @@ class Session {
   /**
    * **スクランブルされたまま届いたことを、理由を添えて伝えて終える。** ffmpeg の指定の失敗
    * (`Failed to set value … for option 'map'`) や「映像を出せませんでした」では、契約が無いことが分からない。
-   * 理由はカードと契約の状態から決める (`contracts.scrambledLiveMessage`)
+   * 理由はカードと契約の状態から決める (`contracts.scrambledLiveNotice`)
    */
   private async endScrambled(scrambled: number, total: number): Promise<void> {
     // 4K の局のスクランブルは ACAS で、まだ復号できない (`types.DESCRAMBLABLE`)。カードと契約の状態は関係ない
@@ -3312,13 +3321,13 @@ class Session {
 
   /**
    * 届いた塊を 1 局に絞り (`pump` の説明)、**絞ったあとを** データ放送・時計・
-   * Hybridcast・EIT[p/f]・自動起動の指定 (`AutoStartWatch`)・PMT の音声 (`PmtAudioWatch`)・スクランブルの判定の読み取りへ分ける。データ放送は誰も出していなければデコードしない (`wantData`)
+   * Hybridcast・EIT[p/f]・自動起動の指定 (`AutoStartWatch`)・PMT の音声 (`PmtAudioWatch`)・スクランブルの判定・PAT と PMT (`psi`) の読み取りへ分ける。データ放送は誰も出していなければデコードしない (`wantData`)
    */
   private tap(filter: ServiceFilter | null, chunk: Uint8Array): Uint8Array {
     const out = filter === null ? chunk : filter.filter(chunk);
     if (filter !== null) this.tsid = filter.transportStreamId;
     if (out.length === 0) return out;
-    // **188 バイトに切るのは 1 回だけ** (7 つの読み取りで使い回す。ライブの処理でいちばん重いところ)
+    // **188 バイトに切るのは 1 回だけ** (すべての読み取りで使い回す。ライブの処理でいちばん重いところ)
     const receivedAt = Date.now();
     const data = this.data;
     const ait =
@@ -4672,8 +4681,13 @@ export function chaseStream(
         ? tlvStart(path, plan.offset)
         : plan.offset;
     return {
-      stream: followFile(path, offset, plan.paceBytesPerSec, () =>
-        recordingDone(rec.id),
+      // 録り終えて末尾まで読んだら `followFile` が閉じる。その時点で数から外す
+      stream: counted((ended) =>
+        followFile(path, offset, plan.paceBytesPerSec, () => {
+          if (!recordingDone(rec.id)) return false;
+          ended();
+          return true;
+        }),
       ),
       codec,
     };
@@ -4692,10 +4706,11 @@ export function chaseStream(
   const video = recordedMedia(source.path, program).video;
   /*
    * 段 0 の AV1 は、出せるか・CPU の残りがあるかを見て決める (`liveCodec`。WebSocket の追っかけと同じ)。
-   * 追っかけは変換の枠で数えるので、変換の下限込みの残りで見る。残りが無ければ断らずに H.264
+   * 追っかけは変換の枠で数えるので、変換の下限込みの残りで見る。残りが無ければ断らずに H.264。
+   * ほかは `chaseForm` が決めたもの (MPEG-2 の録画の段 0 の `hevc` は H.264)。枠と `X-Denpa-Codec` を送るものに合わせる
    */
-  const served: LiveCodec | "audio" =
-    codec !== "audio" &&
+  const served: StreamCodec =
+    form.codec !== "audio" &&
     video &&
     !form.copy &&
     form.rung === 0 &&
@@ -4706,7 +4721,7 @@ export function chaseStream(
           playable,
           room: { use: "transcode", except: [] },
         }).codec
-      : codec;
+      : form.codec;
   const release =
     served === "audio" || form.copy || !video
       ? NO_SLOT
@@ -5065,54 +5080,109 @@ export function sessionStream(
     if (session !== null) depart(session, viewer);
     session = null;
   };
+  return counted(
+    (ended) =>
+      new ReadableStream<Uint8Array>(
+        {
+          start(controller) {
+            const close = () => {
+              closed = true;
+              leave();
+              controller.close();
+              ended();
+            };
+            viewer.connection = {
+              send(kind, _pts, payload) {
+                if (closed) return;
+                if (
+                  kind === CHANNEL.videoInit ||
+                  kind === CHANNEL.videoMedia ||
+                  kind === CHANNEL.rawTs
+                ) {
+                  if ((controller.desiredSize ?? 0) < -LIVE_STREAM_BACKLOG)
+                    return close();
+                  controller.enqueue(payload);
+                  return;
+                }
+                if (kind !== CHANNEL.control) return;
+                const notice = JSON.parse(
+                  new TextDecoder().decode(payload),
+                ) as Notice;
+                // 外された (`lost`)・作り直す (`restart`) ときも閉じる。リクエストし直すのは観ている側 (テレビのアプリは閉じたらリクエストし直す)
+                if (
+                  notice.type === "error" ||
+                  notice.type === "ended" ||
+                  notice.type === "lost" ||
+                  notice.type === "restart"
+                )
+                  close();
+              },
+            };
+            session = open(
+              viewer,
+              () => (controller.desiredSize ?? 0) < -CHASE_STREAM_HOLD,
+            );
+            if (closed) leave();
+          },
+          cancel() {
+            closed = true;
+            leave();
+          },
+        },
+        new ByteLengthQueuingStrategy({ highWaterMark: 1024 * 1024 }),
+      ),
+  );
+}
+
+/** HTTP で流しているライブと追っかけの応答の数 (`counted`・`watchingNow`) */
+let httpStreams = 0;
+
+/**
+ * HTTP の応答を、中のストリームが終わるか応答を閉じるまで `httpStreams` に数える。読まれた分だけ中から読む (`highWaterMark` 0) ので、
+ * 中のストリームの溜まり方 (`sessionStream` の `hold`・閉じる量、`followFile` の待ち) は変わらない。
+ *
+ * 中のストリームが閉じても、残りを相手が読み切るまでは `reader.closed` が決まらない。読まずに止まっている相手のために、
+ * 中を作る側が終えた時点で `ended` を呼ぶ。エラーは `reader.closed` がすぐ失敗するので、そこで外す
+ */
+function counted(
+  open: (ended: () => void) => ReadableStream<Uint8Array>,
+): ReadableStream<Uint8Array> {
+  let counting = true;
+  httpStreams++;
+  const end = () => {
+    if (!counting) return;
+    counting = false;
+    httpStreams--;
+  };
+  const reader = open(end).getReader();
+  reader.closed.then(end, end);
   return new ReadableStream<Uint8Array>(
     {
-      start(controller) {
-        const close = () => {
-          closed = true;
-          leave();
-          controller.close();
-        };
-        viewer.connection = {
-          send(kind, _pts, payload) {
-            if (closed) return;
-            if (
-              kind === CHANNEL.videoInit ||
-              kind === CHANNEL.videoMedia ||
-              kind === CHANNEL.rawTs
-            ) {
-              if ((controller.desiredSize ?? 0) < -LIVE_STREAM_BACKLOG)
-                return close();
-              controller.enqueue(payload);
-              return;
-            }
-            if (kind !== CHANNEL.control) return;
-            const notice = JSON.parse(
-              new TextDecoder().decode(payload),
-            ) as Notice;
-            // 外された (`lost`)・作り直す (`restart`) ときも閉じる。リクエストし直すのは観ている側 (テレビのアプリは閉じたらリクエストし直す)
-            if (
-              notice.type === "error" ||
-              notice.type === "ended" ||
-              notice.type === "lost" ||
-              notice.type === "restart"
-            )
-              close();
-          },
-        };
-        session = open(
-          viewer,
-          () => (controller.desiredSize ?? 0) < -CHASE_STREAM_HOLD,
-        );
-        if (closed) leave();
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) controller.close();
+          else controller.enqueue(value);
+        } catch (error) {
+          controller.error(error);
+        }
       },
-      cancel() {
-        closed = true;
-        leave();
+      cancel(reason) {
+        end();
+        return reader.cancel(reason);
       },
     },
-    new ByteLengthQueuingStrategy({ highWaterMark: 1024 * 1024 }),
+    { highWaterMark: 0 },
   );
+}
+
+/**
+ * **ライブ視聴か追っかけを観ている人がいるか。** 画面の WebSocket と、テレビのアプリの HTTP のライブ・追っかけ (`counted`)。
+ * 先回りして開いておくだけのセッション (`warm`) と、脇から字幕・データ放送だけを受ける応答は数えない。
+ * 保存先の切り替えは、これが偽になるまで再起動を待つ (`storage-move.waitingFor`)
+ */
+export function watchingNow(): boolean {
+  return openConnections().size > 0 || httpStreams > 0;
 }
 
 /**

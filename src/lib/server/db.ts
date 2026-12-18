@@ -125,10 +125,10 @@ export function orm() {
  *
  * bun の `.run()` は行数を返しているのに、drizzle の型の上では void になる。
  * 1 行なら `.returning()` で足りるが、まとめて消す/直すところで全行を返させるのは
- * 無駄なので、組み立てた SQL を素の接続で流して行数を取る。
+ * 無駄なので、組み立てた SQL を素の接続で実行して行数を取る。
  *
  * 接続は `orm()` と同じ 1 本なので、drizzle のトランザクションの中から呼んでも
- * その中で流れる (epg.ts の syncServices → clearBelongings がそれ)
+ * その中で実行される (epg.ts の syncServices → clearBelongings)
  */
 export function affected(query: {
   toSQL(): { sql: string; params: unknown[] };

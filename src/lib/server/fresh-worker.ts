@@ -6,8 +6,8 @@
  * 判断する。静的ファイルは adapter が `Bun.serve` の `routes` で渡す (`fetch` を通らない) ので、
  * `/service-worker.js` の route だけを包む (`server.js`)。
  *
- * adapter が渡す route の形は、関数・`Response`・メソッドごとのオブジェクト (値は関数か `Response`)。
- * adapter-bun 1.0 の静的ファイルは `{ GET: 関数 }` だが、どの形でも `no-cache` が付くようにする。
+ * adapter が渡す route の形式は、関数・`Response`・メソッドごとのオブジェクト (値は関数か `Response`)。
+ * adapter-bun 1.0 の静的ファイルは `{ GET: 関数 }` だが、どの形式でも `no-cache` が付くようにする。
  * ほかのファイルの route には触らない。
  */
 

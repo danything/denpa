@@ -9,14 +9,14 @@ import {
 } from "node:fs";
 import { dirname, posix, win32 } from "node:path";
 
-/** 絶対パスか。Windows の書き方 (`E:\denpa`・UNC) はどの OS でも絶対パスとして読む (テストを Linux で流すため) */
-const absolute = (path: string) =>
-  posix.isAbsolute(path) || win32.isAbsolute(path);
-
 /**
  * `library.json` (設定から選んだ録画の保存先) の読み書き。`config.ts` からも読むので、`config` を読まない
  * (`storage.ts` が `config` を読むため、ここに置かないと import が循環する)
  */
+
+/** 絶対パスか。Windows の書き方 (`E:\denpa`・UNC) はどの OS でも絶対パスとして読む (テストを Linux で流すため) */
+const absolute = (path: string) =>
+  posix.isAbsolute(path) || win32.isAbsolute(path);
 
 /** 移している途中の記録 (`storage-move.ts`) */
 export interface LibraryMove {
@@ -45,12 +45,12 @@ export interface LibraryFile {
 
 const ID = /^[0-9a-f]{32}$/;
 
-/** 目印ファイルの `id` の形か */
+/** 目印ファイルの `id` の形式か */
 export function isLibraryId(value: unknown): value is string {
   return typeof value === "string" && ID.test(value);
 }
 
-/** `library.json` を読む OS か (`auth.warnIfProxyHidden` と同じ見分け方) */
+/** `library.json` を読む OS か (`auth.warnIfProxyHidden` も同じ OS を見分けるのに使う) */
 export function selectable(platform: string = process.platform): boolean {
   return (
     platform === "win32" || platform === "darwin" || platform === "android"
@@ -127,15 +127,15 @@ export function readLibraryFile(file: string): LibraryFile | null {
   return out;
 }
 
-/**
- * 書く。隣に書いて fsync してから rename で置き換え、フォルダも fsync する (途中で電源が落ちても、前のものか新しいもののどちらかが残る)。
- * Windows ではフォルダを開いて fsync できないので、フォルダの fsync は省く
- */
+/** 書く (`writeJsonFile`) */
 export function writeLibraryFile(file: string, value: LibraryFile): void {
   writeJsonFile(file, value);
 }
 
-/** JSON を `writeLibraryFile` と同じ書き方 (隣に書いて fsync してから rename) で書く */
+/**
+ * JSON を書く。隣に書いて fsync してから rename で置き換え、フォルダも fsync する (途中で電源が落ちても、前のものか新しいもののどちらかが残る)。
+ * Windows ではフォルダの fsync を省く (`syncDir`)
+ */
 export function writeJsonFile(file: string, value: unknown): void {
   const temporary = `${file}.writing`;
   const fd = openSync(temporary, "w");

@@ -154,8 +154,8 @@ function maskHost(host: string): string {
   return MASK.host;
 }
 
-/** 正規表現で使える形に (`known` の値をそのまま探す) */
-function escapeRegExp(text: string): string {
+/** 正規表現の中で文字どおりに探す形にする (`known` の値・`hwenc` の glob・`files` のサイドカーの接尾辞) */
+export function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 

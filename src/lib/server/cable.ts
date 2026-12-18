@@ -77,6 +77,7 @@ export function cableChannelOf(hertz: number): string | null {
       return `${prefix}${min + index}`;
   }
   for (let channel = SHIFTED.min; channel <= SHIFTED.max; channel++) {
+    // 格子の中心は `BANDS` の QC23〜63 の行と同じ
     const center = 225_000 + 6_000 * (channel - 23) + SHIFTED.shift;
     if (Math.abs(center - khz) <= TOLERANCE_KHZ)
       return `${SHIFTED.prefix}${channel}`;

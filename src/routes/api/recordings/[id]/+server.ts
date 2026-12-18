@@ -18,7 +18,7 @@ import type { RequestHandler } from "./$types";
  * `durationMs` は一覧 (`GET api/recordings`) と同じもの。テレビのアプリの追っかけは、ストリームが終わったときに
  * これで「録り終えて最後まで観たか」を確かめる (一覧を丸ごと取り直さずに済む)。
  * `jikkyo` は実況のチャンネルと、元の TS の先頭と録画の終わりの放送時刻 (`{ channel, head, end }`。`server/jikkyo.ts`)。
- * 世帯の設定がオフ・実況の無い局は null。コメントは端末が過去ログ API から直接取得する
+ * 世帯の設定がオフ・実況の無い局は null。コメントは端末が `GET /api/jikkyo/kakolog` で取得する (denpa のサーバが denpa-hub から受ける)
  */
 export const GET: RequestHandler = ({ params }) => {
   const recording = recordingOr404(params.id);

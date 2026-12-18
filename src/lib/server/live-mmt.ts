@@ -26,7 +26,7 @@ const NTP_TO_UNIX_MS = 2_208_988_800_000;
 export interface MmtOut {
   /** 1 局に絞った TLV のバイト列 (HTTP の raw へ。何も残らなければ空) */
   tlv: Uint8Array;
-  /** 詰め替えた fMP4 (init と media)。`Fmp4Splitter` が出すものと同じ形 */
+  /** 詰め替えた fMP4 (init と media)。`Fmp4Splitter` が出すものと同じ形式 */
   segments: Fmp4Segment[];
   /** 字幕の文字の配置。`at` は fMP4 の時刻 (ミリ秒。時刻 0 からのずれ) */
   captions: { at: number; page: CaptionPage }[];

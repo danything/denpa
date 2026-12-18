@@ -36,7 +36,7 @@ export class Stopped extends Error {
  * 置く処理は 1 本ずつ順に流すので (`recorder.placeRecorded`)、1 本が止まるとあとの録画も置けなくなる。
  * fsync と close には付けない。遅いディスクでは fsync が長くかかり、close も書き残しの fsync を待つことがあるので、付けると毎回失敗する
  */
-export const STALL_MS = 2 * 60_000;
+const STALL_MS = 2 * 60_000;
 
 /** 読み書きが `STALL_MS` のうちに終わらなかった */
 class StallError extends Error {}

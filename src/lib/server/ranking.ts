@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 
 import { and, desc, eq, gt, inArray, lte, not } from "drizzle-orm";
 
-import { config, userAgent } from "./config";
+import { config, HUB_TIMEOUT, userAgent } from "./config";
 import { now, orm } from "./db";
 import { typeRank } from "./epg";
 import {
@@ -30,6 +30,7 @@ import {
   ENDED_MARGIN,
   endedRows,
   forgetWatched,
+  type Kind,
   kindsOf,
   settleEnded,
 } from "./ranking-watch";
@@ -47,7 +48,7 @@ import { programRows, withoutService } from "./search";
 import { store, stored } from "./settings";
 
 const HOUR = 60 * 60_000;
-/** 送る間隔。予約した時刻を 6 時間の幅でしかわからないようにする (docs/ranking.md「送る時刻」) */
+/** 送る間隔。予約した時刻を 6 時間の幅でしかわからないようにする (denpa-hub の docs/ranking.md「送る時刻」) */
 export const SEND_EVERY = 6 * HOUR;
 /** 毎回の送る時刻の揺らぎ (±)。全部の家が同じ時刻に送らないようにする */
 export const JITTER = 15 * 60_000;
@@ -65,8 +66,6 @@ const MAX_NAME = 120;
 const MAX_SERVICE_NAME = 40;
 /** 番組の長さの上限 (秒。hub と同じ) */
 const MAX_DURATION = 24 * 60 * 60;
-/** hub を待つ上限 (ms) */
-const HUB_TIMEOUT = 20_000;
 /** 送る時刻が来たかを見る間隔 (ms。runtime.ts が呼ぶ) */
 export const CHECK_EVERY = 60_000;
 
@@ -87,15 +86,9 @@ interface Vote extends AiringId {
   service_name: string;
   /** ジャンルの大分類 (ARIB の lv1) */
   genres: number[];
-  /** その放送をどうしたか。送り直すと hub は組を置き換える (docs/ranking.md「送る中身」) */
+  /** その放送をどうしたか。送り直すと hub は組を置き換える (denpa-hub の docs/ranking.md「送る中身」) */
   kinds: Kind[];
 }
-
-/**
- * 放送をどうしたか。`reserved` = 予約した (録画中・録り終えたあとも)。
- * `live`・`recorded`・`timeshift` (ライブで観た・録った・録画で観た) は放送が終わってから送る
- */
-type Kind = "reserved" | "live" | "recorded" | "timeshift";
 
 /** 送る放送 1 件と、控えに書く始まりと終わりの時刻 (unix ms) */
 export interface Candidate {
@@ -111,7 +104,7 @@ interface SentRow extends AiringId {
   digest: string;
 }
 
-export function keyOf(id: AiringId): string {
+function keyOf(id: AiringId): string {
   return `${id.network_id}:${id.service_id}:${id.event_id}`;
 }
 
@@ -123,7 +116,7 @@ export function isoJst(ms: number): string {
 }
 
 /** 前後の空白と制御文字を落とし、`max` 文字に切る (サロゲートペアを半分にしない) */
-export function clip(text: string, max: number): string {
+function clip(text: string, max: number): string {
   // eslint-disable-next-line no-control-regex
   let value = text.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
   if (value.length > max) {
@@ -243,7 +236,8 @@ export function plan(current: Candidate[], sent: SentRow[], at = now()): Plan {
   for (const row of sent) {
     if (currentKeys.has(keyOf(row))) continue;
     const id = idOf(row);
-    // 終わりを持たない行 (列を足す前) は、前のバージョンと同じく始まりで見る
+    // 終わりが 0 の行は v2.55.0 より前に送った控え。列を足したマイグレーション (0043) は既定の 0 のままで、
+    // 終わりを持っていないので埋められない。前のバージョンと同じく始まりで見る (始まりを過ぎれば控えから消える)
     if ((row.end_at > 0 ? row.end_at : row.start_at) <= at) drop.push(id);
     else if (remove.length < MAX_REMOVE) remove.push(id);
   }
@@ -602,7 +596,7 @@ export function decline(): Promise<void> {
 
 // ---- 順位を見る ----
 
-/** 受け取る順位の数。画面は先頭の 5 件を出し、「もっと見る」でここまで広げる (docs/ranking.md「出す件数」) */
+/** 受け取る順位の数。画面は先頭の 5 件を出し、「もっと見る」でここまで広げる (denpa-hub の docs/ranking.md「出す件数」) */
 export const VIEW_LIMIT = 50;
 /** 受け取った順位をためておく間。hub は順位を毎時 0 分に作り直す。手元の番組表との突き合わせは検索を開くたびにし直す */
 export const VIEW_FRESH = 10 * 60_000;

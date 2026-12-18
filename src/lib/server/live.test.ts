@@ -63,6 +63,7 @@ import {
   softwareEncodes,
   takeLight,
   videoArgs,
+  watchingNow,
   whyNotTuned,
 } from "./live";
 import { HLG_TO_SDR } from "./uhd";
@@ -816,6 +817,33 @@ describe("HTTP で流すところ (sessionStream)", () => {
       0n,
       new TextEncoder().encode(JSON.stringify(notice)),
     );
+    expect((await reader.read()).value).toEqual(new Uint8Array([1, 2, 3]));
+    expect((await reader.read()).done).toBe(true);
+  });
+
+  /** 保存先の切り替えが待つ (`storage-move.waitingFor`)。閉じた応答を数え続けると、いつまでも切り替わらない */
+  test("流し終えるか応答を閉じるまで、観ている人として数える (watchingNow)", async () => {
+    expect(watchingNow()).toBe(false);
+    let send:
+      ((kind: number, pts: bigint, payload: Uint8Array) => void) | null = null;
+    const ended = sessionStream((viewer) => {
+      send = viewer.connection.send as typeof send;
+      return null;
+    });
+    const cancelled = sessionStream(() => null);
+    expect(watchingNow()).toBe(true);
+    // 相手が読まずに止まっていても、流し終えた時点で外す (残りが読まれるのを待たない)
+    send!(CHANNEL.videoMedia, 0n, new Uint8Array([1, 2, 3]));
+    send!(
+      CHANNEL.control,
+      0n,
+      new TextEncoder().encode(JSON.stringify({ type: "ended" })),
+    );
+    expect(watchingNow()).toBe(true);
+    await cancelled.cancel();
+    expect(watchingNow()).toBe(false);
+    // 残りはそのまま読める
+    const reader = ended.getReader();
     expect((await reader.read()).value).toEqual(new Uint8Array([1, 2, 3]));
     expect((await reader.read()).done).toBe(true);
   });

@@ -332,6 +332,12 @@ export function settleEnded(at = now()): void {
   });
 }
 
+/**
+ * 放送をどうしたか。`reserved` = 予約した (録画中・録り終えたあとも)。
+ * `live`・`recorded`・`timeshift` (ライブで観た・録った・録画で観た) は放送が終わってから送る
+ */
+export type Kind = "reserved" | "live" | "recorded" | "timeshift";
+
 /** 終わった放送の行から、送る種類の組を決める。どれにも当たらなければ空 */
 export function kindsOf(row: {
   start_at: number;
@@ -340,9 +346,9 @@ export function kindsOf(row: {
   recorded: boolean;
   live_ms: number;
   timeshift_ms: number;
-}): ("reserved" | "live" | "recorded" | "timeshift")[] {
+}): Kind[] {
   const need = watchedEnough(row.end_at - row.start_at);
-  const kinds: ("reserved" | "live" | "recorded" | "timeshift")[] = [];
+  const kinds: Kind[] = [];
   if (row.reserved) kinds.push("reserved");
   if (row.live_ms >= need) kinds.push("live");
   if (row.recorded) kinds.push("recorded");

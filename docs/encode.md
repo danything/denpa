@@ -24,7 +24,7 @@ CM のチャプターも字幕トラックも付きません (どちらもエン
 
 **GPU が見えれば、起動時に自分で見つけて使います。** コンテナに `/dev/dri` を渡してあれば、
 `src/lib/server/hwenc.ts` が起動のたびに `HW_DEVICES` (既定 `/dev/dri/renderD*`) に当たるデバイスを全部見つけ、
-デバイスごとに VA-API で 3 つのコーデック (H.264 / H.265 / AV1) を 1 コマずつエンコードして確かめます。
+デバイスごとに VA-API で 3 つのコーデック (H.264 / H.265 / AV1) を試しにエンコードして確かめます。
 `ffmpeg -encoders` は「組み込んであるか」しか分からず、動くかは世代でも違う
 (Arc より前は AV1 のエンコードが無い) ためです。イメージの中身は `Dockerfile` の ffmpeg 段の説明にあります。
 
@@ -366,7 +366,7 @@ services:
       - /dev/dma_heap:/dev/dma_heap
 ```
 
-起動時に `/dev/mpp_service` が在れば、GPU (`renderD*`) とは別の行 (`mpp_service (Rockchip)`) で h264_rkmpp と hevc_rkmpp を 1 コマずつ試し、
+起動時に `/dev/mpp_service` が在れば、GPU (`renderD*`) とは別の行 (`mpp_service (Rockchip)`) で h264_rkmpp と hevc_rkmpp を試しにエンコードし、
 通れば設定の「エンコード」で H.264・H.265 のエンコーダに選べます (自動で使うのも、落ちたら次の方式・ソフトウェアへ倒れるのも GPU と同じ)。
 ライブとその場の変換 (H.264) も同じ印で MPP に載り、映像を出さずに終了したらソフトウェアに戻ります。
 
@@ -452,7 +452,7 @@ services:
   にその名前を、`denpa.resources.limits` に `nvidia.com/gpu: 1` を書きます
 
 起動時に `/dev/nvidia0`・`/dev/nvidia1` … が見えれば、GPU (`renderD*`) とは別の行 (`nvidia0 (NVIDIA)`) で 1 枚ごとに
-NVENC を 1 コマ試し、通れば設定の「エンコード」でエンコーダに選べます (自動で使うのも、落ちたら次の方式・ソフトウェアへ倒れるのも、
+NVENC を試しにエンコードし、通れば設定の「エンコード」でエンコーダに選べます (自動で使うのも、落ちたら次の方式・ソフトウェアへ倒れるのも、
 ライブとその場の変換が同じ印で載るのも GPU と同じ)。`HW_DEVICES` は変えていません。NVENC は GPU をデバイスファイルではなく
 番号 (`-gpu N`) で受けるので、探し方を分けています。番号はデバイスファイルの並びの位置です (コンテナに 2 枚目だけ渡すと、CUDA
 からは 0 番に見えるため)。並びと CUDA の番号を揃えるため、イメージは `CUDA_DEVICE_ORDER=PCI_BUS_ID` を置いています。
@@ -492,7 +492,7 @@ SVT-AV1 は Linux と同じくソースから組んで静的に繋ぎ、x265 (�
 **GPU は起動時に自分で見つけます。** 録画とライブにどれを使うかは、測った結果で選びます ([下](#エンコーダの選び方))。Windows には `/dev` のデバイスファイルが無く、
 GPU の一覧を ffmpeg に問い合わせる方法も無いので、`hwenc.probeWindows` が番号を順に試します。
 
-- NVENC は `-gpu 0` から順に、H.264 を 1 コマエンコードして確かめます。落ちた番号で止め、通った番号は AV1・H.265 も試して `nvidia0 (NVIDIA)` のような行にします
+- NVENC は `-gpu 0` から順に、H.264 を試しにエンコードして確かめます。落ちた番号で止め、通った番号は AV1・H.265 も試して `nvidia0 (NVIDIA)` のような行にします
 - QSV は Direct3D 11 のアダプタの番号 0〜3 を順に (`qsv0 (Intel)`)、AMF も同じく (`amf0 (AMD)`)。Intel でも AMD でもない
   アダプタ (NVIDIA・ソフトウェア) が先頭にあるので、落ちても 3 番まで試します
 - **QSV・AMF は、無いアダプタの番号を行にしません** (`hwenc.missingAdapter`)。FFmpeg は番号のアダプタを `EnumAdapters` で取れないと、
@@ -577,7 +577,7 @@ VideoToolbox は macOS の一部なので、配布物には何も足さず、ffm
 x265 は入れていないので、ライブとその場の変換の H.265 は VideoToolbox で出せるときだけです。
 
 **使えるかは起動時に自分で確かめます。** 録画とライブにどれを使うかは、測った結果で選びます ([下](#エンコーダの選び方))。ハードウェアのエンコーダ (Apple Silicon のメディアエンジン、Intel の Mac は Intel の GPU か T2) は
-VideoToolbox が選ぶので、番号もデバイスファイルもありません。`hwenc.probeMac` が H.265 と H.264 を 1 コマずつ試し、
+VideoToolbox が選ぶので、番号もデバイスファイルもありません。`hwenc.probeMac` が H.265 と H.264 を試しにエンコードし、
 通ったものを `videotoolbox (Apple)` の 1 行にします。
 
 - **ハードウェアでだけエンコードします。** `-allow_sw` を渡さないので、FFmpeg の videotoolboxenc.c はハードウェアのエンコーダを求め
@@ -626,7 +626,7 @@ x265 は入れていないので、ライブとその場の変換の H.265 は M
 
 - アプリ (`Encoders.kt`) は、`MediaCodecList` のうち `isHardwareAccelerated` (API 29 から。アプリの minSdk は 29) のエンコーダを、`video/avc`・`video/hevc`・`video/av01` ごとに 1 つ選び、
   `MEDIACODEC_ENCODERS` (`h264=c2.qti.avc.encoder,hevc=c2.qti.hevc.encoder` の形) で渡します。並びは端末が勧める順で、先のものを選びます。別名 (`isAlias`) は外します
-- denpa (`hwenc.probeAndroid`) は、名前のあるコーデックだけを `-codec_name` でその名前を指定して 1 コマ試し、通ったものを `mediacodec (Android)` の 1 行にします。
+- denpa (`hwenc.probeAndroid`) は、名前のあるコーデックだけを `-codec_name` でその名前を指定して試しにエンコードし、通ったものを `mediacodec (Android)` の 1 行にします。
   名前が 1 つも無いか、どれも落ちれば行は 0 になり、ソフトウェアでエンコードします (設定の「エンコード」にそう出ます)
 - 使えたら、Linux と同じく設定の「録画」の「エンコード」で録画とライブを別々に選べます ([上](#ライブは別に選んだエンコーダで-gpu-に載る))
 - `-ndk_codec 1` で NDK の AMediaCodec を使います。フレームは CPU で作った nv12 で渡します (MediaCodec の `COLOR_FormatYUV420SemiPlanar`)。
@@ -680,7 +680,7 @@ services:
       - /dev/video11:/dev/video11
 ```
 
-起動時に `/dev/video*` が 1 つでもあれば、H.265 と H.264 を 1 コマずつ試し、通ったものを `v4l2m2m (V4L2)` の 1 行にします。
+起動時に `/dev/video*` が 1 つでもあれば、H.265 と H.264 を試しにエンコードし、通ったものを `v4l2m2m (V4L2)` の 1 行にします。
 通れば設定の「エンコード」で H.264・H.265 のエンコーダに選べます (自動で使うのも、落ちたら次の方式・ソフトウェアへ倒れるのも GPU と同じ)。
 どれも通らなければ行を作りません。カメラやキャプチャのように、エンコーダでない `/dev/video*` しか無い機械はよくあるためです。
 
@@ -1465,7 +1465,7 @@ Raspberry Pi 5 のような非力な機材でもライブの変換が CPU を先
   予算は、使えるメモリの半分から、その場の変換 2 本ぶん・測っている ffmpeg 1 本ぶん・段 0 を変換しているライブのぶんを引いた残りです (`encode-room.recordBudget`)
 - 録画のエンコードを 1 本終えて、その `-benchmark` の maxrss を覚えるまでは、2 本までにします。動いている間の VmHWM は始めたばかりだとピークに届いていないためです
 - 前の起動がエンコードの途中で終了したら (正常に止まった印 `clean-stop` が無く、待ち行列に戻したジョブがある)、戻したジョブの数 − 1 (2 本まで) にします。
-  1 本エンコードし終えたら外します (`encode-memory.noteBoot`)
+  1 本エンコードし終えたら外します (`encode-memory.noteBoot`・`noteJobDone`)
 - `ENCODE_CONCURRENCY` を書けば、最後にその本数以下にします (下限の 2 本より優先)。ほかのソフトに CPU を残したいときに使います
 - 4K の局の録画は、同時に 2 本までにします。4K のジョブの値を覚えるまでは、メモリを 1080p の 4 倍で見積もります (4K の局は測らないため)
 

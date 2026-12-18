@@ -76,7 +76,7 @@ export function viewingOptions(
 }
 
 /** リクエストの URL の名前が家の中か (`#lib/host.ts` の `indoorHost`。世帯の設定の「家の中の名前」も見る) */
-export function indoorOf(url: URL): boolean {
+function indoorOf(url: URL): boolean {
   return indoorHost(url.hostname, settings().indoorHosts);
 }
 

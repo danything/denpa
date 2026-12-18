@@ -52,7 +52,7 @@ export interface StallWatch {
 }
 
 /**
- * 見張りを始める。`STALL_MS` のあいだ出力が増えなければ `onStall` を 1 回呼ぶ (呼ぶ側が ffmpeg を止める)。
+ * 監視を始める。`STALL_MS` のあいだ出力が増えなければ `onStall` を 1 回呼ぶ (呼ぶ側が ffmpeg を止める)。
  * 待つ長さは ffmpeg を起こしたときから数える (最初の行が来ないまま固まったときも止める)
  */
 export function stallWatch(

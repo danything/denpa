@@ -13,9 +13,8 @@ import { cut, type LogLevel, type LogLine, stamp } from "../issue-report";
  * - **写しはメモリだけ。** ファイルにも DB にも書かない。再起動すれば消える
  * - 1 行は `util.format` で `console` と同じ字にする (`%s` やオブジェクトの中身も同じに出る)
  *
- * 包むのは 1 回だけ。`hooks.server.ts` の先頭で読む (起動のログから写す。`server.js` がアプリを読む前に
- * 出す行 (環境変数の警告など) は写らない)。開発中にもう一度
- * 読まれても、置き場は `globalThis` の 1 つを共有する
+ * 包むのは 1 回だけ。`hooks.server.ts` の先頭で読み、起動のログから写す。`server.js` がアプリを読む前に出す行
+ * (環境変数の警告など) は写らない。開発中にもう一度読まれても、置き場は `globalThis` の 1 つを共有する
  */
 
 /** 持つ行数 */

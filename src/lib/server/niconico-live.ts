@@ -24,8 +24,8 @@
 import { isOperatorCommand, type PostStyle, readMail } from "../jikkyo/command";
 import type { Comment } from "../jikkyo/comments";
 import { POST_GAP, type PostResult, REPLY_WAIT, vpos } from "../jikkyo/post";
-import { config, userAgent } from "./config";
-import { accessToken, HUB_TIMEOUT, linkState, renew } from "./niconico";
+import { config, HUB_TIMEOUT, userAgent } from "./config";
+import { accessToken, linkState, renew } from "./niconico";
 import type { OfficialChat } from "./niconico-messages";
 import { allowedHttp, allowedUrl, ViewReader } from "./niconico-view";
 

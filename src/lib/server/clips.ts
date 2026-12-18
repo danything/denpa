@@ -566,24 +566,46 @@ function sweepWork(work: string): void {
   }
 }
 
-/**
- * ffmpeg で重ねて AVIF を 2 枚書く。読めなければ (画像として壊れている) false。理由はログへ (番組名は出さない)
- */
-async function encode(
+/** ffmpeg を `args` で動かす。失敗したら `failure` と stderr の末尾をログへ出して false (番組名は出さない) */
+async function ffmpeg(args: string[], failure: string): Promise<boolean> {
+  const result = await run([config.ffmpeg, ...args], {
+    timeoutMs: CONVERT_TIMEOUT,
+    stderr: true,
+  });
+  if (result.code === 0) return true;
+  console.warn(
+    `[clips] ${failure} (code ${result.code}): ${result.stderr.trim().split("\n").slice(-3).join(" / ")}`,
+  );
+  return false;
+}
+
+/** ffmpeg で重ねて AVIF を 2 枚書く。読めなければ (画像として壊れている) false */
+function encode(
   input: string,
   layers: string[],
   full: string,
   small: string,
 ): Promise<boolean> {
-  const result = await run(
-    [config.ffmpeg, ...avifArgs(input, layers, full, small)],
-    { timeoutMs: CONVERT_TIMEOUT, stderr: true },
+  return ffmpeg(
+    avifArgs(input, layers, full, small),
+    "AVIF にできませんでした",
   );
-  if (result.code === 0) return true;
-  console.warn(
-    `[clips] AVIF にできませんでした (code ${result.code}): ${result.stderr.trim().split("\n").slice(-3).join(" / ")}`,
+}
+
+/** 作った AVIF の 2 枚を置き場へ移し、行に書く大きさを返す。`src` は大きさに数える元の画像のフォルダ (残さないなら null) */
+function placeAvif(
+  file: string,
+  full: string,
+  small: string,
+  src: string | null,
+): number {
+  renameSync(full, clipPath(file));
+  renameSync(small, clipPath(file, true));
+  return (
+    statSync(clipPath(file)).size +
+    statSync(clipPath(file, true)).size +
+    (src === null ? 0 : dirBytes(src))
   );
-  return false;
 }
 
 /** 作業の名前 (`.work/<時刻>-<乱数>`)。AVIF の 2 枚はこれに `.avif`・`-small.avif` を足した名前 */
@@ -612,17 +634,9 @@ export function readableArgs(inputs: string[]): string[] {
   ];
 }
 
-/** 画像として読めるか。読めなければ理由をログへ (番組名は出さない) */
-async function readable(inputs: string[]): Promise<boolean> {
-  const result = await run([config.ffmpeg, ...readableArgs(inputs)], {
-    timeoutMs: CONVERT_TIMEOUT,
-    stderr: true,
-  });
-  if (result.code === 0) return true;
-  console.warn(
-    `[clips] 画像を読めませんでした (code ${result.code}): ${result.stderr.trim().split("\n").slice(-3).join(" / ")}`,
-  );
-  return false;
+/** 画像として読めるか */
+function readable(inputs: string[]): Promise<boolean> {
+  return ffmpeg(readableArgs(inputs), "画像を読めませんでした");
 }
 
 /** AVIF を作っている切り抜き (ID → 作り終える Promise)。画像を返すときはこれを待つ (`clipReady`) */
@@ -667,21 +681,11 @@ async function buildImages(id: number): Promise<void> {
     // 作っている間に消された。ここからは await を挟まないので、もう消されない
     if (clipById(id) === undefined) return;
     if (!encoded) return;
-    renameSync(full, clipPath(clip.file));
-    renameSync(small, clipPath(clip.file, true));
     // 重ねの無いものは元を残さない (出し入れするものが無い)
     const keepSrc = Object.keys(clip.layers).length > 0;
+    const bytes = placeAvif(clip.file, full, small, keepSrc ? dir : null);
     if (!keepSrc) rmSync(dir, { recursive: true, force: true });
-    orm()
-      .update(clips)
-      .set({
-        bytes:
-          statSync(clipPath(clip.file)).size +
-          statSync(clipPath(clip.file, true)).size +
-          (keepSrc ? dirBytes(dir) : 0),
-      })
-      .where(eq(clips.id, id))
-      .run();
+    orm().update(clips).set({ bytes }).where(eq(clips.id, id)).run();
     emit("clips");
   } finally {
     rmSync(full, { force: true });
@@ -868,17 +872,13 @@ async function relayer(
       if (clipById(id) === undefined)
         throw new ClipError(404, "切り抜きが見つかりません");
       if (!encoded) throw new ClipError(500, "重ね直せませんでした");
-      renameSync(full, clipPath(clip.file));
-      renameSync(small, clipPath(clip.file, true));
+      const bytes = placeAvif(clip.file, full, small, dir);
       orm()
         .update(clips)
         .set({
           show_captions: next.captions === true,
           show_comments: next.comments === true,
-          bytes:
-            statSync(clipPath(clip.file)).size +
-            statSync(clipPath(clip.file, true)).size +
-            dirBytes(dir),
+          bytes,
         })
         .where(eq(clips.id, id))
         .run();

@@ -190,7 +190,7 @@ export type Miss =
  * 局やジャンルで落ちる番組にはそもそも作らせない。
  * 同じ番組に何本ものルールを当てるときは、呼ぶ側が作ったものを使い回せる。
  *
- * **当てるのはここ 1 つ。** 予約を立てる (`applyRules`)・下見 (`rule-preview.ts`。どちらも `matchRules`)・検索の
+ * **当てるのはここ 1 つ。** 予約を立てる (`applyRules` の `matchRules`)・下見 (`rule-preview.ts` の `matchedIndexes`)・検索の
  * 「これからの放送」(`search.ts`) はどれもここを通る (`matchesCompiled` はその真偽)
  */
 export function missOf(
@@ -393,7 +393,7 @@ export function coveringRule(
 }
 
 /** 人が取り消した放送に、番組が当たるか */
-export interface Declined {
+interface Declined {
   /** 当たる取り消しのうち、いちばん新しいものの時刻 (`reservations.decided_at`)。当たらなければ null */
   at(
     program: Pick<Program, "name" | "start_at"> & { channel: string },
@@ -606,21 +606,14 @@ function seriesEpisodes(list: readonly Described[]): Taken {
   for (const { name } of list)
     for (const each of [name, toHalfWidth(name)])
       for (const series of seriesNames(each)) names.add(series);
-  const taken: Taken = [];
-  // SQLite の引数の数には上限がある。シリーズ名は多くても数百なので、刻んで引く
-  const all = [...names];
-  for (let i = 0; i < all.length; i += 500) {
-    const chunk = all.slice(i, i + 500);
-    taken.push(
-      ...takenOf(
-        recordedRows(
-          inArray(recordings.series, chunk),
-          inArray(deletedRecordings.series, chunk),
-        ),
+  return chunked([...names], (part) =>
+    takenOf(
+      recordedRows(
+        inArray(recordings.series, part),
+        inArray(deletedRecordings.series, part),
       ),
-    );
-  }
-  return taken;
+    ),
+  );
 }
 
 /**
@@ -1009,7 +1002,7 @@ export function matchRules(
  * 番組ごとの、人が決めた予約 (取り消し・手動予約と、ルールが人の決定から引き取った予約)。
  * `kind` は引き取ったものなら引き取る前の形
  */
-export interface Decision {
+interface Decision {
   id: number;
   program_id: number;
   state: string;
@@ -1020,7 +1013,7 @@ export interface Decision {
 }
 
 /** いまルールが立てている予約。手動と、録り始めたものは入らない */
-export interface HeldReservation {
+interface HeldReservation {
   id: number;
   program_id: number;
   rule_id: number | null;
@@ -1032,7 +1025,7 @@ export interface HeldReservation {
 }
 
 /** 番組の予約の行 (状態を問わない)。同じ番組に行は 1 つ (`program_id` が一意) */
-export interface ExistingRow {
+interface ExistingRow {
   id: number;
   state: string;
   manual: boolean;
@@ -1040,7 +1033,7 @@ export interface ExistingRow {
 }
 
 /** 当て直しが DB から読む、ルールと番組のほかのもの ({@link loadPlanState}) */
-export interface PlanState {
+interface PlanState {
   declined: Declined;
   decisions: ReadonlyMap<number, Decision>;
   held: readonly HeldReservation[];
@@ -1051,14 +1044,11 @@ export interface PlanState {
   manualKeys: ReadonlySet<string>;
 }
 
-/** SQLite の引数の数には上限があるので、刻んで引く */
-function chunked<T>(
-  ids: readonly number[],
-  read: (part: number[]) => T[],
-): T[] {
+/** SQLite の引数の数には上限があるので、500 個ずつ刻んで引く */
+function chunked<K, T>(keys: readonly K[], read: (part: K[]) => T[]): T[] {
   const out: T[] = [];
-  for (let i = 0; i < ids.length; i += 500)
-    out.push(...read(ids.slice(i, i + 500)));
+  for (let i = 0; i < keys.length; i += 500)
+    out.push(...read(keys.slice(i, i + 500)));
   return out;
 }
 
@@ -1203,10 +1193,10 @@ export function loadPlanState(at: number): PlanState {
  * - `blocked` ほかの行があって立たない (システムの取り消し、前に保存したルールと手動予約、録り逃しなど)。
  *   INSERT OR IGNORE が何もしない行
  */
-export type PlanAction = "create" | "claim" | "own" | "blocked";
+type PlanAction = "create" | "claim" | "own" | "blocked";
 
 /** 番組を受け持つルール */
-export interface Wanted {
+interface Wanted {
   rule: Rule;
   program: PlanProgram;
   /** 当たったルール (人の決定で並べ直したあと) */
@@ -1219,7 +1209,7 @@ export interface Wanted {
  * `declined` は取り消しより前に保存したルールしか当たらない、`simulcast` は同じ放送のほかの枝番 (本チャンネルか予約のあるほう) を録る、
  * `same-broadcast` は同じ放送のほかの枝番に手動予約がある。ほかは同じ回・前の回 (`episode.firstAirings` / `earlierAirings`)
  */
-export type PlanSkip =
+type PlanSkip =
   | { kind: "declined" | "simulcast" | "same-broadcast" }
   | Skip<PlanProgram & Airing>;
 
@@ -1239,7 +1229,7 @@ export type Fate =
   | { kind: "drop" };
 
 /** 当て直しの答え ({@link planRules}) */
-export interface RulePlan {
+interface RulePlan {
   /** 番組 ID → 受け持つルール */
   wanted: Map<number, Wanted>;
   /** 番組 ID → 当たったのに受け持つルールが無い理由 */

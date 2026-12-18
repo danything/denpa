@@ -322,7 +322,7 @@ interface EncodedFile {
 interface TsFile {
   path: string;
   size: number;
-  /** 入れ物の始まり (90kHz。`ts/seek.ts` の `tsHead`) */
+  /** 入れ物の始まり (90 kHz。`ts/seek.ts` の `tsHead`) */
   head: number;
   /** 先頭から最後の映像 (映像が無ければ音声) の PES まで (秒)。読めなければ null */
   duration: number | null;
@@ -808,7 +808,7 @@ export function presented(pts: number): number {
  *     70 秒        +0.56〜+0.57 秒             -0.09 秒
  *
  * 3 本とも同じ (差は 1 コマ未満)。一周をまたぐところも隙間なく続いた。`-copyts` を付けずに
- * `-output_ts_offset <物差しの時刻>` だけにすると、映像も音声も 65ms ずれた (流し込んだ位置で変わる)
+ * `-output_ts_offset <物差しの時刻>` だけにすると、映像も音声も 65 ms ずれた (流し込んだ位置で変わる)
  */
 export function tsOffset(pts: number, at: number): number {
   return at - presented(pts);

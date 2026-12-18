@@ -25,6 +25,7 @@ import { now, orm } from "./db";
 import { emit } from "./events";
 import { retireMissing } from "./files";
 import type { LibraryCleanup, LibraryFile, LibraryMove } from "./library-file";
+import { watchingNow } from "./live";
 import { status as migrateStatus } from "./migrate";
 import { activeRecordingIds, placingRecordings } from "./recorder";
 import { captionIndex, encodeJobs, recordings, reservations } from "./schema";
@@ -60,7 +61,6 @@ import { fat32Message, freeAndTotal } from "./storage-volumes";
 import { probe, storageState } from "./storage-watch";
 import { busy as transferBusy, restartSoon } from "./transfer";
 import { running as importRunning } from "./ts-import";
-import { openConnections } from "./ws";
 
 /**
  * 保存先を移す (設定の「録画」にある「保存先」の「変更」)。
@@ -245,8 +245,9 @@ function partials(dir: string): string[] {
 }
 
 /**
- * `dir` の下の空のフォルダを消す (`dir` そのものは残す)。OS が作るファイル (`.DS_Store` など) は無いものとして一緒に消す。
- * @returns `dir` が空になったか
+ * `dir` の下の空のフォルダを消す。`dir` そのものは `top` なら残し、そうでなければ空のときに消す。
+ * OS が作るファイル (`.DS_Store` など) は無いものとして一緒に消す。
+ * @returns `dir` が空になったか (消したときも true)
  */
 function pruneEmpty(dir: string, top = true): boolean {
   let list: Dirent[];
@@ -632,7 +633,7 @@ export function waitingFor(at: number = Date.now()): string | null {
     .where(eq(encodeJobs.state, "running"))
     .get();
   if (encoding !== undefined) labels.push("エンコード");
-  if (openConnections().size > 0) labels.push("ライブ視聴");
+  if (watchingNow()) labels.push("ライブ視聴・追っかけ");
   if (clipsBusy()) labels.push("切り抜き");
   if (migrateStatus().state === "running") labels.push("引き継ぎ");
   if (importRunning()) labels.push("録画ファイルの取り込み");
@@ -709,7 +710,7 @@ export function startMove(check: StorageCheck): string | null {
   const missing = missingParent(to);
   if (missing !== null) return missing;
   const id = newId();
-  const file = currentFile() ?? {};
+  const file = before ?? {};
   // 先に library.json へ書き、そのあとで目印ファイルを書く。目印ファイルだけが記録されずに残らないため
   saveFile({ ...file, move: { to, id, state: "copying", reason: null } });
   removeList();
@@ -775,16 +776,8 @@ function discardMoved(move: LibraryMove): void {
   }
   for (const path of partials(move.to)) rmSync(path, { force: true });
   rmSync(join(move.to, markerName(move.id)), { force: true });
-  const empty = pruneEmpty(move.to);
-  // 作った保存先のフォルダも消す。最初の場所はフォルダだけ残す
-  if (empty && !toFirst(move.to)) {
-    try {
-      for (const name of readdirSync(move.to)) rmSync(join(move.to, name));
-      rmdirSync(move.to);
-    } catch {
-      // 消せなければ残す
-    }
-  }
+  // 作った保存先のフォルダも空なら消す (消せなければ残す)。最初の場所はフォルダだけ残す
+  pruneEmpty(move.to, toFirst(move.to));
 }
 
 /**
@@ -1458,14 +1451,13 @@ async function confirmOrRevert(
   libraryId: string,
   cleanup: LibraryCleanup,
 ): Promise<boolean> {
-  const library = { id: libraryId };
   try {
     // UNC の前の保存先は、ここで確かめた結果を周の初めの確認 (`fromCheck`) に使う
     await probePrevious(cleanup.from, cleanup.fromId);
     await syncPass({
       from: cleanup.from,
       to: config.encodedDir,
-      id: library.id,
+      id: libraryId,
       fromCheck: () =>
         previousReachable(cleanup.from, cleanup.fromId)
           ? null
@@ -1484,7 +1476,7 @@ async function confirmOrRevert(
     console.warn(
       `[storage] 保存先の切り替えを確定しません: ${reason}。前の保存先に戻して再起動します`,
     );
-    revert(file, library.id, cleanup, reason);
+    revert(file, libraryId, cleanup, reason);
     return false;
   }
   const { move: _, ...rest } = file;
