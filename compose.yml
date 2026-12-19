@@ -71,7 +71,6 @@ services:
       context: .
       target: test
     profiles: ["test"]
-    command: bun run test:e2e
     environment:
       TZ: Asia/Tokyo
       CI: "1"

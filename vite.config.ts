@@ -158,17 +158,4 @@ export default defineConfig(({ command }) => ({
     // 動かすため、この設定は使われない)
     allowedHosts: true,
   },
-  // bun:sqlite などの bun 組み込みモジュールは bundle させずランタイム解決に回す
-  // (vite が解決しようとして "failed to resolve" になるため)
-  ssr: {
-    external: ["bun:sqlite", "bun:test"],
-  },
-  build: {
-    rollupOptions: {
-      external: [/^bun:/],
-    },
-  },
-  optimizeDeps: {
-    exclude: ["bun:sqlite"],
-  },
 }));

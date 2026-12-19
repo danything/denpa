@@ -722,8 +722,6 @@ async function driver() {
       const response = await fetch(`${at}${path}`, {
         method,
         headers: { "Content-Type": "application/json" },
-        // bun lint (1.5.0) は method が変数でも GET と見て止める。GET のときは body を渡さない (undefined)
-        // oxlint-disable-next-line unicorn/no-invalid-fetch-options
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const json = await response.json();

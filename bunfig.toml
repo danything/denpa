@@ -1,16 +1,14 @@
-# 整形 (`bun fmt`。`package.json` の format・lint から呼ぶ)。書き方は既定のまま、外すものだけ
+# bun fmt で整形しないもの
 [fmt]
-# import を並べ替える (副作用だけの import は順を変えない)
-sortImports = true
 ignorePatterns = [
-  # Helm のテンプレートは Go のテンプレートで、YAML として読めない
+  # Go のテンプレートで YAML として読めない
   "charts/*/templates/",
-  # drizzle-kit が出すマイグレーション (SQL と snapshot の JSON)。手では触らない
+  # drizzle-kit が出すもの
   "drizzle/",
-  # 文書サイトの公開物 (Search Console の確認用の HTML。Google が決めた中身のまま置く)
+  # Search Console の確認用 (Google が決めた中身のまま)
   "site/public/",
   # 区点と突き合わせる表
   "packages/arib/src/b24-tables.ts",
-  # SOPS が書くファイル (sops edit のたびにインデント 4 で書き直す)
+  # SOPS が書き直す
   "deploy/*.sops.yaml",
 ]

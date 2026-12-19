@@ -1722,7 +1722,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    * `<video>` は 2 つ置く。段を替えるときは、映していない側 (透明・消音) で次の観かたを用意してから入れ替える
    * (`prepareStep`)。`video` はいま映している側で、もう 1 つは用意している間だけ読み込む
    */
-  let videos = $state<(HTMLVideoElement | null)[]>([null, null]);
+  const videos = $state<(HTMLVideoElement | null)[]>([null, null]);
   /** いま映している側 (`videos` の何番目か) */
   let front = $state(0);
   const video = $derived(videos[front] ?? null);

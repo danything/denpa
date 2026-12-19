@@ -13,7 +13,7 @@ import type { TimingName } from "../src/lib/server/test-timing";
  * 予約も録画もルールも同じ表に入るため、2 つのテストが同時に動くと件数が合わない。
  *
  * ワーカーごとに**ポートも置き場も DB も別**にすれば、その制約が消えて素直に並べられる。
- * ファイル単位では今までどおり順番に流れる (`fullyParallel: false`) ので、
+ * ファイルの中は今までどおり順番に流れる (Playwright の既定) ので、
  * 1 つのファイルの中でテストが前のテストの結果を当てにしている書き方はそのまま通る。
  */
 
@@ -660,7 +660,6 @@ export const test = base.extend<
   /** ライブで MPEG-2 をデコードできる端末として開くか (`liveWithoutMpeg2`)。既定はできない */
   liveMpeg2: [false, { option: true }],
   stack: [
-    // oxlint-disable-next-line no-empty-pattern -- Playwright は分割代入でないと受け付けない
     async ({}, use, workerInfo) => {
       const { stack, shutdown } = await boot(workerInfo.workerIndex);
       workerStack = stack;

@@ -30,8 +30,6 @@ const BROWSER =
 
 export default defineConfig({
   testDir: "tests/e2e",
-  // 並ぶのはファイル単位。中は順番 (前のテストが作った予約や録画を次が当てにしている)
-  fullyParallel: false,
   workers: WORKERS,
   timeout: 120_000,
   expect: { timeout: 30_000 },

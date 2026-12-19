@@ -18,7 +18,6 @@ import { TEST_ROOT } from "../stack";
  *
  * 普段のスタックは要らないので、helpers の `test` (スタックを立てる) は使わない
  */
-// oxlint-disable-next-line no-empty-pattern -- Playwright は分割代入でないと受け付けない
 test("起動の途中に SIGTERM を受けても、起動を終えてから終了する", async ({}, info) => {
   const root = `${TEST_ROOT}/boot-signal-${info.workerIndex}`;
   rmSync(root, { recursive: true, force: true });

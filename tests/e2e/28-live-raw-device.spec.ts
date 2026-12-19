@@ -281,7 +281,7 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
   }) => {
     // worker へ描く先を渡せない端末 (OffscreenCanvas の無い古い Safari)
     await page.addInitScript(() => {
-      // oxlint-disable-next-line typescript/no-explicit-any -- 端末に無いことにする
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 端末に無いことにする
       delete (HTMLCanvasElement.prototype as any).transferControlToOffscreen;
     });
     await goto(page, "/live");

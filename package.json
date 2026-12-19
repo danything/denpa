@@ -25,13 +25,10 @@
   "scripts": {
     "dev": "bunx --bun vite dev",
     "build": "bunx --bun vite build",
-    "start": "bun ./server.js",
     "check": "svelte-kit sync && bun check --runExternalCode && bun check --runExternalCode -p src/service-worker && bun check -p packages/arib",
     "db:generate": "drizzle-kit generate",
-    "test": "bun run lint && bun run check && bun run test:unit && playwright test",
     "test:unit": "bun test --isolate src packages scripts",
     "test:conformance": "dotnet publish agent/Denpa.Agent/Denpa.Agent.csproj -c Release -r linux-x64 -o agent/publish && AGENT_CMD=\"$PWD/agent/publish/denpa-agent\" bun test agent/conformance.test.ts",
-    "test:e2e": "playwright test",
     "lint": "bun lint && bun fmt --check",
     "thanks": "bun scripts/thanks.ts",
     "format": "bun lint --fix && bun fmt"

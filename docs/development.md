@@ -19,7 +19,7 @@ docker compose run --rm unit bun run format # フォーマット適用
 docker compose run --rm unit bun run check  # 型 (bun check。.svelte は @sveltejs/ts-content-mapper で)
 ```
 
-リントは `bun lint` (`.oxlintrc.json` を読む。bun 1.5 から)、整形は `bun fmt` (`bunfig.toml` の `[fmt]`。bun 1.4.4 から)。
+リントは `bun lint` (設定は持たず Bun の既定の規則)、整形は `bun fmt` (`bunfig.toml` の `[fmt]` で外すものだけ)。
 `package.json` に `lint`・`check` の script があると `bun lint`・`bun check` はそれを先に呼ぶ (script の中では本体が動く)。
 `package.json` に `fmt` という名前の script は置かない (`bun fmt` はその script を先に呼ぶ)。
 
@@ -81,7 +81,7 @@ PR を出して自分でマージします。急ぐときは Actions から手�
 
 - 定期処理 (番組表の取得・局の取り込み・片付けなど) は止め、テストがボタンや API で走らせる。間隔と番組表を読む待ち時間は、
   テストだけが使う `DENPA_TEST_TIMING` で差し替える (`src/lib/server/test-timing.ts`。使う人向けの設定ではないので config.md には載せない)
-- ファイルの中は順番 (`fullyParallel: false`)。前のテストが作った予約や録画を次が当てにしてよい
+- ファイルの中は順番 (Playwright の既定)。前のテストが作った予約や録画を次が当てにしてよい
 - ファイルをまたいでは当てにできない。実体のある録画が要るテストは `recordOne()` で自分のぶんを録る
 - アプリは開発サーバではなく組んだもの (`bun run build` → `adapter-bun`) をワーカーの数だけ
   動かす。開発サーバを 4 つ立てるより軽く、本番と同じ出力を試せる
