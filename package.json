@@ -17,7 +17,7 @@
     "@typescript/native": "npm:typescript@7.1.2",
     "drizzle-kit": "0.31.11",
     "drizzle-orm": "^0.45.4",
-    "svelte": "^5.61.1",
+    "svelte": "^5.62.0",
     "unplugin-icons": "^24.0.1",
     "vite": "^8.4.4"
   },
