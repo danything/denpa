@@ -412,7 +412,9 @@ async function snapshot(from: string, to: string): Promise<void> {
         reject(new Error(`DB の写しを取れませんでした: ${event.message}`));
       // 終わりを知らせずに Worker が終了したとき (解決したあとの terminate では何も起きない)
       worker.addEventListener("close", () =>
-        reject(new Error("DB の写しを取れませんでした (Worker が終了しました)")),
+        reject(
+          new Error("DB の写しを取れませんでした (Worker が終了しました)"),
+        ),
       );
     });
   } finally {
