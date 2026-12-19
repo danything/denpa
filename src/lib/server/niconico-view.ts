@@ -171,6 +171,8 @@ export interface PastChats {
   start: boolean;
   /** 読めないセグメント・前をまとめたものがあり、途中で止めた (試し直せば読めることがある) */
   failed: boolean;
+  /** 全体の上限 (`PAST_DEADLINE`) を過ぎて止めた (試し直しても長さは同じなので、読めたところまでにする。`failed` は付けない) */
+  timedOut: boolean;
   /** 受けたメッセージのうち、読み取れなかったものの数 (形式が変わったかを見るため) */
   malformed: number;
 }
@@ -182,7 +184,7 @@ export interface PastChats {
  * - 新しいセグメントから古いほうへ読み、`from` まで届かなければ前をまとめたものを、いちばん古いコメントが `from` より前になるまで遡る。
  *   番組の始まりまで来たら止める。読めるのは view の番組 (その日の 4:00 から) の中だけ。読めた区間は、実際に読んだいちばん古いところから
  * - セグメントは 1 秒・2 秒あけて 3 回まで試す。読めないものがあれば、そこで止めて、読めた新しい側だけを `failed` を付けて返す
- * - 遡るのは、いちばん古いコメントが `from` より前になるまで。古いほうへ進まないまとまりが来たら止める。全体で `PAST_DEADLINE` を過ぎたら止める
+ * - 遡るのは、いちばん古いコメントが `from` より前になるまで。古いほうへ進まないまとまりが来たら止める。全体で `PAST_DEADLINE` を過ぎたら止める (`timedOut`)
  * - view を読めない・いちばん新しいセグメントから読めなければ null (呼ぶ側が試し直す)
  * - コメントは読んだ場で `readMessage` で読み (投稿者の ID は捨てる)、ID で重なりを除き、読めた区間の外は捨てる
  */
@@ -195,6 +197,7 @@ export async function readPast(
   signal?: AbortSignal,
 ): Promise<PastChats | null> {
   const deadline = deps.now() + PAST_DEADLINE;
+  let timedOut = false;
   const found = new Map<string, OfficialChat>();
   let malformed = 0;
   const collect = (message: Uint8Array): number | null => {
@@ -216,7 +219,11 @@ export async function readPast(
     read: (abort: AbortController) => Promise<number>,
   ): Promise<boolean> => {
     for (let i = 0; i < SEGMENT_TRIES; i++) {
-      if (signal?.aborted === true || deps.now() > deadline) return false;
+      if (signal?.aborted === true) return false;
+      if (deps.now() > deadline) {
+        timedOut = true;
+        return false;
+      }
       const abort = new AbortController();
       const stop = () => abort.abort();
       signal?.addEventListener("abort", stop);
@@ -289,7 +296,7 @@ export async function readPast(
       readDelimited(deps, seg.uri, abort, (m) => void collect(m), left),
     );
     if (!ok) {
-      failed = true;
+      failed = !timedOut;
       break;
     }
     low = Math.min(low, seg.from);
@@ -327,7 +334,7 @@ export async function readPast(
         return status;
       });
       if (!ok || got.body === null) {
-        failed = true;
+        failed = !timedOut;
         break;
       }
       let page;
@@ -354,7 +361,16 @@ export async function readPast(
   const chats = [...found.values()]
     .filter((c) => c.at >= coveredFrom && c.at < to)
     .sort((a, b) => a.at - b.at);
-  return { chats, from: coveredFrom, to, packed, start, failed, malformed };
+  return {
+    chats,
+    from: coveredFrom,
+    to,
+    packed,
+    start,
+    failed,
+    timedOut,
+    malformed,
+  };
 }
 
 /** 1 回の読み取りの結果 */

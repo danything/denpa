@@ -120,6 +120,7 @@ function fake(
           packed: 0,
           start: false,
           failed: false,
+          timedOut: false,
           malformed: 0,
         }
       );
@@ -153,6 +154,7 @@ function read(
     packed: 1,
     start: false,
     failed: false,
+    timedOut: false,
     malformed: 0,
   };
 }
@@ -381,6 +383,24 @@ describe("公式の段", () => {
     expect(r.next_at).toBe(f.clock.now);
   });
 
+  test("全体の上限を過ぎて止めたら読み直さず、読めたところまでを partial で書く", async () => {
+    addRecording(1);
+    scheduleJikkyoSave(1, FINISHED);
+    const cut = T + 10 * MIN;
+    const f = fake({
+      official: (_from, to) => ({
+        ...read(cut, to, [{ at: T + 20 * MIN, text: "途中から" }]),
+        timedOut: true,
+      }),
+    });
+    await advanceSave(row(1)!, f.deps);
+    const r = row(1)!;
+    expect(f.calls.official).toHaveLength(1);
+    expect(r.official).toBe("partial");
+    expect(r.official_from).toBe(cut);
+    expect(r.next_at).toBe(r.to_at + KAKOLOG_WAITS[0]!);
+  });
+
   test("1 件も読めなければ、読めた区間を書かずに none (過去ログの nicolive を残す)。読み取れないメッセージがあれば形式の警告を出す", async () => {
     addRecording(1);
     addRecording(2);
@@ -404,6 +424,25 @@ describe("公式の段", () => {
       expect(r.official_from).toBeNull();
       expect(r.official_to).toBeNull();
     }
+  });
+
+  test("読み取れないメッセージがあれば、公式のコメントは保存し、読めた区間は書かずに partial (過去ログの nicolive を残す)", async () => {
+    addRecording(1);
+    scheduleJikkyoSave(1, FINISHED);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const f = fake({
+      official: (from, to) => ({
+        ...read(from, to, [{ at: T + MIN, text: "公式" }]),
+        malformed: 2,
+      }),
+    });
+    await advanceSave(row(1)!, f.deps);
+    warn.mockRestore();
+    const r = row(1)!;
+    expect(r.official).toBe("partial");
+    expect(r.official_from).toBeNull();
+    expect(r.official_to).toBeNull();
+    expect(saved(1)).toEqual([{ at: T + MIN, text: "公式", src: "official" }]);
   });
 
   test("読んでいる間に録画を消したら書かず、行も捨てる", async () => {
@@ -481,6 +520,28 @@ describe("過去ログの段", () => {
       { at: T + 3 * MIN, text: "hub", src: "hub" },
     ]);
     expect(r.count).toBe(3);
+  });
+
+  test("保存した中身を戻せなければ、公式から読めた区間も無いものとして合わせる (nicolive を捨てない)", async () => {
+    await afterOfficial(
+      1,
+      read(T, T + 20 * MIN, [{ at: T + MIN, text: "公式" }]),
+    );
+    orm()
+      .update(jikkyoSaves)
+      .set({ data: Buffer.from([1, 2, 3]) })
+      .where(eq(jikkyoSaves.recording_id, 1))
+      .run();
+    const f = fake({
+      kakolog: () => ({
+        comments: [{ at: T + 2 * MIN, text: "取り込み", src: "nicolive" }],
+        complete: true,
+      }),
+    });
+    await advanceSave(row(1)!, f.deps);
+    expect(saved(1)).toEqual([
+      { at: T + 2 * MIN, text: "取り込み", src: "nicolive" },
+    ]);
   });
 
   test("長い録画は 6 時間ごとに分けて取る", async () => {

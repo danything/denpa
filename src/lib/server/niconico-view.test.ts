@@ -213,7 +213,7 @@ describe("過去のコメントを遡って読む", () => {
     }
   });
 
-  test(`全体で ${PAST_DEADLINE / 60_000} 分を過ぎたら、読めたところまでにする`, async () => {
+  test(`全体で ${PAST_DEADLINE / 60_000} 分を過ぎたら、読めたところまでにする (timedOut。failed は付けない)`, async () => {
     const h = harness(standard());
     let now = T + 60_000;
     h.deps.now = () => now;
@@ -226,7 +226,8 @@ describe("過去のコメントを遡って読む", () => {
     expect(got.chats.map((c) => c.id)).toEqual(["s-a"]);
     expect(got.from).toBe(T - 10_000);
     expect(h.asked).not.toContain(P1);
-    expect(got.failed).toBe(true);
+    expect(got.failed).toBe(false);
+    expect(got.timedOut).toBe(true);
   });
 });
 

@@ -10,7 +10,7 @@
  *   (`niconico-live.readPast`)。読めるのはいまの番組 (その日の 4:00 から) の中だけなので、すぐ読む。区間がまるごと前の番組にあれば繋がずに `none`。
  *   接続が上限まで開いている・繋げない・途中で読めなくなったときは `OFFICIAL_RETRY` ごとに `OFFICIAL_TRIES` 回まで試す
  *   (最後の回は読めたところまでを書く)。追い出された・接続が多すぎると言われたら、公式からは保存しない (`none`)。
- *   連携していない・読んでいる間に連携を外したら `unlinked`。1 件も読めなければ、読めた区間を書かない (過去ログの `nicolive` を捨てない)
+ *   連携していない・読んでいる間に連携を外したら `unlinked`。1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (過去ログの `nicolive` を捨てない)。全体の上限を過ぎて止めたら読み直さない
  * - **過去ログの段。** 区間の終わりから 10 分後 (録り終えて 12 分後) に denpa-hub から取る (`/jikkyo/channels/{ch}/kakolog`。`KAKOLOG_CHUNK` ごとに分ける)。
  *   取りきれない (`complete` が false・hub に届かない) ときは、区間の終わりから `KAKOLOG_WAITS` の時刻に、合わせて 4 回まで取る。
  *   それでも足りなければ、取れたぶんを `partial` で保存する
@@ -37,7 +37,7 @@ import { hubFetch } from "./jikkyo-hub";
 import { warnShape } from "./niconico";
 import type { OfficialChat } from "./niconico-messages";
 import { niconicoLive, type PastResult } from "./niconico-live";
-import { programStart } from "./niconico-view";
+import { PAST_DEADLINE, programStart } from "./niconico-view";
 import { plannedStart, tsHeadOf } from "./recording";
 import { jikkyoSaves, recordings } from "./schema";
 import { settings } from "./settings";
@@ -437,7 +437,8 @@ async function officialStage(
     }
     case "read": {
       const attempts = row.attempts + 1;
-      // 途中で読めなくなったら、回数が残っていれば読み直す。最後の回は読めたところまでを書く
+      // 途中で読めなくなったら、回数が残っていれば読み直す。最後の回は読めたところまでを書く。
+      // 全体の上限を過ぎて止めた (`timedOut`) ときは、読み直しても長さは同じなので、読めたところまでを書く
       if (result.failed && attempts < OFFICIAL_TRIES) {
         console.log(
           `[jikkyo-save] 録画 ${id}: 公式から途中までしか読めなかったため、${OFFICIAL_RETRY / 60_000} 分後に再試行します (読めた区間 ${minutes(result.to - result.from)} 分。${attempts} 回目)`,
@@ -449,28 +450,29 @@ async function officialStage(
         const c = officialComment(chat);
         return c === null ? [] : [c];
       });
-      // 1 件も読めなければ読めた区間を書かない (形式が変わって読み取れないこともあるので、過去ログの nicolive を捨てない)
-      const empty = comments.length === 0;
-      if (empty && result.malformed > 0)
+      if (result.malformed > 0)
         warnShape(
-          "公式の実況の過去のコメントを読み取れません (形式が変わった可能性があります)。録画の保存には過去ログだけを使います",
+          "公式の実況の過去のコメントに読み取れないものがあります (形式が変わった可能性があります)。録画の保存では、公式から読めた区間でも過去ログの nicolive を残します",
         );
-      const read = !empty && result.to > result.from;
+      // 1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (抜けたぶんを過去ログの nicolive で埋めるため)
+      const read = comments.length > 0 && result.to > result.from;
+      const span = read && result.malformed === 0;
       const state: Row["official"] = !read
         ? "none"
-        : result.from <= row.from_at && result.to >= end
+        : span && result.from <= row.from_at && result.to >= end
           ? "complete"
           : "partial";
       console.log(
-        `[jikkyo-save] 録画 ${id}: 公式から ${comments.length} 件 (読めた区間 ${minutes(read ? result.to - result.from : 0)} 分 / ${minutes(end - row.from_at)} 分、前をまとめたもの ${result.packed} 個${result.start ? "、番組の始まりまで遡りました" : ""}${result.failed ? "、途中で読めなくなりました" : ""}${result.malformed > 0 ? `、読み取れないメッセージ ${result.malformed} 件` : ""})`,
+        `[jikkyo-save] 録画 ${id}: 公式から ${comments.length} 件 (読めた区間 ${minutes(read ? result.to - result.from : 0)} 分 / ${minutes(end - row.from_at)} 分、前をまとめたもの ${result.packed} 個${result.start ? "、番組の始まりまで遡りました" : ""}${result.failed ? "、途中で読めなくなりました" : ""}${result.timedOut ? `、${PAST_DEADLINE / 60_000} 分で読むのを止めました` : ""}${result.malformed > 0 ? `、読み取れないメッセージ ${result.malformed} 件` : ""})`,
       );
       const savedAt = deps.now();
       done(
         state,
         read
           ? {
-              official_from: result.from,
-              official_to: result.to,
+              ...(span
+                ? { official_from: result.from, official_to: result.to }
+                : {}),
               data: encodeComments(comments),
               count: comments.length,
               saved_at: savedAt,
@@ -521,12 +523,11 @@ async function kakologStage(
       .run();
     return;
   }
-  const official =
-    row.data === null
-      ? []
-      : (decodeComments(row.data) ?? []).filter((c) => c.src === "official");
+  // 公式のコメントを戻せなければ、公式から読めた区間も無いものとする (過去ログの nicolive を捨てない)
+  const decoded = row.data === null ? null : decodeComments(row.data);
+  const official = (decoded ?? []).filter((c) => c.src === "official");
   const span =
-    row.official_from !== null && row.official_to !== null
+    decoded !== null && row.official_from !== null && row.official_to !== null
       ? ([row.official_from, row.official_to] as const)
       : null;
   const merged = mergeComments(official, span, comments);
