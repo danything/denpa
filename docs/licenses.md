@@ -250,7 +250,7 @@ bun は、公式のリリースの Android 向けのビルド (`bun-linux-aarch6
 (`.github/bun-android.sh`。アーカイブは同じリリースの SHASUMS256.txt で確かめる)。CI のエミュレータ用の x86_64 の APK には `bun-linux-x64-android-baseline.zip` を入れます。
 bun の `LICENSE.md` (静的に繋いだライブラリの一覧と、JavaScriptCore を組み直す手順がある) を APK の `assets/licenses/bun/` に入れています。
 
-**denpa 本体は `assets/server.zip` に入れます。** Mac・Windows と同じく、上のコンテナイメージ `denpa` と同じものです。アプリ・Denpa Font・ブラウザへ配るデコーダは
+**denpa 本体は `assets/server.zip` に入れます。** Mac・Windows と同じアプリを、実行ファイルにまとめずに上の bun で動かします。アプリ・Denpa Font・ブラウザへ配るデコーダは
 Dockerfile の `native-files` 段から写し、アプリが起動のときに書き出します。denpa の `LICENSE` は APK の `assets/licenses/` に入れています。
 
 ffmpeg・ffprobe は、Mac と同じく CI が Dockerfile の `ffmpeg` 段と同じバージョンと部品で組みます (`.github/ffmpeg-android.sh`。NDK で組む)。
@@ -300,7 +300,7 @@ MediaCodec (GPU でのエンコード)・zlib は Android の一部 (`libmediand
 ## ブラウザへ配る束・サーバの束に入る主なもの
 
 `package.json` に runtime の `dependencies` は無く、adapter-bun が全部を `build/` に
-まとめます (本番の実行ファイルにはそれを入れる)。**MIT がほとんどで、例外は Apache-2.0 の
+まとめます (本番イメージと配布物に入れるのはそれだけ)。**MIT がほとんどで、例外は Apache-2.0 の
 `drizzle-orm` と、ISC の Lucide** (アイコンの図形)。
 
 | 名前                                                                | 何に                                                                                                 | 出どころ                                                                            | ライセンス     |

@@ -437,7 +437,7 @@ RUN sh .github/compile.sh ./.github/image-entry.ts denpa
 # ---------------------------------------------------------------------------
 # Windows・Mac の配布物 (`denpa-<バージョン>-windows-x64.zip`・`denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz`) と Android の APK に入れる、OS に依らないもの。
 # アプリ (`app-files`) と、本番イメージと同じ段からフォント (`denpa-font`)・ブラウザへ配るデコーダ (`mpeg2wasm`) を写す。
-# 実行ファイルと ffmpeg は OS ごとに、.github/workflows/windows-server.yml と macos-server.yml が組んで足す
+# 実行ファイル (Android は bun) と ffmpeg は OS ごとに、.github/workflows/windows-server.yml・macos-server.yml・android.yml が組んで足す
 # ---------------------------------------------------------------------------
 FROM scratch AS native-files
 COPY --from=app-files /app/ /app/

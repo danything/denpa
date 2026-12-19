@@ -20,7 +20,7 @@ docker compose run --rm unit bun run check  # 型 (bun check。.svelte は @svel
 ```
 
 リントは `bun lint` (設定は持たず Bun の既定の規則)、整形は `bun fmt` (`bunfig.toml` の `[fmt]` で外すものだけ)。
-`package.json` に `lint`・`check` の script があると、`bun lint`・`bun check` はその script を呼ぶ (script の中の `bun lint`・`bun check` は検査そのものを動かす)。
+`package.json` に `lint`・`check` の script があると、`bun lint`・`bun check` はその script を呼ぶ。script の中の `bun lint`・`bun check` は検査そのものを動かす。
 `package.json` に `fmt` という名前の script は置かない (`bun fmt` はその script を先に呼ぶ)。
 
 依存を足したら `docker compose run --rm unit bun install` を一度回します
