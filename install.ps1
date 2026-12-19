@@ -741,8 +741,8 @@ function Get-Payload([string]$Ref, [string]$Work, [switch]$Server) {
         }
         Expand-Zip $zip "$Work\new\server"
         # 前のバージョンの zip は bun.exe と app\server.js で動く (Register-Server)
-        $run = if (Test-Path -LiteralPath "$Work\new\server\app\denpa.exe") { @('app\denpa.exe') } else { @('bun.exe', 'app\server.js') }
-        foreach ($file in $run + 'ffmpeg\ffmpeg.exe') {
+        $run = if (Test-Path -LiteralPath "$Work\new\server\app\denpa.exe") { 'app\denpa.exe' } else { 'bun.exe', 'app\server.js' }
+        foreach ($file in @($run) + 'ffmpeg\ffmpeg.exe') {
             if (-not (Test-Path -LiteralPath "$Work\new\server\$file")) { throw "denpa 本体の zip に $file が入っていません" }
         }
     }
