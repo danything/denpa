@@ -134,25 +134,35 @@ const inside = (bml: Bml) =>
   };
 
 /**
- * `until` が真になるまで待ちながら、メインスレッドが空かなかった最も長い間 (ms) を計る。
- * 0 ms のタイマーを回し続け、その間隔の最大を見る (エンジンが動いている間はタイマーが来ない)
+ * `until` が真になるまで待ちながら、メインスレッドが 100 ms 以上空かなかった回の割合を計る。
+ * 0 ms のタイマーを回し続け、その間隔を見る (エンジンが動いている間はタイマーが来ない)。
+ *
+ * 最も長い間隔は見ない。GC やほかのプロセスとの CPU の取り合いで、エンジンが区切りを守っていても
+ * たまに 100 ms を超える (2026-12-19 の CI で 169 ms。CPU を絞ったコンテナでは、間隔の中央値が
+ * 5 ms のまま最大が 70 ms まで伸びた)。区切りを守らないエンジンは、ほとんどの回が長くなるか、
+ * 明け渡す回が 1〜2 回しかなくて割合が大きくなる
  */
 async function watch(
   until: () => boolean,
   limit = 10_000,
-): Promise<{ longest: number; done: boolean }> {
-  let longest = 0;
+): Promise<{ stalled: number; done: boolean }> {
+  let turns = 0;
+  let long = 0;
   let last = performance.now();
   const started = last;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const now = performance.now();
-    longest = Math.max(longest, now - last);
+    turns++;
+    if (now - last >= 100) long++;
     last = now;
-    if (until()) return { longest, done: true };
-    if (now - started > limit) return { longest, done: false };
+    if (until()) return { stalled: long / turns, done: true };
+    if (now - started > limit) return { stalled: long / turns, done: false };
   }
 }
+
+/** 100 ms 以上空かなかった回が、これを超えたら区切りを守っていない */
+const STALLED = 0.1;
 
 describe("エンジンはページを固めない", () => {
   test("モジュールに無い画像を指す object で、描き直しと取得を繰り返さない", async () => {
@@ -197,13 +207,13 @@ describe("エンジンはページを固めない", () => {
       ["table.bin", "application/octet-stream", "\x01\x02\x03"],
     ]))
       bml.feed(message);
-    const { longest, done } = await watch(
+    const { stalled, done } = await watch(
       () => inside(bml).ureg[1]?.startsWith("done") === true,
       60_000,
     );
     expect(done).toBe(true);
     expect(inside(bml).ureg[1]).toBe("done:300000");
-    expect(longest).toBeLessThan(100);
+    expect(stalled).toBeLessThanOrEqual(STALLED);
   }, 70_000);
 
   test("長いループでも 1 回に占めるのは区切りの長さほど", async () => {
@@ -214,12 +224,12 @@ describe("エンジンはページを固めない", () => {
             browser.Ureg[1] = "done:" + s;
         }`;
     for (const message of carousel([startup("", script)])) bml.feed(message);
-    const { longest, done } = await watch(
+    const { stalled, done } = await watch(
       () => inside(bml).ureg[1]?.startsWith("done") === true,
       60_000,
     );
     expect(done).toBe(true);
-    expect(longest).toBeLessThan(100);
+    expect(stalled).toBeLessThanOrEqual(STALLED);
   }, 70_000);
 
   test("ハンドラが自分を呼び直し続ける (lockModuleOnMemory の通知で押さえ直す) と、メインスレッドを明け渡しながら回る", async () => {
@@ -242,12 +252,12 @@ describe("エンジンはページを固めない", () => {
       ),
     ]))
       bml.feed(message);
-    const { longest, done } = await watch(
+    const { stalled, done } = await watch(
       () => Number(inside(bml).ureg[1]) >= 20000,
       20_000,
     );
     expect(done).toBe(true);
-    expect(longest).toBeLessThan(100);
+    expect(stalled).toBeLessThanOrEqual(STALLED);
   }, 30_000);
 
   test("setInterval のハンドラが間隔より重くても、待ちに重ねて積まない", async () => {
@@ -275,17 +285,19 @@ describe("エンジンはページを固めない", () => {
 
   test("休みなく動き続ける文書は止めて知らせる", async () => {
     const { bml, logs } = open({ budget: { window: 100 } });
-    // 終わらないループ。命令の数の上限に届く前に、動き続けた時間の上限で止まる
-    for (const message of carousel([
-      startup("", "function start() { for (;;) {} }"),
-    ]))
-      bml.feed(message);
-    const { longest, done } = await watch(
+    // 1 ms ごとに重いハンドラを動かし続ける。1 回の呼び出しは命令の数の上限 (vm.ts の steps) より
+    // ずっと少ない命令で終わるので、止めるのは動き続けた時間の上限だけ。
+    // 前は終わらないループ (for (;;) {}) で、速い CI のランナーでは 100 ms の区間を締める前に
+    // 命令の数の上限に届き、スクリプトの誤りで終わって文書が残った
+    const script = `function start() { browser.setInterval("spin();", 1, 0); }
+            function spin() { for (var i = 0; i < 1000000; i++) {} }`;
+    for (const message of carousel([startup("", script)])) bml.feed(message);
+    const { stalled, done } = await watch(
       () => bml.path === null && logs.length > 0,
       20_000,
     );
     expect(done).toBe(true);
-    expect(longest).toBeLessThan(100);
+    expect(stalled).toBeLessThanOrEqual(STALLED);
     expect(logs.some((line) => line.includes("止めました"))).toBe(true);
     // 止めた文書を勝手に出し直さない
     for (const message of carousel([startup("", "function start() {}")], 2))
