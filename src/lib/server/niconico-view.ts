@@ -150,10 +150,13 @@ export function programStart(at: number): number {
   return Math.floor((at - PROGRAM_START_UTC) / DAY) * DAY + PROGRAM_START_UTC;
 }
 
-/** 前をまとめたもの (`PackedSegment`) を遡る上限。1 つに 512 件ほど入っている */
-const PACKED_LIMIT = 1_000;
-/** 前をまとめたもの 1 つの大きさの上限 (byte) */
-const PACKED_MAX_BYTES = 32 * 1024 * 1024;
+/**
+ * 1 本の録画を読む長さの上限 (ms)。過ぎたら読めたところまでにする。1 回の読み取りは過ぎた区間の HTTP で、遡るのに足りる長さを取りつつ、
+ * 保存の仕事と接続の枠を 1 本の録画で長く使わない
+ */
+export const PAST_DEADLINE = 5 * 60_000;
+/** 前をまとめたもの 1 つの大きさの上限 (byte)。コメントの本文と時刻だけなので十分に大きく、壊れた返事でメモリを使い切らない */
+const PACKED_MAX_BYTES = 8 * 1024 * 1024;
 
 /** 過去のコメントを読んだ結果 */
 export interface PastChats {
@@ -175,6 +178,8 @@ export interface PastChats {
  * - 新しいセグメントから古いほうへ読み、`from` まで届かなければ前をまとめたものを、いちばん古いコメントが `from` より前になるまで遡る。
  *   番組の始まり (`programStart`) まで来たら止める。読めるのは view の番組 (その日の 4:00 から) の中だけ
  * - セグメントは 1 秒・2 秒あけて 3 回まで試す。読めないものがあれば、そこで止めて、読めた新しい側だけを返す
+ * - 遡るのは、いちばん古いコメントが `from` より前になるまで。古いほうへ進まないまとまりが来たら止める。全体で `PAST_DEADLINE` を過ぎたら止める
+ * - view を読めなければ null (呼ぶ側が試し直す)
  * - コメントは読んだ場で `readMessage` で読み (投稿者の ID は捨てる)、ID で重なりを除き、読めた区間の外は捨てる
  */
 export async function readPast(
@@ -184,7 +189,8 @@ export async function readPast(
   to: number,
   deps: ViewDeps,
   signal?: AbortSignal,
-): Promise<PastChats> {
+): Promise<PastChats | null> {
+  const deadline = deps.now() + PAST_DEADLINE;
   const found = new Map<string, OfficialChat>();
   const collect = (message: Uint8Array): number | null => {
     let chat: OfficialChat | null;
@@ -204,7 +210,7 @@ export async function readPast(
     read: (abort: AbortController) => Promise<number>,
   ): Promise<boolean> => {
     for (let i = 0; i < SEGMENT_TRIES; i++) {
-      if (signal?.aborted === true) return false;
+      if (signal?.aborted === true || deps.now() > deadline) return false;
       const abort = new AbortController();
       const stop = () => abort.abort();
       signal?.addEventListener("abort", stop);
@@ -227,7 +233,7 @@ export async function readPast(
   } = { segments: [], backward: undefined, ended: false };
   const url = new URL(view);
   url.searchParams.set("at", String(Math.ceil(to / 1000)));
-  await tries(async (abort) => {
+  const viewed = await tries(async (abort) => {
     const status = await readDelimited(
       deps,
       url.toString(),
@@ -260,6 +266,7 @@ export async function readPast(
     );
     return entries.ended ? 200 : status;
   });
+  if (!viewed) return null;
   const segments = entries.segments;
 
   let low = to;
@@ -298,7 +305,7 @@ export async function readPast(
         low = Math.min(low, programStart(to - 1));
         break;
       }
-      if (packed >= PACKED_LIMIT || !allowedHttp(uri)) break;
+      if (!allowedHttp(uri)) break;
       const target = uri;
       const got: { body: Uint8Array | null } = { body: null };
       const ok = await tries(async (abort) => {
@@ -325,7 +332,9 @@ export async function readPast(
         const at = collect(message);
         if (at !== null) oldest = Math.min(oldest, at);
       }
-      if (oldest !== Number.POSITIVE_INFINITY) low = Math.min(low, oldest);
+      // 古いほうへ進まなければ (空・同じものの繰り返し) 止める
+      if (oldest >= low) break;
+      low = oldest;
       if (low <= from) break;
       uri = page.next;
     }

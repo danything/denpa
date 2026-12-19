@@ -225,6 +225,42 @@ describe("古い履歴の片付け", () => {
     ).toEqual([2, 3]);
   });
 
+  test("録画を消したら、保存した実況のコメントもすぐ消える", () => {
+    seed();
+    orm()
+      .insert(recordings)
+      .values({
+        id: 90,
+        service_id: 1,
+        name: "消す録画",
+        start_at: now,
+        end_at: now + 60_000,
+        finished_at: now + 60_000,
+        created_at: now,
+        updated_at: now,
+      })
+      .run();
+    orm()
+      .insert(jikkyoSaves)
+      .values({
+        recording_id: 90,
+        channel: "jk1",
+        from_at: 0,
+        to_at: 1,
+        official: "none",
+        kakolog: "complete",
+        version: 1,
+      })
+      .run();
+    const row = orm()
+      .select()
+      .from(recordings)
+      .where(eq(recordings.id, 90))
+      .get()!;
+    expect(removeRecording(row, "手動削除")).toBeNull();
+    expect(orm().select().from(jikkyoSaves).all()).toEqual([]);
+  });
+
   test("何度やっても同じ", () => {
     seed();
     pruneHistory();

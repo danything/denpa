@@ -10,7 +10,7 @@
 import { isOperatorCommand, readMail } from "./command";
 import type { Comment } from "./comments";
 
-/** 出どころの付いたコメント。`src` は `hub`・`nx`・`nicolive` (知らない値は `nx` と同じに扱う) */
+/** 出どころの付いたコメント。`src` は `hub`・`nx`・`nicolive`・`official` (録画のために保存した公式のもの。知らない値は `nx` と同じに扱う) */
 export interface LiveComment extends Comment {
   src: string;
   /** hub の独自コメントの ID (自分の書き込みが戻ってきたのを見分ける) */

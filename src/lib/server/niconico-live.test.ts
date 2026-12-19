@@ -721,7 +721,7 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect(b.closed).toBe(false);
   });
 
-  test("ライブが枠を欲しがったら、保存のための接続を先に閉じる", async () => {
+  test("ライブで局を開くのに空きが要るときは、保存のための接続を先に閉じる", async () => {
     const h = harness();
     const live = await connected(h, "jk1");
     h.advance(1_000);
@@ -746,11 +746,29 @@ describe("録画の保存のために過去のコメントを読む", () => {
       data: { reason: "TOO_MANY_CONNECTIONS" },
     });
     expect((await reading).kind).toBe("kicked");
+    // 保存のための接続が断られても、ライブはその局をすぐ開ける
+    expect(h.live.touch("jk4")).toBe("connecting");
   });
 
   test("連携していなければ unlinked", async () => {
     const h = harness({ user: null });
     expect((await h.live.readPast("jk1", T - 30_000, T)).kind).toBe("unlinked");
     expect(h.asked).toEqual([]);
+  });
+});
+
+describe("録画の保存で view を読めないとき", () => {
+  test("view を読めなければ down (保存の仕事が試し直す)", async () => {
+    const h = harness({ status: () => 403 });
+    const reading = h.live.readPast("jk4", T - 30_000, T);
+    await settle(h);
+    const socket = h.sockets.at(-1)!;
+    socket.open();
+    socket.receive({
+      type: "messageServer",
+      data: { viewUri: VIEW, hashedUserId: "a:own" },
+    });
+    await settle(h);
+    expect((await reading).kind).toBe("down");
   });
 });

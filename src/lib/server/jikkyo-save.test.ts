@@ -191,7 +191,7 @@ describe("積む", () => {
     expect(orm().select().from(jikkyoSaves).all()).toEqual([]);
   });
 
-  test("区間は先頭と予定の始まりの早いほうから、録り終えた時刻と予定の終わりの遅いほうまで、前後に余裕を足す", () => {
+  test("区間は先頭と予定の始まりの早いほうから、録り終えた時刻まで。前後に余裕を足す", () => {
     const base = {
       ts_head: T - 9_000,
       record_from: null,
@@ -215,6 +215,10 @@ describe("積む", () => {
       from: T - 10 * MIN - HEAD_PAD,
       to: FINISHED + 5 * MIN + TAIL_PAD,
     });
+    // 途中で止めた録画は、予定の終わりまで延ばさない
+    expect(saveSpan({ ...base, finished_at: T + 10 * MIN }).to).toBe(
+      T + 10 * MIN + TAIL_PAD,
+    );
   });
 });
 
@@ -237,7 +241,8 @@ describe("公式の段", () => {
     expect(after.official).toBe("complete");
     expect(after.official_from).toBe(r.from_at);
     expect(after.official_to).toBe(end);
-    expect(after.next_at).toBe(FINISHED + KAKOLOG_WAITS[0]!);
+    // 過去ログは区間の終わりから 10 分たってから
+    expect(after.next_at).toBe(after.to_at + KAKOLOG_WAITS[0]!);
     expect(after.attempts).toBe(0);
     // 空のコメントは保存しない。既定の流し方は mail に書かない
     expect(saved(1)).toEqual([
@@ -272,7 +277,7 @@ describe("公式の段", () => {
     );
     expect(row(1)!.official).toBe("unlinked");
     expect(row(2)!.official).toBe("none");
-    expect(row(2)!.next_at).toBe(FINISHED + KAKOLOG_WAITS[0]!);
+    expect(row(2)!.next_at).toBe(FINISHED + TAIL_PAD + KAKOLOG_WAITS[0]!);
   });
 
   test(`接続が上限まで開いていれば ${OFFICIAL_RETRY / MIN} 分ごとに試し、${OFFICIAL_TRIES} 回で none`, async () => {
@@ -289,6 +294,27 @@ describe("公式の段", () => {
     await advanceSave(row(1)!, f.deps);
     expect(row(1)!.official).toBe("none");
     expect(f.calls.official).toHaveLength(OFFICIAL_TRIES);
+  });
+
+  test(`例外で終わっても 1 回に数え、${OFFICIAL_TRIES} 回で none にして過去ログの段へ`, async () => {
+    addRecording(1);
+    scheduleJikkyoSave(1, FINISHED);
+    const f = fake({
+      official: () => {
+        throw new Error("壊れた返事");
+      },
+    });
+    for (let i = 1; i < OFFICIAL_TRIES; i++) {
+      await advanceSave(row(1)!, f.deps);
+      expect(row(1)!.official).toBe("pending");
+      expect(row(1)!.attempts).toBe(i);
+      expect(row(1)!.next_at).toBe(f.clock.now + OFFICIAL_RETRY);
+    }
+    await advanceSave(row(1)!, f.deps);
+    const r = row(1)!;
+    expect(r.official).toBe("none");
+    expect(r.attempts).toBe(0);
+    expect(r.next_at).toBe(r.to_at + KAKOLOG_WAITS[0]!);
   });
 
   test("読んでいる間に録画を消したら書かず、行も捨てる", async () => {
@@ -342,7 +368,7 @@ describe("過去ログの段", () => {
       read(T, T + 20 * MIN, [{ at: T + MIN, text: "公式" }]),
     );
     const f = fake({
-      now: FINISHED + KAKOLOG_WAITS[0]!,
+      now: FINISHED + TAIL_PAD + KAKOLOG_WAITS[0]!,
       kakolog: () => ({
         comments: [
           { at: T + MIN, text: "公式", src: "nicolive" },
@@ -386,7 +412,7 @@ describe("過去ログの段", () => {
     expect(f.calls.kakolog.at(-1)![1]).toBe(r.to_at);
   });
 
-  test("取りきれなければ録り終えてから 10 分・30 分・2 時間・6 時間の 4 回まで。足りなければ取れたぶんを partial で", async () => {
+  test("取りきれなければ区間の終わりから 10 分・30 分・2 時間・6 時間の 4 回まで。足りなければ取れたぶんを partial で", async () => {
     await afterOfficial(1);
     let n = 0;
     const f = fake({
@@ -403,7 +429,7 @@ describe("過去ログの段", () => {
       f.clock.now = row(1)!.next_at!;
       await advanceSave(row(1)!, f.deps);
       expect(row(1)!.kakolog).toBe("pending");
-      expect(row(1)!.next_at).toBe(FINISHED + KAKOLOG_WAITS[i]!);
+      expect(row(1)!.next_at).toBe(FINISHED + TAIL_PAD + KAKOLOG_WAITS[i]!);
       // 公式の段で書いたもの (空) のまま
       expect(saved(1)).toEqual([]);
     }
@@ -425,6 +451,25 @@ describe("過去ログの段", () => {
     expect(r.kakolog).toBe("partial");
     expect(r.next_at).toBeNull();
     expect(saved(1)).toEqual([{ at: T, text: "公式", src: "official" }]);
+  });
+
+  test("止めたら、取ったものを書かない", async () => {
+    await afterOfficial(1);
+    const abort = new AbortController();
+    const f = fake({
+      kakolog: () => {
+        abort.abort();
+        return {
+          comments: [{ at: T, text: "x", src: "nx" }],
+          complete: true,
+        };
+      },
+    });
+    await advanceSave(row(1)!, f.deps, abort.signal);
+    const r = row(1)!;
+    expect(r.kakolog).toBe("pending");
+    expect(r.attempts).toBe(0);
+    expect(saved(1)).toEqual([]);
   });
 
   test("期限の来た行だけを、早い順に選ぶ", () => {

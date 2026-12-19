@@ -4,22 +4,23 @@
  * 録り終えたとき (`recorder.finish`) に積み、期限が来た行を 1 本ずつ進める。進み具合は DB にしか無いので、止めても次の起動で続きから。
  * 積まないのは、世帯の設定 (連携の「実況」) がオフ・実況の無い局・映像の無い録画・失敗した録画。エンコードとは関係なく、ファイルには触らない。
  *
- * - **区間は放送時刻で持つ。** 録画の先頭 (`tsHeadOf`) と録り始める予定の早いほうの `HEAD_PAD` 前から、録り終えた時刻と予定の終わりの
- *   遅いほうの `TAIL_PAD` 後まで。先頭を測り直しても区間はずれない
+ * - **区間は放送時刻で持つ。** 録画の先頭 (`tsHeadOf`) と録り始める予定の早いほうの `HEAD_PAD` 前から、録り終えた時刻の
+ *   `TAIL_PAD` 後まで。先頭を測り直しても区間はずれない
  * - **公式の段** (ニコニコと連携している世帯だけ)。録り終えて `OFFICIAL_DELAY` 後に、公式の実況の view から遡って読む
  *   (`niconico-live.readPast`)。読めるのはいまの番組 (その日の 4:00 から) の中だけなので、すぐ読む。
  *   接続が上限まで開いている・繋げないときは `OFFICIAL_RETRY` ごとに `OFFICIAL_TRIES` 回まで試す。追い出された・接続が多すぎると言われたら、
  *   公式からは保存しない (`none`)。連携していなければ `unlinked`
- * - **過去ログの段。** 録り終えて 10 分後に denpa-hub から取る (`/jikkyo/channels/{ch}/kakolog`。`KAKOLOG_CHUNK` ごとに分ける)。
- *   取りきれない (`complete` が false・hub に届かない) ときは、録り終えてから `KAKOLOG_WAITS` の時刻に、合わせて 4 回まで取る。
+ * - **過去ログの段。** 区間の終わりから 10 分後 (録り終えて 12 分後) に denpa-hub から取る (`/jikkyo/channels/{ch}/kakolog`。`KAKOLOG_CHUNK` ごとに分ける)。
+ *   取りきれない (`complete` が false・hub に届かない) ときは、区間の終わりから `KAKOLOG_WAITS` の時刻に、合わせて 4 回まで取る。
  *   それでも足りなければ、取れたぶんを `partial` で保存する
  * - **合わせて書く。** 公式から読めた区間では、過去ログの `nicolive` (NX-Jikkyo が公式から取り込んだもの) を捨て、
  *   同じ時刻・同じ本文のものを 1 つにする (`commentKey`)
  * - 書く前に、録画の行が消えていないか、世帯の設定がオンのままかを確かめる。消えていれば行ごと捨て、オフなら残りの段を取り消す
  *   (保存したものは残す)
+ * - 例外で終わった段も 1 回試したことに数え、段ごとの回数に届いたら次へ進む (`failStage`)
  * - 1 本進めるたびに少なくとも `MIN_GAP` 待つ (hub の過去ログは 1 分に 30 回まで)
  *
- * どこまで遡れるか・接続の上限で断られたかは、実際のアカウントでまだ測っていない。測れるよう、読めた区間と遡った数、断られた理由を記録に残す
+ * どこまで遡れるか・接続の上限で断られたか・同じアカウントで同じ局をほかで観ていると保存のための接続で追い出し合うかは、実際のアカウントでまだ測っていない。測れるよう、読めた区間と遡った数、断られた理由を記録に残す
  * (URL とトークンは書かない)
  */
 import { and, asc, eq, gt, isNotNull, lt, lte } from "drizzle-orm";
@@ -51,7 +52,7 @@ export const SEGMENT_SETTLE = 20_000;
 /** 公式の接続を開けなかったときに試し直すまで (ms) と、試す回数 */
 export const OFFICIAL_RETRY = 2 * 60_000;
 export const OFFICIAL_TRIES = 4;
-/** 過去ログを取る時刻 (録り終えてから。ms)。取りきれなければ次の時刻に取り直す */
+/** 過去ログを取る時刻 (区間の終わりから。ms)。取りきれなければ次の時刻に取り直す */
 export const KAKOLOG_WAITS = [
   KAKOLOG_LAG,
   30 * 60_000,
@@ -90,10 +91,14 @@ export function saveSpan(
     | "finished_at"
   >,
 ): { from: number; to: number } {
-  const planned = recording.record_to ?? recording.end_at + config.endMargin;
+  // 終わりは録り終えた時刻から。途中で止めた録画の予定の終わりまでは延ばさない (映像がそこで終わる。覆われない区間を訊かれたら hub から取る)
+  const end =
+    recording.finished_at ??
+    recording.record_to ??
+    recording.end_at + config.endMargin;
   return {
     from: Math.min(tsHeadOf(recording), plannedStart(recording)) - HEAD_PAD,
-    to: Math.max(recording.finished_at ?? planned, planned) + TAIL_PAD,
+    to: end + TAIL_PAD,
   };
 }
 
@@ -341,21 +346,9 @@ function cancel(row: Row): void {
     .run();
 }
 
-/** 録り終えた時刻 (行が消えていれば null) */
-function finishedAt(recordingId: number): number | null {
-  return (
-    orm()
-      .select({ at: recordings.finished_at })
-      .from(recordings)
-      .where(eq(recordings.id, recordingId))
-      .get()?.at ?? null
-  );
-}
-
-/** 過去ログの段の、`attempts` 回目の時刻 */
+/** 過去ログの段の、`attempts` 回目の時刻。区間の終わりから数える (過去ログに入るまで遅れるので、終わりの近くが入ってから取る) */
 function kakologAt(row: Row, attempts: number, at: number): number {
-  const finished = finishedAt(row.recording_id) ?? at;
-  return Math.max(at, finished + KAKOLOG_WAITS[attempts]!);
+  return Math.max(at, row.to_at + KAKOLOG_WAITS[attempts]!);
 }
 
 /** 公式の段 */
@@ -453,7 +446,11 @@ async function officialStage(
 }
 
 /** 過去ログの段 */
-async function kakologStage(row: Row, deps: SaveDeps): Promise<void> {
+async function kakologStage(
+  row: Row,
+  deps: SaveDeps,
+  signal?: AbortSignal,
+): Promise<void> {
   const attempts = row.attempts + 1;
   const comments: SavedComment[] = [];
   let complete = true;
@@ -472,7 +469,7 @@ async function kakologStage(row: Row, deps: SaveDeps): Promise<void> {
       reason = `hub に届きません (${error instanceof Error ? error.message : String(error)})`;
     }
   }
-  if (!writable(row)) return;
+  if (signal?.aborted === true || !writable(row)) return;
   const id = row.recording_id;
   if (!complete && attempts < KAKOLOG_WAITS.length) {
     console.log(
@@ -519,14 +516,49 @@ export async function advanceSave(
   signal?: AbortSignal,
 ): Promise<void> {
   if (!writable(row)) return;
-  if (row.official === "pending") await officialStage(row, deps, signal);
-  else if (row.kakolog === "pending") await kakologStage(row, deps);
-  else
+  try {
+    if (row.official === "pending") await officialStage(row, deps, signal);
+    else if (row.kakolog === "pending") await kakologStage(row, deps, signal);
+    else
+      orm()
+        .update(jikkyoSaves)
+        .set({ next_at: null })
+        .where(eq(jikkyoSaves.recording_id, row.recording_id))
+        .run();
+  } catch (error) {
+    console.error(`[jikkyo-save] 録画 ${row.recording_id}: ${error}`);
+    failStage(row, deps.now());
+  }
+}
+
+/**
+ * 例外で終わった段も、1 回試したことに数える (同じ行ばかり選ばず、試し続けない)。
+ * 段ごとの回数 (`OFFICIAL_TRIES`・`KAKOLOG_WAITS`) に届いたら、公式は `none`、過去ログは `partial` にして次へ進む
+ */
+function failStage(row: Row, at: number): void {
+  const attempts = row.attempts + 1;
+  const id = eq(jikkyoSaves.recording_id, row.recording_id);
+  if (row.official === "pending") {
     orm()
       .update(jikkyoSaves)
-      .set({ next_at: null })
-      .where(eq(jikkyoSaves.recording_id, row.recording_id))
+      .set(
+        attempts >= OFFICIAL_TRIES
+          ? { official: "none", attempts: 0, next_at: kakologAt(row, 0, at) }
+          : { attempts, next_at: at + OFFICIAL_RETRY },
+      )
+      .where(id)
       .run();
+    return;
+  }
+  orm()
+    .update(jikkyoSaves)
+    .set(
+      attempts >= KAKOLOG_WAITS.length
+        ? { kakolog: "partial", attempts, next_at: null }
+        : { attempts, next_at: kakologAt(row, attempts, at) },
+    )
+    .where(id)
+    .run();
 }
 
 /** 観る側に渡す保存 1 本 (`/api/jikkyo/kakolog`) */
@@ -645,16 +677,7 @@ async function step(): Promise<void> {
       try {
         await advanceSave(row, server, abort.signal);
       } catch (error) {
-        // 例外で終わった行も、いまの段を 1 回試したことにして間を置く (同じ行ばかり選ばないため)
         console.error(`[jikkyo-save] 録画 ${row.recording_id}: ${error}`);
-        orm()
-          .update(jikkyoSaves)
-          .set({
-            attempts: row.attempts + 1,
-            next_at: Date.now() + OFFICIAL_RETRY,
-          })
-          .where(eq(jikkyoSaves.recording_id, row.recording_id))
-          .run();
       }
       wait = MIN_GAP;
     }

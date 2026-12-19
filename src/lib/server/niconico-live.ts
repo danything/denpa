@@ -16,7 +16,7 @@
  *   超えたら、聴かれていない (`feed` が待っていない・`HOLD` の間返していない) もののうち、いちばん長く呼ばれていないものを閉じる。
  *   全部聴かれていれば新しい局は開かない
  * - 録り終えた録画のコメントは、その局の接続の view から遡って読む (`readPast`)。接続が無ければ保存のための接続を開き、読み終えたら閉じる。
- *   保存のための接続はほかを閉じず、ライブが枠を欲しがったら先に閉じる。上限の `MAX_SESSIONS` は変えない
+ *   保存のための接続はほかを閉じず、ライブで局を開くのに空きが要るときは先に閉じる。上限の `MAX_SESSIONS` は変えない
  * - 書き込みは 1 件ずつ、世帯 (アカウント) で `POST_GAP` 空ける。5 秒返事が無ければ「分からない」
  * - 切れたとき: `END_PROGRAM` (4:00 の替わり目) は次に呼ばれたらすぐ繋ぎ直す。`reconnect` は言われた秒数待ってから、
  *   URL の `audience_token` を替えて繋ぎ直す。追い出された・接続が多すぎるときは `LONG_RETRY`、ほかは `RETRY_AFTER` 待つ
@@ -243,7 +243,7 @@ class Session {
     readonly channel: string,
     private readonly deps: LiveDeps,
     private readonly events: SessionEvents,
-    /** 録画の保存のために開いた接続 (いまのコメントは受けない。ライブが枠を欲しがったら先に閉じる) */
+    /** 録画の保存のために開いた接続 (いまのコメントは受けない。ライブで局を開くのに空きが要るときは先に閉じる) */
     public save = false,
   ) {
     this.touched = deps.now();
@@ -683,7 +683,9 @@ export class NiconicoLive {
         end: (ended) => {
           if (this.sessions.get(channel) === ended)
             this.sessions.delete(channel);
-          if (ended.retryAt > 0) this.down.set(channel, ended.retryAt);
+          // 保存のための接続が繋げなくても、ライブには待たせない (保存は保存の仕事が試し直す)
+          if (ended.retryAt > 0 && !ended.save)
+            this.down.set(channel, ended.retryAt);
         },
         chats: (chats) => this.add(channel, chats),
         changed: () => this.wake(channel, true),
@@ -805,7 +807,7 @@ export class NiconicoLive {
   /**
    * **`[from, to)` に書かれた公式のコメントを読む** (録画の保存。`jikkyo-save.ts`)。その局の接続が開いていれば、その view から遡って読む。
    * 開いていなければ保存のための接続を開き、読み終えたらすぐ閉じる。保存のための接続はほかの接続を閉じず、
-   * 上限まで開いていれば開かない (`busy`)。読んでいる間に、ライブが枠を欲しがったら先に閉じられる (読んでいるものは読み終える)
+   * 上限まで開いていれば開かない (`busy`)。読んでいる間に、ライブで局を開くのに空きが要れば先に閉じる (読んでいるものは読み終える)
    */
   async readPast(
     channel: string,
@@ -839,7 +841,8 @@ export class NiconicoLive {
         this.deps,
         signal,
       );
-      return { kind: "read", ...past };
+      // view を読めなければ、繋げなかったのと同じく試し直してもらう
+      return past === null ? { kind: "down" } : { kind: "read", ...past };
     } finally {
       session.leases--;
       if (session.save && session.leases === 0) session.close();

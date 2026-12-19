@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 
-import { programStart, readPast, type ViewDeps } from "./niconico-view";
+import {
+  PAST_DEADLINE,
+  type PastChats,
+  programStart,
+  readPast,
+  type ViewDeps,
+} from "./niconico-view";
 
 /*
  * 録画の保存のために、view から過去のコメントを遡って読む (`readPast`)。返事はここで組む (本物のサーバには繋がない)
@@ -103,10 +109,19 @@ function harness(replies: Replies) {
   return { deps, asked };
 }
 
+/** 読めたもの (view を読めなかったら失敗にする) */
+async function readOk(
+  ...args: Parameters<typeof readPast>
+): Promise<PastChats> {
+  const got = await readPast(...args);
+  if (got === null) throw new Error("view を読めませんでした");
+  return got;
+}
+
 describe("過去のコメントを遡って読む", () => {
   test("from まで遡ったら止め、区間の外を捨てる。ID で重なりを除く", async () => {
     const h = harness(standard());
-    const got = await readPast(VIEW, null, T - 50_000, T, h.deps);
+    const got = await readOk(VIEW, null, T - 50_000, T, h.deps);
     expect(got.chats.map((c) => c.id)).toEqual(["b1-a", "p-a", "s-a"]);
     expect(got.from).toBe(T - 50_000);
     expect(got.to).toBe(T);
@@ -129,7 +144,7 @@ describe("過去のコメントを遡って読む", () => {
 
   test("区間がセグメントで足りれば、前をまとめたものは読まない", async () => {
     const h = harness(standard());
-    const got = await readPast(VIEW, null, T - 15_000, T, h.deps);
+    const got = await readOk(VIEW, null, T - 15_000, T, h.deps);
     expect(got.chats.map((c) => c.id)).toEqual(["s-a"]);
     expect(h.asked).not.toContain(B1);
   });
@@ -137,7 +152,7 @@ describe("過去のコメントを遡って読む", () => {
   test("番組の始まりまで来たら止め、読めた区間はその日の 4:00 から", async () => {
     const h = harness(standard({ b1Next: null }));
     const from = programStart(T) - 60 * 60_000;
-    const got = await readPast(VIEW, null, from, T, h.deps);
+    const got = await readOk(VIEW, null, from, T, h.deps);
     expect(got.start).toBe(true);
     expect(got.from).toBe(programStart(T - 1));
     expect(got.chats.map((c) => c.id)).toEqual(["b1-b", "b1-a", "p-a", "s-a"]);
@@ -147,7 +162,7 @@ describe("過去のコメントを遡って読む", () => {
     const replies = standard();
     replies[P1] = { status: 503 };
     const h = harness(replies);
-    const got = await readPast(VIEW, null, T - 50_000, T, h.deps);
+    const got = await readOk(VIEW, null, T - 50_000, T, h.deps);
     expect(got.chats.map((c) => c.id)).toEqual(["s-a"]);
     expect(got.from).toBe(T - 10_000);
     expect(h.asked.filter((u) => u === P1)).toHaveLength(3);
@@ -158,16 +173,31 @@ describe("過去のコメントを遡って読む", () => {
     const replies = standard();
     replies[B0] = { status: 503 };
     const h = harness(replies);
-    const got = await readPast(VIEW, null, T - 200_000, T, h.deps);
+    const got = await readOk(VIEW, null, T - 200_000, T, h.deps);
     expect(got.from).toBe(T - 60_000);
     expect(got.chats.map((c) => c.id)).toEqual(["b1-b", "b1-a", "p-a", "s-a"]);
   });
 
-  test("view を読めなければ、読めた区間は空", async () => {
-    const h = harness({ [VIEW]: { status: 403 } });
-    const got = await readPast(VIEW, null, T - 50_000, T, h.deps);
-    expect(got.chats).toEqual([]);
-    expect(got.from).toBeGreaterThanOrEqual(got.to);
+  test("view を読めなければ null (呼ぶ側が試し直す)", async () => {
+    for (const status of [403, 503]) {
+      const h = harness({ [VIEW]: { status } });
+      expect(await readPast(VIEW, null, T - 50_000, T, h.deps)).toBeNull();
+    }
+  });
+
+  test(`全体で ${PAST_DEADLINE / 60_000} 分を過ぎたら、読めたところまでにする`, async () => {
+    const h = harness(standard());
+    let now = T + 60_000;
+    h.deps.now = () => now;
+    const fetch = h.deps.fetch;
+    h.deps.fetch = (url, init) => {
+      now += 3 * 60_000;
+      return fetch(url, init);
+    };
+    const got = await readOk(VIEW, null, T - 50_000, T, h.deps);
+    expect(got.chats.map((c) => c.id)).toEqual(["s-a"]);
+    expect(got.from).toBe(T - 10_000);
+    expect(h.asked).not.toContain(P1);
   });
 });
 
