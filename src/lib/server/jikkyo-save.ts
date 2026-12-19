@@ -7,9 +7,10 @@
  * - **区間は放送時刻で持つ。** 録画の先頭 (`tsHeadOf`) と録り始める予定の早いほうの `HEAD_PAD` 前から、録り終えた時刻の
  *   `TAIL_PAD` 後まで。先頭を測り直しても区間はずれない
  * - **公式の段** (ニコニコと連携している世帯だけ)。録り終えて `OFFICIAL_DELAY` 後に、公式の実況の view から遡って読む
- *   (`niconico-live.readPast`)。読めるのはいまの番組 (その日の 4:00 から) の中だけなので、すぐ読む。
- *   接続が上限まで開いている・繋げないときは `OFFICIAL_RETRY` ごとに `OFFICIAL_TRIES` 回まで試す。追い出された・接続が多すぎると言われたら、
- *   公式からは保存しない (`none`)。連携していなければ `unlinked`
+ *   (`niconico-live.readPast`)。読めるのはいまの番組 (その日の 4:00 から) の中だけなので、すぐ読む。区間がまるごと前の番組にあれば繋がずに `none`。
+ *   接続が上限まで開いている・繋げない・途中で読めなくなったときは `OFFICIAL_RETRY` ごとに `OFFICIAL_TRIES` 回まで試す
+ *   (最後の回は読めたところまでを書く)。追い出された・接続が多すぎると言われたら、公式からは保存しない (`none`)。
+ *   連携していない・読んでいる間に連携を外したら `unlinked`。読み取れないメッセージばかりなら、読めた区間を書かない
  * - **過去ログの段。** 区間の終わりから 10 分後 (録り終えて 12 分後) に denpa-hub から取る (`/jikkyo/channels/{ch}/kakolog`。`KAKOLOG_CHUNK` ごとに分ける)。
  *   取りきれない (`complete` が false・hub に届かない) ときは、区間の終わりから `KAKOLOG_WAITS` の時刻に、合わせて 4 回まで取る。
  *   それでも足りなければ、取れたぶんを `partial` で保存する
@@ -33,8 +34,10 @@ import { config } from "./config";
 import { orm } from "./db";
 import { recordingJikkyo } from "./jikkyo";
 import { hubFetch } from "./jikkyo-hub";
+import { warnShape } from "./niconico";
 import type { OfficialChat } from "./niconico-messages";
 import { niconicoLive, type PastResult } from "./niconico-live";
+import { programStart } from "./niconico-view";
 import { plannedStart, tsHeadOf } from "./recording";
 import { jikkyoSaves, recordings } from "./schema";
 import { settings } from "./settings";
@@ -359,12 +362,15 @@ async function officialStage(
 ): Promise<void> {
   const at = deps.now();
   const end = Math.min(row.to_at, at - SEGMENT_SETTLE);
-  const result: PastResult =
-    end > row.from_at
+  const id = row.recording_id;
+  // 区間がまるごと前の番組 (4:00 より前) にあれば、いまの view からは読めないので繋がない
+  const ended = programStart(at) >= end;
+  const result: PastResult | null = ended
+    ? null
+    : end > row.from_at
       ? await deps.official(row.channel, row.from_at, end, signal)
       : { kind: "down" };
   if (signal?.aborted === true || !writable(row)) return;
-  const id = row.recording_id;
   const done = (
     official: Row["official"],
     set: Partial<typeof jikkyoSaves.$inferInsert> = {},
@@ -377,6 +383,19 @@ async function officialStage(
         next_at: kakologAt(row, 0, deps.now()),
         ...set,
       })
+      .where(eq(jikkyoSaves.recording_id, id))
+      .run();
+  if (result === null) {
+    console.log(
+      `[jikkyo-save] 録画 ${id}: 区間が公式の実況の前の番組 (4:00 より前) にあり読めないため、公式からは保存しません`,
+    );
+    done("none");
+    return;
+  }
+  const retry = (attempts: number) =>
+    orm()
+      .update(jikkyoSaves)
+      .set({ attempts, next_at: deps.now() + OFFICIAL_RETRY })
       .where(eq(jikkyoSaves.recording_id, id))
       .run();
   switch (result.kind) {
@@ -406,26 +425,37 @@ async function officialStage(
       console.log(
         `[jikkyo-save] 録画 ${id}: ${why}ため、${OFFICIAL_RETRY / 60_000} 分後に再試行します (${attempts} 回目)`,
       );
-      orm()
-        .update(jikkyoSaves)
-        .set({ attempts, next_at: deps.now() + OFFICIAL_RETRY })
-        .where(eq(jikkyoSaves.recording_id, id))
-        .run();
+      retry(attempts);
       return;
     }
     case "read": {
+      const attempts = row.attempts + 1;
+      // 途中で読めなくなったら、回数が残っていれば読み直す。最後の回は読めたところまでを書く
+      if (result.failed && attempts < OFFICIAL_TRIES) {
+        console.log(
+          `[jikkyo-save] 録画 ${id}: 公式から途中までしか読めなかったため、${OFFICIAL_RETRY / 60_000} 分後に再試行します (読めた区間 ${minutes(result.to - result.from)} 分。${attempts} 回目)`,
+        );
+        retry(attempts);
+        return;
+      }
       const comments = result.chats.flatMap((chat) => {
         const c = officialComment(chat);
         return c === null ? [] : [c];
       });
-      const read = result.to > result.from;
+      // 読み取れないメッセージばかりなら形式が変わったとみなし、読めた区間を書かない (過去ログの nicolive を捨てない)
+      const drifted = result.malformed > 0 && comments.length === 0;
+      if (drifted)
+        warnShape(
+          "公式の実況の過去のコメントを読み取れません (形式が変わった可能性があります)。録画の保存には過去ログだけを使います",
+        );
+      const read = !drifted && result.to > result.from;
       const state: Row["official"] = !read
         ? "none"
         : result.from <= row.from_at && result.to >= end
           ? "complete"
           : "partial";
       console.log(
-        `[jikkyo-save] 録画 ${id}: 公式から ${comments.length} 件 (読めた区間 ${minutes(read ? result.to - result.from : 0)} 分 / ${minutes(end - row.from_at)} 分、前をまとめたもの ${result.packed} 個${result.start ? "、番組の始まりまで遡りました" : ""})`,
+        `[jikkyo-save] 録画 ${id}: 公式から ${comments.length} 件 (読めた区間 ${minutes(read ? result.to - result.from : 0)} 分 / ${minutes(end - row.from_at)} 分、前をまとめたもの ${result.packed} 個${result.start ? "、番組の始まりまで遡りました" : ""}${result.failed ? "、途中で読めなくなりました" : ""}${result.malformed > 0 ? `、読み取れないメッセージ ${result.malformed} 件` : ""})`,
       );
       const savedAt = deps.now();
       done(
@@ -526,6 +556,8 @@ export async function advanceSave(
         .where(eq(jikkyoSaves.recording_id, row.recording_id))
         .run();
   } catch (error) {
+    // 止めたことで終わった段は、試したことに数えない
+    if (signal?.aborted === true) return;
     console.error(`[jikkyo-save] 録画 ${row.recording_id}: ${error}`);
     failStage(row, deps.now());
   }

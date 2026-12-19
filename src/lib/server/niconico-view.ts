@@ -162,13 +162,17 @@ const PACKED_MAX_BYTES = 8 * 1024 * 1024;
 export interface PastChats {
   /** 読めた区間 `[from, to)` のコメント (時刻の順。ID で重なりを除いたもの) */
   chats: OfficialChat[];
-  /** 読めた区間。読めなければ `from >= to` */
+  /** 読めた区間。読むセグメントが無ければ `from >= to` */
   from: number;
   to: number;
   /** 読んだ前をまとめたもの (`PackedSegment`) の数 (どこまで遡れるかを測るため、記録に残す) */
   packed: number;
   /** 番組の始まりまで来た (それより前は、この view では読めない) */
   start: boolean;
+  /** 読めないセグメント・前をまとめたものがあり、途中で止めた (試し直せば読めることがある) */
+  failed: boolean;
+  /** 受けたメッセージのうち、読み取れなかったものの数 (形式が変わったかを見るため) */
+  malformed: number;
 }
 
 /**
@@ -176,10 +180,10 @@ export interface PastChats {
  *
  * - `at=to` の view から、`at` より前のセグメント (`previous`) と `at` からのセグメント (`segment`)、前をまとめたもの (`backward`) の URI を受ける
  * - 新しいセグメントから古いほうへ読み、`from` まで届かなければ前をまとめたものを、いちばん古いコメントが `from` より前になるまで遡る。
- *   番組の始まり (`programStart`) まで来たら止める。読めるのは view の番組 (その日の 4:00 から) の中だけ
- * - セグメントは 1 秒・2 秒あけて 3 回まで試す。読めないものがあれば、そこで止めて、読めた新しい側だけを返す
+ *   番組の始まりまで来たら止める。読めるのは view の番組 (その日の 4:00 から) の中だけ。読めた区間は、実際に読んだいちばん古いところから
+ * - セグメントは 1 秒・2 秒あけて 3 回まで試す。読めないものがあれば、そこで止めて、読めた新しい側だけを `failed` を付けて返す
  * - 遡るのは、いちばん古いコメントが `from` より前になるまで。古いほうへ進まないまとまりが来たら止める。全体で `PAST_DEADLINE` を過ぎたら止める
- * - view を読めなければ null (呼ぶ側が試し直す)
+ * - view を読めない・いちばん新しいセグメントから読めなければ null (呼ぶ側が試し直す)
  * - コメントは読んだ場で `readMessage` で読み (投稿者の ID は捨てる)、ID で重なりを除き、読めた区間の外は捨てる
  */
 export async function readPast(
@@ -192,11 +196,13 @@ export async function readPast(
 ): Promise<PastChats | null> {
   const deadline = deps.now() + PAST_DEADLINE;
   const found = new Map<string, OfficialChat>();
+  let malformed = 0;
   const collect = (message: Uint8Array): number | null => {
     let chat: OfficialChat | null;
     try {
       chat = readMessage(message, self);
     } catch {
+      malformed++;
       return null;
     }
     if (chat === null) return null;
@@ -288,6 +294,8 @@ export async function readPast(
     }
     low = Math.min(low, seg.from);
   }
+  // いちばん新しいセグメントから読めなければ、読めたものが無い。view を読めないのと同じく試し直してもらう
+  if (failed && low >= to) return null;
 
   let packed = 0;
   let start = false;
@@ -300,9 +308,8 @@ export async function readPast(
     let uri = entries.backward;
     for (;;) {
       if (uri === null) {
-        // 番組の始まりまで来た
+        // 番組の始まりまで来た。読めた区間は実際に読んだところまで (始まりの時刻は決めつけない)
         start = true;
-        low = Math.min(low, programStart(to - 1));
         break;
       }
       if (!allowedHttp(uri)) break;
@@ -319,7 +326,10 @@ export async function readPast(
         if (status === 200) got.body = Buffer.concat(parts);
         return status;
       });
-      if (!ok || got.body === null) break;
+      if (!ok || got.body === null) {
+        failed = true;
+        break;
+      }
       let page;
       try {
         page = readPacked(got.body);
@@ -344,7 +354,7 @@ export async function readPast(
   const chats = [...found.values()]
     .filter((c) => c.at >= coveredFrom && c.at < to)
     .sort((a, b) => a.at - b.at);
-  return { chats, from: coveredFrom, to, packed, start };
+  return { chats, from: coveredFrom, to, packed, start, failed, malformed };
 }
 
 /** 1 回の読み取りの結果 */

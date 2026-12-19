@@ -841,6 +841,8 @@ export class NiconicoLive {
         this.deps,
         signal,
       );
+      // 読んでいる間に連携を外したら、読んだものは保存しない
+      if (this.deps.user() === null) return { kind: "unlinked" };
       // view を読めなければ、繋げなかったのと同じく試し直してもらう
       return past === null ? { kind: "down" } : { kind: "read", ...past };
     } finally {

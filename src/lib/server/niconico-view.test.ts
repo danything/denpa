@@ -127,6 +127,8 @@ describe("過去のコメントを遡って読む", () => {
     expect(got.to).toBe(T);
     expect(got.packed).toBe(1);
     expect(got.start).toBe(false);
+    expect(got.failed).toBe(false);
+    expect(got.malformed).toBe(0);
     expect(h.asked).not.toContain(B0);
   });
 
@@ -149,12 +151,13 @@ describe("過去のコメントを遡って読む", () => {
     expect(h.asked).not.toContain(B1);
   });
 
-  test("番組の始まりまで来たら止め、読めた区間はその日の 4:00 から", async () => {
+  test("番組の始まりまで来たら止め、読めた区間は実際に読んだいちばん古いコメントから", async () => {
     const h = harness(standard({ b1Next: null }));
     const from = programStart(T) - 60 * 60_000;
     const got = await readOk(VIEW, null, from, T, h.deps);
     expect(got.start).toBe(true);
-    expect(got.from).toBe(programStart(T - 1));
+    expect(got.from).toBe(T - 60_000);
+    expect(got.failed).toBe(false);
     expect(got.chats.map((c) => c.id)).toEqual(["b1-b", "b1-a", "p-a", "s-a"]);
   });
 
@@ -166,6 +169,7 @@ describe("過去のコメントを遡って読む", () => {
     expect(got.chats.map((c) => c.id)).toEqual(["s-a"]);
     expect(got.from).toBe(T - 10_000);
     expect(h.asked.filter((u) => u === P1)).toHaveLength(3);
+    expect(got.failed).toBe(true);
     expect(h.asked).not.toContain(B1);
   });
 
@@ -176,6 +180,30 @@ describe("過去のコメントを遡って読む", () => {
     const got = await readOk(VIEW, null, T - 200_000, T, h.deps);
     expect(got.from).toBe(T - 60_000);
     expect(got.chats.map((c) => c.id)).toEqual(["b1-b", "b1-a", "p-a", "s-a"]);
+    expect(got.failed).toBe(true);
+  });
+
+  test("いちばん新しいセグメントから読めなければ null (呼ぶ側が試し直す)", async () => {
+    const replies = standard();
+    replies[S1] = { status: 503 };
+    const h = harness(replies);
+    expect(await readPast(VIEW, null, T - 50_000, T, h.deps)).toBeNull();
+    expect(h.asked).not.toContain(P1);
+  });
+
+  test("読み取れないメッセージの数を返す", async () => {
+    const replies = standard();
+    replies[S1] = {
+      body: [
+        ...delimited(chat("s-a", T - 5_000)),
+        // 長さが中身より長いフィールド
+        ...delimited([...v(1 * 8 + 2), 5, 1]),
+      ],
+    };
+    const h = harness(replies);
+    const got = await readOk(VIEW, null, T - 15_000, T, h.deps);
+    expect(got.chats.map((c) => c.id)).toEqual(["s-a"]);
+    expect(got.malformed).toBe(1);
   });
 
   test("view を読めなければ null (呼ぶ側が試し直す)", async () => {
@@ -198,6 +226,7 @@ describe("過去のコメントを遡って読む", () => {
     expect(got.chats.map((c) => c.id)).toEqual(["s-a"]);
     expect(got.from).toBe(T - 10_000);
     expect(h.asked).not.toContain(P1);
+    expect(got.failed).toBe(true);
   });
 });
 

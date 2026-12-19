@@ -750,6 +750,16 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect(h.live.touch("jk4")).toBe("connecting");
   });
 
+  test("読んでいる間に連携を外したら unlinked (読んだものは返さない)", async () => {
+    const opts: { user?: string | null } = {};
+    const h = harness(opts);
+    await receiving(h);
+    const reading = h.live.readPast("jk1", T - 30_000, T);
+    opts.user = null;
+    await serve(h, [chat("p1", T - 10_000, "過去")]);
+    expect(await reading).toEqual({ kind: "unlinked" });
+  });
+
   test("連携していなければ unlinked", async () => {
     const h = harness({ user: null });
     expect((await h.live.readPast("jk1", T - 30_000, T)).kind).toBe("unlinked");

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,6 +119,8 @@ function fake(
           to,
           packed: 0,
           start: false,
+          failed: false,
+          malformed: 0,
         }
       );
     },
@@ -150,6 +152,8 @@ function read(
     to,
     packed: 1,
     start: false,
+    failed: false,
+    malformed: 0,
   };
 }
 
@@ -315,6 +319,80 @@ describe("公式の段", () => {
     expect(r.official).toBe("none");
     expect(r.attempts).toBe(0);
     expect(r.next_at).toBe(r.to_at + KAKOLOG_WAITS[0]!);
+  });
+
+  test("止めたことで例外になった段は、試したことに数えない", async () => {
+    addRecording(1);
+    scheduleJikkyoSave(1, FINISHED);
+    const abort = new AbortController();
+    const f = fake({
+      official: () => {
+        abort.abort();
+        throw new Error("止めました");
+      },
+    });
+    await advanceSave(row(1)!, f.deps, abort.signal);
+    const r = row(1)!;
+    expect(r.official).toBe("pending");
+    expect(r.attempts).toBe(0);
+    expect(r.next_at).toBe(FINISHED + OFFICIAL_DELAY);
+  });
+
+  test(`途中で読めなくなったら ${OFFICIAL_TRIES} 回まで読み直し、最後の回は読めたところまでを書く`, async () => {
+    addRecording(1);
+    scheduleJikkyoSave(1, FINISHED);
+    const cut = T + 10 * MIN;
+    const f = fake({
+      official: (_from, to) => ({
+        ...read(cut, to, [{ at: T + 20 * MIN, text: "途中から" }]),
+        failed: true,
+      }),
+    });
+    for (let i = 1; i < OFFICIAL_TRIES; i++) {
+      await advanceSave(row(1)!, f.deps);
+      const r = row(1)!;
+      expect(r.official).toBe("pending");
+      expect(r.attempts).toBe(i);
+      expect(r.next_at).toBe(f.clock.now + OFFICIAL_RETRY);
+      expect(r.data).toBeNull();
+      f.clock.now += OFFICIAL_RETRY;
+    }
+    await advanceSave(row(1)!, f.deps);
+    const r = row(1)!;
+    expect(r.official).toBe("partial");
+    expect(r.official_from).toBe(cut);
+    expect(saved(1)).toEqual([
+      { at: T + 20 * MIN, text: "途中から", src: "official" },
+    ]);
+  });
+
+  test("区間がまるごと前の番組 (4:00 より前) にあれば、繋がずに none", async () => {
+    addRecording(1);
+    scheduleJikkyoSave(1, FINISHED);
+    // 次の日の 21:00 (日本時間)。いまの番組は 4:00 から
+    const f = fake({ now: FINISHED + 24 * 60 * MIN });
+    await advanceSave(row(1)!, f.deps);
+    expect(f.calls.official).toEqual([]);
+    const r = row(1)!;
+    expect(r.official).toBe("none");
+    expect(r.official_from).toBeNull();
+    expect(r.next_at).toBe(f.clock.now);
+  });
+
+  test("読み取れないメッセージばかりなら、読めた区間を書かずに none (過去ログの nicolive を残す)", async () => {
+    addRecording(1);
+    scheduleJikkyoSave(1, FINISHED);
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const f = fake({
+      official: (from, to) => ({ ...read(from, to, []), malformed: 3 }),
+    });
+    await advanceSave(row(1)!, f.deps);
+    const r = row(1)!;
+    expect(r.official).toBe("none");
+    expect(r.official_from).toBeNull();
+    expect(r.official_to).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 
   test("読んでいる間に録画を消したら書かず、行も捨てる", async () => {
