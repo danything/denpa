@@ -62,7 +62,7 @@ test.describe("ライブの自動", () => {
   }) => {
     // worker へ描く先を渡せない端末 (OffscreenCanvas の無い古い Safari)
     await page.addInitScript(() => {
-      // oxlint-disable-next-line typescript/no-explicit-any -- 端末に無いことにする
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 端末に無いことにする
       delete (HTMLCanvasElement.prototype as any).transferControlToOffscreen;
     });
     await openLive(page);
@@ -206,7 +206,7 @@ test.describe("ライブの自動", () => {
 
   test("H.264 も受け取れない端末では AV1 で観る", async ({ page }) => {
     await page.addInitScript(() => {
-      // oxlint-disable-next-line typescript/no-explicit-any -- 端末に無いことにする
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- 端末に無いことにする
       delete (HTMLCanvasElement.prototype as any).transferControlToOffscreen;
       const can = MediaSource.isTypeSupported.bind(MediaSource);
       MediaSource.isTypeSupported = (type) =>

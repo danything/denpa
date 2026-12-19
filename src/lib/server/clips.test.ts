@@ -744,7 +744,7 @@ describe("字幕・コメントを分けて受ける", () => {
       liveScene(SERVICE, START),
       "",
     );
-    expect(
+    await expect(
       setClipLayers(onlyCaptions.id, { comments: true }),
     ).rejects.toMatchObject({ status: 400 });
 
@@ -767,7 +767,7 @@ describe("字幕・コメントを分けて受ける", () => {
 
     deleteClips([onlyCaptions.id]);
     expect(existsSync(clipSrcDir(file))).toBe(false);
-    expect(
+    await expect(
       setClipLayers(onlyCaptions.id, { captions: false }),
     ).rejects.toMatchObject({ status: 404 });
   });

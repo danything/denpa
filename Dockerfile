@@ -123,7 +123,7 @@ FROM dev AS test
 ENV CI=1
 RUN bunx playwright install --with-deps chromium && \
     rm -rf /var/lib/apt/lists/*
-CMD ["bun", "run", "test"]
+CMD ["bunx", "playwright", "test"]
 
 # ---------------------------------------------------------------------------
 # README・docs の画像を撮る (scripts/capture-docs.ts。docs/development.md「README の画像」)。

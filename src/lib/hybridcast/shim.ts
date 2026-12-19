@@ -57,7 +57,7 @@ export interface ShimInit {
 }
 
 export function shim(init: ShimInit): void {
-  // oxlint-disable-next-line typescript/no-explicit-any -- アプリの文書の中で動く (型の付かない JavaScript)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- アプリの文書の中で動く (型の付かない JavaScript)
   const w = window as any;
   const post = (message: Record<string, unknown>): void => {
     message["hc"] = 1;

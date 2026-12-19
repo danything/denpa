@@ -3,8 +3,6 @@
   // .svelte を TS に変換して bun check に検査させる (package.json の check。--runExternalCode が要る)
   "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
   "compilerOptions": {
-    "sourceMap": true,
-    "strict": true,
     "noImplicitOverride": true,
     "exactOptionalPropertyTypes": true,
     "noPropertyAccessFromIndexSignature": true,

@@ -14,7 +14,6 @@ export default defineConfig({
   testMatch: "*.bench.ts",
   globalSetup: "../global-setup.ts",
   workers: 1,
-  retries: 0,
   timeout: 0,
   reporter: "list",
   use: {

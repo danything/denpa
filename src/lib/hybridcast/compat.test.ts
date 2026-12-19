@@ -11,7 +11,7 @@ const INIT: CompatInit = {
 };
 
 function make(init: CompatInit = INIT): {
-  // oxlint-disable-next-line typescript/no-explicit-any -- アプリから見える形 (型の付かない JavaScript) で触る
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- アプリから見える形 (型の付かない JavaScript) で触る
   api: any;
   posted: Record<string, unknown>[];
 } {

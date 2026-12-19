@@ -660,7 +660,6 @@ export const test = base.extend<
   /** ライブで MPEG-2 をデコードできる端末として開くか (`liveWithoutMpeg2`)。既定はできない */
   liveMpeg2: [false, { option: true }],
   stack: [
-    // oxlint-disable-next-line no-empty-pattern -- Playwright は分割代入でないと受け付けない
     async ({}, use, workerInfo) => {
       const { stack, shutdown } = await boot(workerInfo.workerIndex);
       workerStack = stack;
