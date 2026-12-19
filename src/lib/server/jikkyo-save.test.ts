@@ -542,6 +542,10 @@ describe("過去ログの段", () => {
     expect(saved(1)).toEqual([
       { at: T + 2 * MIN, text: "取り込み", src: "nicolive" },
     ]);
+    const r = row(1)!;
+    expect(r.official).toBe("none");
+    expect(r.official_from).toBeNull();
+    expect(r.official_to).toBeNull();
   });
 
   test("長い録画は 6 時間ごとに分けて取る", async () => {

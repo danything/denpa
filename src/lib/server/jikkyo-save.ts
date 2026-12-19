@@ -452,7 +452,7 @@ async function officialStage(
       });
       if (result.malformed > 0)
         warnShape(
-          "公式の実況の過去のコメントに読み取れないものがあります (形式が変わった可能性があります)。録画の保存では、公式から読めた区間でも過去ログの nicolive を残します",
+          "公式の実況の過去のコメントに読み取れないものがあります。ニコニコの応答の形式が変わったかもしれません。録画の保存では、NX-Jikkyo が公式から取り込んだコメントも残します",
         );
       // 1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (抜けたぶんを過去ログの nicolive で埋めるため)
       const read = comments.length > 0 && result.to > result.from;
@@ -544,6 +544,10 @@ async function kakologStage(
       data: encodeComments(merged),
       count: merged.length,
       saved_at: deps.now(),
+      // 戻せなかった公式のコメントは無いものとし、公式から読めた区間も消す (観る側が nicolive を捨てないように)
+      ...(row.data !== null && decoded === null
+        ? { official: "none" as const, official_from: null, official_to: null }
+        : {}),
     })
     .where(eq(jikkyoSaves.recording_id, id))
     .run();
