@@ -1,7 +1,7 @@
 import { error, json } from "@sveltejs/kit";
 
 import { commentKey } from "#lib/jikkyo/comments.js";
-import { KAKOLOG_LAG } from "#lib/jikkyo/kakolog.js";
+import { KAKOLOG_LAG, KAKOLOG_MAX_SPAN } from "#lib/jikkyo/kakolog.js";
 import { hubFetch } from "#lib/server/jikkyo-hub.js";
 import {
   completeSaved,
@@ -15,9 +15,6 @@ import { settings } from "#lib/server/settings.js";
 
 import { CHANNEL } from "../request.server";
 import type { RequestHandler } from "./$types";
-
-/** 1 回に取ってよい長さ (過去ログ API の決まり) */
-const MAX_SPAN = 3 * 24 * 60 * 60_000;
 
 /** 公式から読めた区間 (どの保存のものでも) に入っているか */
 function inOfficial(
@@ -76,7 +73,7 @@ export const GET: RequestHandler = async ({ url }) => {
     !Number.isSafeInteger(to) ||
     from < 0 ||
     from >= to ||
-    to - from > MAX_SPAN
+    to - from > KAKOLOG_MAX_SPAN
   )
     error(400, "区間が違います");
   const saved = savedFor(channel, from, to);
@@ -99,7 +96,7 @@ export const GET: RequestHandler = async ({ url }) => {
   );
   let hubFrom = Math.min(from, ...repairable.map((s) => s.from));
   let hubTo = Math.max(to, ...repairable.map((s) => s.to));
-  if (hubTo - hubFrom > MAX_SPAN) {
+  if (hubTo - hubFrom > KAKOLOG_MAX_SPAN) {
     hubFrom = from;
     hubTo = to;
   }

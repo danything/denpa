@@ -63,7 +63,7 @@ export const KAKOLOG_WAITS = [
   6 * 60 * 60_000,
 ];
 /** 過去ログを 1 回に取る長さ (ms) */
-export const KAKOLOG_CHUNK = 6 * 60 * 60_000;
+const KAKOLOG_CHUNK = 6 * 60 * 60_000;
 /** 1 本進めたあとに少なくとも待つ時間 (ms) */
 const MIN_GAP = 2_000;
 /** 起動してから始めるまで (ms) */
@@ -203,7 +203,7 @@ export interface SaveDeps {
 }
 
 /** hub から過去ログを取る */
-export async function hubKakolog(
+async function hubKakolog(
   channel: string,
   from: number,
   to: number,
@@ -760,7 +760,7 @@ export function startJikkyoSave(): void {
 }
 
 /** `delay` ms 後に次を見る (積んだとき)。起動から `START_DELAY` の間は、その時刻まで待つ */
-export function kickJikkyoSave(delay = 0): void {
+function kickJikkyoSave(delay = 0): void {
   if (stopped) return;
   const at = Math.max(startsAt, Date.now() + delay);
   if (!busy) schedule(at);
