@@ -5,9 +5,8 @@ name: Mac server bundle
 #
 # | 置き場      | 中身                                                                                         |
 # | ----------- | -------------------------------------------------------------------------------------------- |
-# | `bun`       | bun の Mac 用 (公式のリリースの `bun-darwin-aarch64.zip`・`bun-darwin-x64.zip`。Oven の署名のまま。バージョンは Dockerfile の `oven/bun` と同じ) |
-# | `app/`      | アプリ (Dockerfile の `native-files` 段)                                                     |
-# | `font/`     | Denpa Font (同じ段)                                                                          |
+# | `app/`      | 本体の実行ファイル `denpa` (.github/compile.sh。bun が付ける ad-hoc 署名) と、配る静的ファイル・マイグレーション |
+# | `font/`     | Denpa Font (Dockerfile の `native-files` 段)                                                 |
 # | `mpeg2/`    | ブラウザへ配るデコーダ (同じ段)                                                              |
 # | `ffmpeg/`   | ffmpeg・ffprobe (ad-hoc 署名) とライセンスの文書 (.github/ffmpeg-macos.sh)                   |
 # | `licenses/` | denpa と bun のライセンス                                                                    |
@@ -188,12 +187,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # bun の配布物の名前は arm64 を aarch64 と書く
-        include:
-          - arch: arm64
-            bun: aarch64
-          - arch: x64
-            bun: x64
+        arch: [arm64, x64]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -212,37 +206,34 @@ jobs:
           name: macos-files
           path: files
 
-      # bun は公式のリリース。バージョンは Dockerfile の `oven/bun` から読み、中身は同じリリースの SHASUMS256.txt で照らす。
-      # Oven の署名 (Developer ID) が付いているので、署名はし直さない
+      # 本体は .github/compile.sh で 1 つの実行ファイル (`app/denpa`) にする (windows-server.yml と同じ)。
+      # 組むのは Dockerfile の `oven/bun` のイメージで、Mac 向けの実行ファイルには bun が ad-hoc 署名を付ける
       - name: Assemble
         id: tar
         env:
           TAG: ${{ inputs.tag }}
           ARCH: ${{ matrix.arch }}
-          BUN_ZIP: bun-darwin-${{ matrix.bun }}.zip
+          TARGET: bun-darwin-${{ matrix.arch }}
         run: |
           set -euo pipefail
+          image=$(grep -m1 -o 'docker.io/oven/bun:[^ ]*' Dockerfile)
+          docker run --rm -v "$PWD/files/app:/app" -v "$PWD/.github/compile.sh:/compile.sh:ro" -w /app "$image" \
+            sh /compile.sh ./server.js denpa "--target=$TARGET"
           bun=$(grep -oP 'oven/bun:\K[^-\s]+' Dockerfile | head -1)
-          base="https://github.com/oven-sh/bun/releases/download/bun-v${bun}"
-          curl -fsSL --retry 5 --retry-all-errors -o bun.zip "$base/$BUN_ZIP"
-          curl -fsSL --retry 5 --retry-all-errors -o SHASUMS256.txt "$base/SHASUMS256.txt"
-          want=$(awk -v zip="$BUN_ZIP" '$2 == zip { print $1 }' SHASUMS256.txt)
-          test -n "$want"
-          echo "$want  bun.zip" | sha256sum -c
           d=denpa
-          mkdir -p "$d/licenses" "$d/ffmpeg"
-          unzip -j bun.zip '*/bun' -d "$d"
-          chmod 755 "$d/bun"
+          mkdir -p "$d/licenses" "$d/ffmpeg" "$d/app/build"
+          cp files/app/denpa "$d/app/"
+          cp -r files/app/build/client "$d/app/build/client"
+          cp -r files/app/drizzle "$d/app/drizzle"
           curl -fsSL --retry 5 --retry-all-errors -o "$d/licenses/bun-LICENSE.md" "https://raw.githubusercontent.com/oven-sh/bun/bun-v${bun}/LICENSE.md"
           cp LICENSE "$d/licenses/denpa-LICENSE"
-          cp -r files/app "$d/app"
           cp -r files/font "$d/font"
           cp -r files/mpeg2 "$d/mpeg2"
           tar -xzf ffmpeg-pack/ffmpeg-macos.tar.gz -C "$d/ffmpeg"
-          for f in bun app/server.js app/build/index.js font/denpa-font.woff2 font/VERSION mpeg2/decoder.wasm ffmpeg/ffmpeg ffmpeg/ffprobe; do
+          for f in app/denpa app/build/client/robots.txt font/denpa-font.woff2 font/VERSION mpeg2/decoder.wasm ffmpeg/ffmpeg ffmpeg/ffprobe; do
             test -f "$d/$f" || { echo "$f がありません" >&2; exit 1; }
           done
-          for f in bun ffmpeg/ffmpeg ffmpeg/ffprobe; do
+          for f in app/denpa ffmpeg/ffmpeg ffmpeg/ffprobe; do
             test -x "$d/$f" || { echo "$f が実行できません" >&2; exit 1; }
           done
           asset="denpa-${TAG#v}-darwin-${ARCH}.tar.gz"

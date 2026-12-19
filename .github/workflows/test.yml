@@ -1069,7 +1069,7 @@ jobs:
 
   # 配布物を Windows のランナーで確かめる。**必須チェックにはしない** (Windows のランナーは混むと待たされる)。
   # 1. 同梱の ffmpeg で denpa の経路を流し、同梱の ffprobe で denpa が読む形式を読み、名前付きパイプで受ける進み具合と、スリープを止める呼び出しを見る (tests/native-smoke.ts)
-  # 2. 本体をそのまま `bun server.js` で起こし、/api/health・画面・字・デコーダが返るか
+  # 2. 本体の実行ファイル (app/denpa) を起こし、/api/health・画面・字・デコーダが返るか
   # 3. install.ps1 で本体ごと入れて (ランナーの窓は入力を受け付けないので、本体のタスクも SYSTEM。Select-ServerUser)、本体がエージェントと組めるか。上げ直して、外す
   server-windows:
     needs: [changes, server-windows-bundle, agent-windows-install]
@@ -1079,6 +1079,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # tests/native-smoke.ts を流す bun (配布物の本体は bun のコマンドを持たない)
+      - name: Set up bun
+        uses: ./.github/actions/setup-bun
 
       - name: Download the server zip
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1101,10 +1105,10 @@ jobs:
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dir
           $work = "$env:RUNNER_TEMP\smoke"
           New-Item -ItemType Directory -Force $work | Out-Null
-          & "$dir\bun.exe" tests\native-smoke.ts $dir $work
+          bun tests\native-smoke.ts $dir $work
           if ($LASTEXITCODE -ne 0) { throw 'tests/native-smoke.ts failed' }
 
-      - name: bun server.js answers
+      - name: denpa answers
         # 前の段が落ちても流す (どこまで動くかを 1 回で見る)
         if: ${{ !cancelled() }}
         shell: pwsh
@@ -1124,7 +1128,7 @@ jobs:
           $env:TUNER_AGENT_URL = 'https://127.0.0.1:25999#pair=smoke'
           $env:TRUSTED_NETWORKS = '127.0.0.0/8'
           $env:PORT = '3100'
-          $server = Start-Process "$dir\bun.exe" -ArgumentList 'server.js' -WorkingDirectory "$dir\app" -PassThru `
+          $server = Start-Process "$dir\app\denpa.exe" -WorkingDirectory "$dir\app" -PassThru `
             -RedirectStandardOutput "$data\out.log" -RedirectStandardError "$data\err.log"
           try {
             $health = $null
@@ -1203,7 +1207,7 @@ jobs:
             if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw "task $name left" }
           }
           if (Test-Path $prefix) { throw "$prefix left" }
-          if (Get-Process bun, denpa-agent, denpa-tray -ErrorAction SilentlyContinue) { throw 'still running' }
+          if (Get-Process denpa, denpa-agent, denpa-tray -ErrorAction SilentlyContinue) { throw 'still running' }
           if (Get-NetFirewallRule -Name denpa -ErrorAction SilentlyContinue) { throw 'firewall rule left' }
           if (Get-ItemProperty $run -Name denpa -ErrorAction SilentlyContinue) { throw 'tray left in Run' }
           # keeps the DB
@@ -1221,7 +1225,7 @@ jobs:
   # Mac のランナーは混むので、確かめることは 1 つのジョブにまとめる (server-windows と同じ並び)。
   # 1. 同梱の ffmpeg で denpa の経路を流し、同梱の ffprobe で denpa が読む形式を読み、VideoToolbox が組み込まれていること、GPU で試せなければソフトウェアに戻ること、
   #    fd 3 の進み具合、スリープを止める呼び出しと、録画の前に起こす予約を見る (tests/native-smoke.ts。予約は root が要るので sudo で)
-  # 2. 本体をそのまま `bun server.js` で起こし、/api/health・画面・字・デコーダが返るか
+  # 2. 本体の実行ファイル (app/denpa) を起こし、/api/health・画面・字・デコーダが返るか
   # 3. 前のバージョン (本体が Docker) から移る形で install.sh を流し (偽の docker。tests/install-mac-migrate.sh)、本体ごと入れて
   #    (LaunchDaemon は root)、本体がエージェントと組めるか。上げ直して、外す
   # x64 (Intel の Mac) は macos-26-intel で 1 と 2 だけ見る (3 で入れるエージェントとメニューバーのアプリは arm64 だけを組んでいる)。
@@ -1243,6 +1247,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # tests/native-smoke.ts を流す bun (配布物の本体は bun のコマンドを持たない)
+      - name: Set up bun
+        uses: ./.github/actions/setup-bun
 
       - name: Download the server tarball
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1271,10 +1279,10 @@ jobs:
           dir="$RUNNER_TEMP/denpa"
           mkdir -p "$dir" "$RUNNER_TEMP/smoke"
           tar -xzf "$RUNNER_TEMP"/server/denpa-*-darwin-*.tar.gz -C "$dir"
-          codesign -v "$dir/ffmpeg/ffmpeg" "$dir/ffmpeg/ffprobe" "$dir/bun"
-          sudo "$dir/bun" tests/native-smoke.ts "$dir" "$RUNNER_TEMP/smoke"
+          codesign -v "$dir/ffmpeg/ffmpeg" "$dir/ffmpeg/ffprobe" "$dir/app/denpa"
+          sudo "$(command -v bun)" tests/native-smoke.ts "$dir" "$RUNNER_TEMP/smoke"
 
-      - name: bun server.js answers
+      - name: denpa answers
         # 前の段が落ちても流す (どこまで動くかを 1 回で見る)
         if: ${{ !cancelled() }}
         timeout-minutes: 5
@@ -1287,7 +1295,7 @@ jobs:
           (cd "$dir/app" && NODE_ENV=production DENPA_DB="$data/denpa.db" MEDIA_DIR="$data/media" \
             FFMPEG="$dir/ffmpeg/ffmpeg" FFPROBE="$dir/ffmpeg/ffprobe" MPEG2_DIR="$dir/mpeg2" FONT_DIR="$dir/font" \
             TUNER_AGENT_URL='https://127.0.0.1:25999#pair=smoke' TRUSTED_NETWORKS=127.0.0.0/8 PORT=3100 \
-            "$dir/bun" server.js > "$data/server.log" 2>&1) &
+            "$dir/app/denpa" > "$data/server.log" 2>&1) &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; cat "$data/server.log"' EXIT
           for _ in $(seq 60); do curl -fsS -o /dev/null http://127.0.0.1:3100/api/health && break; sleep 1; done

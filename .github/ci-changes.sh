@@ -72,10 +72,10 @@ while IFS= read -r f; do
   esac
 
   # 配布物 (windows-server.yml・macos-server.yml) と、それを確かめる server-windows・server-macos が使うもの。
-  # アプリ全体の中身は E2E が見ているので、ここでは OS ごとに違う所 (ffmpeg・bun の配布物・入れ方・
+  # アプリ全体の中身は E2E が見ているので、ここでは OS ごとに違う所 (ffmpeg・実行ファイルの組み方・入れ方・
   # 電源やプロセスの扱い) と、配布物の形を決めるもの (Dockerfile の native-files 段に入るもの・依存) だけを見る
   case "$f" in
-    .github/workflows/windows-server.yml | .github/workflows/macos-server.yml | .github/ffmpeg-windows.sh | .github/ffmpeg-macos.sh | \
+    .github/workflows/windows-server.yml | .github/workflows/macos-server.yml | .github/ffmpeg-windows.sh | .github/ffmpeg-macos.sh | .github/compile.sh | \
       patches/* | Dockerfile | .dockerignore | install.sh | install.ps1 | tests/native-* | tests/install-mac-migrate.sh | \
       package.json | packages/*/package.json | bun.lock | server.js | vite.config.ts | drizzle/* | wasm/* | packages/arib/src/* | \
       src/lib/hw.ts | src/lib/server/config.ts | src/lib/server/awake.ts | src/lib/server/stream.ts | src/lib/server/uhd.ts | \

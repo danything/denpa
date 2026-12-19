@@ -7,9 +7,8 @@ name: Windows server bundle
 #
 # | 置き場         | 中身                                                                                |
 # | -------------- | ----------------------------------------------------------------------------------- |
-# | `bun.exe`      | bun の Windows 用 (公式のリリース。バージョンは Dockerfile の `oven/bun` と同じ)     |
-# | `app/`         | アプリ (Dockerfile の `native-files` 段)                                            |
-# | `font/`        | Denpa Font (同じ段)                                                                 |
+# | `app/`         | 本体の実行ファイル `denpa.exe` (.github/compile.sh) と、配る静的ファイル・マイグレーション |
+# | `font/`        | Denpa Font (Dockerfile の `native-files` 段)                                        |
 # | `mpeg2/`       | ブラウザへ配るデコーダ (同じ段)                                                     |
 # | `ffmpeg/`      | ffmpeg.exe・ffprobe.exe と DLL、ライセンスの文書 (.github/ffmpeg-windows.sh)         |
 # | `licenses/`    | denpa と bun のライセンス                                                           |
@@ -232,31 +231,30 @@ jobs:
             test -n "${used[$dll]:-}" || { echo "ffmpeg/$dll はどの実行ファイルからも読まれません" >&2; exit 1; }
           done
 
-      # bun は公式のリリースの **baseline** (AVX2 の無い CPU でも動くもの)。録画用の古い PC や Celeron でも動くように。
-      # バージョンは Dockerfile の `oven/bun` から読む (Renovate が上げるのはそこだけ)。中身は同じリリースの SHASUMS256.txt で照らす
+      # 本体は .github/compile.sh で 1 つの実行ファイル (`app/denpa.exe`) にする。組むのは Dockerfile の `oven/bun` のイメージ (Renovate が上げるのはそこだけ) で、
+      # 中に入れる bun は Windows 向けの **baseline** (AVX2 の無い CPU でも動くもの)。録画用の古い PC や Celeron でも動くように。
+      # 実行ファイルの隣に置くのは、配る静的ファイル (build/client) と起動時に当てるマイグレーション (drizzle/) だけ
       - name: Assemble
         id: zip
         env:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          image=$(grep -m1 -o 'docker.io/oven/bun:[^ ]*' Dockerfile)
+          docker run --rm -v "$PWD/files/app:/app" -v "$PWD/.github/compile.sh:/compile.sh:ro" -w /app "$image" \
+            sh /compile.sh ./server.js denpa.exe --target=bun-windows-x64-baseline
           bun=$(grep -oP 'oven/bun:\K[^-\s]+' Dockerfile | head -1)
-          base="https://github.com/oven-sh/bun/releases/download/bun-v${bun}"
-          curl -fsSL --retry 5 --retry-all-errors -o bun.zip "$base/bun-windows-x64-baseline.zip"
-          curl -fsSL --retry 5 --retry-all-errors -o SHASUMS256.txt "$base/SHASUMS256.txt"
-          want=$(awk '$2 == "bun-windows-x64-baseline.zip" { print $1 }' SHASUMS256.txt)
-          test -n "$want"
-          echo "$want  bun.zip" | sha256sum -c
           d=denpa
-          mkdir -p "$d/licenses"
-          unzip -j bun.zip '*/bun.exe' -d "$d"
+          mkdir -p "$d/licenses" "$d/app/build"
+          cp files/app/denpa.exe "$d/app/"
+          cp -r files/app/build/client "$d/app/build/client"
+          cp -r files/app/drizzle "$d/app/drizzle"
           curl -fsSL --retry 5 --retry-all-errors -o "$d/licenses/bun-LICENSE.md" "https://raw.githubusercontent.com/oven-sh/bun/bun-v${bun}/LICENSE.md"
           cp LICENSE "$d/licenses/denpa-LICENSE"
-          cp -r files/app "$d/app"
           cp -r files/font "$d/font"
           cp -r files/mpeg2 "$d/mpeg2"
           cp -r ffmpeg "$d/ffmpeg"
-          for f in bun.exe app/server.js app/build/index.js font/denpa-font.woff2 font/VERSION mpeg2/decoder.wasm ffmpeg/ffmpeg.exe ffmpeg/ffprobe.exe; do
+          for f in app/denpa.exe app/build/client/robots.txt font/denpa-font.woff2 font/VERSION mpeg2/decoder.wasm ffmpeg/ffmpeg.exe ffmpeg/ffprobe.exe; do
             test -f "$d/$f" || { echo "$f がありません" >&2; exit 1; }
           done
           asset="denpa-${TAG#v}-windows-x64.zip"

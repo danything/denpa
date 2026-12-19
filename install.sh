@@ -11,7 +11,7 @@
 # Windows は install.ps1 (同じ作りを PowerShell で。docs/install-windows.md)
 #
 # **Linux** は全部 Docker Compose (compose.prod.yml をそのまま置く)。
-# **Mac** は、denpa 本体もエージェントも Mac の上でそのまま動かす (コンテナは使わない)。本体は配布物の bun と
+# **Mac** は、denpa 本体もエージェントも Mac の上でそのまま動かす (コンテナは使わない)。本体は配布物の実行ファイル (bun build --compile) と
 # ffmpeg (`denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz`)、エージェントは .NET の実行ファイル。どちらも **root の LaunchDaemon** に
 # 載せるので、誰もログインしていなくても録画でき、外から観られる。そのために sudo で流す。
 #
@@ -29,7 +29,7 @@
 #                                                     (手を入れるならここ。無いときだけ雛形を作り、あれば触らない)・config/・
 #                                                     .env (denpa とエージェントが組むときの合言葉 AGENT_PAIR_TOKEN と、
 #                                                     エージェントのコンテナの機械の名前 AGENT_HOSTNAME。無いときだけ足す)
-#   Mac          /Library/Application Support/denpa/  エージェント (bin/)・本体 (server/。bun・アプリ・ffmpeg・
+#   Mac          /Library/Application Support/denpa/  エージェント (bin/)・本体 (server/。実行ファイル・ffmpeg・
 #                                                     フォント・デコーダ)・data/ (DB とその隣のもの・denpa.env・
 #                                                     本体を起こす denpa.sh。root だけが読み書きできる)
 #                /Library/LaunchDaemons/io.github.danything.{denpa,denpa-agent}.plist  起動したら起こし、落ちたら起こし直す
@@ -597,12 +597,12 @@ mac_register_server() {
       "MPEG2_DIR=$server/mpeg2" \
       "FONT_DIR=$server/font" \
       "TUNER_AGENT_URL=https://127.0.0.1:$PORT#pair=$pair" \
-      "PORT=3000" \
-      "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0"; do
+      "PORT=3000"; do
       echo "export ${kv%%=*}=$(quote "${kv#*=}")"
     done
     echo "cd $(quote "$server/app") || exit 1"
-    echo "exec $(quote "$server/bun") server.js"
+    # 前のバージョンの tar.gz は bun と server.js で動く
+    if [ -x "$server/app/denpa" ]; then echo "exec $(quote "$server/app/denpa")"; else echo "exec $(quote "$server/bun") server.js"; fi
   } > "$DATA/denpa.sh"
   chmod 700 "$DATA/denpa.sh"
   cat > "$SERVER_PLIST" <<EOF
@@ -651,7 +651,7 @@ mac_payload() {
   fi
   mkdir -p new/bin && tar -xzf "$agent" -C new/bin
 
-  # --- denpa 本体 (bun・アプリ・ffmpeg・フォント・デコーダ)。エージェントと同じバージョン ---
+  # --- denpa 本体 (実行ファイル・ffmpeg・フォント・デコーダ)。エージェントと同じバージョン ---
   # 本体のバージョン (denpa.sh の DENPA_VERSION)。手元の tar.gz なら空 (dev)
   server_version=""
   if [ "$agent_only" = no ]; then
@@ -667,7 +667,10 @@ mac_payload() {
       check "$server" "$(awk '{print $1}' "$server.sha256")"
     fi
     mkdir -p new/server && tar -xzf "$server" -C new/server
-    for f in bun app/server.js ffmpeg/ffmpeg; do
+    run="app/denpa"
+    # 前のバージョンの tar.gz は bun と server.js で動く (mac_register_server)
+    [ -f new/server/app/denpa ] || run="bun app/server.js"
+    for f in $run ffmpeg/ffmpeg; do
       [ -f "new/server/$f" ] || die "denpa 本体の tar.gz に $f が入っていません"
     done
   fi

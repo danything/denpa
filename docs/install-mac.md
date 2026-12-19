@@ -10,13 +10,13 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 引数は `… | sudo bash -s -- --uninstall` のように渡します (`--no-open` ブラウザを開かない / `--uninstall` 止めて外す / `--agent-only` エージェントだけ)。
 
 **denpa 本体もエージェントも、Mac の上でそのまま動かします。** Docker Desktop・OrbStack・コンテナは使いません。
-本体はリリースに添えた `denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz` (bun・アプリ・ffmpeg・フォント・ブラウザへ配るデコーダ) で、
+本体はリリースに添えた `denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz` (本体の実行ファイル `app/denpa`・ffmpeg・フォント・ブラウザへ配るデコーダ) で、
 エージェントは `denpa-agent-<バージョン>-darwin-<arm64 | x64>.tar.gz` (.NET の実行ファイル。[メニューバーのアプリ](#メニューバーのアプリ)も入っている) です。どちらも同じバージョンを入れます。
 `install.sh` は Apple Silicon の Mac に `arm64` を、Intel の Mac に `x64` を入れます。
 
 1. **エージェント**: LaunchDaemon (`/Library/LaunchDaemons/io.github.danything.denpa-agent.plist`) に root で載せます。
    Mac の起動時に起動し、落ちたら起動し直し、止めるときは録画の終わりを待ちます (launchd に強制終了されないよう、待ちの上限を 6 時間より長くしてある)
-2. **denpa 本体**: 同じく LaunchDaemon (`io.github.danything.denpa.plist`) に root で載せ、`denpa.sh` が `bun server.js` を起こします。
+2. **denpa 本体**: 同じく LaunchDaemon (`io.github.danything.denpa.plist`) に root で載せ、`denpa.sh` が `app/denpa` を起こします。
    答えたらブラウザで開きます
 
 **LaunchDaemon は root で動くので、誰もログインしていなくても録画でき、外から観られます。** そのために sudo で流します
@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
   同梱の ffmpeg も macOS に最初からあるものにしか繋ぎません
 - **Developer ID の署名と公証はしていません。** curl で取ったファイルには「インターネットから来た」印 (隔離) が付かないので、
   Gatekeeper に止められません。ブラウザでダウンロードした tar.gz を手で渡したとき (`DENPA_AGENT_TARBALL` など) は、install.sh が印を外します。
-  ffmpeg とエージェントは ad-hoc 署名 (`codesign -s -`)、bun は Oven の署名のままです
+  ffmpeg とエージェントは ad-hoc 署名 (`codesign -s -`)、本体の `app/denpa` は `bun build --compile` が付ける ad-hoc 署名です
 - 2 つが組むときの合言葉 ([agent.md](agent.md)) はエージェント自身の置き場 (`~/denpa/config/tls/pair-token`) に無いときだけ作り、エージェントはそこから読み
   (手で `sudo denpa-agent --pair` を流しても同じ URL が出る。合言葉のファイルは root だけが読める)、denpa には `TUNER_AGENT_URL` (`https://127.0.0.1:25252#pair=<合言葉>`) で渡します。上げ直しても変えません
 - エージェントは本体と同じ Mac なので、ループバックでだけ待ち受けます (`AGENT_HOST=127.0.0.1`)
@@ -120,8 +120,8 @@ root でないと書けないので、`sudo nano "/Library/Application Support/d
 
 **macOS のプライバシー保護で、外付けのディスクに書き込めないことがあります** (推定)。LaunchDaemon には許可を聞く画面が出ないので、
 確かめた結果に「macOS のプライバシー保護のため、このディスクに書き込めません」と出たら、システム設定の「プライバシーとセキュリティ」の
-「フルディスクアクセス」に `/Library/Application Support/denpa/server/bun` を足してから選び直します。
-上げ直して bun が入れ替わったあとも許可が残るかは、まだ確かめていません。
+「フルディスクアクセス」に `/Library/Application Support/denpa/server/app/denpa` を足してから選び直します。
+ad-hoc 署名の許可は中身に結び付くので、上げ直して `app/denpa` が入れ替わると許可が外れる見込みです (まだ確かめていません)。
 
 **誰もログインしていない Mac は、外付けのディスクをマウントしないことがあります** (推定)。停電のあとに誰もログインしなければ、
 保存先は「繋がりません」のままで、録画は元の TS のまま残ってエンコードを待ちます。ログインしなくてもマウントさせるには、次を流してから再起動します。
@@ -204,10 +204,10 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   配布物の ffprobe で TS・m2ts・mkv・mp4・fMP4 (HEVC Main10・AAC・ARIB 字幕、H.264・AV1・Opus) を denpa と同じ引数で読み (`tests/native-ffprobe.ts`)、VideoToolbox のエンコーダが組み込まれて
   denpa が渡すオプションを持つこと、通れば放送に似せた素材をエンコードできること (ランナーでは通る)、試しのエンコードが落ちればソフトウェアに戻ることを見る。
   進み具合を fd 3 で受け、スリープを止める呼び出しが `pmset -g assertions` に、起こす予約が `pmset -g sched` に出て取り消せることを見る。
-  本体を `bun server.js` で起こして画面・フォント・デコーダが返ることを見る。install.sh で本体ごと入れて root の LaunchDaemon で動き、
+  本体の `app/denpa` を起こして画面・フォント・デコーダが返ることを見る。install.sh で本体ごと入れて root の LaunchDaemon で動き、
   本体がエージェントと組むところまで。Docker の本体からの移行は偽の docker で流す (`tests/install-mac-migrate.sh`)。メニューバーのアプリは、組んで起こして落ちないこと・
   LaunchAgent に載ること・上げ直すと動いているものを止めること・外すと消えることまで
-- **Intel の Mac** (CI の `macos-26-intel`。test.yml の `server-macos (x64)`・`agent-macos-x64`): 配布物の ffmpeg と `bun server.js` は arm64 と同じことを見る。
+- **Intel の Mac** (CI の `macos-26-intel`。test.yml の `server-macos (x64)`・`agent-macos-x64`): 配布物の ffmpeg と `app/denpa` は arm64 と同じことを見る。
   エージェントは組んで起こし、`--status` が答えるところまで。install.sh で入れる流れは arm64 だけで流す
 - **Mac の実機でチューナーとカードを繋いで動いた報告は、PIX-DT295 (ファームウェアを入れる以前の方式) と CECH-ZD1 J だけです。** PIX-DT295 (#2218、[tuners.md](tuners.md#pixela-pix-dt295)) は、
   エージェントがユーザーの LaunchAgent だった前のバージョンの報告です。CECH-ZD1 J ([#3679](https://github.com/danything/denpa/issues/3679)) は、root の LaunchDaemon で動くエージェントで、内蔵の差し込み口に挿したカードで復号でき、VideoToolbox の H.265 でライブを観られました
