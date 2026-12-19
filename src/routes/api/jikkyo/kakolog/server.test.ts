@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,18 +11,25 @@ config.dbPath = join(
 
 /** hub の返事。テストごとに替える */
 let reply = () => new Response("{}");
+let hubCalls = 0;
 mock.module("#lib/server/jikkyo-hub.js", () => ({
-  hubFetch: async () => reply(),
+  hubFetch: async () => {
+    hubCalls++;
+    return reply();
+  },
 }));
 
+const { orm } = await import("#lib/server/db.js");
+const { jikkyoSaves } = await import("#lib/server/schema.js");
 const { store } = await import("#lib/server/settings.js");
+const { decodeComments, encodeComments, JIKKYO_SAVE_VERSION } =
+  await import("#lib/server/jikkyo-save.js");
 const { GET } = await import("./+server");
-store("jikkyo", "true");
 
 /** 返事か、`error()` が送出した状態コード */
-async function call(): Promise<Response | number> {
+async function call(from = 0, to = 60_000): Promise<Response | number> {
   const url = new URL(
-    "http://denpa.test/api/jikkyo/kakolog?channel=jk1&from=0&to=60000",
+    `http://denpa.test/api/jikkyo/kakolog?channel=jk1&from=${from}&to=${to}`,
   );
   try {
     return await GET({ url } as Parameters<typeof GET>[0]);
@@ -30,6 +37,39 @@ async function call(): Promise<Response | number> {
     return (failure as { status: number }).status;
   }
 }
+
+/** 保存を 1 本置く */
+function save(opts: {
+  id?: number;
+  from?: number;
+  to?: number;
+  kakolog: "pending" | "complete" | "partial";
+  official?: [number, number] | null;
+  comments: { at: number; text: string; src: string }[];
+}): void {
+  orm()
+    .insert(jikkyoSaves)
+    .values({
+      recording_id: opts.id ?? 1,
+      channel: "jk1",
+      from_at: opts.from ?? 0,
+      to_at: opts.to ?? 60_000,
+      official: opts.official == null ? "none" : "complete",
+      official_from: opts.official?.[0] ?? null,
+      official_to: opts.official?.[1] ?? null,
+      kakolog: opts.kakolog,
+      version: JIKKYO_SAVE_VERSION,
+      data: encodeComments(opts.comments),
+      count: opts.comments.length,
+    })
+    .run();
+}
+
+beforeEach(() => {
+  store("jikkyo", "true");
+  orm().delete(jikkyoSaves).run();
+  hubCalls = 0;
+});
 
 describe("録画の実況のコメントの中継", () => {
   test("hub の返事をそのまま返す", async () => {
@@ -46,5 +86,103 @@ describe("録画の実況のコメントの中継", () => {
   test("hub がエラーを返したら 503", async () => {
     reply = () => new Response("", { status: 502 });
     expect(await call()).toBe(503);
+  });
+
+  test("世帯の設定がオフなら 403", async () => {
+    store("jikkyo", "false");
+    expect(await call()).toBe(403);
+    expect(hubCalls).toBe(0);
+  });
+});
+
+describe("保存したコメント", () => {
+  test("保存で全部覆われ、過去ログも取りきれていれば hub を呼ばない", async () => {
+    save({
+      kakolog: "complete",
+      comments: [
+        { at: 1_000, text: "a", src: "official" },
+        { at: 70_000, text: "外", src: "nx" },
+      ],
+    });
+    const res = (await call(0, 30_000)) as Response;
+    expect(await res.json()).toEqual({
+      comments: [{ at: 1_000, text: "a", src: "official" }],
+      complete: true,
+    });
+    expect(hubCalls).toBe(0);
+  });
+
+  test("覆いきれなければ hub から取り、保存した公式のコメントを混ぜる (公式で埋めた区間の nicolive は捨てる)", async () => {
+    save({
+      to: 30_000,
+      kakolog: "complete",
+      official: [0, 30_000],
+      comments: [{ at: 1_000, text: "公式", src: "official" }],
+    });
+    reply = () =>
+      Response.json({
+        comments: [
+          { at: 1_000, text: "公式", src: "nicolive" },
+          { at: 2_000, text: "hub", src: "hub", id: "h1" },
+          { at: 40_000, text: "後", src: "nicolive" },
+        ],
+        complete: true,
+      });
+    const res = (await call()) as Response;
+    expect(hubCalls).toBe(1);
+    expect(await res.json()).toEqual({
+      comments: [
+        { at: 1_000, text: "公式", src: "official" },
+        { at: 2_000, text: "hub", src: "hub", id: "h1" },
+        { at: 40_000, text: "後", src: "nicolive" },
+      ],
+      complete: true,
+    });
+  });
+
+  test("過去ログを取りきれないまま保存したものは、hub が取りきれたら書き直す", async () => {
+    save({
+      kakolog: "partial",
+      official: [0, 60_000],
+      comments: [{ at: 1_000, text: "公式", src: "official" }],
+    });
+    reply = () =>
+      Response.json({
+        comments: [
+          { at: 1_000, text: "公式", src: "nicolive" },
+          { at: 3_000, text: "nx", src: "nx" },
+        ],
+        complete: true,
+      });
+    await call();
+    const row = orm().select().from(jikkyoSaves).get()!;
+    expect(row.kakolog).toBe("complete");
+    expect(decodeComments(row.data!)).toEqual([
+      { at: 1_000, text: "公式", src: "official" },
+      { at: 3_000, text: "nx", src: "nx" },
+    ]);
+    // 次は hub を呼ばない
+    await call();
+    expect(hubCalls).toBe(1);
+  });
+
+  test("hub が取りきれていなければ書き直さない", async () => {
+    save({ kakolog: "partial", comments: [] });
+    reply = () => Response.json({ comments: [], complete: false });
+    await call();
+    expect(orm().select().from(jikkyoSaves).get()!.kakolog).toBe("partial");
+  });
+
+  test("hub に届かなければ、保存したものを complete: false で返す", async () => {
+    save({
+      kakolog: "partial",
+      comments: [{ at: 1_000, text: "a", src: "nx" }],
+    });
+    reply = () => new Response("", { status: 502 });
+    const res = (await call()) as Response;
+    expect(await res.json()).toEqual({
+      comments: [{ at: 1_000, text: "a", src: "nx" }],
+      complete: false,
+    });
   });
 });

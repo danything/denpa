@@ -24,8 +24,14 @@ config.dbPath = join(mkdtempSync(join(tmpdir(), "denpa-files-")), "denpa.db");
 config.historyRetention = 14 * 24 * 60 * 60 * 1000;
 
 const { orm } = await import("./db");
-const { cmMaterials, deletedRecordings, encodeJobs, recordings, reservations } =
-  await import("./schema");
+const {
+  cmMaterials,
+  deletedRecordings,
+  encodeJobs,
+  jikkyoSaves,
+  recordings,
+  reservations,
+} = await import("./schema");
 const { pruneHistory, reconcile, removeRecording } = await import("./files");
 const { subscribe } = await import("./events");
 const { encodedCandidates } = await import("./library");
@@ -43,6 +49,7 @@ function seed(): void {
   orm().delete(recordings).run();
   orm().delete(encodeJobs).run();
   orm().delete(cmMaterials).run();
+  orm().delete(jikkyoSaves).run();
   orm().delete(deletedRecordings).run();
 
   /*
@@ -186,6 +193,33 @@ describe("古い履歴の片付け", () => {
         .select({ id: cmMaterials.recording_id })
         .from(cmMaterials)
         .orderBy(cmMaterials.recording_id)
+        .all()
+        .map((r) => r.id),
+    ).toEqual([2, 3]);
+  });
+
+  test("録画の行と一緒に保存した実況のコメントも消える", () => {
+    seed();
+    const row = (recording_id: number) => ({
+      recording_id,
+      channel: "jk1",
+      from_at: 0,
+      to_at: 1,
+      official: "none" as const,
+      kakolog: "complete" as const,
+      version: 1,
+    });
+    orm()
+      .insert(jikkyoSaves)
+      .values([row(1), row(2), row(3)])
+      .run();
+    pruneHistory();
+    // 外部キーは効かせていないので、消えるのは片付けで消したから
+    expect(
+      orm()
+        .select({ id: jikkyoSaves.recording_id })
+        .from(jikkyoSaves)
+        .orderBy(jikkyoSaves.recording_id)
         .all()
         .map((r) => r.id),
     ).toEqual([2, 3]);

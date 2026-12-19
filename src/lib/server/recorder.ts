@@ -20,6 +20,7 @@ import {
 import { NO_CHANNEL, placesOfService } from "./agent-channels";
 import type { Place } from "./agent-order";
 import { CAPTION_SETTLE, kickCaptionIndex } from "./caption-index";
+import { scheduleJikkyoSave } from "./jikkyo-save";
 import { config } from "./config";
 import { now, orm } from "./db";
 import { aribServiceId, encodeInput, enqueue } from "./encoder";
@@ -1072,6 +1073,8 @@ function finish(recordingId: number, size: number): void {
    */
   const program = aribServiceId(recording.service_id);
   const { video } = recordedMedia(recording.ts_path!, program);
+  // 実況のコメントを保存する (`jikkyo-save.ts`。エンコードとは関係なく、ファイルには触らない)。映像の無い録画には流さないので保存しない
+  if (video) scheduleJikkyoSave(recording.id);
   if (video && (reservation?.encode ?? true) && settings().encode) {
     enqueue(recording.id);
     return;

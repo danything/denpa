@@ -39,6 +39,7 @@ import {
   cmMaterials,
   deletedRecordings,
   encodeJobs,
+  jikkyoSaves,
   recordedLength,
   recordedRecording,
   recordings,
@@ -698,6 +699,16 @@ export function pruneHistory(): {
     .where(
       notInArray(
         cmMaterials.recording_id,
+        orm().select({ id: recordings.id }).from(recordings),
+      ),
+    )
+    .run();
+  // 保存した実況のコメントも同じ (`jikkyo-save.ts`)
+  orm()
+    .delete(jikkyoSaves)
+    .where(
+      notInArray(
+        jikkyoSaves.recording_id,
         orm().select({ id: recordings.id }).from(recordings),
       ),
     )

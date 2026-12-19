@@ -15,6 +15,8 @@
  *   同じアカウントで開ける接続の数には上限がある (数は公開されていない) ので、同時に開くのは `MAX_SESSIONS` まで。
  *   超えたら、聴かれていない (`feed` が待っていない・`HOLD` の間返していない) もののうち、いちばん長く呼ばれていないものを閉じる。
  *   全部聴かれていれば新しい局は開かない
+ * - 録り終えた録画のコメントは、その局の接続の view から遡って読む (`readPast`)。接続が無ければ保存のための接続を開き、読み終えたら閉じる。
+ *   保存のための接続はほかを閉じず、ライブが枠を欲しがったら先に閉じる。上限の `MAX_SESSIONS` は変えない
  * - 書き込みは 1 件ずつ、世帯 (アカウント) で `POST_GAP` 空ける。5 秒返事が無ければ「分からない」
  * - 切れたとき: `END_PROGRAM` (4:00 の替わり目) は次に呼ばれたらすぐ繋ぎ直す。`reconnect` は言われた秒数待ってから、
  *   URL の `audience_token` を替えて繋ぎ直す。追い出された・接続が多すぎるときは `LONG_RETRY`、ほかは `RETRY_AFTER` 待つ
@@ -27,7 +29,13 @@ import { POST_GAP, type PostResult, REPLY_WAIT, vpos } from "../jikkyo/post";
 import { config, HUB_TIMEOUT, userAgent } from "./config";
 import { accessToken, linkState, renew } from "./niconico";
 import type { OfficialChat } from "./niconico-messages";
-import { allowedHttp, allowedUrl, ViewReader } from "./niconico-view";
+import {
+  allowedHttp,
+  allowedUrl,
+  type PastChats,
+  readPast,
+  ViewReader,
+} from "./niconico-view";
 
 /** 呼ばれなくなってから閉じるまで (ms)。欄は 30 秒おきに呼ぶ */
 export const IDLE = 2 * 60_000;
@@ -47,6 +55,21 @@ export const BATCH = 400;
 export const HOLD = 10_000;
 /** 局ごとに持つコメントの長さ (受けた時刻で。ms) */
 const RING = 2 * 60_000;
+/** 録画の保存のために、繋いで view を受けるまで待つ上限 (ms) */
+export const VIEW_WAIT = 15_000;
+
+/** 過去のコメントを読んだ結果 (`readPast`) */
+export type PastResult =
+  /** 読めた (読めた区間が空のこともある) */
+  | ({ kind: "read" } & PastChats)
+  /** 連携していない */
+  | { kind: "unlinked" }
+  /** 上限まで接続が開いている */
+  | { kind: "busy" }
+  /** 追い出された・接続が多すぎると言われた */
+  | { kind: "kicked" }
+  /** 繋げなかった (番組が無い・hub やニコニコが断った・届かない) */
+  | { kind: "down" };
 
 /** 欄と画面に返す接続の状態 */
 export type LiveState =
@@ -207,11 +230,21 @@ class Session {
   /** 繋がる (書ける・繋げない) のを待っているもの */
   private waiters: (() => void)[] = [];
   private closed = false;
+  /** `messageServer` の view と、世帯のアカウントの `hashedUserId`。受けるまで null */
+  message: { view: string; self: string | null } | null = null;
+  /** view を受ける (か閉じる) のを待っているもの */
+  private messageWaiters: (() => void)[] = [];
+  /** 過去のコメントを読んでいる数。0 でなければ、呼ばれなくなっても閉じない */
+  leases = 0;
+  /** 追い出された・接続が多すぎると言われて閉じた */
+  kicked = false;
 
   constructor(
     readonly channel: string,
     private readonly deps: LiveDeps,
     private readonly events: SessionEvents,
+    /** 録画の保存のために開いた接続 (いまのコメントは受けない。ライブが枠を欲しがったら先に閉じる) */
+    public save = false,
   ) {
     this.touched = deps.now();
     this.base = deps.now();
@@ -220,8 +253,34 @@ class Session {
   /** 欄・画面が呼んだ・書き込みが来た。閉じるまでの時間を延ばす */
   touch(): void {
     this.touched = this.deps.now();
+    this.armIdle();
+  }
+
+  private armIdle(): void {
     if (this.idle !== null) this.deps.clearTimeout(this.idle);
-    this.idle = this.deps.setTimeout(() => this.close(), IDLE);
+    this.idle = this.deps.setTimeout(
+      () => (this.leases > 0 ? this.armIdle() : this.close()),
+      IDLE,
+    );
+  }
+
+  /** 保存用の接続を、ライブも使う接続にする (いまのコメントも受け始める) */
+  promote(): void {
+    if (!this.save) return;
+    this.save = false;
+    this.startReader();
+  }
+
+  /** view を受ける・閉じるのを待つ。`ms` を過ぎたらそのまま返る */
+  viewReady(ms: number): Promise<void> {
+    if (this.message !== null || this.closed) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = this.deps.setTimeout(resolve, ms);
+      this.messageWaiters.push(() => {
+        this.deps.clearTimeout(timer);
+        resolve();
+      });
+    });
   }
 
   async open(): Promise<void> {
@@ -352,6 +411,7 @@ class Session {
           reason === "TAKEOVER" ||
           reason === "TOO_MANY_CONNECTIONS" ||
           reason === "TOO_MANY_WATCHINGS";
+        this.kicked = long;
         this.fail(
           `${this.channel} の視聴の接続が切られました (${reason || "理由なし"})`,
           long ? LONG_RETRY : RETRY_AFTER,
@@ -361,32 +421,36 @@ class Session {
     }
   }
 
-  /** コメントを受け始める。view が替わったときだけ読み直す */
+  /** view を受けた。保存用でなければコメントを受け始める */
   private receive(view: unknown, hashed: unknown): void {
     if (typeof view !== "string" || !allowedHttp(view)) {
       this.events.log("messageServer の view が https: ではありません");
       return;
     }
-    if (this.reader?.view === view) return;
+    this.message = { view, self: typeof hashed === "string" ? hashed : null };
+    for (const wake of this.messageWaiters.splice(0)) wake();
+    if (!this.save) this.startReader();
+  }
+
+  /** コメントを受け始める。view が替わったときだけ読み直す */
+  private startReader(): void {
+    const message = this.message;
+    if (message === null || this.closed || this.reader?.view === message.view)
+      return;
     this.reader?.stop();
     this.setSince(null);
-    const reader = new ViewReader(
-      view,
-      typeof hashed === "string" ? hashed : null,
-      this.deps,
-      {
-        chats: (chats) => {
-          if (reader === this.reader) this.events.chats(chats);
-        },
-        receiving: (ok) => {
-          if (reader !== this.reader) return;
-          this.setSince(ok ? (this.since ?? this.deps.now()) : null);
-        },
-        fatal: (reason) => {
-          if (reader === this.reader) this.fail(`${this.channel} の ${reason}`);
-        },
+    const reader = new ViewReader(message.view, message.self, this.deps, {
+      chats: (chats) => {
+        if (reader === this.reader) this.events.chats(chats);
       },
-    );
+      receiving: (ok) => {
+        if (reader !== this.reader) return;
+        this.setSince(ok ? (this.since ?? this.deps.now()) : null);
+      },
+      fatal: (reason) => {
+        if (reader === this.reader) this.fail(`${this.channel} の ${reason}`);
+      },
+    });
     this.reader = reader;
     reader.start();
   }
@@ -510,6 +574,7 @@ class Session {
       this.state = "down";
       for (const wake of this.waiters.splice(0)) wake();
     }
+    for (const wake of this.messageWaiters.splice(0)) wake();
     this.events.changed();
     this.events.end(this);
   }
@@ -583,6 +648,7 @@ export class NiconicoLive {
   touch(channel: string): LiveState {
     const session = this.sessions.get(channel);
     if (session !== undefined && !session.ended) {
+      session.promote();
       session.touch();
       // 繋がったあとの失敗は、前と同じ理由でも記録に残す (`open` は繋ぎ始めたところで返るので、繋がったかはここで見る)
       if (session.state === "ready") this.lastReason = null;
@@ -594,25 +660,36 @@ export class NiconicoLive {
     return this.start(channel)?.state ?? "down";
   }
 
-  /** 繋ぎ始める。上限で、聴かれていないものを閉じられなければ null */
-  private start(channel: string): Session | null {
-    while (this.sessions.size >= MAX_SESSIONS) {
+  /**
+   * 繋ぎ始める。上限なら、録画の保存のための接続を先に閉じ、次に聴かれていないもののうちいちばん長く呼ばれていないものを閉じる。
+   * 閉じられなければ null。保存のための接続 (`save`) はほかを閉じない (呼ぶ側が空きを確かめる)
+   */
+  private start(channel: string, save = false): Session | null {
+    while (!save && this.sessions.size >= MAX_SESSIONS) {
       const free = [...this.sessions.values()]
-        .filter((s) => !this.held(s.channel))
-        .sort((a, b) => a.touched - b.touched)[0];
+        .filter((s) => s.save || !this.held(s.channel))
+        .sort(
+          (a, b) => Number(b.save) - Number(a.save) || a.touched - b.touched,
+        )[0];
       if (free === undefined) return null;
       free.close();
     }
     this.down.delete(channel);
-    const session = new Session(channel, this.deps, {
-      log: (reason) => this.log(reason),
-      end: (ended) => {
-        if (this.sessions.get(channel) === ended) this.sessions.delete(channel);
-        if (ended.retryAt > 0) this.down.set(channel, ended.retryAt);
+    const session = new Session(
+      channel,
+      this.deps,
+      {
+        log: (reason) => this.log(reason),
+        end: (ended) => {
+          if (this.sessions.get(channel) === ended)
+            this.sessions.delete(channel);
+          if (ended.retryAt > 0) this.down.set(channel, ended.retryAt);
+        },
+        chats: (chats) => this.add(channel, chats),
+        changed: () => this.wake(channel, true),
       },
-      chats: (chats) => this.add(channel, chats),
-      changed: () => this.wake(channel, true),
-    });
+      save,
+    );
     this.sessions.set(channel, session);
     void session.open().then(() => {
       // 連携していない・切れたものは閉じる。次に呼ばれたら試し直す
@@ -723,6 +800,50 @@ export class NiconicoLive {
     // 送らなかった (前の書き込みの返事を待っている) なら、間隔は使っていない
     if (result === "closed") this.lastPost = before;
     return result;
+  }
+
+  /**
+   * **`[from, to)` に書かれた公式のコメントを読む** (録画の保存。`jikkyo-save.ts`)。その局の接続が開いていれば、その view から遡って読む。
+   * 開いていなければ保存のための接続を開き、読み終えたらすぐ閉じる。保存のための接続はほかの接続を閉じず、
+   * 上限まで開いていれば開かない (`busy`)。読んでいる間に、ライブが枠を欲しがったら先に閉じられる (読んでいるものは読み終える)
+   */
+  async readPast(
+    channel: string,
+    from: number,
+    to: number,
+    signal?: AbortSignal,
+  ): Promise<PastResult> {
+    if (this.deps.user() === null) return { kind: "unlinked" };
+    let session: Session | null = this.sessions.get(channel) ?? null;
+    if (session === null || session.ended) {
+      const retryAt = this.down.get(channel);
+      if (retryAt !== undefined && this.deps.now() < retryAt)
+        return { kind: "down" };
+      if (this.sessions.size >= MAX_SESSIONS) return { kind: "busy" };
+      session = this.start(channel, true);
+      if (session === null) return { kind: "busy" };
+    }
+    session.leases++;
+    try {
+      await session.viewReady(VIEW_WAIT);
+      const message = session.message;
+      if (message === null) {
+        if (session.state === "unlinked") return { kind: "unlinked" };
+        return { kind: session.kicked ? "kicked" : "down" };
+      }
+      const past = await readPast(
+        message.view,
+        message.self,
+        from,
+        to,
+        this.deps,
+        signal,
+      );
+      return { kind: "read", ...past };
+    } finally {
+      session.leases--;
+      if (session.save && session.leases === 0) session.close();
+    }
   }
 
   /** 全部閉じる (連携を外した・世帯の設定で実況をオフにした) */

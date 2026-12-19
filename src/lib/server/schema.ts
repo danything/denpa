@@ -937,6 +937,54 @@ export const cmMaterials = sqliteTable("cm_materials", {
   created_at: integer("created_at").notNull(),
 });
 
+/** 公式の段の進み具合 (`jikkyo-save.ts`) */
+export const JIKKYO_SAVE_OFFICIAL = [
+  "pending",
+  "complete",
+  "partial",
+  "none",
+  "unlinked",
+] as const;
+/** 過去ログの段の進み具合 */
+export const JIKKYO_SAVE_KAKOLOG = ["pending", "complete", "partial"] as const;
+
+/**
+ * **録画の実況のコメントの保存** (録画 1 本に 1 行。`jikkyo-save.ts`)。録り終えたときに積み、公式の段と過去ログの段を進める。
+ * 区間は放送時刻 (unix ms) で持つ。録画の行を消したら一緒に消す (`files.pruneHistory`)
+ */
+export const jikkyoSaves = sqliteTable(
+  "jikkyo_saves",
+  {
+    recording_id: integer("recording_id")
+      .primaryKey()
+      .references(() => recordings.id, { onDelete: "cascade" }),
+    /** 実況のチャンネル (`jk1` など) */
+    channel: text("channel").notNull(),
+    /** 保存する区間 `[from_at, to_at)` */
+    from_at: integer("from_at").notNull(),
+    to_at: integer("to_at").notNull(),
+    official: text("official", { enum: JIKKYO_SAVE_OFFICIAL }).notNull(),
+    /** 公式から読めた区間。この区間では、過去ログの `nicolive` (NX-Jikkyo が公式から取り込んだもの) を捨てる */
+    official_from: integer("official_from"),
+    official_to: integer("official_to"),
+    kakolog: text("kakolog", { enum: JIKKYO_SAVE_KAKOLOG }).notNull(),
+    /** いまの段を試した回数 */
+    attempts: integer("attempts").notNull().default(0),
+    /** 次に進める時刻。両方の段を終えたら NULL */
+    next_at: integer("next_at"),
+    /** 中身の形式のバージョン (`jikkyo-save.JIKKYO_SAVE_VERSION`) */
+    version: integer("version").notNull(),
+    /** コメントの JSON を zstd で縮めたもの。まだ何も保存していなければ NULL */
+    data: blob("data", { mode: "buffer" }),
+    count: integer("count").notNull().default(0),
+    saved_at: integer("saved_at"),
+  },
+  (t) => [
+    index("jikkyo_saves_next").on(t.next_at),
+    index("jikkyo_saves_channel").on(t.channel, t.to_at),
+  ],
+);
+
 /**
  * **録画の字幕の 1 枚** (字幕で探すため。`caption-index.ts`)。字幕のインデックス (`CAPTION_FTS`) の行と、ID で 1 対 1 に対応する。
  *
