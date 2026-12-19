@@ -386,7 +386,7 @@ describe("置く・探す・消す", () => {
       liveScene(SERVICE, START),
       "",
     );
-    expect(promise).rejects.toMatchObject({ status: 415 });
+    await expect(promise).rejects.toMatchObject({ status: 415 });
     await promise.catch(() => undefined);
     expect(orm().select().from(clips).all()).toEqual([]);
     expect(readdirSync(join(clipsDir(), ".work"))).toEqual([]);
@@ -475,7 +475,7 @@ describe("置く・探す・消す", () => {
         liveScene(SERVICE, START),
         "",
       );
-      expect(promise).rejects.toThrow();
+      await expect(promise).rejects.toThrow();
       await promise.catch(() => undefined);
       expect(orm().select().from(clips).all()).toEqual([]);
     } finally {
@@ -627,10 +627,10 @@ describe("字幕・コメントを分けて受ける", () => {
 
     const empty = new FormData();
     empty.append("captions", new Blob([png(1920, 1080)]));
-    expect(readClipForm(empty)).rejects.toMatchObject({ status: 400 });
+    await expect(readClipForm(empty)).rejects.toMatchObject({ status: 400 });
     const text = new FormData();
     text.append("frame", "画像ではない");
-    expect(readClipForm(text)).rejects.toMatchObject({ status: 400 });
+    await expect(readClipForm(text)).rejects.toMatchObject({ status: 400 });
   });
 
   test("AVIF の引数: 重ねは下から順に RGB で重ねてから 2 枚に分ける", () => {
@@ -734,7 +734,9 @@ describe("字幕・コメントを分けて受ける", () => {
       liveScene(SERVICE, START),
       "",
     );
-    expect(setClipLayers(old.id, { captions: false })).rejects.toMatchObject({
+    await expect(
+      setClipLayers(old.id, { captions: false }),
+    ).rejects.toMatchObject({
       status: 400,
     });
     const onlyCaptions = await saveClip(
@@ -757,7 +759,7 @@ describe("字幕・コメントを分けて受ける", () => {
       png(1920, 1080, "BROKEN"),
     );
     const failed = setClipLayers(onlyCaptions.id, { captions: false });
-    expect(failed).rejects.toMatchObject({ status: 500 });
+    await expect(failed).rejects.toMatchObject({ status: 500 });
     await failed.catch(() => undefined);
     expect(
       findClips({}).clips.find((c) => c.id === onlyCaptions.id)!.layers,
@@ -785,7 +787,7 @@ describe("字幕・コメントを分けて受ける", () => {
       const pending = setClipLayers(clip.id, { captions: false });
       await Bun.sleep(100);
       deleteClips([clip.id]);
-      expect(pending).rejects.toMatchObject({ status: 404 });
+      await expect(pending).rejects.toMatchObject({ status: 404 });
       await pending.catch(() => undefined);
     } finally {
       config.ffmpeg = fake;

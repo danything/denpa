@@ -101,14 +101,14 @@ describe("取得してよい URL か", () => {
   });
 
   test("別の仕組みへ逃がす経路は塞ぐ", async () => {
-    expect(allowed("file:///etc/passwd")).rejects.toThrow(Refused);
-    expect(allowed("ftp://example.com/x")).rejects.toThrow(Refused);
-    expect(allowed("data:text/plain,x")).rejects.toThrow(Refused);
+    await expect(allowed("file:///etc/passwd")).rejects.toThrow(Refused);
+    await expect(allowed("ftp://example.com/x")).rejects.toThrow(Refused);
+    await expect(allowed("data:text/plain,x")).rejects.toThrow(Refused);
   });
 
   test("URL として読めなければ断る", async () => {
-    expect(allowed("nhk.or.jp/data")).rejects.toThrow(Refused);
-    expect(allowed("")).rejects.toThrow(Refused);
+    await expect(allowed("nhk.or.jp/data")).rejects.toThrow(Refused);
+    await expect(allowed("")).rejects.toThrow(Refused);
   });
 
   /*
@@ -116,7 +116,7 @@ describe("取得してよい URL か", () => {
    * 内側を指す公開の名前は綴りでは見分けが付かない
    */
   test("内側を指す名前は断る", async () => {
-    expect(allowed("https://localhost/x")).rejects.toThrow(Refused);
+    await expect(allowed("https://localhost/x")).rejects.toThrow(Refused);
   });
 
   /*
@@ -125,9 +125,11 @@ describe("取得してよい URL か", () => {
    * 掛からず、内側なのに公開扱いで素通りしていた
    */
   test("括弧付きの IPv6 リテラルも中身で断る", async () => {
-    expect(allowed("http://[::1]:8080/x")).rejects.toThrow(Refused);
-    expect(allowed("http://[::ffff:127.0.0.1]/x")).rejects.toThrow(Refused);
-    expect(allowed("http://[fd00::1]/x")).rejects.toThrow(Refused);
+    await expect(allowed("http://[::1]:8080/x")).rejects.toThrow(Refused);
+    await expect(allowed("http://[::ffff:127.0.0.1]/x")).rejects.toThrow(
+      Refused,
+    );
+    await expect(allowed("http://[fd00::1]/x")).rejects.toThrow(Refused);
   });
 });
 
@@ -173,8 +175,8 @@ describe("ポート", () => {
   test("Web のポートは通し、ほかは断る", async () => {
     expect((await allowed("http://1.1.1.1:8080/x")).url.port).toBe("8080");
     expect((await allowed("https://1.1.1.1:443/x")).url.port).toBe(""); // 既定のポートは URL が省く
-    expect(allowed("http://1.1.1.1:25/x")).rejects.toThrow(Refused);
-    expect(allowed("http://1.1.1.1:6379/x")).rejects.toThrow(Refused);
+    await expect(allowed("http://1.1.1.1:25/x")).rejects.toThrow(Refused);
+    await expect(allowed("http://1.1.1.1:6379/x")).rejects.toThrow(Refused);
   });
 });
 
@@ -186,7 +188,7 @@ describe("同時の数", () => {
         () => new Promise<void>((resolve) => releases.push(() => resolve())),
       );
     const running = Array.from({ length: 32 }, hold);
-    expect(limited(async () => "ok")).rejects.toThrow(Refused);
+    await expect(limited(async () => "ok")).rejects.toThrow(Refused);
     for (const release of releases) release();
     await Promise.all(running);
     expect(await limited(async () => "ok")).toBe("ok");

@@ -175,7 +175,7 @@ describe("伸びるファイルの追い読み (followFile)", () => {
   test("無いファイルはエラーとして伝わる", async () => {
     dir = mkdtempSync(join(tmpdir(), "chase-"));
     const stream = followFile(join(dir, "missing.ts"), 0, 1e9, () => true);
-    expect(readAll(stream)).rejects.toThrow();
+    await expect(readAll(stream)).rejects.toThrow();
   });
 });
 
