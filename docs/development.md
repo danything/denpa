@@ -356,7 +356,9 @@ coreutils もありません。どちらも root で動きます。本体の ffm
 Debian のパッケージを入れてから要るファイルだけを写しています (dlopen で読むドライバはディレクトリごと)。
 足りないものが無いかは `.github/image-smoke.sh` が ld.so に依存を解決させて確かめます。
 
-denpa が起動するのは ffmpeg / ffprobe だけで、シェルを通しません (denpa-aio の入口・Helm の prepull も bun で動かす)。実行ファイルは直に呼べます
+本体は bun を置かず、`bun build --compile --trim` で 1 つにした実行ファイル (`/app/denpa`。Dockerfile の `compiled` 段) で動きます。
+bun のコマンドは入っていないので、イメージの中で JS を回すときは bun を差し込みます (`.github/image-smoke.sh`)。
+denpa が起動するのは ffmpeg / ffprobe だけで、シェルを通しません (denpa-aio の入口は本体の実行ファイルに入っていて、Helm の prepull は `ffmpeg -version` で終わる)。実行ファイルは直に呼べます
 (`kubectl exec deploy/denpa -- ffmpeg -hide_banner -hwaccels`、`kubectl exec deploy/tuner-agent -- denpa-agent --tune …`)。
 コンテナの中を見たいときは、シェルのあるコンテナを横に付けます (手順は [install.md](install.md#うまくいかないとき)。エージェントは `--target=tuner-agent`)。
 

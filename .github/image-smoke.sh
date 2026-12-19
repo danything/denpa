@@ -31,6 +31,12 @@ wait_log() {
     return 1
 }
 
+# **イメージに bun は無い** (本体は `bun build --compile` の実行ファイル。Dockerfile の `compiled` 段)。
+# 中で JS を回す確かめには、Dockerfile と同じ bun のイメージから取り出した bun を差し込む
+bun_dir=$(mktemp -d)
+docker run --rm -v "$bun_dir:/out" --entrypoint cp "$(grep -m1 -o 'docker.io/oven/bun:[^ ]*' Dockerfile)" /usr/local/bin/bun /out/
+bun=(-v "$bun_dir/bun:/usr/local/bin/bun:ro")
+
 case "$name" in
 denpa)
     # 放送と同じ形 (MPEG-2 のインターレース + AAC の TS) を作り、denpa が使う経路
@@ -41,7 +47,7 @@ denpa)
     work="denpa-smoke-$$"
     docker volume create "$work" > /dev/null
     trap 'docker rm -f denpa-smoke > /dev/null 2>&1 || true; docker volume rm -f "$work" > /dev/null' EXIT
-    run() { local bin=$1; shift; docker run --rm -v "$work:/work" -w /work --entrypoint "$bin" "$image" "$@"; }
+    run() { local bin=$1; shift; docker run --rm "${bun[@]}" -v "$work:/work" -w /work --entrypoint "$bin" "$image" "$@"; }
     # ffmpeg のエラーは、終わりの値が 0 でも落とす。部品が欠けたときは「デコードできずに読み飛ばして
     # 先へ進む」ことがある (extract_extradata が無いと `-ss` のあとの MPEG-2 がそうなった)。
     # SVT-AV1 (`Svt[…]`) と arm64 の Rockchip MPP (`mpp[…]`。SoC を調べに行って無いと言う) は自前のログを必ず出すので除く
@@ -172,11 +178,11 @@ denpa)
         -map "[small]" -frames:v 1 -c:v libsvtav1 -preset 8 -crf 30 -svtav1-params avif=1 -f avif layered-small.avif
     # コマ数の見分け方 (src/lib/server/fps.ts)。テレシネ・60i・30p の合成の映像で、判定が分かれるか。
     # イメージには src が無いので、チェックアウトを読み取り専用で渡す (fps.ts はほかのモジュールを読まない)
-    docker run --rm -v "$PWD:/src:ro" -v "$work:/work" -w /work --entrypoint /usr/local/bin/bun "$image" \
+    docker run --rm "${bun[@]}" -v "$PWD:/src:ro" -v "$work:/work" -w /work --entrypoint /usr/local/bin/bun "$image" \
         /src/scripts/fps-smoke.ts /work
     # CM 検出の引数と読み取り (@danything/arib の cm-scan・logo-scan) を、イメージの ffmpeg で通す。書き出しの形が変わったら落ちる。
     # FFMPEG を渡すので、ffmpeg が見つからずにテストが外れることは無い
-    docker run --rm -v "$PWD:/src:ro" -w /src -e FFMPEG=/usr/local/bin/ffmpeg --entrypoint /usr/local/bin/bun "$image" \
+    docker run --rm "${bun[@]}" -v "$PWD:/src:ro" -w /src -e FFMPEG=/usr/local/bin/ffmpeg --entrypoint /usr/local/bin/bun "$image" \
         test ./packages/arib/src/cm-scan-ffmpeg.test.ts
     run /usr/local/bin/bun -e '
         for (const name of ["in.ts", "h264.mkv", "av1.mkv", "live.mp4", "uhd.mp4", "stream.mp4", "audio.aac", "chapters.mkv", "late.mka", "late.mkv", "thumb.jpg", "full.avif", "small.avif", "layered.avif", "layered-small.avif"]) {
@@ -211,7 +217,7 @@ denpa-aio)
     want_version=${3:-}
     # エージェントが https で読む libssl は、本体の土台 (base-nossl) に無くエージェントから写したもの
     # (.github/aio.Dockerfile)。dlopen で読むので起動しただけでは分からず、ld.so に依存を解かせる
-    docker run --rm --entrypoint /usr/local/bin/bun "$image" -e '
+    docker run --rm "${bun[@]}" --entrypoint /usr/local/bin/bun "$image" -e '
         const x64 = process.arch === "x64";
         const lib = x64 ? "/usr/lib/x86_64-linux-gnu" : "/usr/lib/aarch64-linux-gnu";
         const ld = x64 ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1";

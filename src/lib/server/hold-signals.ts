@@ -3,7 +3,7 @@
  * いちばん先に読む。アプリ (`runtime.ts` の `installShutdownHooks`) が合図を引き取るときに、
  * 取っておいたものがあれば受け直す。
  *
- * **コンテナの中で denpa は PID 1 で動く** (Dockerfile の `CMD ["bun", "./server.js"]`)。
+ * **コンテナの中で denpa は PID 1 で動く** (Dockerfile の `CMD ["/app/denpa"]`。中身は server.js)。
  * PID 1 には、受け取る手続きを登録していない合図をカーネルが届けない。既定の「終わる」も起きず、
  * 黙って捨てられる。アプリが引き取るのは `build/index.js` を読み、DB を開き、前回の録画を
  * 引き継いだあとなので、その間に Pod の入れ替えが始まると SIGTERM が消え、

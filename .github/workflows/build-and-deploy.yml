@@ -23,6 +23,7 @@ on:
       - ".github/newest-tags.sh"
       - ".github/aio.Dockerfile"
       - ".github/aio-entrypoint.ts"
+      - ".github/image-entry.ts"
   workflow_dispatch: {}
 
 # この workflow が書き換えるのは deploy/application.yaml だけで、そのパスは上の

@@ -8,8 +8,9 @@
 // - 組むときの合言葉 (docs/agent.md) を用意して、エージェントには AGENT_PAIR_TOKEN、
 //   denpa には TUNER_AGENT_URL の #pair= で渡す
 //
-// **シェルで書かない。** 本体のイメージの土台は distroless でシェルが無いので、
-// イメージに入っている bun で回す (.github/aio.Dockerfile)
+// **シェルで書かない。** 本体のイメージの土台は distroless でシェルが無いので、本体の実行ファイル
+// (`/app/denpa`) に入れておき、`DENPA_AIO=1` で動かす (.github/image-entry.ts)。本体も同じ実行ファイルを
+// `DENPA_AIO` を外して起こす
 
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { constants } from "node:os";
@@ -51,11 +52,13 @@ const agent = Bun.spawn(["/usr/local/bin/denpa-agent"], {
   ...io,
   env: { ...process.env, AGENT_PAIR_TOKEN: token },
 });
-const denpa = Bun.spawn([process.execPath, "/app/server.js"], {
+const env = { ...process.env };
+delete env.DENPA_AIO;
+const denpa = Bun.spawn([process.execPath], {
   ...io,
   cwd: "/app",
   env: {
-    ...process.env,
+    ...env,
     TUNER_AGENT_URL: agentUrl.includes("#")
       ? agentUrl
       : `${agentUrl}#pair=${token}`,
