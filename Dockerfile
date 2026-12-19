@@ -393,8 +393,8 @@ COPY . .
 RUN bun run build && find build -name "*.map" -delete
 
 # ---------------------------------------------------------------------------
-# Windows・Mac の配布物の実行ファイルを組む元 (`native-files` 段。
-# windows-server.yml・macos-server.yml が .github/compile.sh で OS ごとの実行ファイルにする)。本番イメージは下の `compiled` 段で組む
+# Windows・Mac・Android の配布物に入れるアプリ (下の `native-files` 段)。Windows・Mac は windows-server.yml・macos-server.yml が
+# .github/compile.sh で OS ごとの実行ファイルにし、Android は APK の bun で server.js をそのまま動かす。本番イメージは下の `compiled` 段で組む
 #
 # **node_modules は載せない。**
 #
@@ -403,7 +403,7 @@ RUN bun run build && find build -name "*.map" -delete
 # 置くのは下のものだけ: build/ (アプリ)、server.js (入口) とそれが読む
 # src/lib/server/address.ts・compress.ts・fresh-worker.ts・hold-signals.ts、package.json (`"type": "module"` の宣言)、drizzle/
 # (マイグレーション)。これで起動して /api/health が答えるかは CI で毎回見ている
-# (Windows・Mac は test.yml の server-windows・server-macos。本番イメージは .github/image-smoke.sh)
+# (Windows・Mac は test.yml の server-windows・server-macos、Android は .github/android-app-smoke.sh)
 #
 # 引き換えに、**外から引くものを増やすなら取り込ませること。** package.json の
 # `dependencies` に足すと adapter-bun がそれを外に出すので、ここで転ぶ。
@@ -435,9 +435,9 @@ FROM build AS compiled
 RUN sh .github/compile.sh ./.github/image-entry.ts denpa
 
 # ---------------------------------------------------------------------------
-# Windows・Mac の配布物 (`denpa-<バージョン>-windows-x64.zip`・`denpa-<バージョン>-darwin-arm64.tar.gz`) に入れる、OS に依らないもの。
-# アプリ (`app-files`)・フォント (`denpa-font`)・ブラウザへ配るデコーダ (`mpeg2wasm`) を、本番イメージと同じ段から写す。
-# 実行ファイルと ffmpeg は OS ごとに、.github/workflows/windows-server.yml と macos-server.yml が組んで足す
+# Windows・Mac の配布物 (`denpa-<バージョン>-windows-x64.zip`・`denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz`) と Android の APK に入れる、OS に依らないもの。
+# アプリ (`app-files`) と、本番イメージと同じ段からフォント (`denpa-font`)・ブラウザへ配るデコーダ (`mpeg2wasm`) を写す。
+# 実行ファイル (Android は bun) と ffmpeg は OS ごとに、.github/workflows/windows-server.yml・macos-server.yml・android.yml が組んで足す
 # ---------------------------------------------------------------------------
 FROM scratch AS native-files
 COPY --from=app-files /app/ /app/
