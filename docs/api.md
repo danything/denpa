@@ -1443,7 +1443,7 @@ OAuth のデバイス認可 (RFC 8628) と同じ方式です。どちらも資�
 
 ## 実況のコメント `POST /api/jikkyo/feed`・`GET /api/jikkyo/kakolog`
 
-ライブと録画の実況のコメントです。どれも denpa のサーバが denpa-hub から受けたものか、録り終えたときに保存したもので、呼ぶ側は外へ繋ぎません ([architecture.md](architecture.md#実況のコメント-denpa-hub))。
+ライブと録画の実況のコメントです。どれも denpa のサーバが denpa-hub から受けたもの、ニコニコと連携していれば公式から受けたもの、録り終えたときに保存したもので、呼ぶ側は外へ繋ぎません ([architecture.md](architecture.md#実況のコメント-denpa-hub))。
 世帯の設定 (連携の「実況」) がオフなら `403`、`channel` (`jk1` など) が無い・違うときは `400` です。コメントの形はどれも次のとおりです。
 
 ```json
