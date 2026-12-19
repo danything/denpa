@@ -950,7 +950,7 @@ export const JIKKYO_SAVE_KAKOLOG = ["pending", "complete", "partial"] as const;
 
 /**
  * **録画の実況のコメントの保存** (録画 1 本に 1 行。`jikkyo-save.ts`)。録り終えたときに積み、公式の段と過去ログの段を進める。
- * 区間は放送時刻 (unix ms) で持つ。録画の行を消したら一緒に消す (`files.pruneHistory`)
+ * 区間は放送時刻 (unix ms) で持つ。録画を消したらすぐ消す (`files.markDeleted`)。消し漏れは録画の行を片付けるときに消す (`files.pruneHistory`)
  */
 export const jikkyoSaves = sqliteTable(
   "jikkyo_saves",

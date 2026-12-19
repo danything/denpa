@@ -259,7 +259,9 @@ describe("公式の段", () => {
     scheduleJikkyoSave(1, FINISHED);
     const r = row(1)!;
     const cut = T + 10 * MIN;
-    const f = fake({ official: (_from, to) => read(cut, to, []) });
+    const f = fake({
+      official: (_from, to) => read(cut, to, [{ at: cut + MIN, text: "後" }]),
+    });
     await advanceSave(r, f.deps);
     const after = row(1)!;
     expect(after.official).toBe("partial");
@@ -379,20 +381,29 @@ describe("公式の段", () => {
     expect(r.next_at).toBe(f.clock.now);
   });
 
-  test("読み取れないメッセージばかりなら、読めた区間を書かずに none (過去ログの nicolive を残す)", async () => {
+  test("1 件も読めなければ、読めた区間を書かずに none (過去ログの nicolive を残す)。読み取れないメッセージがあれば形式の警告を出す", async () => {
     addRecording(1);
+    addRecording(2);
     scheduleJikkyoSave(1, FINISHED);
+    scheduleJikkyoSave(2, FINISHED);
     const warn = spyOn(console, "warn").mockImplementation(() => {});
-    const f = fake({
-      official: (from, to) => ({ ...read(from, to, []), malformed: 3 }),
-    });
-    await advanceSave(row(1)!, f.deps);
-    const r = row(1)!;
-    expect(r.official).toBe("none");
-    expect(r.official_from).toBeNull();
-    expect(r.official_to).toBeNull();
+    // 形式が変わって、読めたメッセージがどれもコメントにならない
+    await advanceSave(row(1)!, fake().deps);
+    expect(warn).toHaveBeenCalledTimes(0);
+    await advanceSave(
+      row(2)!,
+      fake({
+        official: (from, to) => ({ ...read(from, to, []), malformed: 3 }),
+      }).deps,
+    );
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+    for (const id of [1, 2]) {
+      const r = row(id)!;
+      expect(r.official).toBe("none");
+      expect(r.official_from).toBeNull();
+      expect(r.official_to).toBeNull();
+    }
   });
 
   test("読んでいる間に録画を消したら書かず、行も捨てる", async () => {
@@ -490,6 +501,31 @@ describe("過去ログの段", () => {
     expect(f.calls.kakolog.at(-1)![1]).toBe(r.to_at);
   });
 
+  test("止めたら、残りの区間は hub に取りに行かない", async () => {
+    addRecording(1, {
+      end_at: T + 13 * 60 * MIN,
+      finished_at: T + 13 * 60 * MIN,
+    });
+    scheduleJikkyoSave(1, T + 13 * 60 * MIN);
+    await advanceSave(
+      row(1)!,
+      fake({ official: () => ({ kind: "unlinked" }) }).deps,
+    );
+    const abort = new AbortController();
+    const signals: (AbortSignal | undefined)[] = [];
+    const f = fake();
+    const kakolog = f.deps.kakolog;
+    f.deps.kakolog = (channel, from, to, signal) => {
+      signals.push(signal);
+      abort.abort();
+      return kakolog(channel, from, to, signal);
+    };
+    await advanceSave(row(1)!, f.deps, abort.signal);
+    expect(f.calls.kakolog).toHaveLength(1);
+    expect(signals).toEqual([abort.signal]);
+    expect(row(1)!.kakolog).toBe("pending");
+  });
+
   test("取りきれなければ区間の終わりから 10 分・30 分・2 時間・6 時間の 4 回まで。足りなければ取れたぶんを partial で", async () => {
     await afterOfficial(1);
     let n = 0;
@@ -509,7 +545,7 @@ describe("過去ログの段", () => {
       expect(row(1)!.kakolog).toBe("pending");
       expect(row(1)!.next_at).toBe(FINISHED + TAIL_PAD + KAKOLOG_WAITS[i]!);
       // 公式の段で書いたもの (空) のまま
-      expect(saved(1)).toEqual([]);
+      expect(row(1)!.data).toBeNull();
     }
     f.clock.now = row(1)!.next_at!;
     await advanceSave(row(1)!, f.deps);
@@ -547,7 +583,7 @@ describe("過去ログの段", () => {
     const r = row(1)!;
     expect(r.kakolog).toBe("pending");
     expect(r.attempts).toBe(0);
-    expect(saved(1)).toEqual([]);
+    expect(row(1)!.data).toBeNull();
   });
 
   test("期限の来た行だけを、早い順に選ぶ", () => {

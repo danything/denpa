@@ -10,7 +10,7 @@
  *   (`niconico-live.readPast`)。読めるのはいまの番組 (その日の 4:00 から) の中だけなので、すぐ読む。区間がまるごと前の番組にあれば繋がずに `none`。
  *   接続が上限まで開いている・繋げない・途中で読めなくなったときは `OFFICIAL_RETRY` ごとに `OFFICIAL_TRIES` 回まで試す
  *   (最後の回は読めたところまでを書く)。追い出された・接続が多すぎると言われたら、公式からは保存しない (`none`)。
- *   連携していない・読んでいる間に連携を外したら `unlinked`。読み取れないメッセージばかりなら、読めた区間を書かない
+ *   連携していない・読んでいる間に連携を外したら `unlinked`。1 件も読めなければ、読めた区間を書かない (過去ログの `nicolive` を捨てない)
  * - **過去ログの段。** 区間の終わりから 10 分後 (録り終えて 12 分後) に denpa-hub から取る (`/jikkyo/channels/{ch}/kakolog`。`KAKOLOG_CHUNK` ごとに分ける)。
  *   取りきれない (`complete` が false・hub に届かない) ときは、区間の終わりから `KAKOLOG_WAITS` の時刻に、合わせて 4 回まで取る。
  *   それでも足りなければ、取れたぶんを `partial` で保存する
@@ -30,7 +30,7 @@ import { isOperatorCommand, readMail } from "../jikkyo/command";
 import { commentKey } from "../jikkyo/comments";
 import { KAKOLOG_LAG } from "../jikkyo/kakolog";
 import type { Recording } from "../types";
-import { config } from "./config";
+import { config, HUB_TIMEOUT } from "./config";
 import { orm } from "./db";
 import { recordingJikkyo } from "./jikkyo";
 import { hubFetch } from "./jikkyo-hub";
@@ -197,6 +197,7 @@ export interface SaveDeps {
     channel: string,
     from: number,
     to: number,
+    signal?: AbortSignal,
   ) => Promise<{ comments: SavedComment[]; complete: boolean }>;
   now: () => number;
 }
@@ -206,10 +207,16 @@ export async function hubKakolog(
   channel: string,
   from: number,
   to: number,
+  signal?: AbortSignal,
 ): Promise<{ comments: SavedComment[]; complete: boolean }> {
+  const timeout = AbortSignal.timeout(HUB_TIMEOUT);
   const res = await hubFetch(
     `/jikkyo/channels/${channel}/kakolog?from=${Math.floor(from)}&to=${Math.ceil(to)}`,
-    { headers: { Accept: "application/json" } },
+    {
+      headers: { Accept: "application/json" },
+      signal:
+        signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
+    },
   );
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
@@ -442,13 +449,13 @@ async function officialStage(
         const c = officialComment(chat);
         return c === null ? [] : [c];
       });
-      // 読み取れないメッセージばかりなら形式が変わったとみなし、読めた区間を書かない (過去ログの nicolive を捨てない)
-      const drifted = result.malformed > 0 && comments.length === 0;
-      if (drifted)
+      // 1 件も読めなければ読めた区間を書かない (形式が変わって読み取れないこともあるので、過去ログの nicolive を捨てない)
+      const empty = comments.length === 0;
+      if (empty && result.malformed > 0)
         warnShape(
           "公式の実況の過去のコメントを読み取れません (形式が変わった可能性があります)。録画の保存には過去ログだけを使います",
         );
-      const read = !drifted && result.to > result.from;
+      const read = !empty && result.to > result.from;
       const state: Row["official"] = !read
         ? "none"
         : result.from <= row.from_at && result.to >= end
@@ -486,9 +493,11 @@ async function kakologStage(
   let complete = true;
   let reason = "";
   for (let start = row.from_at; start < row.to_at; start += KAKOLOG_CHUNK) {
+    // 止めたら、残りの区間は hub に取りに行かない
+    if (signal?.aborted === true) return;
     const stop = Math.min(start + KAKOLOG_CHUNK, row.to_at);
     try {
-      const got = await deps.kakolog(row.channel, start, stop);
+      const got = await deps.kakolog(row.channel, start, stop, signal);
       comments.push(...got.comments);
       if (!got.complete) {
         complete = false;

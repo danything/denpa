@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import { DEFAULT_POST_STYLE } from "../jikkyo/command";
 import {
@@ -748,6 +748,43 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect((await reading).kind).toBe("kicked");
     // 保存のための接続が断られても、ライブはその局をすぐ開ける
     expect(h.live.touch("jk4")).toBe("connecting");
+  });
+
+  test(`保存のための接続が追い出されたら、${LONG_RETRY / 60_000} 分は保存のための接続を開かない`, async () => {
+    const h = harness();
+    const reading = h.live.readPast("jk4", T - 30_000, T);
+    await settle(h);
+    const socket = h.sockets.at(-1)!;
+    socket.open();
+    socket.receive({ type: "disconnect", data: { reason: "TAKEOVER" } });
+    expect((await reading).kind).toBe("kicked");
+    const sockets = h.sockets.length;
+    expect(await h.live.readPast("jk6", T - 30_000, T)).toEqual({
+      kind: "down",
+    });
+    expect(h.sockets).toHaveLength(sockets);
+    // ライブは待たせない
+    expect(h.live.touch("jk6")).toBe("connecting");
+    await settle(h);
+    h.advance(LONG_RETRY);
+    void h.live.readPast("jk1", T - 30_000, T);
+    await settle(h);
+    expect(h.sockets.at(-1)!.url).toBe("wss://watch.example/jk1");
+  });
+
+  test("保存のための接続を開いてすぐライブの接続が切れたら、記録に残す", async () => {
+    const h = harness();
+    const live = await connected(h, "jk1");
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    void h.live.readPast("jk4", T - 30_000, T);
+    await settle(h);
+    h.advance(3_000);
+    live.receive({ type: "disconnect", data: { reason: "TAKEOVER" } });
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    warn.mockRestore();
+    expect(lines).toContain(
+      "[niconico] 録画の保存のために jk4 の接続を開いて 3 秒後に、jk1 の接続が切れました",
+    );
   });
 
   test("読んでいる間に連携を外したら unlinked (読んだものは返さない)", async () => {

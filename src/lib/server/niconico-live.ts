@@ -16,7 +16,9 @@
  *   超えたら、聴かれていない (`feed` が待っていない・`HOLD` の間返していない) もののうち、いちばん長く呼ばれていないものを閉じる。
  *   全部聴かれていれば新しい局は開かない
  * - 録り終えた録画のコメントは、その局の接続の view から遡って読む (`readPast`)。接続が無ければ保存のための接続を開き、読み終えたら閉じる。
- *   保存のための接続はほかを閉じず、ライブで局を開くのに空きが要るときは先に閉じる。上限の `MAX_SESSIONS` は変えない
+ *   保存のための接続はほかを閉じず、ライブで局を開くのに空きが要るときは先に閉じる。上限の `MAX_SESSIONS` は変えない。
+ *   保存のための接続が追い出された・接続が多すぎると言われたら、`LONG_RETRY` の間は保存のための接続を開かない。
+ *   開いて `SAVE_OVERLAP` の間にライブの接続が切れたら記録に残す (追い出し合うかを測るため)
  * - 書き込みは 1 件ずつ、世帯 (アカウント) で `POST_GAP` 空ける。5 秒返事が無ければ「分からない」
  * - 切れたとき: `END_PROGRAM` (4:00 の替わり目) は次に呼ばれたらすぐ繋ぎ直す。`reconnect` は言われた秒数待ってから、
  *   URL の `audience_token` を替えて繋ぎ直す。追い出された・接続が多すぎるときは `LONG_RETRY`、ほかは `RETRY_AFTER` 待つ
@@ -57,6 +59,11 @@ export const HOLD = 10_000;
 const RING = 2 * 60_000;
 /** 録画の保存のために、繋いで view を受けるまで待つ上限 (ms) */
 export const VIEW_WAIT = 15_000;
+/**
+ * 保存のための接続を開いてからこの間にライブの接続が切れたら、記録に残す (ms)。追い出し合うなら、繋いで最初の返事のころに切られるので、
+ * 繋いで view を受けるまで (`VIEW_WAIT`) より長く取る
+ */
+export const SAVE_OVERLAP = 60_000;
 
 /** 過去のコメントを読んだ結果 (`readPast`) */
 export type PastResult =
@@ -606,6 +613,10 @@ export class NiconicoLive {
   private lastPost = Number.NEGATIVE_INFINITY;
   /** 最後に記録に残した理由。同じものは繰り返さない */
   private lastReason: string | null = null;
+  /** 保存のための接続を開かない時刻まで (追い出された・接続が多すぎると言われたあと。ライブの繋ぎ直しと同じく `LONG_RETRY` 待つ) */
+  private saveBlocked = 0;
+  /** 最後に保存のための接続を開いた局と時刻 (ライブの接続が切れたのと重なるかを記録に残すため) */
+  private lastSave: { channel: string; at: number } | null = null;
   /** サーバを起こすたびに変わる (`feed` の番号が続いているか) */
   readonly epoch = crypto.randomUUID();
 
@@ -684,8 +695,13 @@ export class NiconicoLive {
           if (this.sessions.get(channel) === ended)
             this.sessions.delete(channel);
           // 保存のための接続が繋げなくても、ライブには待たせない (保存は保存の仕事が試し直す)
-          if (ended.retryAt > 0 && !ended.save)
+          if (ended.retryAt > 0 && !ended.save) {
             this.down.set(channel, ended.retryAt);
+            this.noteOverlap(channel);
+          }
+          // 追い出された・接続が多すぎると言われたら、しばらく保存のための接続を開かない (すぐ開くと、ほかの接続と追い出し合う)
+          if (ended.save && ended.kicked)
+            this.saveBlocked = Math.max(this.saveBlocked, ended.retryAt);
         },
         chats: (chats) => this.add(channel, chats),
         changed: () => this.wake(channel, true),
@@ -693,11 +709,23 @@ export class NiconicoLive {
       save,
     );
     this.sessions.set(channel, session);
+    if (save) this.lastSave = { channel, at: this.deps.now() };
     void session.open().then(() => {
       // 連携していない・切れたものは閉じる。次に呼ばれたら試し直す
       if (session.state === "unlinked") session.close();
     });
     return session;
+  }
+
+  /** 保存のための接続を開いてすぐライブの接続が切れたら記録に残す (追い出し合うかを実際のアカウントで測るため。URL とトークンは書かない) */
+  private noteOverlap(channel: string): void {
+    const last = this.lastSave;
+    if (last === null) return;
+    const after = this.deps.now() - last.at;
+    if (after > SAVE_OVERLAP) return;
+    console.warn(
+      `[niconico] 録画の保存のために ${last.channel} の接続を開いて ${Math.round(after / 1000)} 秒後に、${channel} の接続が切れました`,
+    );
   }
 
   /** 受けたコメントを局の持ち物に足し、待っている `feed` を起こす */
@@ -821,6 +849,8 @@ export class NiconicoLive {
       const retryAt = this.down.get(channel);
       if (retryAt !== undefined && this.deps.now() < retryAt)
         return { kind: "down" };
+      // 追い出された・接続が多すぎると言われたあとは、しばらく開かない (保存の仕事が試し直す)
+      if (this.deps.now() < this.saveBlocked) return { kind: "down" };
       if (this.sessions.size >= MAX_SESSIONS) return { kind: "busy" };
       session = this.start(channel, true);
       if (session === null) return { kind: "busy" };

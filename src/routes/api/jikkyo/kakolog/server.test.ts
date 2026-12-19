@@ -12,9 +12,12 @@ config.dbPath = join(
 /** hub の返事。テストごとに替える */
 let reply = () => new Response("{}");
 let hubCalls = 0;
+/** 最後に hub に渡したパス */
+let hubPath = "";
 mock.module("#lib/server/jikkyo-hub.js", () => ({
-  hubFetch: async () => {
+  hubFetch: async (path: string) => {
     hubCalls++;
+    hubPath = path;
     return reply();
   },
 }));
@@ -140,7 +143,8 @@ describe("保存したコメント", () => {
     });
   });
 
-  test("過去ログを取りきれないまま保存したものは、hub が取りきれたら書き直す", async () => {
+  test("過去ログを取りきれないまま保存したものは、hub にはその区間まで広げて渡し、取りきれたら書き直す。返すのは頼まれた区間だけ", async () => {
+    // 観る画面は録画の先頭から頼む。保存の区間はそれより前から始まる
     save({
       kakolog: "partial",
       official: [0, 60_000],
@@ -150,20 +154,63 @@ describe("保存したコメント", () => {
       Response.json({
         comments: [
           { at: 1_000, text: "公式", src: "nicolive" },
-          { at: 3_000, text: "nx", src: "nx" },
+          { at: 3_000, text: "前", src: "nx" },
+          { at: 20_000, text: "中", src: "nx" },
+          { at: 55_000, text: "後", src: "nx" },
         ],
         complete: true,
       });
-    await call();
+    const res = (await call(10_000, 50_000)) as Response;
+    expect(hubPath).toBe("/jikkyo/channels/jk1/kakolog?from=0&to=60000");
+    expect(await res.json()).toEqual({
+      comments: [{ at: 20_000, text: "中", src: "nx" }],
+      complete: true,
+    });
     const row = orm().select().from(jikkyoSaves).get()!;
     expect(row.kakolog).toBe("complete");
     expect(decodeComments(row.data!)).toEqual([
       { at: 1_000, text: "公式", src: "official" },
-      { at: 3_000, text: "nx", src: "nx" },
+      { at: 3_000, text: "前", src: "nx" },
+      { at: 20_000, text: "中", src: "nx" },
+      { at: 55_000, text: "後", src: "nx" },
     ]);
     // 次は hub を呼ばない
-    await call();
+    await call(10_000, 50_000);
     expect(hubCalls).toBe(1);
+  });
+
+  test("書き直せない保存の区間までは広げない", async () => {
+    save({ kakolog: "pending", comments: [] });
+    reply = () => Response.json({ comments: [], complete: true });
+    await call(10_000, 50_000);
+    expect(hubPath).toBe("/jikkyo/channels/jk1/kakolog?from=10000&to=50000");
+  });
+
+  test("重なる別の保存で公式から読めた区間の nicolive は、保存したものからも捨てる", async () => {
+    save({
+      id: 1,
+      to: 30_000,
+      kakolog: "complete",
+      official: [0, 30_000],
+      comments: [{ at: 1_000, text: "公式", src: "official" }],
+    });
+    save({
+      id: 2,
+      kakolog: "complete",
+      comments: [
+        { at: 1_000, text: "取り込み", src: "nicolive" },
+        { at: 40_000, text: "後", src: "nicolive" },
+      ],
+    });
+    const res = (await call()) as Response;
+    expect(hubCalls).toBe(0);
+    expect(await res.json()).toEqual({
+      comments: [
+        { at: 1_000, text: "公式", src: "official" },
+        { at: 40_000, text: "後", src: "nicolive" },
+      ],
+      complete: true,
+    });
   });
 
   test("hub が取りきれていなければ書き直さない", async () => {
