@@ -58,12 +58,12 @@ export const HOLD = 10_000;
 /** 局ごとに持つコメントの長さ (受けた時刻で。ms) */
 const RING = 2 * 60_000;
 /** 録画の保存のために、繋いで view を受けるまで待つ上限 (ms) */
-export const VIEW_WAIT = 15_000;
+const VIEW_WAIT = 15_000;
 /**
  * 保存のための接続を開いてからこの間にライブの接続が切れたら、記録に残す (ms)。追い出し合うなら、繋いで最初の返事のころに切られるので、
  * 繋いで view を受けるまで (`VIEW_WAIT`) より長く取る
  */
-export const SAVE_OVERLAP = 60_000;
+const SAVE_OVERLAP = 60_000;
 
 /** 過去のコメントを読んだ結果 (`readPast`) */
 export type PastResult =

@@ -4,7 +4,7 @@
  * 画面は放送時刻 `W` (いま映しているコマの放送時刻。ライブは `clock` の通知、録画は `ts_head` と再生位置から) を
  * 渡して `take` を呼び、返ってきたものを流す (`JikkyoLayer`)。出し方は `cursor.ts`。
  * コメントの出どころと控えはここが持つ。ライブは denpa のサーバの `/api/jikkyo/feed` (`live.ts`)、録画は `/api/jikkyo/kakolog` (`kakolog.ts`)。
- * どちらもサーバが denpa-hub から受けたもので、端末は外へ繋がない。どこから埋めるかは docs/watch.md の「実況のコメント」
+ * どちらも denpa のサーバが渡すもので、端末は外へ繋がない。どこから埋めるかは docs/watch.md の「実況のコメント」
  */
 import { resolve } from "$app/paths";
 

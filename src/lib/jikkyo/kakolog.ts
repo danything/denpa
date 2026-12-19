@@ -1,6 +1,6 @@
 /**
- * **録画の実況のコメント (過去ログ) を denpa のサーバから取得する。** サーバは denpa-hub に渡し、hub がニコニコ実況 過去ログ API から取得して
- * まとめて持つ (端末は外へ繋がない。`/api/jikkyo/kakolog`)。hub の独自コメントも同じ返事に入る。
+ * **録画の実況のコメント (過去ログ) を denpa のサーバから取得する** (`/api/jikkyo/kakolog`。端末は外へ繋がない)。サーバは録り終えたときに保存したもの (`server/jikkyo-save.ts`) を先に引き、
+ * 足りなければ denpa-hub に渡す。hub はニコニコ実況 過去ログ API から取得したものに、hub の独自コメントを合わせて返す。
  *
  * - 運営者の負担を考え、細かく何度も取らない。録画は開いたときに 1 回で全区間を取り、録画中の追っかけは 5 分おきに新しいところだけ取り足す (`feed.svelte.ts`)
  * - 1 回に 3 日まで (過去ログ API の決まり)。`to` は今で切る
@@ -10,8 +10,8 @@ import { type LiveComment, readLiveComment } from "./live";
 
 /** 過去ログに入るまでの遅れ。5 分おきに集め、集めるのに 3 分ほどかかる (案内ページ) のに余裕を足した */
 export const KAKOLOG_LAG = 10 * 60_000;
-/** 1 回に取ってよい長さ */
-const MAX_SPAN = 3 * 24 * 60 * 60_000;
+/** 1 回に取ってよい長さ (過去ログ API の決まり。`/api/jikkyo/kakolog` も同じ) */
+export const KAKOLOG_MAX_SPAN = 3 * 24 * 60 * 60_000;
 
 /** `[from, to)` を取る (unix ms)。`to` は `now` で切る。形式のずれた行の数と、取りきれたかも返す */
 export async function fetchKakolog(
@@ -27,8 +27,8 @@ export async function fetchKakolog(
   const comments: LiveComment[] = [];
   let odd = 0;
   let complete = true;
-  for (let start = from; start < end; start += MAX_SPAN) {
-    const stop = Math.min(start + MAX_SPAN, end);
+  for (let start = from; start < end; start += KAKOLOG_MAX_SPAN) {
+    const stop = Math.min(start + KAKOLOG_MAX_SPAN, end);
     const query = new URLSearchParams({
       channel,
       from: String(Math.floor(start)),

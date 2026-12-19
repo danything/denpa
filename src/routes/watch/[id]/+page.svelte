@@ -151,7 +151,7 @@
 
   /**
    * 実況のコメント (docs/watch.md の「実況のコメント」)。世帯の設定と端末の ⚙ の両方がオンなら、
-   * 録画の区間のコメントを過去ログ (`/api/jikkyo/kakolog`。サーバが denpa-hub から受ける) から開いたときに 1 回で取り、再生位置の放送時刻に合わせて流す
+   * 録画の区間のコメントを過去ログ (`/api/jikkyo/kakolog`。保存したものと denpa-hub の過去ログ) から開いたときに 1 回で取り、再生位置の放送時刻に合わせて流す
    */
   const jikkyoOn = jikkyoSwitch();
   const jikkyo = new JikkyoFeed(false);

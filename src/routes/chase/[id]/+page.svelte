@@ -180,7 +180,7 @@
   );
 
   /**
-   * 実況のコメント (docs/watch.md の「実況のコメント」)。古いところ (10 分より前) は過去ログ (`/api/jikkyo/kakolog`。サーバが denpa-hub から受ける) から
+   * 実況のコメント (docs/watch.md の「実況のコメント」)。古いところ (10 分より前) は過去ログ (`/api/jikkyo/kakolog`) から
    * 開いたときに 1 回、その後は `KAKOLOG_REFRESH` ごとに取り足し、新しいところはライブと同じく denpa のサーバから受ける (`JikkyoFeed`)
    */
   const jikkyoOn = jikkyoSwitch();

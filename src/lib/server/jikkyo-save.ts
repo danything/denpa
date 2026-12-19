@@ -8,7 +8,7 @@
  *   `TAIL_PAD` 後まで。先頭を測り直しても区間はずれない
  * - **公式の段** (ニコニコと連携している世帯だけ)。録り終えて `OFFICIAL_DELAY` 後に、公式の実況の view から遡って読む
  *   (`niconico-live.readPast`)。読めるのはいまの番組 (その日の 4:00 から) の中だけなので、すぐ読む。区間がまるごと前の番組にあれば繋がずに `none`。
- *   接続が上限まで開いている・繋げない・途中で読めなくなったときは `OFFICIAL_RETRY` ごとに `OFFICIAL_TRIES` 回まで試す
+ *   接続が上限まで開いている・繋げないときは `OFFICIAL_RETRY` ごとに `OFFICIAL_TRIES` 回まで試す。途中で読めなくなったときは `OFFICIAL_TRIES` 回まで読み直し
  *   (最後の回は読めたところまでを書く)。追い出された・接続が多すぎると言われたら、公式からは保存しない (`none`)。
  *   連携していない・読んでいる間に連携を外したら `unlinked`。1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (過去ログの `nicolive` を捨てない)。全体の上限を過ぎて止めたら読み直さない
  * - **過去ログの段。** 区間の終わりから 10 分後 (録り終えて 12 分後) に denpa-hub から取る (`/jikkyo/channels/{ch}/kakolog`。`KAKOLOG_CHUNK` ごとに分ける)。
@@ -63,7 +63,7 @@ export const KAKOLOG_WAITS = [
   6 * 60 * 60_000,
 ];
 /** 過去ログを 1 回に取る長さ (ms) */
-export const KAKOLOG_CHUNK = 6 * 60 * 60_000;
+const KAKOLOG_CHUNK = 6 * 60 * 60_000;
 /** 1 本進めたあとに少なくとも待つ時間 (ms) */
 const MIN_GAP = 2_000;
 /** 起動してから始めるまで (ms) */
@@ -203,7 +203,7 @@ export interface SaveDeps {
 }
 
 /** hub から過去ログを取る */
-export async function hubKakolog(
+async function hubKakolog(
   channel: string,
   from: number,
   to: number,
@@ -760,7 +760,7 @@ export function startJikkyoSave(): void {
 }
 
 /** `delay` ms 後に次を見る (積んだとき)。起動から `START_DELAY` の間は、その時刻まで待つ */
-export function kickJikkyoSave(delay = 0): void {
+function kickJikkyoSave(delay = 0): void {
   if (stopped) return;
   const at = Math.max(startsAt, Date.now() + delay);
   if (!busy) schedule(at);
