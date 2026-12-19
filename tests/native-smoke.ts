@@ -441,7 +441,8 @@ function tryArgs(label: string, args: string[]): number {
     )
   )
     throw new Error(`${label} を起動できません:\n${err}`);
-  return run.exitCode;
+  // シグナルで止まったときは null (@types/bun 1.5 から)。失敗として返す
+  return run.exitCode ?? -1;
 }
 for (const kind of gpuKinds) {
   for (const codec of gpuCodecs) {

@@ -114,7 +114,7 @@ describe("streamParts", () => {
       null,
       () => {},
     );
-    expect(run).rejects.toThrow("full");
+    await expect(run).rejects.toThrow("full");
     await run.catch(() => {});
     expect(cancelled).toBe(true);
   });

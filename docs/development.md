@@ -16,10 +16,11 @@ docker compose run --rm unit                # 単体テスト
 docker compose run --rm e2e                 # E2E (Playwright)
 docker compose run --rm unit bun run lint   # リント + フォーマット確認
 docker compose run --rm unit bun run format # フォーマット適用
-docker compose run --rm unit bun run check  # 型 (tsc 7。scripts/typecheck.ts)
+docker compose run --rm unit bun run check  # 型 (bun check。.svelte は @sveltejs/ts-content-mapper で)
 ```
 
-リントは oxlint (`.oxlintrc.json`)、整形は `bun fmt` (`bunfig.toml` の `[fmt]`。bun 1.4.4 から)。
+リントは `bun lint` (`.oxlintrc.json` を読む。bun 1.5 から)、整形は `bun fmt` (`bunfig.toml` の `[fmt]`。bun 1.4.4 から)。
+`package.json` に `lint`・`check` の script があると `bun lint`・`bun check` はそれを先に呼ぶ (script の中では本体が動く)。
 `package.json` に `fmt` という名前の script は置かない (`bun fmt` はその script を先に呼ぶ)。
 
 依存を足したら `docker compose run --rm unit bun install` を一度回します

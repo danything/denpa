@@ -104,7 +104,7 @@ RUN cd /usr/share/denpa-font && \
 FROM docker.io/oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d AS dev
 WORKDIR /app
 ENV NODE_ENV=development
-# 型の検査 (scripts/typecheck.ts) は .svelte の変換に本物の node が要る (oven/bun の node は bun の別名)
+# 型の検査 (bun check) は .svelte の変換 (@sveltejs/ts-content-mapper) に本物の node が要る (oven/bun の node は bun の別名)
 COPY --from=docker.io/library/node:26.15.1-trixie-slim@sha256:733cc443cf6497f7bbaa3e522c0367f36a806b53713eae68cbc28bfbc5e8849b /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update && \
     apt-get -y --no-install-recommends install libatomic1 && \
