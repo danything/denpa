@@ -46,7 +46,7 @@ denpa)
     # 作ったファイルはボリュームで受け渡す
     work="denpa-smoke-$$"
     docker volume create "$work" > /dev/null
-    trap 'docker rm -f denpa-smoke > /dev/null 2>&1 || true; docker volume rm -f "$work" > /dev/null' EXIT
+    trap 'rm -rf "$bun_dir"; docker rm -f denpa-smoke > /dev/null 2>&1 || true; docker volume rm -f "$work" > /dev/null' EXIT
     run() { local bin=$1; shift; docker run --rm "${bun[@]}" -v "$work:/work" -w /work --entrypoint "$bin" "$image" "$@"; }
     # ffmpeg のエラーは、終わりの値が 0 でも落とす。部品が欠けたときは「デコードできずに読み飛ばして
     # 先へ進む」ことがある (extract_extradata が無いと `-ss` のあとの MPEG-2 がそうなった)。
@@ -205,7 +205,7 @@ denpa-agent)
     # 起こして HTTPS で待ち受けるか (機材は無いので、チューナーは自動検出で空)。API は組んだ denpa
     # (クライアント証明書) にしか答えないので、鍵と合言葉を作って組むための URL をログに出すところまでを見る
     docker run -d --name agent-smoke "$image" > /dev/null
-    trap 'docker logs agent-smoke; docker rm -f agent-smoke > /dev/null' EXIT
+    trap 'rm -rf "$bun_dir"; docker logs agent-smoke; docker rm -f agent-smoke > /dev/null' EXIT
     wait_log agent-smoke "#pair=" 30 && exit 0
     echo "エージェントが組むための URL を出しません" >&2
     exit 1
@@ -228,7 +228,7 @@ denpa-aio)
         }
     '
     docker run -d --name aio-smoke -p 3000:3000 "$image" > /dev/null
-    trap 'docker logs aio-smoke; docker rm -f aio-smoke > /dev/null' EXIT
+    trap 'rm -rf "$bun_dir"; docker logs aio-smoke; docker rm -f aio-smoke > /dev/null' EXIT
     health=$(wait_for localhost:3000/api/health 60) || { echo "denpa が答えません" >&2; exit 1; }
     # 入口が作った合言葉で、denpa がエージェントと組めたか (エージェントのログ。docs/agent.md)
     wait_log aio-smoke "と組みました" 60 || { echo "denpa がエージェントと組めません" >&2; exit 1; }
