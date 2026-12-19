@@ -1,6 +1,46 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
-import { chunks, lowerPriority, readUntil, run } from "./stream";
+import { chunks, endInput, lowerPriority, readUntil, run } from "./stream";
+
+describe("ffmpeg の標準入力を閉じる", () => {
+  test("EPIPE がその場で届いても、閉じたあとに届いても、サーバを止めない", async () => {
+    const pending = Promise.withResolvers<number>();
+    const error = Object.assign(new Error("broken pipe, write"), {
+      code: "EPIPE",
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      endInput({ stdin: { end: () => 0 } });
+      endInput({
+        stdin: {
+          end() {
+            throw error;
+          },
+        },
+      });
+      endInput({ stdin: { end: () => pending.promise } });
+      // ライブを止めるときは、書き出しの途中でも end の直後に ffmpeg を止める。
+      pending.reject(error);
+      // 受け取り手が無いと、次の周回までに bun がテストを落とす。
+      await Bun.sleep(0);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("パイプの切断以外で閉じられなかったときはログに残す", async () => {
+    const error = new Error("I/O error");
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      endInput({ stdin: { end: () => Promise.reject(error) } });
+      await Bun.sleep(0);
+      expect(warn).toHaveBeenCalledWith(expect.any(String), error);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
 
 /**
  * 外部のプログラムを起こして読み切るところ (`run`)。

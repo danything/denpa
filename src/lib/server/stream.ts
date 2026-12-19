@@ -389,11 +389,21 @@ export async function run(
   }
 }
 
-/** 子プロセスの標準入力を閉じる。もう閉じていてもいい */
+/**
+ * 子プロセスの標準入力を閉じる。書きかけがあると end は Promise を返す。
+ * ライブを止めるときは、この直後に ffmpeg を止めるので、あとから EPIPE が届くことがある。
+ * 書き終わるのを待つと、入力を読まない ffmpeg を止められない。ここでは失敗の受け取り手を付けておく。
+ */
 export function endInput(proc: { stdin: unknown }): void {
+  const onError = (error: unknown) => {
+    // 相手が先に閉じていれば、もう書き出す先は無い
+    if ((error as NodeJS.ErrnoException | null)?.code === "EPIPE") return;
+    console.warn("[stream] 子プロセスの標準入力を閉じられませんでした", error);
+  };
   try {
-    (proc.stdin as import("bun").FileSink).end();
-  } catch {
-    // もう閉じている
+    const closing = (proc.stdin as import("bun").FileSink).end();
+    void Promise.resolve(closing).catch(onError);
+  } catch (error) {
+    onError(error);
   }
 }
