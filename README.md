@@ -205,11 +205,13 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 Code signing is planned and has not started yet: current releases are not signed.
 Once it starts, `denpa-agent.exe` and `denpa-tray.exe` in `denpa-agent-<version>-windows-x64.zip` are signed for every release.
-Upstream binaries (bun, FFmpeg and its DLLs, libwdi's `wdi-simple.exe`) are shipped as they are and are not signed with this certificate.
+Upstream binaries (FFmpeg and its DLLs, libwdi's `wdi-simple.exe`) are shipped as they are and are not signed with this certificate.
+The server `app\denpa.exe` (the Bun runtime with this project's code appended by `bun build --compile`) is not signed until SignPath confirms whether it qualifies.
 `asicen\denpa-asicen.exe` (the GPL-2.0 child process for ASICEN tuners, built from asicen-userland) is not signed either: it is built from upstream code that this project does not maintain.
 
 Windows のエージェントの zip にある `denpa-agent.exe` と `denpa-tray.exe` を、SignPath Foundation の証明書でリリースのたびに署名する予定です。
-**今のリリースはまだ署名していません。** 上流のもの (bun・FFmpeg と DLL・libwdi の `wdi-simple.exe`) と、asicen-userland から組む ASICEN の子プロセス (`asicen\denpa-asicen.exe`) は署名しません。
+**今のリリースはまだ署名していません。** 上流のもの (FFmpeg と DLL・libwdi の `wdi-simple.exe`) と、asicen-userland から組む ASICEN の子プロセス (`asicen\denpa-asicen.exe`) は署名しません。
+本体の `app\denpa.exe` (bun のランタイムに denpa のコードを足したもの) は、SignPath に確かめるまで署名しません。
 署名するものと、しないものの判断は [docs/install-windows.md](docs/install-windows.md#コード署名) にあります。
 
 ### Privacy

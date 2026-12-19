@@ -1,6 +1,6 @@
 /**
  * Windows と Mac の配布物 (`denpa-<バージョン>-windows-x64.zip`・`denpa-<バージョン>-darwin-<arm64 | x64>.tar.gz`) と、Android のアプリの ffmpeg を確かめる。
- * CI (test.yml の server-windows・server-macos) が、配布物の bun で流す。Android は、.github/android-app-smoke.sh が bun build で 1 つのファイルにまとめて
+ * CI (test.yml の server-windows・server-macos) が、Dockerfile と同じバージョンの bun で流す (配布物の本体は bun のコマンドを持たない実行ファイル)。Android は、.github/android-app-smoke.sh が bun build で 1 つのファイルにまとめて
  * エミュレータに置き、debug の APK の確かめ用のサーバ (android/app/src/debug/assets/server/) が、アプリの子プロセスの bun からさらに子プロセスで流す。
  *
  *   bun tests/native-smoke.ts <配布物を開いた場所> <作業場所>

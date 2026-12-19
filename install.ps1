@@ -9,7 +9,7 @@
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1))) -WinUsb
 #       入れたあとで。挿さっているチューナーのドライバを WinUSB に替える (機材ごとに聞いてから。-Yes を足すと聞かずに替える。Invoke-WinUsb)
 #
-# **denpa 本体もエージェントも Windows の上でそのまま動かす** (コンテナは使わない)。本体は配布物の bun と ffmpeg で、
+# **denpa 本体もエージェントも Windows の上でそのまま動かす** (コンテナは使わない)。本体は配布物の実行ファイル (bun build --compile) と ffmpeg で、
 # エージェントは .NET の実行ファイル。どちらもタスク スケジューラの「起動したら起こす」タスクに載せるので、
 # 誰もログインしていなくても録画でき、外から観られる。そのために管理者で流す。
 # **エージェントは SYSTEM で、本体は初めて入れるときは流した人のユーザーで載せる** (パスワードを聞いて保存する。
@@ -23,7 +23,7 @@
 # 前のバージョン (本体を wslc のコンテナで動かしていた) からは、DB を写して移る (Move-FromWslc)。
 #
 # 置き場:
-#   %ProgramFiles%\denpa\                 エージェントと通知領域のアイコン (bin\)・本体 (server\。bun・アプリ・ffmpeg・フォント・デコーダ)・
+#   %ProgramFiles%\denpa\                 エージェントと通知領域のアイコン (bin\)・本体 (server\。実行ファイル・ffmpeg・フォント・デコーダ)・
 #                                         エージェントを起こす denpa-agent.cmd (管理者しか書けない。SYSTEM で動かすものを、ほかの人に書き換えさせない)
 #   %ProgramData%\denpa\                  DB (denpa.db) とその隣のもの (局ロゴ・鍵)・denpa.env (本体の環境変数。無いときだけ雛形を作る)・本体を起こす denpa.cmd。
 #                                         SYSTEM と管理者 (本体のタスクをユーザーで動かすなら、そのユーザーも) だけが読み書きできる
@@ -231,7 +231,8 @@ function Stop-Denpa([string]$Exe, [switch]$Server) {
     # 通知領域のアイコン (denpa-tray.exe) と ASICEN 系の機材の子プロセス (asicen\denpa-asicen.exe) もエージェントと同じ bin\ にあるので、入れ替える前に落とす。
     # siano-ts.exe と px4d.exe は前のバージョンのエージェントが起動していたもの (いまは置かない)
     $names = @('conhost.exe', 'cmd.exe', 'denpa-agent.exe', 'denpa-tray.exe', 'denpa-asicen.exe', 'siano-ts.exe', 'px4d.exe', 'px4ctl.exe')
-    $servers = @('bun.exe', 'ffmpeg.exe', 'ffprobe.exe')
+    # bun.exe は前のバージョンの本体 (bun と server.js で動かしていた)
+    $servers = @('denpa.exe', 'bun.exe', 'ffmpeg.exe', 'ffprobe.exe')
     if ($Server) {
         $tasks += $DenpaTask
         $names += $servers
@@ -722,7 +723,7 @@ function Get-Payload([string]$Ref, [string]$Work, [switch]$Server) {
     }
     Expand-Zip $agent "$Work\new\bin"
 
-    # --- denpa 本体 (bun・アプリ・ffmpeg・フォント・デコーダ)。エージェントと同じバージョン ---
+    # --- denpa 本体 (実行ファイル・ffmpeg・フォント・デコーダ)。エージェントと同じバージョン ---
     if ($Server) {
         $zip = $env:DENPA_SERVER_ZIP
         if (-not $zip) {
@@ -739,7 +740,9 @@ function Get-Payload([string]$Ref, [string]$Work, [switch]$Server) {
             }
         }
         Expand-Zip $zip "$Work\new\server"
-        foreach ($file in 'bun.exe', 'app\server.js', 'ffmpeg\ffmpeg.exe') {
+        # 前のバージョンの zip は bun.exe と app\server.js で動く (Register-Server)
+        $run = if (Test-Path -LiteralPath "$Work\new\server\app\denpa.exe") { 'app\denpa.exe' } else { 'bun.exe', 'app\server.js' }
+        foreach ($file in @($run) + 'ffmpeg\ffmpeg.exe') {
             if (-not (Test-Path -LiteralPath "$Work\new\server\$file")) { throw "denpa 本体の zip に $file が入っていません" }
         }
     }
@@ -828,12 +831,11 @@ function Register-Server([string]$Ref, [string]$Token, [pscredential]$Credential
         FONT_DIR = "$server\font"
         TUNER_AGENT_URL = "https://127.0.0.1:$Port#pair=$Token"
         PORT = $WebPort
-        # bun が変換した .ts を SYSTEM のフォルダへ溜めない (本番のイメージと同じ)
-        BUN_RUNTIME_TRANSPILER_CACHE_PATH = '0'
     }
     # 合言葉 (TUNER_AGENT_URL の #pair=) が入るので、SYSTEM と管理者だけが読める $Data に置く (Program Files はだれでも読める)
     $cmd = "$Data\denpa.cmd"
-    Write-Loop $cmd $vars $envFile "$server\app" "`"$server\bun.exe`" server.js" $ServerLog
+    $run = if (Test-Path -LiteralPath "$server\app\denpa.exe") { "`"$server\app\denpa.exe`"" } else { "`"$server\bun.exe`" server.js" }
+    Write-Loop $cmd $vars $envFile "$server\app" $run $ServerLog
     # 優先度は普通 (6)。エンコードの ffmpeg は denpa が自分でいちばん低くする (src/lib/server/stream.ts の lowerPriority)
     Register-Loop $DenpaTask $cmd 'denpa 本体 (install.ps1 が入れた)' 6 -Credential $Credential -AsSystem:$AsSystem
 

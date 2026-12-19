@@ -15,14 +15,14 @@ irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1 | iex
 install.ps1 が使う `curl.exe`・`tar.exe` も 1803 / Server 2019 より前の Windows には無いためです。Windows Server 2016 では install.ps1 が止まります。
 
 **denpa 本体もエージェントも、Windows の上でそのまま動かします。** WSL・Docker Desktop・コンテナは使いません。
-本体はリリースに添えた `denpa-<バージョン>-windows-x64.zip` (bun・アプリ・ffmpeg・フォント・ブラウザへ配るデコーダ) で、
+本体はリリースに添えた `denpa-<バージョン>-windows-x64.zip` (本体の実行ファイル `denpa.exe`・ffmpeg・フォント・ブラウザへ配るデコーダ) で、
 エージェントは `denpa-agent-<バージョン>-windows-x64.zip` (.NET の実行ファイル。[通知領域のアイコン](#通知領域のアイコン)も入っている) です。どちらも同じバージョンを入れます。
 
 1. **エージェント**: タスク スケジューラに「起動したら実行する」タスク (`denpa-agent`) を SYSTEM で載せます。
    タスクが実行するのは `denpa-agent.cmd` のループで、エージェントが落ちたら 5 秒置いて起動し直します
    (タスク スケジューラの「失敗したら再起動」は終了コードでは効かないため)
 2. **denpa 本体**: 同じく「起動したら実行する」タスク (`denpa`) を、install.ps1 を流したユーザーで載せ ([本体のタスクの実行ユーザー](#本体のタスクの実行ユーザー))、
-   `denpa.cmd` のループで `bun server.js` を起動します。
+   `denpa.cmd` のループで `app\denpa.exe` を起動します。
    Windows ファイアウォールに、プライベートとドメインのネットワークからポート 3000 を受ける規則 (`denpa`) を足します
 
 **どちらのタスクも誰もログインしていなくても動くので、録画でき、外から観られます。** そのために管理者で流します
@@ -158,7 +158,7 @@ install.ps1 は無いときだけ雛形 (`TZ`・`TRUSTED_NETWORKS`) を作り、
 管理者でないと書けないので、メモ帳を「管理者として実行」して開きます。`#` で始まる行は読みません。
 
 - **直したら、install.ps1 を流し直すか、Windows を再起動します。** `denpa.cmd` が本体を起動するたびに読み直すので、
-  タスク マネージャーで `bun.exe` を終了しても効きます (録画中は終了しないこと)
+  タスク マネージャーで `denpa.exe` を終了しても効きます (録画中は終了しないこと)
 - 置き場 (`DENPA_DB`・`RAW_DIR`・`ENCODED_DIR`)・ffmpeg・フォントとデコーダの置き場・エージェントの宛先 (`TUNER_AGENT_URL`)・`PORT`・`DENPA_VERSION` は
   install.ps1 が `denpa.cmd` で決め、`denpa.env` に書いても効きません
 - `TRUSTED_NETWORKS` の雛形は `127.0.0.0/8,::1/128,192.168.0.0/16,10.0.0.0/8` です。`127.0.0.0/8` と `::1/128` はこの PC のブラウザです。
@@ -223,7 +223,7 @@ SYSTEM は SMB の共有にこの PC のコンピューターのアカウント�
 スリープの前に 1 度呼んだだけではこれを止められないことがあったため、スリープさせない間は定期チェック (30 秒ごと) のたびに `SetThreadExecutionState` を呼び直します。
 
 **次の録画の 3 分前に、スリープから起こします。** 本体が kernel32 の待機可能タイマー (`SetWaitableTimer`) を「スリープから復帰する」指定で 1 つ設定し、
-次の録画が変わるたびに設定し直します (録画が無ければ取り消す)。管理者の PowerShell で `powercfg /waketimers` を流すと、`bun.exe` のタイマーとして出ます。
+次の録画が変わるたびに設定し直します (録画が無ければ取り消す)。管理者の PowerShell で `powercfg /waketimers` を流すと、`denpa.exe` のタイマーとして出ます。
 
 - **本体を SYSTEM で動かしてもユーザーで動かしても、同じように起こします。** タイマーを設定するのに特別な権限は要りません。
   前のバージョンはタスク スケジューラのタスク (`denpa-wake`。SYSTEM で動かす) を本体が書き直していましたが、管理者でないユーザーで動かす本体はそのタスクを登録し直せません。
@@ -280,7 +280,7 @@ SignPath Foundation の[条件](https://signpath.org/terms)が、チームが保
 | `denpa-tray.exe`                                           | エージェント | する予定 | 自分たちのソース (`tray/Denpa.Tray`) から組む                                                                    |
 | `libwdi/wdi-simple.exe`                                    | エージェント | しない   | libwdi の上流のソースを、ビルドの設定だけ変えて組む ([licenses.md](licenses.md#windows-に入れるもの-installps1)) |
 | `asicen/denpa-asicen.exe`                                  | エージェント | しない   | ASICEN 系の機材の子プロセス。GPL-2.0 の上流 (asicen-userland) を中に入れたもの。下に理由                         |
-| `bun.exe`                                                  | 本体         | しない   | bun の公式のリリースをそのまま入れる (bun の署名が付いている)                                                    |
+| `app/denpa.exe`                                            | 本体         | 未定     | bun のランタイムと denpa のコードを 1 つにしたもの。下に理由                                                     |
 | `ffmpeg/ffmpeg.exe`・`ffmpeg/ffprobe.exe`                  | 本体         | しない   | FFmpeg の上流のソースにパッチを当てて組む。下に理由                                                              |
 | `ffmpeg/` の DLL (x264・dav1d・MinGW-w64 のランタイムなど) | 本体         | しない   | MSYS2 のパッケージのまま入れる                                                                                   |
 
@@ -292,7 +292,9 @@ SignPath Foundation の[条件](https://signpath.org/terms)が、チームが保
   上流は Windows の署名したビルドを出していないので、「上流を直したビルド」の扱いにも当たりません。
   署名しないので、Windows の Smart App Control をオンにした PC では、エージェントが起動するときに断られることがあります。そのときは ASICEN 系の機材だけが使えず、
   理由がエージェントの記録に出ます (ほかのチューナーは変わらず使える)
-- 本体の zip には自分たちのソースから組んだ実行ファイルが無いので、署名するものがありません
+- 本体の `denpa.exe` は、bun の公式のランタイム (上流のバイナリ) の後ろに denpa のコードを `bun build --compile` で足したものです。
+  条件はこの形に触れていないので、署名に送るかは SignPath に確かめてから決めます。それまでは署名しません。
+  署名が無いので、Smart App Control をオンにした PC では本体が起動を断られることがあります (前の `bun.exe` は Oven の署名で通っていた)
 - 署名する 2 つの製品名は、条件に合わせてプロジェクトの名前 `denpa` にしています (csproj の `Product`)。製品バージョンはリリースのタグ、ファイルバージョンは `v` を落としたタグです
 - エージェントにはチューナーのファームウェア (IT930x・Siano・DiB0700) を埋め込んでいます ([licenses.md](licenses.md#チューナーエージェントに同梱するファームウェア))。
   条件の「オープンソースでない部品を含まない」に当たるかは、署名を始める前に SignPath に申告して確かめる予定です
@@ -352,7 +354,7 @@ SignPath Foundation の[条件](https://signpath.org/terms)が、チームが保
 
 - **CI** (test.yml の `server-windows`・`agent-windows`・`agent-windows-install`): 配布物の ffmpeg で denpa が使う経路 (4K の局の HLG を SDR に直すフィルタを含む) を流し、
   配布物の ffprobe で TS・m2ts・mkv・mp4・fMP4 (HEVC Main10・AAC・ARIB 字幕、H.264・AV1・Opus) を denpa と同じ引数で読み (`tests/native-ffprobe.ts`)、
-  進み具合を名前付きパイプ (`stream.sideOutput`) で受け、`SetThreadExecutionState` が `powercfg /requests` に出ることと、録画の前に起こすタイマーが `powercfg /waketimers` に出て取り消せることを見る (スリープから復帰できないランナーなら、その理由を出して進む)。本体を `bun server.js` で起こして
+  進み具合を名前付きパイプ (`stream.sideOutput`) で受け、`SetThreadExecutionState` が `powercfg /requests` に出ることと、録画の前に起こすタイマーが `powercfg /waketimers` に出て取り消せることを見る (スリープから復帰できないランナーなら、その理由を出して進む)。本体の `app\denpa.exe` を起こして
   画面・フォント・デコーダが返ることを見る。install.ps1 で本体ごと入れて SYSTEM のタスクで動き (ランナーは入力を受け付けない窓なので、本体も SYSTEM で載る)、本体がエージェントと組むところまで。
   wslc からの移行は偽の wslc で流す (`tests/install-windows-migrate.ps1`)。通知領域のアイコンは、組んで起動して落ちないこと・二重に起動するとすぐ終わること・
   Run に載ること・上げ直すと動いているものを止めること・外すと消えることまで。

@@ -24,6 +24,7 @@ on:
       - ".github/aio.Dockerfile"
       - ".github/aio-entrypoint.ts"
       - ".github/image-entry.ts"
+      - ".github/compile.sh"
   workflow_dispatch: {}
 
 # この workflow が書き換えるのは deploy/application.yaml だけで、そのパスは上の

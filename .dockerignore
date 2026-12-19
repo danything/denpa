@@ -8,9 +8,10 @@ playwright-report
 *.db-shm
 .git
 .github
-# 本番の実行ファイルの入口と、それに入れる denpa-aio の入口 (Dockerfile の `compiled` 段)
+# 本番の実行ファイルの入口と組み方、それに入れる denpa-aio の入口 (Dockerfile の `compiled` 段)
 !.github/aio-entrypoint.ts
 !.github/image-entry.ts
+!.github/compile.sh
 deploy
 docs
 # 文書サイト (GitHub Pages)。イメージには入れない

@@ -393,8 +393,8 @@ COPY . .
 RUN bun run build && find build -name "*.map" -delete
 
 # ---------------------------------------------------------------------------
-# bun で動かすアプリのファイル。Windows・Mac の配布物 (`native-files` 段。
-# .github/workflows/windows-server.yml・macos-server.yml) が写す。本番イメージは下の `compiled` 段の実行ファイルで動く
+# Windows・Mac の配布物の実行ファイルを組む元 (`native-files` 段。
+# windows-server.yml・macos-server.yml が .github/compile.sh で OS ごとの実行ファイルにする)。本番イメージは下の `compiled` 段で組む
 #
 # **node_modules は載せない。**
 #
@@ -428,22 +428,16 @@ COPY --from=build /app/src/lib/server/hold-signals.ts /app/src/lib/server/hold-s
 
 # ---------------------------------------------------------------------------
 # 本番イメージで動かす実行ファイル (`/app/denpa`)。入口 (server.js) と build/ のサーバのコード、
-# denpa-aio の入口 (.github/aio-entrypoint.ts) を `bun build --compile --trim` で 1 つにまとめる
-# (どちらを動かすかは .github/image-entry.ts)。bun を丸ごと置くより 70 MB ほど小さい。
-# `--trim` はコードが呼ばない bun と Node.js の API を外し、bun のコマンドも入れない。
-# 静的ファイル (build/client。組むときに縮めた br・gz を含む) は埋め込まずに隣の build/ から配る。
-# adapter はその置き場をモジュールの場所から決めるが、実行ファイルの中ではそこが /$bunfs になるので、
-# 実行ファイルの場所から決めるよう 1 行だけ書き換える
+# denpa-aio の入口 (.github/aio-entrypoint.ts) を 1 つにまとめる (どちらを動かすかは .github/image-entry.ts)。
+# 組み方は .github/compile.sh。bun を丸ごと置くより 70 MB ほど小さい
 # ---------------------------------------------------------------------------
 FROM build AS compiled
-RUN sed -i 's|^export const dir = .*|export const dir = dirname(process.execPath) + "/build";|' build/adapter-bun.js && \
-    grep -qF 'dirname(process.execPath)' build/adapter-bun.js && \
-    bun build --compile --trim ./.github/image-entry.ts --outfile denpa
+RUN sh .github/compile.sh ./.github/image-entry.ts denpa
 
 # ---------------------------------------------------------------------------
 # Windows・Mac の配布物 (`denpa-<バージョン>-windows-x64.zip`・`denpa-<バージョン>-darwin-arm64.tar.gz`) に入れる、OS に依らないもの。
 # アプリ (`app-files`)・フォント (`denpa-font`)・ブラウザへ配るデコーダ (`mpeg2wasm`) を、本番イメージと同じ段から写す。
-# bun と ffmpeg は OS ごとに、.github/workflows/windows-server.yml と macos-server.yml が別に用意して足す
+# 実行ファイルと ffmpeg は OS ごとに、.github/workflows/windows-server.yml と macos-server.yml が組んで足す
 # ---------------------------------------------------------------------------
 FROM scratch AS native-files
 COPY --from=app-files /app/ /app/
