@@ -10,12 +10,7 @@
  * 映像の引数は `live.ts` の `videoArgs` (段 1〜3) と同じものをここで組む。イメージの中では src の依存を読めないため
  * (`scripts/fps-smoke.ts` と同じ。読むのは依存の無い `rungs.ts` だけ)。ずれていないかは `rung-bench.test.ts` が確かめる。
  *
- * 使い方 (イメージの bun で。チェックアウトを読み取り専用で渡し、RK3588 のデバイスを渡す):
- *
- *     docker run --rm -v "$PWD:/src:ro" -v /tmp/bench:/work -w /work \
- *       --device /dev/mpp_service --device /dev/dma_heap \
- *       --entrypoint /usr/local/bin/bun ghcr.io/danything/denpa:latest \
- *       /src/scripts/rung-bench.ts /work [放送の TS] [H.265 の mkv]
+ * 使い方は docs/encode.md の「段を下げた変換の重さを測る」 (イメージに bun は無いので差し込む)。
  *
  * 素材を渡さなければ testsrc2 (と noise) から作る。合成の映像はエンコードしやすいので、本物の放送の録画 (TS) と
  * エンコード済みの H.265 を渡したほうが実際に近い。測るのは先頭の `SECONDS` 秒

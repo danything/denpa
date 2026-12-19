@@ -330,10 +330,12 @@ Helm は既定で `/dev/dri` を hostPath で渡してあります (`denpa.gpu.h
 映像の引数は `live.videoArgs` と同じものをスクリプトの中で組みます (イメージの中では src の依存を読めないため)。ずれていないかは `scripts/rung-bench.test.ts` が確かめます。
 
 ```sh
-# RK3588 の機械で。チェックアウトを読み取り専用で渡し、MPP のデバイスを渡す
+# RK3588 の機械で。イメージに bun は無いので、bun のイメージから取り出して置き場に置く
+docker run --rm -v /tmp/bench:/out --entrypoint cp docker.io/oven/bun:1-slim /usr/local/bin/bun /out/
+# チェックアウトを読み取り専用で渡し、MPP のデバイスを渡す
 docker run --rm -v "$PWD:/src:ro" -v /tmp/bench:/work -w /work \
   --device /dev/mpp_service --device /dev/dma_heap \
-  --entrypoint /usr/local/bin/bun ghcr.io/danything/denpa:latest \
+  --entrypoint /work/bun ghcr.io/danything/denpa:latest \
   /src/scripts/rung-bench.ts /work [放送の TS] [H.265 の mkv]
 ```
 

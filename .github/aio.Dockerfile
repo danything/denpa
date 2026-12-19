@@ -11,7 +11,7 @@
 # arch ごとの段を作って `ssl-${TARGETARCH}` で選ぶ。libssl が繋ぐ libzstd も土台に無いので一緒に写す
 # (zlib は本体の ffmpeg が繋ぐので本体にある)。パッケージの記録と copyright も一緒に写す
 #
-# 起こし方と止め方は aio-entrypoint.ts (シェルが無いので、本体のイメージの bun で回す)。
+# 起こし方と止め方は aio-entrypoint.ts (本体の実行ファイル `/app/denpa` に入っていて、`DENPA_AIO=1` で動く)。
 # 置き場は既定のまま両方で同じ: DB は `/data`、
 # エージェントの設定 (`tuners.json` / `channels.json`) は `/config`、録画は `/media` の下
 ARG DENPA
@@ -41,8 +41,7 @@ COPY --from=agent /usr/local/bin/denpa-agent /usr/local/bin/denpa-agent
 COPY agent/Denpa.Agent/firmware/LICENCE.siano /usr/share/doc/denpa-agent/LICENCE.siano
 COPY agent/Denpa.Agent/firmware/LICENSE.dib0700 /usr/share/doc/denpa-agent/LICENSE.dib0700
 COPY --from=agent /opt/asicen-userland /opt/asicen-userland
-COPY .github/aio-entrypoint.ts /usr/local/lib/denpa-aio.ts
 # エージェントは同じコンテナの中。元の TS の置き場は既定が両方 `/media/raw` なので書かない。
 # 組むときの合言葉 (#pair=) は入口 (aio-entrypoint.ts) が `/config` に作って両方へ渡す
-ENV TUNER_AGENT_URL=https://127.0.0.1:25252
-CMD ["bun", "/usr/local/lib/denpa-aio.ts"]
+ENV TUNER_AGENT_URL=https://127.0.0.1:25252 \
+    DENPA_AIO=1

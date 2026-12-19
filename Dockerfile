@@ -393,18 +393,17 @@ COPY . .
 RUN bun run build && find build -name "*.map" -delete
 
 # ---------------------------------------------------------------------------
-# 本番で動かすアプリのファイル。本番イメージ (`runtime` 段) と、Windows・Mac の配布物 (`native-files` 段。
-# .github/workflows/windows-server.yml・macos-server.yml) の両方がここから写す (置くものを 1 か所で決める)
+# bun で動かすアプリのファイル。Windows・Mac の配布物 (`native-files` 段。
+# .github/workflows/windows-server.yml・macos-server.yml) が写す。本番イメージは下の `compiled` 段の実行ファイルで動く
 #
 # **node_modules は載せない。**
 #
 # adapter-bun の出力は要るものを取り込んでいて、外から引くのは `node:*` と
-# bun の組み込み (`bun:sqlite`・`bun:ffi`) だけ。載せていた頃は playwright も vite も
-# typescript もイメージに入っていて、**312 MB がまるごと無駄**だった。
+# bun の組み込み (`bun:sqlite`・`bun:ffi`) だけ。
 # 置くのは下のものだけ: build/ (アプリ)、server.js (入口) とそれが読む
 # src/lib/server/address.ts・compress.ts・fresh-worker.ts・hold-signals.ts、package.json (`"type": "module"` の宣言)、drizzle/
 # (マイグレーション)。これで起動して /api/health が答えるかは CI で毎回見ている
-# (.github/image-smoke.sh。PR の docker-build-check と、push の前の build-and-deploy。Windows・Mac は test.yml の server-windows・server-macos)
+# (Windows・Mac は test.yml の server-windows・server-macos。本番イメージは .github/image-smoke.sh)
 #
 # 引き換えに、**外から引くものを増やすなら取り込ませること。** package.json の
 # `dependencies` に足すと adapter-bun がそれを外に出すので、ここで転ぶ。
@@ -426,6 +425,20 @@ COPY --from=build /app/src/lib/server/compress.ts /app/src/lib/server/compress.t
 COPY --from=build /app/src/lib/server/fresh-worker.ts /app/src/lib/server/fresh-worker.ts
 # 入口がいちばん先に読む。起動の途中に来た止まれの合図を取っておく (`src/lib/server/hold-signals.ts`。何も引かない)
 COPY --from=build /app/src/lib/server/hold-signals.ts /app/src/lib/server/hold-signals.ts
+
+# ---------------------------------------------------------------------------
+# 本番イメージで動かす実行ファイル (`/app/denpa`)。入口 (server.js) と build/ のサーバのコード、
+# denpa-aio の入口 (.github/aio-entrypoint.ts) を `bun build --compile --trim` で 1 つにまとめる
+# (どちらを動かすかは .github/image-entry.ts)。bun を丸ごと置くより 70 MB ほど小さい。
+# `--trim` はコードが呼ばない bun と Node.js の API を外し、bun のコマンドも入れない。
+# 静的ファイル (build/client。組むときに縮めた br・gz を含む) は埋め込まずに隣の build/ から配る。
+# adapter はその置き場をモジュールの場所から決めるが、実行ファイルの中ではそこが /$bunfs になるので、
+# 実行ファイルの場所から決めるよう 1 行だけ書き換える
+# ---------------------------------------------------------------------------
+FROM build AS compiled
+RUN sed -i 's|^export const dir = .*|export const dir = dirname(process.execPath) + "/build";|' build/adapter-bun.js && \
+    grep -qF 'dirname(process.execPath)' build/adapter-bun.js && \
+    bun build --compile --trim ./.github/image-entry.ts --outfile denpa
 
 # ---------------------------------------------------------------------------
 # Windows・Mac の配布物 (`denpa-<バージョン>-windows-x64.zip`・`denpa-<バージョン>-darwin-arm64.tar.gz`) に入れる、OS に依らないもの。
@@ -551,11 +564,8 @@ FROM distroless AS runtime
 # trivy:ignore:DS-0002
 USER root
 WORKDIR /app
-# BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 は、bun が動いている間にコンテナの中 (/root/.bun) へ書く変換のキャッシュを切る
-# (bun の公式イメージと同じ。コンテナを作り直せば消えるので、溜めても得が無い)
 ENV NODE_ENV=production \
-    TZ=Asia/Tokyo \
-    BUN_RUNTIME_TRANSPILER_CACHE_PATH=0
+    TZ=Asia/Tokyo
 # NVIDIA の GPU を渡されたとき (ffmpeg 段の説明) に、NVIDIA Container Toolkit が差し込むドライバのライブラリ。
 # 既定 (compute,utility) には NVENC の libnvidia-encode が入らないので video を足す。
 # CUDA の GPU の番号は PCI のバスの順にする。既定 (速い順) だと、`-gpu N` が /dev/nvidiaN の並びと合わない
@@ -567,9 +577,6 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,video,utility \
 # 任せる (カードリーダーとやり取りするのはあちら)。recisdb も libpcsclite も要らない
 COPY --from=runtime-libs /rootfs/ /
 
-# bun 本体。SvelteKit (adapter-bun) の出力を bun で動かす
-COPY --from=docker.io/oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e7323ac0d91587c2fa83e44123d /usr/local/bin/bun /usr/local/bin/bun
-
 # 写したライブラリだけで ffmpeg / ffprobe が起きるかを、本番の中身でも見る (シェルが無いので exec の形で)
 RUN ["/usr/local/bin/ffmpeg", "-hide_banner", "-loglevel", "error", "-version"]
 RUN ["/usr/local/bin/ffprobe", "-hide_banner", "-loglevel", "error", "-version"]
@@ -580,8 +587,10 @@ COPY --from=denpa-font /usr/share/denpa-font /usr/share/denpa-font
 # ブラウザへ配るデコーダ (MPEG-2・AAC・Opus。`mpeg2wasm` 段)
 COPY --from=mpeg2wasm /opt/denpa/mpeg2 /opt/denpa/mpeg2
 
-# アプリ (`app-files` 段。何を置くかと、node_modules を載せない理由もそこに)
-COPY --from=app-files /app/ ./
+# アプリ。実行ファイル (`compiled` 段)、それが配る静的ファイル、起動時に当てる DB のマイグレーション (cwd の drizzle/)
+COPY --from=compiled /app/denpa ./denpa
+COPY --from=build /app/build/client ./build/client
+COPY --from=build /app/drizzle ./drizzle
 
 EXPOSE 3000
 # 動いているバージョン。ここでは `dev` のまま。リリースのときに、このイメージを土台に
@@ -589,4 +598,4 @@ EXPOSE 3000
 # 最新のリリースを数で比べて出す (src/lib/server/update.ts)。dev では出さない
 ENV DENPA_VERSION=dev
 
-CMD ["bun", "./server.js"]
+CMD ["/app/denpa"]

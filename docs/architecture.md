@@ -107,7 +107,7 @@ TS を流しているのはエージェントなので、そちらが先に消�
 新旧の Pod を並べられないので、入れ替えの隙間はどうやっても空きます。実機で測ると、
 ほとんどがイメージの取得 (13.6 秒) でした。そこで、マニフェストを当てる前にイメージだけ引いておく Job を
 ArgoCD の PreSync フックに置いています (`denpa-prepull`。土台は distroless で `/bin/true` も無いので、
-`bun --version` で終わる)。エージェントも同じで、`tuner-agent-prepull` が `denpa-agent --version` で終わります。
+`ffmpeg -version` で終わる)。エージェントも同じで、`tuner-agent-prepull` が `denpa-agent --version` で終わります。
 隙間は起動そのものだけになります。
 
 ### 録画そのものは引き継がない

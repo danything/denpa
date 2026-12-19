@@ -365,13 +365,14 @@ function busyRecordings(): number {
  * 受信の記録 (`channel_reception`)・機材の異常 (`agent_faults`。どちらも移した先ではエージェントの行の ID が変わる) を消し、`secure_delete` と
  * `VACUUM` で消した行の中身もファイルに残さない。
  *
- * **別のプロセスで回す。** 数百 MB の DB だと数秒かかり、その間この (1 本しかない) スレッドが止まると
- * ライブ視聴や画面が詰まる
+ * **別のスレッド (Worker) で回す。** 数百 MB の DB だと数秒かかり、その間このスレッドが止まると
+ * ライブ視聴や画面が詰まる。別のプロセス (`bun -e`) にしないのは、本番の実行ファイル (Dockerfile の
+ * `bun build --compile --trim`) に bun のコマンドが入っていないため
  */
-const SNAPSHOT = `
+const SNAPSHOT = (from: string, to: string) => `
 import { Database } from "bun:sqlite";
-const from = process.env.DENPA_SNAPSHOT_FROM;
-const to = process.env.DENPA_SNAPSHOT_TO;
+const from = ${JSON.stringify(from)};
+const to = ${JSON.stringify(to)};
 const live = new Database(from, { readwrite: true, create: false });
 live.exec("PRAGMA busy_timeout = 5000");
 live.query("VACUUM INTO ?").run(to);
@@ -396,20 +397,30 @@ copy.exec("DELETE FROM channel_reception");
 copy.exec("DELETE FROM agent_faults");
 copy.exec("VACUUM");
 copy.close();
+postMessage("done");
 `;
 
 async function snapshot(from: string, to: string): Promise<void> {
-  const child = Bun.spawn([process.execPath, "-e", SNAPSHOT], {
-    env: { ...process.env, DENPA_SNAPSHOT_FROM: from, DENPA_SNAPSHOT_TO: to },
-    stdout: "ignore",
-    stderr: "pipe",
-  });
-  const [code, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stderr).text(),
-  ]);
-  if (code !== 0)
-    throw new Error(`DB の写しを取れませんでした: ${stderr.trim()}`);
+  const url = URL.createObjectURL(
+    new Blob([SNAPSHOT(from, to)], { type: "text/javascript" }),
+  );
+  const worker = new Worker(url);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      worker.onmessage = () => resolve();
+      worker.onerror = (event) =>
+        reject(new Error(`DB の写しを取れませんでした: ${event.message}`));
+      // 終わりを知らせずに Worker が終了したとき (解決したあとの terminate では何も起きない)
+      worker.addEventListener("close", () =>
+        reject(
+          new Error("DB の写しを取れませんでした (Worker が終了しました)"),
+        ),
+      );
+    });
+  } finally {
+    worker.terminate();
+    URL.revokeObjectURL(url);
+  }
 }
 
 /** ロゴの置き場の中で、書き出すもの (と、取り込むときに受け入れるもの) */
