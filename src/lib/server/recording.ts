@@ -73,7 +73,7 @@ export function fillTsHead(recordingId: number, head: number): void {
  * そうでなければ番組の始まりの `START_MARGIN` 前 (録画の行は予約から `record_from` を写している。`recorder.ts`)。
  * 予約の行で同じ値を SQL で出すのは `plannedStartSql`
  */
-function plannedStart(
+export function plannedStart(
   row: Pick<Recording, "record_from" | "start_at">,
 ): number {
   return row.record_from ?? row.start_at - config.startMargin;

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import { DEFAULT_POST_STYLE } from "../jikkyo/command";
 import {
@@ -654,5 +654,168 @@ describe("切れ方", () => {
     expect(h.live.touch("jk1")).toBe("down");
     h.advance(RETRY_AFTER);
     expect(h.live.touch("jk1")).toBe("connecting");
+  });
+});
+
+describe("録画の保存のために過去のコメントを読む", () => {
+  const PAST = "https://mpn.example/data/segment/v4/past";
+
+  /** view の返事にセグメントを 1 つと `next` を流し、そのセグメントに `chats` を流して閉じる */
+  async function serve(h: ReturnType<typeof harness>, chats: number[][]) {
+    await settle(h);
+    const view = h.bodies.at(-1)!;
+    expect(view.url).toBe(`${VIEW}?at=${T / 1000}`);
+    view.send(segment(PAST, T));
+    view.send(next(T / 1000 + 16));
+    await settle(h);
+    const seg = h.bodies.at(-1)!;
+    expect(seg.url).toBe(PAST);
+    for (const c of chats) seg.send(c);
+    seg.end();
+    await settle(h);
+  }
+
+  test("その局の接続が開いていれば、その view を使う (新しく繋がない)", async () => {
+    const h = harness();
+    await receiving(h);
+    const asked = h.asked.length;
+    const sockets = h.sockets.length;
+    const reading = h.live.readPast("jk1", T - 30_000, T);
+    await serve(h, [chat("p1", T - 10_000, "過去")]);
+    const got = await reading;
+    expect(got.kind).toBe("read");
+    if (got.kind !== "read") return;
+    expect(got.chats.map((c) => c.text)).toEqual(["過去"]);
+    expect(got.from).toBe(T - 30_000);
+    expect(h.asked).toHaveLength(asked);
+    expect(h.sockets).toHaveLength(sockets);
+    expect(h.sockets[0]!.closed).toBe(false);
+  });
+
+  test("開いていなければ保存のための接続を開き、読み終えたら閉じる。いまのコメントは受けない", async () => {
+    const h = harness();
+    const reading = h.live.readPast("jk4", T - 30_000, T);
+    await settle(h);
+    const socket = h.sockets.at(-1)!;
+    expect(socket.url).toBe("wss://watch.example/jk4");
+    socket.open();
+    socket.receive({
+      type: "messageServer",
+      data: { viewUri: VIEW, hashedUserId: "a:own" },
+    });
+    await serve(h, [chat("p1", T - 10_000, "過去")]);
+    expect((await reading).kind).toBe("read");
+    expect(socket.closed).toBe(true);
+    // view の `at=now` (いまのコメント) は読んでいない
+    expect(h.bodies.some((b) => b.url.endsWith("at=now"))).toBe(false);
+  });
+
+  test(`保存のための接続はほかを閉じない。${MAX_SESSIONS} つ開いていれば busy`, async () => {
+    const h = harness();
+    const a = await connected(h, "jk1");
+    const b = await connected(h, "jk4");
+    expect(await h.live.readPast("jk6", T - 30_000, T)).toEqual({
+      kind: "busy",
+    });
+    expect(a.closed).toBe(false);
+    expect(b.closed).toBe(false);
+  });
+
+  test("ライブで局を開くのに空きが要るときは、保存のための接続を先に閉じる", async () => {
+    const h = harness();
+    const live = await connected(h, "jk1");
+    h.advance(1_000);
+    const reading = h.live.readPast("jk4", T - 30_000, T);
+    await settle(h);
+    const save = h.sockets.at(-1)!;
+    expect(save.url).toBe("wss://watch.example/jk4");
+    await connected(h, "jk6");
+    expect(save.closed).toBe(true);
+    expect(live.closed).toBe(false);
+    expect((await reading).kind).toBe("down");
+  });
+
+  test("追い出された・接続が多すぎると言われたら kicked", async () => {
+    const h = harness();
+    const reading = h.live.readPast("jk4", T - 30_000, T);
+    await settle(h);
+    const socket = h.sockets.at(-1)!;
+    socket.open();
+    socket.receive({
+      type: "disconnect",
+      data: { reason: "TOO_MANY_CONNECTIONS" },
+    });
+    expect((await reading).kind).toBe("kicked");
+    // 保存のための接続が断られても、ライブはその局をすぐ開ける
+    expect(h.live.touch("jk4")).toBe("connecting");
+  });
+
+  test(`保存のための接続が追い出されたら、${LONG_RETRY / 60_000} 分は保存のための接続を開かない`, async () => {
+    const h = harness();
+    const reading = h.live.readPast("jk4", T - 30_000, T);
+    await settle(h);
+    const socket = h.sockets.at(-1)!;
+    socket.open();
+    socket.receive({ type: "disconnect", data: { reason: "TAKEOVER" } });
+    expect((await reading).kind).toBe("kicked");
+    const sockets = h.sockets.length;
+    expect(await h.live.readPast("jk6", T - 30_000, T)).toEqual({
+      kind: "down",
+    });
+    expect(h.sockets).toHaveLength(sockets);
+    // ライブは待たせない
+    expect(h.live.touch("jk6")).toBe("connecting");
+    await settle(h);
+    h.advance(LONG_RETRY);
+    void h.live.readPast("jk1", T - 30_000, T);
+    await settle(h);
+    expect(h.sockets.at(-1)!.url).toBe("wss://watch.example/jk1");
+  });
+
+  test("保存のための接続を開いてすぐライブの接続が切れたら、記録に残す", async () => {
+    const h = harness();
+    const live = await connected(h, "jk1");
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    void h.live.readPast("jk4", T - 30_000, T);
+    await settle(h);
+    h.advance(3_000);
+    live.receive({ type: "disconnect", data: { reason: "TAKEOVER" } });
+    const lines = warn.mock.calls.map((c) => String(c[0]));
+    warn.mockRestore();
+    expect(lines).toContain(
+      "[niconico] 録画の保存のために jk4 の接続を開いて 3 秒後に、jk1 の接続が切れました",
+    );
+  });
+
+  test("読んでいる間に連携を外したら unlinked (読んだものは返さない)", async () => {
+    const opts: { user?: string | null } = {};
+    const h = harness(opts);
+    await receiving(h);
+    const reading = h.live.readPast("jk1", T - 30_000, T);
+    opts.user = null;
+    await serve(h, [chat("p1", T - 10_000, "過去")]);
+    expect(await reading).toEqual({ kind: "unlinked" });
+  });
+
+  test("連携していなければ unlinked", async () => {
+    const h = harness({ user: null });
+    expect((await h.live.readPast("jk1", T - 30_000, T)).kind).toBe("unlinked");
+    expect(h.asked).toEqual([]);
+  });
+});
+
+describe("録画の保存で view を読めないとき", () => {
+  test("view を読めなければ down (保存の仕事が試し直す)", async () => {
+    const h = harness({ status: () => 403 });
+    const reading = h.live.readPast("jk4", T - 30_000, T);
+    await settle(h);
+    const socket = h.sockets.at(-1)!;
+    socket.open();
+    socket.receive({
+      type: "messageServer",
+      data: { viewUri: VIEW, hashedUserId: "a:own" },
+    });
+    await settle(h);
+    expect((await reading).kind).toBe("down");
   });
 });

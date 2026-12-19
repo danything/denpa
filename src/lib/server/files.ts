@@ -39,6 +39,7 @@ import {
   cmMaterials,
   deletedRecordings,
   encodeJobs,
+  jikkyoSaves,
   recordedLength,
   recordedRecording,
   recordings,
@@ -75,7 +76,7 @@ export function deleteRecordingFiles(
 }
 
 /**
- * 録画の行を削除済みにし、字幕のインデックスと切り抜きからの行き先を外す (`deleteRecordingFiles`・`retireMissing`)。
+ * 録画の行を削除済みにし、字幕のインデックスと保存した実況のコメントを消し、切り抜きからの行き先を外す (`deleteRecordingFiles`・`retireMissing`)。
  * 理由は `deleted_reason` に書き、`error` (録画そのものの失敗) には触らない。失敗した録画は、消したあとも「録れた」録画に入らない
  */
 function markDeleted(id: number, reason: string): void {
@@ -94,6 +95,8 @@ function markDeleted(id: number, reason: string): void {
     .run();
   // 字幕のインデックスも消す (消した録画は検索に出さない。`caption-index.ts`)
   dropCaptionIndex(id);
+  // 保存した実況のコメントも消す (`jikkyo-save.ts`。観る画面の過去ログに出さない)
+  orm().delete(jikkyoSaves).where(eq(jikkyoSaves.recording_id, id)).run();
   // 切り抜きは残す (撮ったときの番組名を持っている)。録画への行き先だけ外す
   orm()
     .update(clips)
@@ -698,6 +701,16 @@ export function pruneHistory(): {
     .where(
       notInArray(
         cmMaterials.recording_id,
+        orm().select({ id: recordings.id }).from(recordings),
+      ),
+    )
+    .run();
+  // 保存した実況のコメントも同じ (`jikkyo-save.ts`)
+  orm()
+    .delete(jikkyoSaves)
+    .where(
+      notInArray(
+        jikkyoSaves.recording_id,
         orm().select({ id: recordings.id }).from(recordings),
       ),
     )

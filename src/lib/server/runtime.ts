@@ -11,6 +11,7 @@ import { adoptName } from "./agent-name";
 import { type Agent, listAgents, syncEnvAgentsOnBoot } from "./agents";
 import { warnIfClosed, warnIfProxyHidden } from "./auth";
 import { startCaptionIndex, stopCaptionIndex } from "./caption-index";
+import { startJikkyoSave, stopJikkyoSave } from "./jikkyo-save";
 import { config } from "./config";
 import { pruneDeviceAuth } from "./device-auth";
 import { checkDisk } from "./disk";
@@ -314,6 +315,8 @@ export function start(): void {
    * 起動から 1 分待ってから始め、1 本読むたびに同じだけ待つ
    */
   startCaptionIndex();
+  // 録り終えた録画の実況のコメントを保存する (jikkyo-save.ts)。積んだ行は DB にあるので、止めても次の起動で続きから
+  startJikkyoSave();
 
   /*
    * 番組名を半角に寄せて取り込んでいた頃の録画を、元の TS の EIT から放送のとおりの幅に戻す
@@ -545,6 +548,8 @@ function stop(): void {
   forgetWake();
   // 字幕のインデックスを後から埋める仕事も止める (読んでいる ffmpeg も止める。caption-index.ts)
   stopCaptionIndex();
+  // 実況のコメントの保存も止める (読んでいる公式のコメントも止める。jikkyo-save.ts)
+  stopJikkyoSave();
   started = false;
 }
 

@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { Delimited, readEntry, readMessage } from "./niconico-messages";
+import {
+  Delimited,
+  readEntry,
+  readMessage,
+  readPacked,
+} from "./niconico-messages";
 
 /*
  * メッセージサーバの返事 (protobuf) を読む。返事はここで組む (本物のサーバには繋がない)
@@ -88,12 +93,55 @@ describe("view", () => {
     ]);
     expect(readEntry(new Uint8Array(segment))).toEqual({
       segment: "https://mpn.example/data/segment/v4/abc",
+      from: 100_000,
       until: 116_000,
     });
     expect(readEntry(new Uint8Array(bf(4, vf(1, 1_764_331_200))))).toEqual({
       next: 1_764_331_200,
     });
-    expect(readEntry(new Uint8Array(bf(2, [])))).toBeNull();
+    expect(readEntry(new Uint8Array(bf(5, [])))).toBeNull();
+  });
+
+  test("previous はセグメント、backward は前をまとめたものの URI と区間の終わり。URI が無ければ番組の始まり", () => {
+    const previous = bf(3, [
+      ...bf(1, [...vf(1, 84)]),
+      ...bf(2, [...vf(1, 100)]),
+      ...bf(3, "https://mpn.example/data/segment/v4/old"),
+    ]);
+    expect(readEntry(new Uint8Array(previous))).toEqual({
+      previous: "https://mpn.example/data/segment/v4/old",
+      from: 84_000,
+      until: 100_000,
+    });
+    const backward = bf(2, [
+      ...bf(1, [...vf(1, 84)]),
+      ...bf(2, bf(1, "https://mpn.example/data/backward/v4/b1")),
+      ...bf(3, bf(1, "https://mpn.example/data/snapshot/v4/s1")),
+    ]);
+    expect(readEntry(new Uint8Array(backward))).toEqual({
+      backward: "https://mpn.example/data/backward/v4/b1",
+      until: 84_000,
+    });
+    expect(readEntry(new Uint8Array(bf(2, bf(1, vf(1, 84)))))).toEqual({
+      backward: null,
+      until: 84_000,
+    });
+  });
+
+  test("前をまとめたものは、メッセージの並びと、さらに前の URI", () => {
+    const packed = [
+      ...bf(1, chatMessage({ id: "a" })),
+      ...bf(1, chatMessage({ id: "b" })),
+      ...bf(2, bf(1, "https://mpn.example/data/backward/v4/b0")),
+      ...bf(3, bf(1, "https://mpn.example/data/snapshot/v4/s0")),
+    ];
+    const got = readPacked(new Uint8Array(packed));
+    expect(got.next).toBe("https://mpn.example/data/backward/v4/b0");
+    expect(got.messages.map((m) => readMessage(m, nobody)?.id)).toEqual([
+      "a",
+      "b",
+    ]);
+    expect(readPacked(new Uint8Array(bf(1, chatMessage()))).next).toBeNull();
   });
 });
 

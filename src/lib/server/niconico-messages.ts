@@ -3,7 +3,8 @@
  *
  * - 依存を足さず、使うフィールドだけを読む小さな読み取り関数。未対応のフィールドは読み飛ばす
  * - 返事は「長さ (varint) + メッセージ」の並びで、少しずつ届く。`Delimited` が届いたぶんを溜めて、そろったものから返す
- * - view (`ChunkedEntry`) から使うのは `segment` (URI) と `next` (次の view の時刻)。
+ * - view (`ChunkedEntry`) から使うのは `segment` (URI) と `next` (次の view の時刻)。録画の保存は、それより前のセグメント (`previous`) と
+ *   前をまとめたもの (`backward`・`PackedSegment`) も読む。
  *   セグメント (`ChunkedMessage`) から使うのは `meta` の ID と投稿時刻、`message` のコメント (`chat` と `overflowed_chat`)
  * - **コメントの投稿者の ID・名前・番号は、自分の書き込みかを見たら捨てる。** 返すのは本文と時刻と流し方 (`mail` に組んだもの) だけ。
  *   書体と透過も捨てる
@@ -121,26 +122,79 @@ export class Delimited {
 
 /** view の 1 項目。使うものだけ */
 export type Entry =
-  /** セグメントの URI と、その区間の終わり (unix ms) */
-  | { segment: string; until: number }
+  /** `at` からのセグメントの URI と、その区間 (unix ms) */
+  | { segment: string; from: number; until: number }
+  /** `at` より前のセグメント。ライブは読まず、録画の保存だけが読む */
+  | { previous: string; from: number; until: number }
+  /** それより前をまとめたものの URI (無ければ null。番組の始まりまで来た) と、その区間の終わり。録画の保存だけが読む */
+  | { backward: string | null; until: number }
   | { next: number }
-  /** `backward`・`previous` など。読まない */
+  /** 読まないもの */
   | null;
+
+/** セグメントの区間と URI。URI が無ければ null */
+function messageSegment(
+  buf: Uint8Array,
+): { uri: string; from: number; until: number } | null {
+  const seg = fields(buf);
+  const uri = str(seg, 3);
+  return uri === null
+    ? null
+    : {
+        uri,
+        from: timestamp(bytes(seg, 1)) ?? 0,
+        until: timestamp(bytes(seg, 2)) ?? 0,
+      };
+}
+
+/** 次の URI (`{ uri }` の入れ物)。無ければ null */
+function nextUri(buf: Uint8Array | null): string | null {
+  return buf === null ? null : str(fields(buf), 1);
+}
 
 /** view (`ChunkedEntry`) を 1 つ読む */
 export function readEntry(buf: Uint8Array): Entry {
   const list = fields(buf);
   const segment = bytes(list, 1);
   if (segment !== null) {
-    const seg = fields(segment);
-    const uri = str(seg, 3);
-    return uri === null
+    const seg = messageSegment(segment);
+    return seg === null
       ? null
-      : { segment: uri, until: timestamp(bytes(seg, 2)) ?? 0 };
+      : { segment: seg.uri, from: seg.from, until: seg.until };
+  }
+  const previous = bytes(list, 3);
+  if (previous !== null) {
+    const seg = messageSegment(previous);
+    return seg === null
+      ? null
+      : { previous: seg.uri, from: seg.from, until: seg.until };
+  }
+  const backward = bytes(list, 2);
+  if (backward !== null) {
+    const b = fields(backward);
+    return {
+      backward: nextUri(bytes(b, 2)),
+      until: timestamp(bytes(b, 1)) ?? 0,
+    };
   }
   const next = bytes(list, 4);
   if (next !== null) return { next: num(fields(next), 1) ?? 0 };
   return null;
+}
+
+/** 前をまとめたもの (`PackedSegment`) の中身。メッセージ (`ChunkedMessage` のバイト列) と、さらに前の URI (無ければ null。番組の始まり) */
+export interface Packed {
+  messages: Uint8Array[];
+  next: string | null;
+}
+
+/** 前をまとめたものを読む。返事は長さ付きの並びでなく、1 つのメッセージ */
+export function readPacked(buf: Uint8Array): Packed {
+  const list = fields(buf);
+  const messages: Uint8Array[] = [];
+  for (const f of list)
+    if (f.no === 1 && f.kind === "bytes") messages.push(f.value);
+  return { messages, next: nextUri(bytes(list, 2)) };
 }
 
 /** 受けたコメント。投稿者の ID はもう持たない */
