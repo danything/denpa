@@ -204,8 +204,8 @@ ASICEN 系の機材の子プロセス (`asicen\denpa-asicen.exe`。GPL-2.0-only 
 | WinUSB のコインストーラー (`winusbcoinstaller2.dll`・`WdfCoInstaller01011.dll`)            | `wdi-simple.exe` に埋め込まれていて、ドライバのパッケージを作るときに書き出す           | Microsoft の Windows Driver Kit 8.0 の再配布物 (`wdfcoinstaller.msi`。上流の CI が Zadig のビルドに使うものと同じ。sha256 で確かめる)                                              | **Microsoft Windows Driver Frameworks 1.11 の許諾** (`REDIST.TXT` に並ぶファイルは、Windows で動かすプログラムの一部として、オブジェクトコードのまま配ってよい。許諾の 2.a。文面 `WDK-License.rtf` と一覧 `WDK-redist.txt` を同じ場所に置く) |
 
 **denpa 本体は、リリースに添えた `denpa-<バージョン>-windows-x64.zip` を入れます** ([.github/workflows/windows-server.yml](../.github/workflows/windows-server.yml))。
-中身は上のコンテナイメージ `denpa` と同じものを Windows 用にしたものです。本体の実行ファイル (`app/denpa.exe`) は .github/compile.sh で組み、Denpa Font (`font/`)・ブラウザへ配るデコーダ (`mpeg2/`) は
-イメージと同じ段 (Dockerfile の `app-files`・`denpa-font`・`mpeg2wasm`) から写します。ライセンスの文書は zip の `licenses/` と `ffmpeg/licenses/` に置きます。
+中身は上のコンテナイメージ `denpa` と同じものを Windows 用にしたものです。本体の実行ファイル (`app/denpa.exe`) は Dockerfile の `app-files` 段から .github/compile.sh で組み、Denpa Font (`font/`)・ブラウザへ配るデコーダ (`mpeg2/`) は
+イメージと同じ段 (`denpa-font`・`mpeg2wasm`) から写します。ライセンスの文書は zip の `licenses/` と `ffmpeg/licenses/` に置きます。
 
 | 名前                                                                                                  | 何に                                                                                                            | 出どころ                         | ライセンス                                                                          |
 | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------- |
@@ -251,7 +251,7 @@ bun は、公式のリリースの Android 向けのビルド (`bun-linux-aarch6
 bun の `LICENSE.md` (静的に繋いだライブラリの一覧と、JavaScriptCore を組み直す手順がある) を APK の `assets/licenses/bun/` に入れています。
 
 **denpa 本体は `assets/server.zip` に入れます。** Mac・Windows と同じく、上のコンテナイメージ `denpa` と同じものです。アプリ・Denpa Font・ブラウザへ配るデコーダは
-イメージと同じ段 (Dockerfile の `native-files`) から写し、アプリが起動のときに書き出します。denpa の `LICENSE` は APK の `assets/licenses/` に入れています。
+Dockerfile の `native-files` 段から写し、アプリが起動のときに書き出します。denpa の `LICENSE` は APK の `assets/licenses/` に入れています。
 
 ffmpeg・ffprobe は、Mac と同じく CI が Dockerfile の `ffmpeg` 段と同じバージョンと部品で組みます (`.github/ffmpeg-android.sh`。NDK で組む)。
 実行ファイルは `lib/<ABI>/libffmpeg.so`・`libffprobe.so` の名前で入れ、libav* は共有ライブラリ (`libavcodec.so` など) として同じ置き場に入れます。
@@ -300,7 +300,7 @@ MediaCodec (GPU でのエンコード)・zlib は Android の一部 (`libmediand
 ## ブラウザへ配る束・サーバの束に入る主なもの
 
 `package.json` に runtime の `dependencies` は無く、adapter-bun が全部を `build/` に
-まとめます (イメージにもそれだけを載せる)。**MIT がほとんどで、例外は Apache-2.0 の
+まとめます (本番の実行ファイルにはそれを入れる)。**MIT がほとんどで、例外は Apache-2.0 の
 `drizzle-orm` と、ISC の Lucide** (アイコンの図形)。
 
 | 名前                                                                | 何に                                                                                                 | 出どころ                                                                            | ライセンス     |

@@ -7,7 +7,7 @@
 
 アプリ (`io.github.danything.denpa`) は画面を持ちません。起動すると常駐サービスになって通知に出て、チューナーエージェントと denpa 本体を子プロセスとして動かします。
 エージェントは Linux と同じ .NET のコードを Android 向けに組んだもので、アプリが USB の機材の許可を取り、開いた機材をエージェントへ渡します
-([agent.md](agent.md#android-でアプリから-usb-を受け取る))。denpa 本体は Mac・Windows の配布物と同じものを、APK に入れた bun と ffmpeg で動かします。
+([agent.md](agent.md#android-でアプリから-usb-を受け取る))。denpa 本体は Mac・Windows の配布物と同じアプリを、実行ファイルにまとめずに APK に入れた bun と ffmpeg で動かします。
 
 APK はリリースに `denpa-<バージョン>-android-arm64.apk` として添えています。同じリリースに `.sha256` と出所の証明 (attestation) もあります ([install.md](install.md#配布物を確かめる))。
 

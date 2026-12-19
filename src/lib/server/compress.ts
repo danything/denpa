@@ -20,7 +20,7 @@
  * - 200 以外 (部分取得の 206 や、中身の無い 204・304)、HEAD
  *
  * **何も import しない** (`node:zlib` だけ)。`server.js` は SvelteKit のビルドの外にある素の JS で、
- * このファイルを直に読む。本番のイメージにもこのファイルを置いてある (Dockerfile。`address.ts` と同じ)
+ * このファイルを直に読む (置き方は `address.ts` と同じ)
  */
 import { constants, createBrotliCompress, createGzip } from "node:zlib";
 
