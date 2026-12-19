@@ -105,7 +105,7 @@ FROM docker.io/oven/bun:1.5.0-slim@sha256:87bb0c95059d336a4f0eeb75385e4035a6027e
 WORKDIR /app
 ENV NODE_ENV=development
 # 型の検査 (bun check) は .svelte の変換 (@sveltejs/ts-content-mapper) に本物の node が要る (oven/bun の node は bun の別名)
-COPY --from=docker.io/library/node:26.15.1-trixie-slim@sha256:93330489917cc57bb5e8a42bed374e39b892d93bb7b8389b61e2a139f434016c /usr/local/bin/node /usr/local/bin/node
+COPY --from=docker.io/library/node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e /usr/local/bin/node /usr/local/bin/node
 RUN apt-get update && \
     apt-get -y --no-install-recommends install libatomic1 && \
     rm -rf /var/lib/apt/lists/*
