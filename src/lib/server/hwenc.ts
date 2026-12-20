@@ -284,7 +284,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * **H.265 は、指定なしの試しのエンコードが通ったら低電力でも試し、通れば録画もライブも全部低電力でエンコードする。**
  * 低電力では録画の CQP とライブの段を下げた VBR の両方を試す (`lowPowerWorks`)。デコードから GPU に通す
  * ライブの試し (`probeFull`) が低電力で落ちたら指定なしで試し、通ればデコードから GPU のライブだけ指定なしにする (録画は低電力のまま)。
- * デコードから GPU で段を下げた VBR は、指定なしのときと同じく試していない。低電力を持たないドライバ (AMD の Mesa・ICL より前の Intel) は
+ * デコードから GPU の試しは、低電力なら段を下げた VBR (GPU で縮める) も試す。低電力を持たないドライバ (AMD の Mesa・ICL より前の Intel) は
  * 低電力の試しが落ちて、指定なしで今までどおり動く。MTL 以降の Intel は 2 つが 1 つの入口 (中身は低電力) に
  * まとまっているので、同じく指定なしで動くはず (実機では確かめていない)。
  *
@@ -835,6 +835,11 @@ const NVENC_BUSY =
 export interface LiveHw {
   way: HwWay;
   full: boolean;
+  /**
+   * デコードから GPU に通すときだけ、低電力をやめて指定なしでエンコードする (`HwDevice.fullPlain`)。
+   * `full` が false (CPU でデコード) なら見ない
+   */
+  fullPlain?: true;
 }
 
 /**
@@ -857,14 +862,13 @@ export function liveHw(
       devices.some((d) => d.path === way.device && d.full.includes(codec)),
   );
   if (full !== undefined) {
-    // 低電力ではデコードから GPU に通せなかったデバイスは、指定なしでエンコードする (`HwDevice.fullPlain`)
+    // 低電力ではデコードから GPU に通せなかったデバイスは、デコードから GPU のときだけ指定なしでエンコードする
     const plain = devices.some(
       (d) => d.path === full.device && d.fullPlain.includes(codec),
     );
-    return {
-      way: plain ? { device: full.device, kind: full.kind } : full,
-      full: true,
-    };
+    return plain
+      ? { way: full, full: true, fullPlain: true }
+      : { way: full, full: true };
   }
   const first = chain[0];
   return first === undefined ? null : { way: first, full: false };
@@ -973,7 +977,10 @@ export function liveHwArgs(
   cap: RungCap | null = null,
   half = false,
 ): { input: string[]; filter: string[]; encoder: string[] } {
-  const { way } = hw;
+  const way: HwWay =
+    hw.full && hw.fullPlain === true
+      ? { device: hw.way.device, kind: hw.way.kind }
+      : hw.way;
   const base = hwArgs(way, codec);
   const bps = cap?.bps ?? hwBitrate(codec, LARGEST);
   /** ピーク。段を下げたら段の値で止める (上の「段を下げた変換」)。段 0 は平均の 2 倍まで */
@@ -1865,8 +1872,8 @@ async function probeFull(devices: HwDevice[]): Promise<void> {
     for (const device of devices) {
       for (const kind of FULL_KINDS) {
         for (const codec of device[kind]) {
-          const full = (way: HwWay) => {
-            const hw = liveHwArgs({ way, full: true }, codec);
+          const once = (way: HwWay, cap: RungCap | null) => {
+            const hw = liveHwArgs({ way, full: true }, codec, cap);
             return tryEncode(
               [
                 ...hw.input,
@@ -1877,9 +1884,13 @@ async function probeFull(devices: HwDevice[]): Promise<void> {
                 "-c:v",
                 ...hw.encoder,
               ],
-              `${hw.encoder[0]} (${device.path}${wayNote(way)}、デコードから GPU)`,
+              `${hw.encoder[0]} (${device.path}${wayNote(way)}${cap === null ? "" : "、VBR"}、デコードから GPU)`,
             );
           };
+          // 低電力は、段を下げた VBR (GPU で縮める) も試す。指定なしで動いていた経路で、低電力では試していないため
+          const full = async (way: HwWay) =>
+            (await once(way, null)) &&
+            (way.lowPower !== true || (await once(way, LOW_POWER_RUNG)));
           const way = wayOf(device, kind, codec);
           if (await full(way)) {
             device.full.push(codec);

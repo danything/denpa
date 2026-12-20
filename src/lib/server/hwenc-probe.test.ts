@@ -226,6 +226,10 @@ test("低電力でデコードから GPU に通せなければ、デコードか
     const live = liveHw("hevc", 0, devices)!;
     expect(live.full).toBe(true);
     expect(liveHwArgs(live, "hevc").encoder).not.toContain("-low_power");
+    // CPU でデコードするライブ (`full` が false) は低電力のまま
+    expect(liveHwArgs({ ...live, full: false }, "hevc").encoder).toContain(
+      "-low_power",
+    );
     expect(
       calls
         .filter(
