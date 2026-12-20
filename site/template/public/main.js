@@ -1,5 +1,5 @@
 // modern テンプレートが読む設定 (https://dotnet.github.io/docfx/docs/template.html)。
-// サイトに無いファイル (../src など) へのリンクを GitHub に向け、Amazon のアソシエイトのリンクに rel を付け、
+// サイトに無いファイル (../src など) へのリンクを GitHub に向け、Amazon のリンクの rel を保ち、
 // Pagefind の検索欄を本文の上に置く
 export default {
   start() {
@@ -10,14 +10,20 @@ export default {
       a.href = `https://github.com/danything/denpa/blob/main/${new URL(href, location.href).href.slice(root.length)}`;
     }
 
-    // DocFX は start() のすぐあとで外へのリンクの rel を "noopener noreferrer nofollow" に書き換えるので、そのあとに足す
-    setTimeout(() => {
-      for (const a of document.querySelectorAll(
-        'article a[href^="https://www.amazon.co.jp/"]',
-      )) {
-        a.relList.add("sponsored", "nofollow");
-      }
-    });
+    // Amazon のリンクの rel は site/postbuild.sh が HTML に書き込むが、DocFX が外へのリンクの rel を
+    // "noopener noreferrer nofollow" に書き換えるので、書き換わったら sponsored を足し直す
+    const amazon = document.querySelectorAll(
+      'article a[href^="https://www.amazon.co.jp/"]',
+    );
+    const sponsor = () =>
+      amazon.forEach(
+        (a) =>
+          a.relList.contains("sponsored") ||
+          a.relList.add("sponsored", "nofollow"),
+      );
+    amazon.forEach((a) =>
+      new MutationObserver(sponsor).observe(a, { attributeFilter: ["rel"] }),
+    );
 
     const box = Object.assign(document.createElement("div"), {
       style: "margin-bottom: 1rem",
