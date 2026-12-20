@@ -50,7 +50,8 @@ spec:
   trigger:
     # 録画は GB 単位で楽天の 5G の上りでは数時間かかるので、ほかの PVC (18:00〜19:55 UTC) の後に 1 本だけで走らせる
     # (danything/gitops の deploy/volsync/application.yaml)
-    schedule: "0 20 * * *"
+    # 上りが細いあいだは週 1 回 (日曜 20:00 UTC = 月曜 05:00 JST)。固定回線 (en光) が来たら毎日 ("0 20 * * *") に戻す
+    schedule: "0 20 * * 0"
   restic:
     repository: volsync-denpa-encoded
     copyMethod: Snapshot
