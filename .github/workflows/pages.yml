@@ -2,7 +2,7 @@ name: Pages
 
 # 文書サイト (https://danything.github.io/denpa/) を組んで出す。中身は docs/ と README.md で、
 # DocFX が site/docfx.json のとおりに組み、Pagefind が検索の索引を作る。
-# PR では組むだけ。出すのは main に入ったときだけ。
+# PR では組むのとアクセシビリティの検査 (axe) だけ。出すのは main に入ったときだけ。
 # 必須のチェックにはしない (docs の PR を止めない。壊れていたら main で気づいて直す)
 on:
   push:
@@ -28,6 +28,10 @@ env:
   DOCFX_VERSION: 2.82.0
   # renovate: datasource=npm depName=pagefind
   PAGEFIND_VERSION: 1.6.0
+  # renovate: datasource=npm depName=playwright
+  PLAYWRIGHT_VERSION: 1.66.1
+  # renovate: datasource=npm depName=@axe-core/playwright
+  AXE_VERSION: 4.14.1
 
 jobs:
   build:
@@ -69,6 +73,14 @@ jobs:
       # npm の pagefind は日本語の分かち書きができる extended のバイナリを使う
       - name: Search index (Pagefind)
         run: npx -y "pagefind@$PAGEFIND_VERSION" --site site/_site --root-selector article
+
+      # WCAG 2.1 A/AA の serious・critical で落とす (site/a11y.mjs)。Playwright と axe はリポジトリの依存に入れず、別の場所に入れる
+      - name: Accessibility check (axe)
+        run: |
+          npm i --prefix "$RUNNER_TEMP/a11y" "playwright@$PLAYWRIGHT_VERSION" "@axe-core/playwright@$AXE_VERSION"
+          "$RUNNER_TEMP/a11y/node_modules/.bin/playwright" install --with-deps chromium
+          cp site/a11y.mjs "$RUNNER_TEMP/a11y/"
+          node "$RUNNER_TEMP/a11y/a11y.mjs" site/_site
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'

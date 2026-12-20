@@ -3,6 +3,7 @@
 #   - docs の外のファイル (../src など、サイトに無いもの) へのリンクを GitHub に向ける。
 #     _site は README を根に、docs を docs/ に置くので、サイトの中のパスがそのままリポジトリの中のパスになる
 #   - Amazon のアソシエイトのリンクに rel="sponsored nofollow" を書き込む
+#   - 横にスクロールするコード (pre > code) をキーボードでフォーカスできるようにする (tabindex="0"。axe の指摘)
 #   - トップ (/denpa/) を README.html に、前のサイト (Astro) の URL /denpa/<名前>/ を /denpa/docs/<名前>.html に
 #     転送する (見出しのアンカーも引き継ぐ)
 #   - 前のサイトが出していた sitemap-index.xml の名前でも、sitemap.xml と同じ中身を置く
@@ -39,6 +40,7 @@ find "$out" -name '*.html' ! -path "$out/public/*" | while read -r f; do
       (-e $t) ? "$1$2" : "$1$ENV{REPO}" . substr($t, length($root) + 1)
     }ge;
     s{<a href="https://www\.amazon\.co\.jp/}{<a rel="sponsored nofollow" href="https://www.amazon.co.jp/}g;
+    s{<pre><code(?! tabindex)}{<pre><code tabindex="0"}g;
   ' "$f"
 done
 

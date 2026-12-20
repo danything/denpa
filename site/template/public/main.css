@@ -1,0 +1,15 @@
+/* axe (WCAG 2.1 AA の 4.5:1) に足りない色だけを直す。ほかは DocFX の modern のまま */
+
+/* ライトのコードの色。属性名の赤 (#f00、3.66:1) は同じ配色で属性に使う #a31515 に、
+   記号とリンクの水色 (#00b0e8、2.29:1) は同じ配色のキーワードの #00f にする */
+:root:not([data-bs-theme="dark"]) .hljs-attr {
+  color: #a31515;
+}
+:root:not([data-bs-theme="dark"]) :is(.hljs-symbol, .hljs-bullet, .hljs-link) {
+  color: #00f;
+}
+
+/* ダークの控えた字 (#6c757d、3.28:1)。「In this article」の下の階層とフッターを、Bootstrap のダークの控えた字の色にする */
+[data-bs-theme="dark"] :is(#affix .link-secondary, footer.text-secondary) {
+  color: var(--bs-secondary-color);
+}

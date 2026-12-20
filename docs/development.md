@@ -64,12 +64,15 @@ PR を出して自分でマージします。急ぐときは Actions から手�
 
 [danything.github.io/denpa](https://danything.github.io/denpa/) は、README と `docs/*.md` をそのまま DocFX で組み、
 Pagefind で検索の索引を作ったものです。main に入ると Actions の **Pages** (`.github/workflows/pages.yml`) が組んで出します。
-docs と README の中どうしのリンク (ファイルと見出し) が切れていると、PR の Pages の build が失敗します。
+docs と README の中どうしのリンク (ファイルと見出し) が切れているときと、axe で WCAG 2.1 A/AA の serious・critical の違反が
+見つかったとき (`site/a11y.mjs`。ライト・ダーク × デスクトップ・スマホで 5 ページ) は、PR の Pages の build が失敗します。
 設定は `site/` にあります。左の一覧は `site/docs/toc.yml` で、docs を足したらここにも足します。
 `site/template/public/main.js` は検索欄を置きます。
 docfx のあとに `site/postbuild.sh` が、docs の外 (`../src` など) へのリンクを GitHub に向け、Amazon のリンクに
 `rel="sponsored nofollow"` を書き込み、トップ (`/denpa/`) と前のサイトの URL (`/denpa/<名前>/`) に転送するページを作ります。
 DocFX は外へのリンクの rel を画面で書き換えるので、main.js が `sponsored` を足し直します。
+DocFX の modern のままで axe に引っかかる所は、`site/template/public/main.css` (足りない色だけ)、main.js
+(テーマの切り替えの `role="button"` と、横にスクロールする表の `tabindex`)、`site/postbuild.sh` (コードの `tabindex`) で直しています。
 
 手元ではコンテナの中で組みます。`site/_site` に書き出し、公開先と同じ `/denpa/` の下で配って `http://localhost:8000/denpa/` で開けます。
 

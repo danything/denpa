@@ -1,5 +1,5 @@
 // modern テンプレートが読む設定 (https://dotnet.github.io/docfx/docs/template.html)。
-// Amazon のリンクの rel を保ち、Pagefind の検索欄を本文の上に置く
+// Amazon のリンクの rel を保ち、axe の指摘を直し、Pagefind の検索欄を本文の上に置く
 export default {
   start() {
     const root = new URL("../", import.meta.url).href;
@@ -18,6 +18,25 @@ export default {
       new MutationObserver(sponsor).observe(a, { attributeFilter: ["rel"] }),
     );
     sponsor();
+
+    // axe の指摘への対応。テーマの切り替え (href の無い <a> に aria-expanded) は role="button" にし、
+    // 横にスクロールする表 (.table-responsive) はキーボードでフォーカスできるようにする。
+    // どちらも docfx.min.js が start() のあとに作るので、できたら付ける
+    const fix = () => {
+      for (const a of document.querySelectorAll(
+        "header a.dropdown-toggle:not([role])",
+      ))
+        a.setAttribute("role", "button");
+      for (const t of document.querySelectorAll(
+        ".table-responsive:not([tabindex])",
+      ))
+        t.tabIndex = 0;
+    };
+    new MutationObserver(fix).observe(document.body, {
+      childList: true,
+      subtree: true,
+    });
+    fix();
 
     const box = Object.assign(document.createElement("div"), {
       style: "margin-bottom: 1rem",
