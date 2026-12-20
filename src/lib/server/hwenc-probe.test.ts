@@ -235,6 +235,23 @@ test("低電力でデコードから GPU に通せなければ、H.265 は低電
   }
 });
 
+test("デコードから GPU が指定なしでも通らなければ、H.265 は低電力のまま", async () => {
+  // デコードから GPU に通す試しは、低電力でも指定なしでも落ちる
+  answer = (argv) => (argv.includes("-hwaccel") ? 1 : i965(argv));
+  lowPowerOk = true;
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { devices } = await probe();
+    const device = devices[0]!;
+    expect(device.lowPower).toEqual(["hevc"]);
+    expect(device.full).toEqual([]);
+    expect(hwChain("hevc", 0, devices)[0]!.lowPower).toBe(true);
+  } finally {
+    lowPowerOk = false;
+    warn.mockRestore();
+  }
+});
+
 test("低電力のエンコーダが落ちても、何もログに出さずに指定なしで試す", async () => {
   answer = i965;
   calls.length = 0;

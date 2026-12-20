@@ -278,8 +278,8 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  *
  * **H.265 は、指定なしの試しのエンコードが通ったら低電力でも試し、通れば録画もライブも全部低電力でエンコードする。**
  * 低電力では録画の CQP とライブの段を下げた VBR の両方を試す (`lowPowerWorks`)。デコードから GPU に通す
- * ライブの試し (`probeFull`) が低電力で落ちたら、そのコーデックは低電力をやめて指定なしで試し直す。
- * どの経路も、使う指定で一度は試してある。低電力を持たないドライバ (AMD の Mesa・ICL より前の Intel) は
+ * ライブの試し (`probeFull`) が低電力で落ちたら指定なしで試し、通ればそのコーデックは低電力をやめる。
+ * デコードから GPU で段を下げた VBR は、指定なしのときと同じく試していない。低電力を持たないドライバ (AMD の Mesa・ICL より前の Intel) は
  * 低電力の試しが落ちて、指定なしで今までどおり動く。MTL 以降の Intel は 2 つが 1 つの入口 (中身は低電力) に
  * まとまっているので、同じく指定なしで動くはず (実機では確かめていない)。
  *
@@ -1870,10 +1870,14 @@ async function probeFull(devices: HwDevice[]): Promise<void> {
             device.full.push(codec);
             continue;
           }
-          // 低電力でデコードから GPU に通せなければ、そのコーデックは録画もライブも低電力をやめて試し直す
+          /*
+           * 低電力でデコードから GPU に通せなければ、指定なしで試す。通ればそのコーデックは録画もライブも低電力をやめる
+           * (デコードから GPU のほうが CPU を使わない)。指定なしでも落ちれば、デコードから GPU は使えず、低電力のまま
+           */
           if (way.lowPower !== true) continue;
+          if (!(await full({ device: way.device, kind: way.kind }))) continue;
           device.lowPower = device.lowPower.filter((c) => c !== codec);
-          if (await full(wayOf(device, kind, codec))) device.full.push(codec);
+          device.full.push(codec);
         }
       }
     }
