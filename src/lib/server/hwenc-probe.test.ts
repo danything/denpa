@@ -26,10 +26,17 @@ let answer: ((argv: string[]) => number) | null = null;
 let failText = "";
 /** 通っても落ちても ffmpeg が標準エラーに出すもの。null なら `failText` だけ */
 let logText: ((argv: string[]) => string) | null = null;
+/**
+ * 低電力のエンコーダ (`-low_power 1`) の試しを通すか。ふだんは落とし (低電力を持たないドライバ)、
+ * その試しは `calls` にも入れない。下の低電力のテストだけが true にする
+ */
+let lowPowerOk = false;
 mock.module("./stream", () => ({
   ...real,
   run: async (argv: string[], options?: Parameters<typeof realRun>[1]) => {
     if (answer === null) return realRun(argv, options);
+    if (argv.includes("-low_power") && !lowPowerOk)
+      return { code: 1, stdout: new Uint8Array(), stderr: "" };
     calls.push(argv);
     const code = answer(argv);
     return {
@@ -67,8 +74,16 @@ afterAll(() => {
   config.v4l2Dir = v4l2DirBefore;
 });
 
-const { probe, describeDevice, liveHw, hwArgs, hwChain, hwReady, hwEncode } =
-  await import("./hwenc");
+const {
+  probe,
+  describeDevice,
+  liveHw,
+  hwArgs,
+  hwChain,
+  hwReady,
+  hwEncode,
+  liveHwArgs,
+} = await import("./hwenc");
 
 /** i965 らしい返事 */
 function i965(argv: string[]): number {
@@ -142,6 +157,129 @@ test("H.264・H.265 は初めから CQP で試し、ICQ では試さない", asy
     way: { device: device.path, kind: "vaapi" },
     full: true,
   });
+});
+
+/*
+ * **H.265 は低電力のエンコーダでも試す** (#3820)。Intel の Gen12 はシェーダのエンコーダも持ち、FFmpeg は指定が無いと
+ * そちらを選んで遅い。通れば録画とライブの CQP を `-low_power 1` でエンコードする
+ */
+test("H.265 が低電力のエンコーダでも通れば、録画とライブの CQP は低電力で使う。H.264 は試さない", async () => {
+  answer = i965;
+  lowPowerOk = true;
+  calls.length = 0;
+  try {
+    const { devices } = await probe();
+    const device = devices[0]!;
+    expect(device.vaapi).toEqual(["hevc", "h264"]);
+    expect(device.lowPower).toEqual(["hevc"]);
+    expect(describeDevice(device)).toBe(
+      "VA-API: H.265 (低電力) / H.264、ライブはデコードから GPU: H.265 / H.264",
+    );
+    const trials = (codec: string) =>
+      calls
+        .filter(
+          (argv) =>
+            argv.includes(`${codec}_vaapi`) && !argv.includes("-hwaccel"),
+        )
+        .map((argv) => argv.includes("-low_power"));
+    // 指定なしを先に試し、通ったら低電力で録画 (CQP) とライブの段 (VBR) を試す
+    expect(trials("hevc")).toEqual([false, true, true]);
+    expect(trials("h264")).toEqual([false]);
+    const way = hwChain("hevc", 0, devices)[0]!;
+    expect(way.lowPower).toBe(true);
+    expect(hwArgs(way, "hevc").encoder.slice(0, 3)).toEqual([
+      "hevc_vaapi",
+      "-low_power",
+      "1",
+    ]);
+    // デコードから GPU の試し (ライブと同じ引数) も低電力
+    const full = calls.find(
+      (argv) => argv.includes("-hwaccel") && argv.includes("hevc_vaapi"),
+    );
+    expect(full?.join(" ")).toContain("-low_power 1");
+    // 段を下げたライブ (VBR) も低電力
+    expect(
+      liveHwArgs({ way, full: true }, "hevc", { height: 720, bps: 3_000_000 })
+        .encoder,
+    ).toContain("-low_power");
+  } finally {
+    lowPowerOk = false;
+  }
+});
+
+test("低電力でデコードから GPU に通せなければ、デコードから GPU のライブだけ指定なしにし、録画は低電力のまま", async () => {
+  // 低電力でデコードから GPU に通す試しだけが落ちる
+  answer = (argv) =>
+    argv.includes("-hwaccel") && argv.includes("-low_power") ? 1 : i965(argv);
+  lowPowerOk = true;
+  calls.length = 0;
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { devices } = await probe();
+    const device = devices[0]!;
+    expect(device.lowPower).toEqual(["hevc"]);
+    expect(device.fullPlain).toEqual(["hevc"]);
+    expect(device.full).toEqual(["hevc", "h264"]);
+    const way = hwChain("hevc", 0, devices)[0]!;
+    expect(way.lowPower).toBe(true);
+    expect(hwArgs(way, "hevc").encoder).toContain("-low_power");
+    const live = liveHw("hevc", 0, devices)!;
+    expect(live.full).toBe(true);
+    expect(liveHwArgs(live, "hevc").encoder).not.toContain("-low_power");
+    // CPU でデコードするライブ (`full` が false) は低電力のまま
+    expect(liveHwArgs({ ...live, full: false }, "hevc").encoder).toContain(
+      "-low_power",
+    );
+    expect(
+      calls
+        .filter(
+          (argv) => argv.includes("-hwaccel") && argv.includes("hevc_vaapi"),
+        )
+        .map((argv) => argv.includes("-low_power")),
+    ).toEqual([true, false]);
+  } finally {
+    lowPowerOk = false;
+    warn.mockRestore();
+  }
+});
+
+test("デコードから GPU が指定なしでも通らなければ、H.265 は低電力のまま", async () => {
+  // デコードから GPU に通す試しは、低電力でも指定なしでも落ちる
+  answer = (argv) => (argv.includes("-hwaccel") ? 1 : i965(argv));
+  lowPowerOk = true;
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { devices } = await probe();
+    const device = devices[0]!;
+    expect(device.lowPower).toEqual(["hevc"]);
+    expect(device.full).toEqual([]);
+    expect(hwChain("hevc", 0, devices)[0]!.lowPower).toBe(true);
+  } finally {
+    lowPowerOk = false;
+    warn.mockRestore();
+  }
+});
+
+test("低電力のエンコーダが落ちても、何もログに出さずに指定なしで試す", async () => {
+  answer = i965;
+  calls.length = 0;
+  const log = spyOn(console, "log").mockImplementation(() => {});
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { devices } = await probe();
+    expect(devices[0]!.vaapi).toEqual(["hevc", "h264"]);
+    expect(devices[0]!.lowPower).toEqual([]);
+    expect(
+      hwArgs(hwChain("hevc", 0, devices)[0]!, "hevc").encoder,
+    ).not.toContain("-low_power");
+    const said = [...log.mock.calls, ...warn.mock.calls].map((args) =>
+      String(args[0]),
+    );
+    expect(said.some((line) => line.includes("-low_power"))).toBe(false);
+  } finally {
+    log.mockRestore();
+    warn.mockRestore();
+  }
 });
 
 test("B フレームを L1 の参照にできないドライバでは、H.264・H.265 を深度 1 で試し、録画にも使う", async () => {
