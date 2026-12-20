@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { avcSliceType, nalLengthSize, startable } from "./random-access";
+import {
+  avcSliceType,
+  nalLengthSize,
+  sliceType,
+  startable,
+} from "./random-access";
 
 /** 長さ 4 バイトの NAL を並べたコマ。NAL は先頭のバイトだけ意味を持たせる */
 function frame(...heads: number[][]): Uint8Array {
@@ -25,6 +30,28 @@ describe("nalLengthSize", () => {
     hvcc[21] = 0x0d;
     expect(nalLengthSize("hevc", hvcc)).toBe(2);
     expect(nalLengthSize("h264", new Uint8Array(4))).toBeNull();
+  });
+});
+
+describe("sliceType", () => {
+  test("パラメータセットと SEI を飛ばして、最初のスライスの種類を返す", () => {
+    expect(
+      sliceType("h264", frame(avc(9), avc(7), avc(8), avc(6), avc(5)), 4),
+    ).toBe(5);
+    expect(
+      sliceType(
+        "hevc",
+        frame(hevc(35), hevc(32), hevc(33), hevc(34), hevc(39), hevc(21)),
+        4,
+      ),
+    ).toBe(21);
+  });
+
+  test("スライスが無い・長さが壊れていれば null", () => {
+    expect(sliceType("h264", frame(avc(7), avc(8)), 4)).toBeNull();
+    expect(
+      sliceType("h264", Uint8Array.from([0, 0, 0, 9, 0x65]), 4),
+    ).toBeNull();
   });
 });
 
@@ -70,24 +97,7 @@ describe("startable", () => {
     expect(startable("hevc", 4, frame(hevc(1)))).toBe(false);
   });
 
-  test("パラメータセットと SEI を飛ばして、スライスを見る", () => {
-    expect(
-      startable("h264", 4, frame(avc(9), avc(7), avc(8), avc(6), avc(5))),
-    ).toBe(true);
-    expect(
-      startable(
-        "hevc",
-        4,
-        frame(hevc(35), hevc(32), hevc(33), hevc(34), hevc(39), hevc(21)),
-      ),
-    ).toBe(true);
-  });
-
-  test("読めないコマ (スライスが無い・長さが壊れている) からは始めない", () => {
+  test("読めないコマからは始めない", () => {
     expect(startable("h264", 4, new Uint8Array(0))).toBe(false);
-    expect(startable("h264", 4, frame(avc(7), avc(8)))).toBe(false);
-    expect(startable("h264", 4, Uint8Array.from([0, 0, 0, 9, 0x65]))).toBe(
-      false,
-    );
   });
 });
