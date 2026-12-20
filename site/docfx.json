@@ -11,12 +11,14 @@
     ],
     "output": "_site",
     "template": ["default", "modern", "template"],
+    "sitemap": { "baseUrl": "https://danything.github.io/denpa/" },
     "globalMetadata": {
       "_appName": "denpa",
       "_appTitle": "denpa",
       "_appLogoPath": "logo.svg",
       "_appFaviconPath": "favicon.svg",
       "_lang": "ja",
+      "_appFooter": "Amazon のアソシエイトとして、denpa は適格販売により収入を得ています。",
       "_enableSearch": false
     }
   }

@@ -65,7 +65,8 @@ PR を出して自分でマージします。急ぐときは Actions から手�
 [danything.github.io/denpa](https://danything.github.io/denpa/) は、README と `docs/*.md` をそのまま DocFX で組み、
 Pagefind で検索の索引を作ったものです。main に入ると Actions の **Pages** (`.github/workflows/pages.yml`) が組んで出します。
 設定は `site/` にあります。左の一覧は `site/docs/toc.yml` で、docs を足したらここにも足します。
-`site/template/public/main.js` は検索欄を置き、docs の外 (`../src` など) へのリンクを GitHub に向けます。
+`site/template/public/main.js` は検索欄を置き、docs の外 (`../src` など) へのリンクを GitHub に向け、Amazon のリンクに
+`rel="sponsored"` を付けます。前のサイトの URL (`/denpa/<名前>/`) は、docfx のあとに `site/redirects.sh` が転送のページを作って残します。
 
 手元ではコンテナの中で組みます。`site/_site` に書き出し、`http://localhost:8000/README.html` で開けます。
 

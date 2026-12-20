@@ -55,6 +55,10 @@ jobs:
       - name: Build
         run: docfx site/docfx.json
 
+      # 前のサイトの URL (/denpa/<名前>/) と sitemap-index.xml を残す
+      - name: Redirect old URLs
+        run: site/redirects.sh
+
       # npm の pagefind は日本語の分かち書きができる extended のバイナリを使う
       - name: Search index (Pagefind)
         run: npx -y "pagefind@$PAGEFIND_VERSION" --site site/_site --root-selector article
