@@ -96,6 +96,7 @@
   import { GUIDE_TYPES } from "#lib/types.js";
 
   import type { LiveChannel } from "./+page.server";
+  import { fromAction } from "svelte/attachments";
 
   /** 番組の終わりから読み直すまで置く間 (下の「番組が替わったら読み直す」) */
   const PROGRAM_END_GRACE = 2_000;
@@ -680,7 +681,11 @@
             録画に譲っている間は出さない (もう録っている)。データ放送も局のもの
           -->
           {#if player.tuned !== null}
-            <form method="POST" action="?/record" use:submitting>
+            <form
+              method="POST"
+              action="?/record"
+              {@attach fromAction(submitting)}
+            >
               <input
                 type="hidden"
                 name="service"
@@ -999,7 +1004,7 @@
         (見た目は StageNote と同じ。追っかけの「観る画面で」と同じ扱い)
       -->
       {#if player.yielded}
-        {@const yielded = player.yielded}
+        {const yielded = $derived(player.yielded)}
         <span class="stage-note yielded" data-testid="live-yielded">
           <span>
             録画が始まったため、局を切り替えました。<span class="broadcast"
@@ -1130,12 +1135,13 @@
         >
           {#each listed as channel (channel.id)}
             <!-- いま映しているものかどうかは、この行の中で何度も使う -->
-            {@const tuned = current?.id === channel.id}
+            {const tuned = $derived(current?.id === channel.id)}
             <!-- 「実況」タブでは 2 段目の先頭に勢い (1 分あたりのコメント数)。ほかのタブには付けない -->
-            {@const force =
+            {const force = $derived(
               shown === JIKKYO_TAB
                 ? ranking.forces?.get(channel.id)
-                : undefined}
+                : undefined,
+            )}
             <li class="channel-item side-item">
               <button
                 type="button"

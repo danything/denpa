@@ -374,7 +374,7 @@
   **結果と、右の「ルールとして保存」** (`RuleDraft`)。広い形では右の列、スマホの形では
   下のボタンで下から出す。書く欄の条件を変えると、結果の「これからの放送」の行ごとに録るかが出る
 -->
-<div class="search-layout" class:drafting>
+<div class={["search-layout", { drafting }]}>
   <div class="search-page">
     <!-- 検索の欄はこの画面には置かない。ヘッダー (スマホの形では上の 1 行) の欄がそのまま言葉を持っている -->
     {#if q === ""}
@@ -478,7 +478,7 @@
         {:else}
           <ul class="item-list">
             {#each shown("recordings", data.recordings.rows) as rec (rec.id)}
-              {@const link = watchLink(rec)}
+              {const link = $derived(watchLink(rec))}
               <li
                 class="hit item"
                 data-testid="search-recording"
@@ -556,7 +556,7 @@
         {:else}
           <ul class="item-list">
             {#each shown("captions", data.captions.rows) as rec (rec.id)}
-              {@const link = sceneLink(rec)}
+              {const link = $derived(sceneLink(rec))}
               <li
                 class="caption-hit item"
                 data-testid="search-caption"
@@ -579,7 +579,7 @@
                 </svelte:element>
                 <ul class="scenes">
                   {#each rec.hits as hit (hit.at)}
-                    {@const scene = sceneLink(rec, hit.at)}
+                    {const scene = $derived(sceneLink(rec, hit.at))}
                     <li>
                       <svelte:element
                         this={scene === null ? "div" : "a"}
@@ -801,8 +801,10 @@
       <ul class="item-list">
         {#each preview.programs as row (row.id)}
           <li
-            class="hit item"
-            class:dim={row.skip !== null || (!row.matched && row.kept === null)}
+            class={[
+              "hit item",
+              { dim: row.skip !== null || (!row.matched && row.kept === null) },
+            ]}
             data-testid="preview-row"
             data-program-id={row.id}
           >
@@ -999,10 +1001,12 @@
     recording: number | null;
   } | null,
 )}
-  {@const verdict = verdictOf(program.id)}
+  {const verdict = $derived(verdictOf(program.id))}
   <li
-    class="hit item"
-    class:dim={verdict?.kind === "skip" && program.reservation_state === null}
+    class={[
+      "hit item",
+      { dim: verdict?.kind === "skip" && program.reservation_state === null },
+    ]}
     data-testid="search-program"
     data-program-id={program.id}
     data-verdict={verdict?.kind}

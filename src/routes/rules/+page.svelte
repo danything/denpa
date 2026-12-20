@@ -12,6 +12,7 @@
   import { minuteClock } from "#lib/minute-clock.svelte.js";
   import { Paged, sentinel } from "#lib/paging.svelte.js";
   import { conditionSummary, upcomingLabel } from "#lib/rule-summary.js";
+  import { fromAction } from "svelte/attachments";
 
   let { data, form } = $props();
 
@@ -141,7 +142,7 @@
                 method="POST"
                 action="?/remap"
                 class="remap-row small"
-                use:submitting
+                {@attach fromAction(submitting)}
                 data-testid="rule-orphan"
               >
                 <input type="hidden" name="id" value={orphan.ruleId} />
@@ -184,8 +185,7 @@
             件を押すと検索の画面でそのルールを直す。スイッチと削除はリンクの外 (隣) なので、押してもルールは開かない
           -->
           <li
-            class="row item"
-            class:off={!rule.enabled}
+            class={["row item", { off: !rule.enabled }]}
             data-testid="rule-row"
             data-rule-id={rule.id}
           >
@@ -239,7 +239,7 @@
               method="POST"
               action="?/toggle"
               class="switch"
-              use:submitting={switched()}
+              {@attach fromAction(submitting, () => switched())}
             >
               <input type="hidden" name="id" value={rule.id} />
               <input
@@ -268,7 +268,10 @@
           </li>
         {/each}
         {#if paged.more}
-          <li class="none small muted" use:sentinel={() => paged.reveal()}>
+          <li
+            class="none small muted"
+            {@attach fromAction(sentinel, () => () => paged.reveal())}
+          >
             残り {paged.rest} 件
           </li>
         {/if}

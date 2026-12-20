@@ -138,9 +138,10 @@
               {#if day !== null}
                 <button
                   type="button"
-                  class="cal-day num"
-                  class:today={day === today}
-                  class:pinned={day === pinned}
+                  class={[
+                    "cal-day num",
+                    { today: day === today, pinned: day === pinned },
+                  ]}
                   aria-label={describe(day)}
                   aria-current={day === today ? "date" : undefined}
                   aria-disabled={!enabled(day)}

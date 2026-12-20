@@ -5,6 +5,7 @@
 
   import type { PageData } from "./$types";
   import MigrateProgress from "./MigrateProgress.svelte";
+  import { fromAction } from "svelte/attachments";
 
   let { data }: { data: PageData } = $props();
 
@@ -39,7 +40,12 @@
       実行の条件なので、変えても保存しない。「実行」で送る。送ったあとも宛先は入れたものに戻す
       (`defaultValue`。EPGStation の URL と同じ)
     -->
-    <form method="POST" action="?/migrateEdcb" use:submitting class="fields">
+    <form
+      method="POST"
+      action="?/migrateEdcb"
+      {@attach fromAction(submitting)}
+      class="fields"
+    >
       <label class="field">
         <span class="field-label">EpgTimerSrv の宛先</span>
         <input

@@ -241,7 +241,7 @@
           <progress
             value={move.done}
             max={move.total}
-            class:running={move.state === "copying"}
+            class={{ running: move.state === "copying" }}
           ></progress>
           <div class="tiny muted num" data-testid="storage-progress">
             {storageProgress(move.done, move.total, move.etaMs)}

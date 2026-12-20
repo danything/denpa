@@ -549,9 +549,7 @@
   `.fill` にする** (下の style の 768px) ので、`.fill` のほうも同じ採り方
 -->
 <div
-  class="shell"
-  class:fill
-  class:guide
+  class={["shell", { fill, guide }]}
   data-root
   data-retract={retract ? "" : undefined}
   data-hydrated={hydrated ? "true" : undefined}
@@ -690,7 +688,7 @@
         <ChannelNotice kind={notice} />
       {/if}
       {#if chip !== null && here === "/"}
-        {@const shown = chip}
+        {const shown = $derived(chip)}
         <YearChip
           year={shown.counted}
           onopen={() => void openYear(shown.counted)}
@@ -705,7 +703,7 @@
       <GuidePending url={pending} />
     {/if}
     <!-- 番組表へ移る途中は前の画面を隠すだけ (上の `pending`)。`display: contents` なので並びは変わらない -->
-    <div class="route" class:hidden={pending !== null}>
+    <div class={["route", { hidden: pending !== null }]}>
       {@render children()}
     </div>
   </main>
@@ -721,8 +719,7 @@
       {#each tabs as tab (tab.href)}
         <a
           href={resolve(tab.href)}
-          class="tab"
-          class:wide={tab.wide}
+          class={["tab", { wide: tab.wide }]}
           aria-current={here === tab.href && (!tab.wide || wideTabbar.current)
             ? "page"
             : undefined}

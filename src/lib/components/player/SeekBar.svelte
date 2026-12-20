@@ -217,7 +217,7 @@
   <!-- `data-part` は溝の部分 (e2e が当てる)。CM の部分は `cm`。読み込んだぶんは `data-loaded` -->
   <div class="track" aria-hidden="true">
     {#each parts as part (part.from)}
-      {@const ahead = loadedIn(part, ratio, loadedRatio)}
+      {const ahead = $derived(loadedIn(part, ratio, loadedRatio))}
       <div
         class="part"
         data-part={part.cm ? "cm" : "main"}

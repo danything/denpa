@@ -16,6 +16,7 @@
 
   import type { PageData } from "./$types";
   import AgentDialog from "./AgentDialog.svelte";
+  import { fromAction } from "svelte/attachments";
 
   let { data }: { data: PageData } = $props();
 
@@ -87,7 +88,7 @@
     {:else}
       <div class="item-list" data-testid="agent-list">
         {#each data.agents as agent (agent.id)}
-          {@const state = stateOf(agent.id)}
+          {const state = $derived(stateOf(agent.id))}
           <div class="agent item" data-testid="agent-row">
             <div class="grow">
               {#if renaming === agent.id}
@@ -95,11 +96,15 @@
                   method="POST"
                   action="?/renameAgent"
                   class="rename"
-                  use:submitting={() =>
-                    async ({ update }) => {
-                      await update();
-                      renaming = null;
-                    }}
+                  {@attach fromAction(
+                    submitting,
+                    () =>
+                      () =>
+                      async ({ update }) => {
+                        await update();
+                        renaming = null;
+                      },
+                  )}
                 >
                   <input type="hidden" name="id" value={agent.id} />
                   <!-- svelte-ignore a11y_autofocus -->
@@ -210,11 +215,15 @@
                     method="POST"
                     action="?/removeAgent"
                     class="menu-form"
-                    use:submitting={() =>
-                      async ({ update }) => {
-                        await update();
-                        deleting.fire();
-                      }}
+                    {@attach fromAction(
+                      submitting,
+                      () =>
+                        () =>
+                        async ({ update }) => {
+                          await update();
+                          deleting.fire();
+                        },
+                    )}
                   >
                     <input type="hidden" name="id" value={agent.id} />
                     {#if deleting.armed === agent.id}

@@ -23,6 +23,7 @@
   import { ALL_CHANNEL_TYPES, type ChannelType } from "#lib/types.js";
 
   import type { ActionData, PageData } from "./$types";
+  import { fromAction } from "svelte/attachments";
 
   let { data, form }: { data: PageData; form: ActionData } = $props();
 
@@ -265,7 +266,12 @@
       {/each}
     </div>
   {/if}
-  <form method="POST" action="?/scan" use:submitting class="scan-control">
+  <form
+    method="POST"
+    action="?/scan"
+    {@attach fromAction(submitting)}
+    class="scan-control"
+  >
     {#if scanAgents !== null}<input
         type="hidden"
         name="agents"
@@ -388,9 +394,9 @@
 
     {#if coverage.length > 0}
       <!-- 番組表がもう入っている局の数。下の表の右端を全部見なくても分かるように -->
-      {@const withEpg = services.filter(
-        (service) => service.programs > 0,
-      ).length}
+      {const withEpg = $derived(
+        services.filter((service) => service.programs > 0).length,
+      )}
       <!--
         **入れ子になった 3 つの数を、その順に並べる。** チャンネル (T19, BS15:16625) の中に
         局 (TOKYO MX1, MX2) があり、局ごとに番組表がある。「50 / 59 ・ 124 局」とだけ
@@ -665,7 +671,7 @@
           <tbody data-testid="channel-list">
             {#each coverage as channel (`${channel.type}:${channel.channel}`)}
               {#each channel.services as service, index (service.id)}
-                {@const logo = logoOf.get(service.id)}
+                {const logo = $derived(logoOf.get(service.id))}
                 <tr
                   data-testid="channel-row"
                   data-channel={channel.channel}
@@ -730,7 +736,7 @@
                         {@render stationLogo(service.id, service.name, false)}
                         {@render cmLogo(service.id, service.name, false)}
                       </span>
-                      <span class="broadcast" class:muted={service.hidden}
+                      <span class={["broadcast", { muted: service.hidden }]}
                         >{service.name}</span
                       >
                       <!-- ライブと録画に使えない局 (わけは表の上の 1 行) -->
@@ -830,7 +836,7 @@
   `column` が偽のものは狭い幅で局名の前に出す写し (テスト ID は列のほうにだけ付ける)
 -->
 {#snippet stationLogo(id: number, name: string, column: boolean)}
-  {@const state = logoOf.get(id)?.logo}
+  {const state = $derived(logoOf.get(id)?.logo)}
   {#if state === "have"}
     <button
       type="button"
@@ -866,7 +872,7 @@
   書き直すたびに URL を変えて、古い画像を出し続けないようにする。覚えていなければ何も出さない
 -->
 {#snippet cmLogo(id: number, name: string, column: boolean)}
-  {@const at = logoOf.get(id)?.cm ?? null}
+  {const at = $derived(logoOf.get(id)?.cm ?? null)}
   {#if at !== null}
     <button
       type="button"

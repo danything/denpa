@@ -28,10 +28,7 @@
 </script>
 
 <div
-  class="bar"
-  class:side
-  class:bottom={!side}
-  class:away={!shown}
+  class={["bar", { side, bottom: !side, away: !shown }]}
   data-testid={testid}
   data-shown={shown}
   data-stage-bar={side ? undefined : ""}

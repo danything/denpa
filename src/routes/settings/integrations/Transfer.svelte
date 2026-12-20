@@ -434,7 +434,7 @@
           </button>
           {#if resumable && status.upload !== null}
             <!-- 単位は送りかけのファイルの大きさで決める (まだ選んでいないので `total` は 0) -->
-            {@const upload = byteScale(status.upload.size)}
+            {const upload = $derived(byteScale(status.upload.size))}
             <span class="small muted" data-testid="transfer-resume">
               {status.upload.name} ({upload.scaled(status.upload.received)} / {upload.scaled(
                 status.upload.size,

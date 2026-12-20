@@ -359,7 +359,7 @@
           </div>
         {/if}
         {#each data.agents as agent, at (agent.id)}
-          {@const about = abouts.value?.[at]}
+          {const about = $derived(abouts.value?.[at])}
           <div class="field" data-agent={agent.id}>
             <span class="field-label">エージェント「{agent.name}」</span>
             <span class="small" data-testid="diag-agent-version">
@@ -523,7 +523,7 @@
         </p>
       {/if}
       {#each data.agents as agent, at (agent.id)}
-        {@const error = agentLogs.value?.[at]?.error}
+        {const error = $derived(agentLogs.value?.[at]?.error)}
         {#if error}
           <p
             class="small muted"

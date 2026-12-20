@@ -20,7 +20,7 @@
   } = $props();
 </script>
 
-<span class="stage-note note" class:danger data-testid={testid}
+<span class={["stage-note note", { danger }]} data-testid={testid}
   >{@render children()}</span
 >
 

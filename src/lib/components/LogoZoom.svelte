@@ -5,6 +5,7 @@
 
   import { submitting } from "#lib/actions.js";
   import { dateTime } from "#lib/format.js";
+  import { fromAction } from "svelte/attachments";
 
   /**
    * **ロゴを大きく見るダイアログ** (設定の「受信できるチャンネル」の表で、局ロゴ・CM ロゴを押したとき)。
@@ -125,8 +126,7 @@
         {/if}
       </p>
       <div
-        class="frame"
-        class:dark={shown.kind === "cm"}
+        class={["frame", { dark: shown.kind === "cm" }]}
         bind:clientWidth={room}
       >
         <img
@@ -135,7 +135,7 @@
             ? `${shown.name} の CM ロゴ`
             : `${shown.name} の局ロゴ`}
           onload={loaded}
-          class:ready={scale > 0}
+          class={{ ready: scale > 0 }}
           style:width={scale > 0 ? `${natural.width * scale}px` : undefined}
           style:height={scale > 0 ? `${natural.height * scale}px` : undefined}
           data-testid="logo-zoom-image"
@@ -156,7 +156,11 @@
                 >{/if}
             </span>
             <!-- 「再学習」はこのダイアログの中だけ (表の行を低く保つ)。消えたらダイアログも閉じる -->
-            <form method="POST" action="?/logoForget" use:submitting>
+            <form
+              method="POST"
+              action="?/logoForget"
+              {@attach fromAction(submitting)}
+            >
               <input type="hidden" name="serviceId" value={shown.id} />
               <button
                 type="submit"

@@ -31,7 +31,7 @@
     >
   {:else}
     <span class="act-mark" aria-hidden="true"
-      ><span class="act-dot" class:rec-dot={status.running === true}
+      ><span class={["act-dot", { "rec-dot": status.running === true }]}
       ></span></span
     >
   {/if}

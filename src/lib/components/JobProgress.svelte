@@ -29,7 +29,7 @@
 <progress
   value={done}
   max={Math.max(1, total)}
-  class:running={running ?? done < total}
+  class={{ running: running ?? done < total }}
 ></progress>
 <div class="tiny muted num" data-testid={testid}>
   <span>{done} / {total}{unit === "" ? "" : ` ${unit}`}</span

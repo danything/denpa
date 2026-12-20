@@ -88,6 +88,7 @@
     type Zone,
   } from "#lib/timeline.js";
   import type { DetailNote } from "#lib/types.js";
+  import { fromAction } from "svelte/attachments";
 
   let { data, form } = $props();
 
@@ -859,10 +860,10 @@
     method="POST"
     {action}
     class="menu-form"
-    use:submitting={() => async (options) => {
+    {@attach fromAction(submitting, () => () => async (options) => {
       await options.update();
       done();
-    }}
+    })}
   >
     {#each Object.entries(fields) as [name, value] (name)}
       <input type="hidden" {name} {value} />
@@ -903,7 +904,7 @@
         {#if !pastDone}
           <div
             class="row-empty muted small num"
-            use:sentinel={() => void revealOlder()}
+            {@attach fromAction(sentinel, () => () => void revealOlder())}
             data-testid="recording-more"
           >
             残り {pastRest} 件
@@ -1017,7 +1018,7 @@
 -->
 {#snippet recordingActions()}
   {#if detailRec !== null}
-    {@const rec = detailRec}
+    {const rec = $derived(detailRec)}
     {#if hasFile(rec)}
       <!--
         **並べるのはよく使うボタンだけ**。端末に保存・ルールを作る。
@@ -1033,7 +1034,7 @@
           保存済みなら「端末から削除」に変わる。
           こちらはサーバの録画に触らない (行の削除ボタンとは別)
         -->
-        {@const held = offline.entries[rec.id]}
+        {const held = $derived(offline.entries[rec.id])}
         {#if held === undefined || held.state === "failed"}
           <button
             type="button"
@@ -1112,7 +1113,7 @@
           detail.close,
         )}
         {#if rec.job_id === null && reencodeState(rec).state !== "hidden"}
-          {@const reencode = reencodeState(rec)}
+          {const reencode = $derived(reencodeState(rec))}
           <!--
             再エンコードの元になるのは元の TS。エンコード済みを元にしても
             画質は戻らないので、行に元の TS があるときだけ出す。ファイルが見つからなければ
@@ -1143,7 +1144,7 @@
           {/if}
         {/if}
         {#if rec.job_id === null && cmRedo(rec).state !== "hidden"}
-          {@const redo = cmRedo(rec)}
+          {const redo = $derived(cmRedo(rec))}
           <!--
             **CM 検出だけやり直す** (再エンコードしない。encoder.runCmJob)。元の TS があれば元の TS から、
             無ければエンコードしたものから読み、チャプターを書き直す。CM を切ってエンコードしたものは戻せないので、
@@ -1174,7 +1175,7 @@
         {/if}
       </Menu>
     {/if}
-    {@const watch = watchLink(rec)}
+    {const watch = $derived(watchLink(rec))}
     {#if watch !== null}
       <!-- **主のボタンは再生だけ** (並びのいちばん右。狭い画面では下の段の右端) -->
       <a class="button" href={watch} data-testid="detail-play">再生</a>

@@ -156,7 +156,7 @@
           ({item.note})</span
         >{/if}</span
     >
-    <span class="s-switch" class:on={item.on} aria-hidden="true"></span>
+    <span class={["s-switch", { on: item.on }]} aria-hidden="true"></span>
   </button>
 {/snippet}
 

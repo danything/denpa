@@ -650,7 +650,7 @@
             イベントは映している側のものだけ受ける (空にした側の位置 0 で CM を飛んだりしない)
           -->
           {#each [0, 1] as slot (slot)}
-            {@const shown = slot === player.front}
+            {const shown = $derived(slot === player.front)}
             <!-- svelte-ignore a11y_media_has_caption -->
             <video
               bind:this={player.videos[slot]}

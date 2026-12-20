@@ -5,6 +5,7 @@
   import { submitting } from "#lib/actions.js";
   import type { Arming } from "#lib/arming.svelte.js";
   import Icon from "#lib/components/player/Icon.svelte";
+  import { fromAction } from "svelte/attachments";
 
   /**
    * 戻せない操作のボタン。**1 回目は確定のボタンに替え、2 回目で送る** (`arming`。録画・予約・ルール・通知先・種別ごとの局の削除、
@@ -62,7 +63,7 @@
   };
 </script>
 
-<form method="POST" {action} use:submitting={sent}>
+<form method="POST" {action} {@attach fromAction(submitting, () => sent)}>
   {#each Object.entries(fields) as [name, value] (name)}
     <input type="hidden" {name} {value} />
   {/each}

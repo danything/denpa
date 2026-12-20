@@ -296,9 +296,7 @@
 
 {#snippet comment(item: Item, testid: string, end?: () => void)}
   <span
-    class="comment"
-    class:still={item.still}
-    class:mine-line={item.mine}
+    class={["comment", { still: item.still, "mine-line": item.mine }]}
     style:font-size={item.size === size ? undefined : `${item.size}px`}
     style:color={item.color}
     data-testid={testid}

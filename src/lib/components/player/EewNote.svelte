@@ -22,7 +22,7 @@
 </script>
 
 {#each shown as [tag, held] (tag)}
-  {@const reason = held.tuned ? null : reasonLine(held.reason)}
+  {const reason = $derived(held.tuned ? null : reasonLine(held.reason))}
   <StageNote danger testid="eew-note">
     <span class="eew" data-state={held.state} data-tag={tag}>
       <strong>{held.state === "cancelled" ? EEW_CANCELLED : EEW_TITLE}</strong

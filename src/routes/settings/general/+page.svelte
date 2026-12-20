@@ -19,6 +19,7 @@
   } from "#lib/theme.svelte.js";
 
   import Diagnostics from "./Diagnostics.svelte";
+  import { fromAction } from "svelte/attachments";
 
   let { data, form } = $props();
 
@@ -145,7 +146,7 @@
       <form
         method="POST"
         action="?/seasonal"
-        use:submitting={switched(() => data.seasonal)}
+        {@attach fromAction(submitting, () => switched(() => data.seasonal))}
       >
         <label class="check">
           <input
@@ -279,7 +280,7 @@
       <form
         method="POST"
         action="?/recordLogo"
-        use:submitting={switched(() => data.recordLogo)}
+        {@attach fromAction(submitting, () => switched(() => data.recordLogo))}
       >
         <label class="check">
           <input

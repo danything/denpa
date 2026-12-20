@@ -7,6 +7,7 @@
   import { stateLabel } from "#lib/format.js";
 
   import type { PageData } from "./$types";
+  import { fromAction } from "svelte/attachments";
 
   let { data }: { data: PageData } = $props();
 
@@ -51,7 +52,12 @@
       </p>
     {:else}
       <!-- 実行の条件なので保存しない。フォルダは入れたものに戻す (`defaultValue`。EPGStation の URL と同じ) -->
-      <form method="POST" action="?/tsImport" use:submitting class="fields">
+      <form
+        method="POST"
+        action="?/tsImport"
+        {@attach fromAction(submitting)}
+        class="fields"
+      >
         <label class="field">
           <span class="field-label">取り込むフォルダ</span>
           <input
