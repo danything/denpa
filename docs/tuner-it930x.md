@@ -25,7 +25,7 @@ Linux は `/dev/bus/usb` が見えれば動き、`px4_drv` (DKMS) もカーネ�
 | PX-S1UR                                           | `0511:0855`                             | 1 つ (地上波だけ)                                                  | できない   | あり                    |
 | e-Better DTV03A-1TU                               | `0511:0052`                             | 1 つ (地上波だけ)                                                  | できない   | あり                    |
 
-- **実機で確かめたのは、Linux の PX-MLT5PE と PX-Q3PE4、PX-MLT8PE の地上波とケーブルです** ([下記](#実機で確かめたこと))。PX-W3U4 は利用者の報告で TS が届きました。ほかの機種と、Windows (WinUSB)・Mac (IOKit) では確かめていません。
+- **実機で確かめたのは、Linux の PX-MLT5PE・PX-Q3PE4・PX-MLT8PE です** (確かめた種別は機種ごとに違います。[下記](#実機で確かめたこと))。PX-W3U4 は利用者の報告で TS が届きました。ほかの機種と、Windows (WinUSB)・Mac (IOKit) では確かめていません。
   動いたか動かなかったかを [#1578](https://github.com/danything/denpa/issues/1578) で教えてください
 - PX-MLT5 系・PX-MLT8PE・DTV02A-4TS-P は、復調器 CXD2856ER とチューナー CXD2858ER の機種です。地上波と衛星 (BS・CS) とケーブル (ISDB-C) とスカパー！プレミアムサービス光 (J.83B) を選局できます
 - PX-Q3・PX-W3 系と受信機が 1 つの機種は、復調器 TC90522 とチューナー R850 (地上波)・RT710 (衛星) の機種です。地上波と衛星を選局できます。

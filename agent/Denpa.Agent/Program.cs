@@ -816,7 +816,7 @@ app.MapFallback((HttpContext http) =>
  * **手元のカードは起動したときに開いておく** (LocalCard.Warm)。最初の選局がカードを開くのを待たない。
  * 鍵を受け取る拠点 (CARD_URL) で配りもしないなら、手元のカードは使わない
  */
-if (cardUrl is not { Length: > 0 } || sharing is not null) _ = Task.Run(Keys.Local.Warm);
+if (cardUrl is null || sharing is not null) _ = Task.Run(Keys.Local.Warm);
 _ = Task.Run(() =>
 {
     AsicenUserland.LogVersion();
@@ -894,7 +894,7 @@ if (sharing is not null)
 {
     Log.Write($"鍵を :{sharing.Port} で配ります (相手: {string.Join(", ", cardLan.Networks)} / TTL {cardLan.Hops})");
 }
-if (cardUrl is { Length: > 0 }) Log.Write($"鍵を {cardUrl} から受け取ります (TTL {cardLan.Hops})");
+if (cardUrl is not null) Log.Write($"鍵を {cardUrl} から受け取ります (TTL {cardLan.Hops})");
 Log.Write($"チューナー {pool.Tuners.Count} 台 / チャンネル {config.LoadChannels().Count} 件");
 try
 {
