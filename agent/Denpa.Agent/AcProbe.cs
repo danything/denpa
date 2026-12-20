@@ -27,14 +27,14 @@ public sealed record AcProbeTarget(string Device, string Channel)
         if (string.IsNullOrWhiteSpace(value)) return null;
         var text = value.Trim();
         var cut = text.LastIndexOf(':');
-        if (cut <= 0 || cut == text.Length - 1) throw new FormatException($"{Variable} は <device>:<チャンネル> の形です ({text})");
+        if (cut <= 0 || cut == text.Length - 1) throw new FormatException($"{Variable} は <device>:<チャンネル> の形式で書きます ({text})");
         var channel = text[(cut + 1)..];
         if (ChannelTable.Parse(channel) is not { Type: "GR" }) throw new FormatException($"{Variable} のチャンネルは地上波 (T13〜T62) です ({channel})");
         return new AcProbeTarget(text[..cut], channel);
     }
 
     /// <summary>
-    /// 読むバンクの並び。空なら既定 (<see cref="AcProbe.DefaultBanks"/>)。<c>60,61-6F</c> の形で、重なりは先に出たほうを残す
+    /// 読むバンクの並び。空なら既定 (<see cref="AcProbe.DefaultBanks"/>)。<c>60,61-6F</c> の形式で、重なりは先に出たほうを残す
     /// </summary>
     public static IReadOnlyList<byte> ParseBanks(string? value)
     {
