@@ -194,13 +194,7 @@
       error = (failure as Error).message;
       return;
     }
-    file = null;
-    sent = 0;
-    total = 0;
-    result = null;
-    forcing.fire();
-    phase = "idle";
-    // 送りかけの表示 (load の `upload`) を消す
+    // 送りかけの表示 (load の `upload`) ごと読み直す。画面の状態は読み直しで消える
     location.reload();
   }
 

@@ -14,7 +14,7 @@
     "same-broadcast": "同じ放送を別の局で予約済み",
     canceled: "取り消し済み",
     occupied: "ほかの予約がある",
-    paused: "止めてあるルール",
+    paused: "無効のルール",
     undecodable: "復号できない局",
     airing: "放送中",
     ignore: "除外",
@@ -265,7 +265,7 @@
         skipped: 0,
         programs: [],
         verdicts: {},
-        failed: String(error),
+        failed: error instanceof Error ? error.message : String(error),
       };
       shownKey = null;
     } finally {
@@ -322,7 +322,7 @@
       if (result.type !== "success") return update();
       const url = new URL(page.url.href);
       url.searchParams.delete("rule");
-      await goto(url, { replaceState: true });
+      await goto(url, { replace: true });
       await applyAction(result);
     };
 

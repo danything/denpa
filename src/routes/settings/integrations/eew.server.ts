@@ -56,6 +56,6 @@ export const actions = {
     const refused = tokenRefusal(locals);
     if (refused !== null) return fail(403, { message: refused });
     deleteEewSecret();
-    return { success: true, eewDeleted: true };
+    return { success: true };
   },
 } satisfies Actions;

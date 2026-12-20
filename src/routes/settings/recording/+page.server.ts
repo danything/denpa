@@ -43,20 +43,18 @@ import type { Actions } from "./$types";
  * `server/encode-choice.ts`) を添える
  */
 function forScreen(hw: HwEncode) {
+  const measure = measureStatus();
   return {
     ...hw,
     devices: hw.devices.map((device) => ({
       ...device,
       summary: describeDevice(device),
     })),
-    choice: choiceView(
-      measureStatus().waiting,
-      measureStatus().software,
-      measureStatus().gpu,
-    ),
-    /** 同時に動かす本数と、測っているか (「再測定」の横に出す) */
+    choice: choiceView(measure.waiting, measure.software, measure.gpu),
+    /** 同時に動かす本数 */
     concurrency: concurrencyView(),
-    measure: measureStatus(),
+    /** 測っているか (「再測定」の横に出す) */
+    measure,
   };
 }
 
@@ -234,7 +232,7 @@ export const actions = {
       hwChoice,
       liveHwChoice,
     });
-    return { success: true, saved: true };
+    return { success: true };
   },
 
   /** 視聴 (世帯の設定)。家の中の名前 (1 行に 1 つ。ライブの「自動」で MPEG-2 を先に選ぶ。`#lib/host.ts`) */
@@ -243,7 +241,7 @@ export const actions = {
     const parsed = parseIndoorHosts(String(form.get("indoorHosts") ?? ""));
     if ("error" in parsed) return fail(400, { message: parsed.error });
     saveSettings({ indoorHosts: parsed.hosts });
-    return { success: true, saved: true };
+    return { success: true };
   },
 
   /** GPU を挿し直した・権限を直したあとに、再起動せずに確かめ直す */
@@ -255,6 +253,6 @@ export const actions = {
   /** エンコーダを測り直す (「再測定」)。ライブの変換と録画のエンコードが終わってから測る (`server/encode-measure.ts`) */
   measure: () => {
     requestMeasure();
-    return { success: true, measuring: true };
+    return { success: true };
   },
 } satisfies Actions;

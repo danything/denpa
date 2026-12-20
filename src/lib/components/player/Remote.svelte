@@ -46,7 +46,7 @@
 
   /**
    * 数字。**並びは実機のリモコンと同じ** (1〜9・0・10・11)。
-   * `AribKeyCode` は `Digit0` が 5 で、そこから数の順に並んでいる
+   * `bml/engine.ts` の `KEY` は `digit0` が 5 で、そこから数の順に並んでいる
    */
   const DIGITS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "10", "11"];
   const digit = (name: string): number => 5 + Number(name);

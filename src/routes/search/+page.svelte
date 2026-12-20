@@ -234,9 +234,7 @@
   });
 
   /** 削除は 2 回押させる (ホームと同じ。[arming.svelte.ts](../../lib/arming.svelte.ts)) */
-  const deleting = arming(
-    '[data-testid="search-delete"], [data-testid="search-delete-confirm"]',
-  );
+  const deleting = arming('[data-testid^="search-delete"]');
 
   /**
    * 録画を観る画面。録り終えたものは `/watch`、録っている最中は `/chase`。
@@ -260,8 +258,8 @@
     at?: number,
   ): string | null {
     if (!rec.has_file || rec.state === "failed") return null;
-    const page = resolve(`watch/${rec.id}`);
-    return at === undefined ? page : `${page}?at=${at.toFixed(1)}`;
+    const href = resolve(`watch/${rec.id}`);
+    return at === undefined ? href : `${href}?at=${at.toFixed(1)}`;
   }
 
   /** 字幕の文字を、当たった所 (`marks`) とその外に分ける */

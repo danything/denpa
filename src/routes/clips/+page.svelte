@@ -454,14 +454,14 @@
    * 絞り込みの 1 項目。サイドバーでは行 (`side-item`。選んでいるかは `aria-pressed`)、
    * 「絞り込み」のメニューではほかのメニューと同じ項目 (`menu-item`。↑↓ で動き、押すと閉じる)
    */
-  function filterItem(menu: boolean, selected: boolean) {
+  function filterItem(menu: boolean, on: boolean) {
     return menu
       ? {
           class: "menu-item",
           role: "menuitemradio",
-          "aria-checked": selected,
+          "aria-checked": on,
         }
-      : { class: "side-item", "aria-pressed": selected };
+      : { class: "side-item", "aria-pressed": on };
   }
 </script>
 
@@ -537,11 +537,13 @@
 
   <div class="c-main with-side">
     <section class="c-list" aria-label="切り抜き">
-      {#if data.recording !== null}
-        <!-- 録画から来たとき。どの録画で絞っているかと、外すボタン -->
+      {#if data.query.recording !== undefined}
+        <!-- 録画から来たとき。どの録画で絞っているかと、外すボタン。録画が消えていても外せるように出す -->
         <p class="c-scope small">
           <span class="truncate broadcast"
-            >「{data.recording.name}」の切り抜き</span
+            >{data.recording === null
+              ? "録画の切り抜き"
+              : `「${data.recording.name}」の切り抜き`}</span
           >
           <button
             type="button"
@@ -759,7 +761,7 @@
   class="viewer"
   bind:this={dialog}
   onclose={() => {
-    viewing = null;
+    // `viewing` は空にしない。閉じて引っ込む間 (`.viewer:not([open]) .v-stage`) も中身を残し、次に開くときに替える
     deleting.fire();
   }}
   onkeydown={onviewerkey}
@@ -1031,7 +1033,7 @@
     border-radius: 50%;
     background: var(--dp-video-veil);
     color: transparent;
-    box-shadow: inset 0 0 0 2px var(--dp-on-video);
+    box-shadow: inset 0 0 0 var(--dp-mark) var(--dp-on-video);
     transition:
       box-shadow var(--dp-duration) var(--dp-ease),
       color var(--dp-duration) var(--dp-ease);
@@ -1046,7 +1048,7 @@
    */
   .c-check[aria-pressed="true"] .c-check-mark {
     color: var(--pico-primary);
-    box-shadow: inset 0 0 0 2px var(--pico-primary);
+    box-shadow: inset 0 0 0 var(--dp-mark) var(--pico-primary);
   }
   .c-more {
     padding: var(--dp-space-4) 0;

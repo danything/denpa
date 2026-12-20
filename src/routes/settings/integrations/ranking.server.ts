@@ -21,12 +21,11 @@ export const actions = {
     if (form.get("ranking") === "on") {
       const result = await join();
       if (!result.ok) return fail(502, { message: result.message });
-      return { success: true, saved: true };
+      return { success: true };
     }
     const { reached } = await leave();
     return {
       success: true,
-      saved: true,
       rankingLeft: reached ? "ok" : "unreached",
     };
   },
