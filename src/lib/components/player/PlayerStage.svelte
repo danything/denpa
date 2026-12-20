@@ -389,10 +389,9 @@
   -->
   <div
     bind:this={element}
-    class="stage"
+    class={["stage", { quiet: !controls.shown }]}
     style:--dp-aspect={aspect}
     style:--stage-bar="{barHeight}px"
-    class:quiet={!controls.shown}
     data-compact={compact ? "" : undefined}
     data-fold={fold ? "" : undefined}
     data-narrow={slim ? "" : undefined}

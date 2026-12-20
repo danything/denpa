@@ -4,6 +4,7 @@
   import ScanLine from "~icons/lucide/scan-line";
 
   import { submitting } from "#lib/actions.js";
+  import { fromAction } from "svelte/attachments";
 
   /**
    * **エージェントの登録と付け替えのダイアログ。** 入力欄は「登録用の URL」の 1 つだけ (エージェントが出す `https://ホスト:25252#pair=…`)。
@@ -185,20 +186,24 @@
     <form
       method="POST"
       action={target?.kind === "move" ? "?/moveAgent" : "?/addAgent"}
-      use:submitting={() =>
-        async ({ result, update }) => {
-          if (result.type === "failure") {
-            message = String(
-              result.data?.["message"] ??
-                (target?.kind === "move"
-                  ? "URL を変えられませんでした"
-                  : "登録できませんでした"),
-            );
-            return;
-          }
-          await update();
-          dialog?.close();
-        }}
+      {@attach fromAction(
+        submitting,
+        () =>
+          () =>
+          async ({ result, update }) => {
+            if (result.type === "failure") {
+              message = String(
+                result.data?.["message"] ??
+                  (target?.kind === "move"
+                    ? "URL を変えられませんでした"
+                    : "登録できませんでした"),
+              );
+              return;
+            }
+            await update();
+            dialog?.close();
+          },
+      )}
     >
       {#if target?.kind === "move"}
         <input type="hidden" name="id" value={target.id} />

@@ -49,6 +49,7 @@
   import { minuteClock } from "#lib/minute-clock.svelte.js";
   import { sentinel } from "#lib/paging.svelte.js";
   import { dayName, dayStart } from "#lib/timeline.js";
+  import { fromAction } from "svelte/attachments";
 
   /**
    * **切り抜き** (`/clips`)。観る画面・追っかけ・ライブで押した 1 コマ (字幕・コメントごと) を、撮った日の見出しの下に平らなグリッドで並べる。
@@ -639,7 +640,7 @@
       {#if next !== null}
         <div
           class="c-more small muted"
-          use:sentinel={() => void feed.loadMore()}
+          {@attach fromAction(sentinel, () => () => void feed.loadMore())}
           data-testid="clip-more"
         >
           読み込んでいます…
@@ -770,9 +771,9 @@
   data-testid="clip-viewer"
 >
   {#if viewing !== null}
-    {@const clip = viewing}
-    {@const href = sceneHref(clip)}
-    {@const shown = layersShown(clip)}
+    {const clip = $derived(viewing)}
+    {const href = $derived(sceneHref(clip))}
+    {const shown = $derived(layersShown(clip))}
     <div class="v-stage">
       {#if Object.keys(clip.layers).length === 0}
         <img

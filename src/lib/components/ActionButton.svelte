@@ -3,6 +3,7 @@
   import type { Snippet } from "svelte";
 
   import { submitting } from "#lib/actions.js";
+  import { fromAction } from "svelte/attachments";
 
   /**
    * 押すとアクションを 1 つ送るだけのボタン (`<form method="POST">` + 隠し欄 + 送るボタン)。
@@ -30,7 +31,7 @@
   } = $props();
 </script>
 
-<form method="POST" {action} use:submitting={submit}>
+<form method="POST" {action} {@attach fromAction(submitting, () => submit)}>
   {#each Object.entries(fields) as [name, value] (name)}
     <input type="hidden" {name} {value} />
   {/each}

@@ -19,6 +19,7 @@
   import { liveUpdates } from "#lib/live-updates.svelte.js";
 
   import Storage from "./Storage.svelte";
+  import { fromAction } from "svelte/attachments";
 
   let { data, form } = $props();
 
@@ -88,7 +89,7 @@
       <form
         method="POST"
         action="?/saveEncoding"
-        use:autosave={encodingSave}
+        {@attach fromAction(autosave, () => encodingSave)}
         class="fields setting-rows"
       >
         <!--
@@ -119,7 +120,7 @@
               <span>{label}</span>
             </label>
             {#await data.hw then hw}
-              {@const usable = hwUsable(hw.devices, codec)}
+              {const usable = $derived(hwUsable(hw.devices, codec))}
               <!-- 狭い幅では列の見出しが出ないので、欄の前に「録画」「ライブ」を添える (`caption`) -->
               {#snippet encoder(
                 prefix: string,
@@ -130,11 +131,8 @@
                 auto: string | undefined,
               )}
                 <!-- 見えなくなったデバイスを選んでいたら、自動として見せる (`manualChoice`) -->
-                {@const choice = manualChoice(
-                  stored,
-                  hw.devices,
-                  codec,
-                  off !== null,
+                {const choice = $derived(
+                  manualChoice(stored, hw.devices, codec, off !== null),
                 )}
                 {#if usable.length > 0}
                   <label class="encoder-field">
@@ -420,7 +418,7 @@
         id="probe-hw"
         method="POST"
         action="?/probeHw"
-        use:submitting={keepValues}
+        {@attach fromAction(submitting, () => keepValues)}
         hidden
       ></form>
       <!-- 「再測定」が送るフォーム -->
@@ -428,7 +426,7 @@
         id="measure-encoders"
         method="POST"
         action="?/measure"
-        use:submitting={keepValues}
+        {@attach fromAction(submitting, () => keepValues)}
         hidden
       ></form>
     </section>
@@ -453,7 +451,7 @@
       <form
         method="POST"
         action="?/saveViewing"
-        use:autosave={viewingSave}
+        {@attach fromAction(autosave, () => viewingSave)}
         class="fields setting-rows"
       >
         <div class="field">

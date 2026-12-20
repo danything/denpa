@@ -24,6 +24,7 @@
 
   import type { PageData } from "./$types";
   import ContractDialog from "./ContractDialog.svelte";
+  import { fromAction } from "svelte/attachments";
 
   /** 1 台のエージェントのチューナーとカード (`tuners.server.ts` の `tunerAgents` の 1 つ) */
   let { agent }: { agent: PageData["tunerAgents"][number] } = $props();
@@ -244,7 +245,7 @@
       繋がりません: {shownTuners.value.error}
     </div>
   {:else}
-    {@const tuners = shownTuners.value.list}
+    {const tuners = $derived(shownTuners.value.list)}
     <!--
       **変えたらその場で保存する** (`autosave`。設定のほかの節と同じ)。文字の欄は離れたとき、
       チェック・スイッチ・選択は変えたとき。
@@ -252,7 +253,11 @@
       **行の追加はボタンで**。足すための欄は、名前を打っている途中や
       デバイスを入れる前に送らない (`data-no-autosave`)。自動検出に戻すのもボタン
     -->
-    <form method="POST" action="?/tuners" use:autosave={configSave}>
+    <form
+      method="POST"
+      action="?/tuners"
+      {@attach fromAction(autosave, () => configSave)}
+    >
       <input type="hidden" name="agent" value={agent.id} />
       {#if tuners.length === 0}
         <p class="small muted">
@@ -272,10 +277,9 @@
             </thead>
             <tbody data-testid="tuner-list">
               {#each tuners as tuner, index (tuner.index)}
-                {@const detailId = `tuner-detail-${agent.id}-${index}`}
+                {const detailId = $derived(`tuner-detail-${agent.id}-${index}`)}
                 <tr
-                  class="main"
-                  class:off={tuner.disabled}
+                  class={["main", { off: tuner.disabled }]}
                   data-testid="tuner-row"
                 >
                   <td class="name-cell">
@@ -314,11 +318,10 @@
                       {/if}
                     </div>
                     {#if !tuner.disabled && tuner.channel !== null}
-                      {@const signal = signalOf(tuner)}
+                      {const signal = $derived(signalOf(tuner))}
                       {#if signal !== null}
                         <div
-                          class="tiny"
-                          class:text-error={!signal.locked}
+                          class={["tiny", { "text-error": !signal.locked }]}
                           data-testid="tuner-signal"
                         >
                           {signalText(signal)}
@@ -368,8 +371,7 @@
                   </td>
                 </tr>
                 <tr
-                  class="detail"
-                  class:open={opened === index}
+                  class={["detail", { open: opened === index }]}
                   id={detailId}
                   data-testid="tuner-detail"
                 >
@@ -514,7 +516,7 @@
             aria-hidden="true"
           ></span>
         {:else}
-          {@const card = shownCard.value}
+          {const card = $derived(shownCard.value)}
           <span
             class="tag {card.ok ? 'success' : 'error'}"
             data-testid="status-card-reader"
@@ -554,7 +556,7 @@
         <!-- リーダーは 1 つのことが多い。名前と場所の 2 行 -->
         {@render skeleton("カードリーダーを確認しています", [2.35])}
       {:else}
-        {@const card = shownCard.value}
+        {const card = $derived(shownCard.value)}
         <!-- 困っているときだけ。名前と番号は表に出る -->
         {#if card.message !== ""}
           <div
@@ -566,9 +568,12 @@
         {/if}
         {#if card.readers.length > 0}
           <!-- カードを読めているリーダー (使用中と予備)。これが 1 台だけなら、外すと復号できなくなる -->
-          {@const reading = card.readers.filter(
-            (reader) => reader.state === "active" || reader.state === "standby",
-          ).length}
+          {const reading = $derived(
+            card.readers.filter(
+              (reader) =>
+                reader.state === "active" || reader.state === "standby",
+            ).length,
+          )}
           <!--
             **使うかどうかはリーダーごと。** 使わないリーダーは開かない (PIX-DT295・CECH-ZD1 J の差し込み口なら、
             チューナーも使っていなければ USB を閉じる)。変えたらその場で保存する (`autosave`)。
@@ -577,7 +582,7 @@
           <form
             method="POST"
             action="?/cards"
-            use:autosave={readerSave}
+            {@attach fromAction(autosave, () => readerSave)}
             data-testid="card-reader-form"
           >
             <input type="hidden" name="agent" value={agent.id} />
@@ -595,14 +600,16 @@
                 <tbody>
                   <!-- 同じ型のリーダーを 2 つ挿すと名前が並ぶ。each のキーは番号で -->
                   {#each card.readers as reader, i (i)}
-                    {@const label = splitReaderName(reader.name)}
-                    {@const last =
+                    {const label = $derived(splitReaderName(reader.name))}
+                    {const last = $derived(
                       reading === 1 &&
-                      (reader.state === "active" || reader.state === "standby")}
+                        (reader.state === "active" ||
+                          reader.state === "standby"),
+                    )}
                     <tr
                       data-testid="card-reader-row"
                       data-state={reader.state}
-                      class:off={reader.state === "disabled"}
+                      class={{ off: reader.state === "disabled" }}
                     >
                       <!--
                         場所 (「usb 4-11」) は 2 行目に小さく。**文字の途中で折らない**。
@@ -676,7 +683,7 @@
               </table>
             </div>
             {#if turningOff.armed !== null}
-              {@const index = turningOff.armed}
+              {const index = $derived(turningOff.armed)}
               <div class="notice warning small cluster" role="alert">
                 <span>
                   カードを読めるカードリーダーはこれだけです。オフにすると、スクランブルを復号できなくなります

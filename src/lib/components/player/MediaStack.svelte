@@ -80,8 +80,7 @@
           sync();
         }
       }
-      class="video"
-      class:back={slot !== front}
+      class={["video", { back: slot !== front }]}
       playsinline
       {onclick}
       aria-hidden={slot !== front ? "true" : undefined}

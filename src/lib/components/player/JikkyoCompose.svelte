@@ -237,8 +237,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
-  class="compose"
-  class:in-list={panel}
+  class={["compose", { "in-list": panel }]}
   data-testid="jikkyo-compose"
   {onkeydown}
 >
@@ -290,8 +289,7 @@
   {/if}
   <div class="row">
     <label
-      class="line"
-      class:warn
+      class={["line", { warn }]}
       for="jikkyo-compose-input"
       data-testid="jikkyo-compose-line">{line}</label
     >
@@ -309,8 +307,9 @@
       data-testid="jikkyo-compose-input"
     />
     {#if left < SHOW_LEFT}
-      <span class="left" class:over={left < 0} data-testid="jikkyo-compose-left"
-        >{left}</span
+      <span
+        class={["left", { over: left < 0 }]}
+        data-testid="jikkyo-compose-left">{left}</span
       >
     {/if}
     <button

@@ -65,6 +65,7 @@
 
   import type { PageData } from "./$types";
   import type { Preview } from "./+page.server";
+  import { fromAction } from "svelte/attachments";
 
   /**
    * **ルールとして保存** (検索画面の右の列。スマホの形では下から出す)。
@@ -353,8 +354,7 @@
 />
 
 <aside
-  class="draft"
-  class:open
+  class={["draft", { open }]}
   aria-label="ルールとして保存"
   data-testid="rule-draft"
 >
@@ -373,7 +373,7 @@
   </div>
 
   {#if draft.origin !== null}
-    {@const what = draft.origin.kind === "recording" ? "録画" : "番組"}
+    {const what = $derived(draft.origin.kind === "recording" ? "録画" : "番組")}
     <!-- 録画・番組から来たとき。このシリーズを既に録っているルールがあれば、作らずにそちらを案内する -->
     {#if !draft.origin.found}
       <p class="notice warning small" data-testid="rule-origin">
@@ -400,7 +400,7 @@
     id="rule-draft-form"
     class="draft-body"
     data-testid="rule-form"
-    use:submitting={saving}
+    {@attach fromAction(submitting, () => saving)}
   >
     {#if draft.editing !== null}
       <input type="hidden" name="id" value={draft.editing.id} />
@@ -576,7 +576,7 @@
       <details class="row picker">
         <summary class="side-item" data-testid="slot-summary">
           <span>時間帯と曜日</span>
-          <span class="value" class:text-error={slotError !== null}
+          <span class={["value", { "text-error": slotError !== null }]}
             >{slotError === null ? slotText : "時刻を直してください"}</span
           >
         </summary>
@@ -692,7 +692,11 @@
           有効・無効はスイッチ (1 つのことのオン/オフ。docs/design.md の「オン/オフと選ぶもの」。ルールの一覧の行と同じ)。
           送ったあとは読み直した `draft.editing.enabled` が位置を決め、断られたら `switched` が戻す (e2e の 47-search-rule)
         -->
-        <form method="POST" action="?/toggleRule" use:submitting={switched()}>
+        <form
+          method="POST"
+          action="?/toggleRule"
+          {@attach fromAction(submitting, () => switched())}
+        >
           <input type="hidden" name="id" value={draft.editing.id} />
           <label class="check-row">
             <input

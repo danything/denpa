@@ -9,6 +9,7 @@
   import Icon from "#lib/components/player/Icon.svelte";
 
   import type { ViewControls } from "./context";
+  import { fromAction } from "svelte/attachments";
 
   let {
     grouped,
@@ -39,7 +40,7 @@
 -->
 {#snippet toggle(label: string, on: boolean)}
   <span>{label}</span>
-  <span class="s-switch" class:on aria-hidden="true"></span>
+  <span class={["s-switch", { on }]} aria-hidden="true"></span>
 {/snippet}
 
 <button
@@ -74,10 +75,10 @@
   method="POST"
   action="?/reconcile"
   class="menu-form"
-  use:submitting={() => async (options) => {
+  {@attach fromAction(submitting, () => () => async (options) => {
     await options.update();
     done();
-  }}
+  })}
 >
   <button
     type="submit"

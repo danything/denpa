@@ -5,6 +5,7 @@
 
   import type { PageData } from "./$types";
   import MigrateProgress from "./MigrateProgress.svelte";
+  import { fromAction } from "svelte/attachments";
 
   let { data }: { data: PageData } = $props();
 
@@ -42,7 +43,12 @@
       実行の条件なので、変えても保存しない。「実行」で送る。送ったあとフォームは戻る (「取り込む」はオフに戻る) が、
       URL は入れたものに戻す (`defaultValue`。値が変わらないと `value` は入れ直されず、空に戻っていた)
     -->
-    <form method="POST" action="?/migrate" use:submitting class="fields">
+    <form
+      method="POST"
+      action="?/migrate"
+      {@attach fromAction(submitting)}
+      class="fields"
+    >
       <label class="field">
         <span class="field-label">EPGStation の URL</span>
         <input

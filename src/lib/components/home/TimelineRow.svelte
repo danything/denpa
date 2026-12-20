@@ -47,6 +47,7 @@
   import RowActivity from "./RowActivity.svelte";
   import RowMeta from "./RowMeta.svelte";
   import RowTitle from "./RowTitle.svelte";
+  import { fromAction } from "svelte/attachments";
 
   /** `nested` は、まとめて表示で番組の中に並ぶ行 (一段下げる) */
   let { item, nested = false }: { item: Item; nested?: boolean } = $props();
@@ -226,15 +227,13 @@
 
 <!-- 予約の行 (これから・録画中・「完了した予約も表示」で出る終わった予約) -->
 {#snippet resRow(item: Item & { kind: "res" })}
-  {@const res = item.res}
+  {const res = $derived(item.res)}
   <div
     data-testid="reservation-row"
     data-reservation-id={res.id}
     data-program-id={res.program_id}
     data-key={item.key}
-    class="row t-row item"
-    class:nested
-    class:live={item.zone === "now"}
+    class={["row t-row item", { nested, live: item.zone === "now" }]}
   >
     <div class="row-body" data-testid="row-body">
       <RowTitle
@@ -291,9 +290,11 @@
       いちばん上の録画中の行は、バーの先に「いま」の時刻を出す (「いま」の行の代わり。`TimelineHeading`)
     -->
     {#if item.zone === "now" && res.end_at > res.start_at}
-      {@const done = Math.min(
-        1,
-        Math.max(0, (ctx.now - res.start_at) / (res.end_at - res.start_at)),
+      {const done = $derived(
+        Math.min(
+          1,
+          Math.max(0, (ctx.now - res.start_at) / (res.end_at - res.start_at)),
+        ),
       )}
       <progress
         class="row-bar rec"
@@ -316,13 +317,12 @@
 
 <!-- 録り逃しの行。観るものが無いので、押すと詳細だけ出す。置くのは一覧から消すための削除だけ -->
 {#snippet missedRow(item: Item & { kind: "missed" })}
-  {@const res = item.res}
+  {const res = $derived(item.res)}
   <div
     data-testid="missed-row"
     data-program-id={res.program_id}
     data-key={item.key}
-    class="row t-row item"
-    class:nested
+    class={["row t-row item", { nested }]}
   >
     <span class="t-thumb" aria-hidden="true"></span>
     <div class="row-body" data-testid="row-body">
@@ -372,19 +372,19 @@
   置き場と尺と切った CM の位置は属性にだけ持たせる (確かめる手段は残しておきたい)
 -->
 {#snippet recRow(item: Item & { kind: "rec" })}
-  {@const rec = item.rec}
-  {@const link = ctx.watchLink(rec)}
-  {@const shown = rowState(rec)}
-  {@const held = offline.entries[rec.id]}
-  {@const canDelete = rec.deleted_at === null && rec.job_id === null}
+  {const rec = $derived(item.rec)}
+  {const link = $derived(ctx.watchLink(rec))}
+  {const shown = $derived(rowState(rec))}
+  {const held = $derived(offline.entries[rec.id])}
+  {const canDelete = $derived(rec.deleted_at === null && rec.job_id === null)}
   <!-- 観る画面から消して、裏で待っている (`background-delete.svelte.ts`) -->
-  {@const removing = backgroundDelete.deleting.has(rec.id)}
-  {@const openDetail = () => ctx.openRecording(rec)}
+  {const removing = $derived(backgroundDelete.deleting.has(rec.id))}
+  {const openDetail = $derived(() => ctx.openRecording(rec))}
   <!--
     **途中まで観たものは残りを出す。** 観た位置は続きから始めるために持っていて、末尾まで観たものは
     消えるので、残っている = まだ途中。ポスターの下端に細いバー、2 段目に「残り何分」
   -->
-  {@const progress = link === null ? null : rec.progress}
+  {const progress = $derived(link === null ? null : rec.progress)}
   <div
     data-testid="recording-row"
     data-recording-id={rec.id}
@@ -397,8 +397,7 @@
       ? null
       : JSON.stringify(rec.cm_ranges)}
     data-key={item.key}
-    class="row t-row item playable"
-    class:nested
+    class={["row t-row item playable", { nested }]}
   >
     <!-- ポスター (読めなければ枠だけ。`Poster`)。再生の印は観られるものだけ -->
     <span
@@ -495,13 +494,13 @@
                 method="POST"
                 action="?/delete"
                 class="menu-form"
-                use:submitting={(input) => {
+                {@attach fromAction(submitting, () => (input) => {
                   const after = deleteWithLocal(rec.id)(input);
                   return async (options) => {
                     if (typeof after === "function") await after(options);
                     ctx.deleting.fire();
                   };
-                }}
+                })}
               >
                 <input type="hidden" name="id" value={rec.id} />
                 {#if ctx.deleting.armed === rec.id}
@@ -593,20 +592,19 @@
     </div>
     <!-- 進み具合は行の下端いっぱいに敷く。取れないときは動いているだけのバー -->
     {#if rec.job_id !== null}
-      {@const barPercent =
-        encodeLive.entries[rec.id]?.percent ?? rec.job_percent ?? 0}
-      {@const known = rec.job_state === "running" && barPercent > 0}
+      {const barPercent = $derived(
+        encodeLive.entries[rec.id]?.percent ?? rec.job_percent ?? 0,
+      )}
+      {const known = $derived(rec.job_state === "running" && barPercent > 0)}
       <progress
-        class="row-bar"
-        class:running={known}
+        class={["row-bar", { running: known }]}
         value={known ? barPercent : undefined}
         max="1"
         aria-label="エンコードの進み具合"
       ></progress>
     {:else if held?.state === "downloading"}
       <progress
-        class="row-bar success"
-        class:running={held.progress !== null}
+        class={["row-bar success", { running: held.progress !== null }]}
         value={held.progress ?? undefined}
         max="1"
         aria-label="端末への保存の進み具合"

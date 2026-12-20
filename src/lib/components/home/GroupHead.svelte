@@ -68,7 +68,7 @@
   data-group={group.group}
   data-group-rows={group.items.map((item) => item.key).join(" ")}
 >
-  <span class="group-chevron" class:open aria-hidden="true">
+  <span class={["group-chevron", { open }]} aria-hidden="true">
     <Icon icon={ChevronRight} size="size-4" />
   </span>
   <span class="t-thumb" aria-hidden="true">
@@ -99,13 +99,16 @@
   元は録画ならいちばん新しい録画、予約なら次の回の番組
 -->
 {#if open}
-  {@const recSource = group.items.findLast((item) => item.kind === "rec")}
-  {@const href =
+  {const recSource = $derived(
+    group.items.findLast((item) => item.kind === "rec"),
+  )}
+  {const href = $derived(
     recSource?.kind === "rec"
       ? ctx.ruleFrom("recording", recSource.rec.id)
       : next?.kind === "res"
         ? ctx.ruleFrom("program", next.res.program_id)
-        : null}
+        : null,
+  )}
   {#if href !== null}
     <div class="group-tools">
       <a class="button small secondary outline" {href} data-testid="group-rule"

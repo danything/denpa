@@ -30,8 +30,7 @@
   {#if more}
     <button
       type="button"
-      class="info"
-      class:open
+      class={["info", { open }]}
       aria-label="詳しく"
       title="詳しく"
       aria-expanded={open}

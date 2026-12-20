@@ -175,7 +175,7 @@
   その 1 行だけを下のタブの上 (768px 未満は節へ飛ぶ行のすぐ上) に浮かべ、節を移ると入れ替わる。操作の無い節では出さない。
   広い形 (ヘッダーのある形) は節の中のまま
 -->
-<div class="page settings-page" class:list-view={current === null}>
+<div class={["page settings-page", { "list-view": current === null }]}>
   <!--
     **行は線で区切らない** (録画の画面のサイドバーと同じ部品)。グループは太字の見出し、
     節はそれより一段深い行。見えている節は左の縦線と主の色の太字
@@ -187,8 +187,8 @@
   >
     <ul class="groups">
       {#each SETTINGS_GROUPS as g (g.slug)}
-        {@const here = current === g.slug}
-        {@const href = resolve(`settings/${g.slug}`)}
+        {const here = $derived(current === g.slug)}
+        {const href = $derived(resolve(`settings/${g.slug}`))}
         <li>
           <a
             {href}
@@ -210,7 +210,7 @@
           </a>
           <ul class="sections-nav side-list">
             {#each g.sections as section (section.slug)}
-              {@const selected = here && active === section.slug}
+              {const selected = $derived(here && active === section.slug)}
               <li>
                 <a
                   href="{href}#{section.slug}"
@@ -246,8 +246,7 @@
           {#each group.sections as section (section.slug)}
             <a
               href="{resolve(`settings/${group.slug}`)}#{section.slug}"
-              class="chip pick-line"
-              class:selected={active === section.slug}
+              class={["chip pick-line", { selected: active === section.slug }]}
               onclick={() => jump(section.slug)}
               data-testid="settings-jump-{section.slug}"
             >

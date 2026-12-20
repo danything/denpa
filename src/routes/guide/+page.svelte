@@ -54,6 +54,7 @@
     type GuideSheet,
     type ProgramDetail as Facts,
   } from "#lib/types.js";
+  import { fromAction } from "svelte/attachments";
 
   let { data, form } = $props();
 
@@ -750,7 +751,7 @@
       広い画面は日付を並べて直接押す (`.strip`。前の日は今日の左に控えた字で)。← → は入りきらないときだけ。
       狭い画面は ← 日付 → で、日付を押すと 1 週間ぶんと時刻のメニューが開く
     -->
-    <div class="days" class:crowded>
+    <div class={["days", { crowded }]}>
       <a
         class="button small secondary outline arrow prev"
         href={prevHref}
@@ -760,13 +761,13 @@
       >
       <nav class="strip" aria-label="日付" bind:this={strip}>
         {#each days as day (day.start)}
-          {@const selected = day.start === data.start}
+          {const selected = $derived(day.start === data.start)}
           {#if day.has || selected}
             <a
-              class="day-chip pick-line {day.weekday}"
-              class:selected
-              class:present={day.today}
-              class:past={day.past}
+              class={[
+                `day-chip pick-line ${day.weekday}`,
+                { selected, present: day.today, past: day.past },
+              ]}
               href={href({ start: String(day.start) })}
               aria-current={selected ? "date" : undefined}
               aria-label={day.name}
@@ -801,11 +802,10 @@
           >
         {/snippet}
         {#each days as day (day.start)}
-          {@const selected = day.start === data.start}
+          {const selected = $derived(day.start === data.start)}
           {#if day.has || selected}
             <a
-              class="menu-item {day.weekday}"
-              class:past={day.past}
+              class={[`menu-item ${day.weekday}`, { past: day.past }]}
               role="menuitem"
               href={href({ start: String(day.start) })}
               aria-current={selected ? "date" : undefined}>{day.name}</a
@@ -961,8 +961,7 @@
             data-testid="subch-item"
           >
             <Icon icon={Layers} size="size-4" />サブチャンネルも表示<span
-              class="s-switch"
-              class:on={subchannels}
+              class={["s-switch", { on: subchannels }]}
               aria-hidden="true"
             ></span>
           </button>
@@ -1063,7 +1062,7 @@
       class="grid-box"
       style="scroll-padding: calc(var(--guide-head, 0px) + {headHeight}px) 0 0
         {TIME_COLUMN};"
-      use:dragScroll
+      {@attach fromAction(dragScroll)}
       data-retract-scroll
       bind:this={grid}
       data-testid="guide-grid"
@@ -1189,7 +1188,7 @@
                 2} / span {station.width}; grid-row: 2 / -1; grid-template-columns: repeat({station.width}, minmax(0, 1fr)); grid-template-rows: repeat({slots}, {SLOT_HEIGHT});"
             >
               {#each station.cells as cell (cell.key)}
-                {@const program = cell.program}
+                {const program = $derived(cell.program)}
                 <div
                   class="cell"
                   style={cell.style}
@@ -1276,7 +1275,7 @@
 
 <!-- 時刻へ送るメニューの項目 (「⋯」と、狭い画面の日付のメニュー) -->
 {#snippet jumpItems()}
-  {@const off = nowSlots === null || grid === null}
+  {const off = $derived(nowSlots === null || grid === null)}
   <button
     type="button"
     class="menu-item"
@@ -1301,7 +1300,7 @@
 
 <!-- 番組の中身。**表の外に置く** (中に入れるとスクロールする箱の中で開くことになる) -->
 {#if selected && facts}
-  {@const program = selected}
+  {const program = $derived(selected)}
   <ProgramDetail program={facts} onclose={close}>
     {#snippet status()}
       <ProgramState

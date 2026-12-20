@@ -341,8 +341,8 @@
   {:else}
     <ul class="item-list">
       {#each list as item (item.id)}
-        {@const thumb = posterUrl(item)}
-        {@const progress = offline.entries[item.id]?.progress ?? null}
+        {const thumb = $derived(posterUrl(item))}
+        {const progress = $derived(offline.entries[item.id]?.progress ?? null)}
         <li class="row item">
           {#if thumb !== null}
             <img src={thumb} alt="" class="thumb" />
@@ -364,8 +364,7 @@
           {#if item.state === "downloading"}
             <!-- 進み具合は件の面の下端いっぱいに敷く (ホームの行と同じ)。取れないときは動いているだけのバー -->
             <progress
-              class="row-bar success"
-              class:running={progress !== null}
+              class={["row-bar success", { running: progress !== null }]}
               value={progress ?? undefined}
               max="1"
               aria-label="端末への保存の進み具合"
@@ -398,8 +397,10 @@
             {#if item.state !== "failed"}
               <button
                 type="button"
-                class="small danger"
-                class:outline={deleting.armed !== item.id}
+                class={[
+                  "small danger",
+                  { outline: deleting.armed !== item.id },
+                ]}
                 onclick={() => remove(item)}
                 data-testid="offline-delete"
               >

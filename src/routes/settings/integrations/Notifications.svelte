@@ -8,6 +8,7 @@
   import { EVENT_LABEL } from "#lib/webhook-events.js";
 
   import type { PageData } from "./$types";
+  import { fromAction } from "svelte/attachments";
 
   let { data }: { data: PageData } = $props();
 
@@ -38,7 +39,7 @@
     <form
       method="POST"
       action="?/addWebhook"
-      use:submitting
+      {@attach fromAction(submitting)}
       class="fields setting-rows"
     >
       <label class="field">
@@ -84,7 +85,7 @@
                 method="POST"
                 action="?/toggleWebhook"
                 class="switch"
-                use:submitting={switched()}
+                {@attach fromAction(submitting, () => switched())}
               >
                 <input type="hidden" name="id" value={webhook.id} />
                 <input

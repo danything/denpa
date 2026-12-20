@@ -5,6 +5,7 @@
   import { PREFECTURE_UNSET, PREFECTURES } from "#lib/prefecture.js";
 
   import type { PageData } from "./$types";
+  import { fromAction } from "svelte/attachments";
 
   let { data }: { data: PageData } = $props();
   /** 保存の結果 (`autosave`)。見出しの横に出す */
@@ -42,7 +43,7 @@
     <form
       method="POST"
       action="?/saveBroadcast"
-      use:autosave={save}
+      {@attach fromAction(autosave, () => save)}
       class="fields setting-rows"
     >
       <div class="wrap-row">

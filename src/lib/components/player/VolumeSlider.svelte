@@ -145,7 +145,7 @@
   <input
     bind:this={input}
     type="range"
-    class:menu-item={item}
+    class={{ "menu-item": item }}
     min="0"
     max={MAX_LEVEL}
     step={LEVEL_STEP}

@@ -49,8 +49,7 @@
 </script>
 
 <div
-  class="veil"
-  class:dim={!holding}
+  class={["veil", { dim: !holding }]}
   data-testid={testid}
   data-veiled={!holding}
 >
@@ -64,7 +63,7 @@
     </div>
   {:else if busy}
     <!-- 前のフレームを貼っている間は、回っているものだけを小箱に入れる -->
-    <span class="busy" class:boxed={holding}>
+    <span class={["busy", { boxed: holding }]}>
       <span class="spinner" aria-busy="true"></span>
       <span class="note" data-testid="{testid}-note"
         >{resuming ? "繋ぎ直しています" : "読み込み中"}</span

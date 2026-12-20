@@ -241,15 +241,14 @@
 </section>
 
 {#snippet row(comment: Comment, future: boolean)}
-  {@const where = place?.(comment.at)}
-  {@const to = typeof where === "number" && seek ? where : null}
+  {const where = $derived(place?.(comment.at))}
+  {const to = $derived(typeof where === "number" && seek ? where : null)}
   <!--
     飛べる行は、行のどこを押しても飛ぶ (マウス・指で狙いやすく)。キーボードと読み上げは先頭の時刻のボタンで
   -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <li
-    class="row"
-    class:seekable={to !== null}
+    class={["row", { seekable: to !== null }]}
     onclick={to === null ? undefined : () => go(to)}
     data-testid={future ? "jikkyo-list-ahead-row" : "jikkyo-list-row"}
   >
@@ -276,7 +275,7 @@
               : clock(where)}</span
         >
       {/if}
-      <span class="text" class:mine-line={comment.mine}
+      <span class={["text", { "mine-line": comment.mine }]}
         >{comment.text}{#if comment.mine}<span class="visually-hidden"
             >(自分の書き込み)</span
           >{/if}</span

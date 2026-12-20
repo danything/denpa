@@ -257,9 +257,10 @@
       role="option"
       tabindex="-1"
       aria-selected={active === index}
-      class="suggest-option"
-      class:suggest-all={item === null}
-      class:active={active === index}
+      class={[
+        "suggest-option",
+        { "suggest-all": item === null, active: active === index },
+      ]}
       data-testid={item === null ? `${testid}-all` : `${testid}-option`}
       data-href={item?.href}
       onmousedown={(event) => event.preventDefault()}
@@ -271,7 +272,8 @@
         <span class="small">「{answered}」のすべての結果を見る</span>
       {:else}
         <span class="suggest-text">
-          <span class="suggest-label truncate" class:broadcast={item.broadcast}
+          <span
+            class={["suggest-label truncate", { broadcast: item.broadcast }]}
             >{item.label}</span
           >
           {#if item.meta !== ""}

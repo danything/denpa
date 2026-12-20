@@ -118,8 +118,7 @@
 {#if canWatch}
   <!-- 選局は押した先でやり直すのでリンクにする -->
   <a
-    class="button"
-    class:secondary={primary !== "watch"}
+    class={["button", { secondary: primary !== "watch" }]}
     href={resolve(`live?service=${program.service_id}`)}
     data-testid="detail-watch"
   >
@@ -130,8 +129,7 @@
 {#if canPlay}
   <!-- 録れているなら、録画一覧へ戻らずここからそのまま観られるようにする。録っている最中なら観る画面が追っかけ (`/chase`) へ送る -->
   <a
-    class="button"
-    class:secondary={primary !== "play"}
+    class={["button", { secondary: primary !== "play" }]}
     href={resolve(`watch/${recordingId}`)}
   >
     再生

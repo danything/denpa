@@ -6,6 +6,7 @@
   import { RANKING_CONSENT } from "#lib/ranking.js";
 
   import type { PageData } from "./$types";
+  import { fromAction } from "svelte/attachments";
 
   let { data }: { data: PageData } = $props();
   const save = new SaveState();
@@ -26,7 +27,7 @@
     <form
       method="POST"
       action="?/saveRanking"
-      use:autosave={save}
+      {@attach fromAction(autosave, () => save)}
       class="fields setting-rows"
     >
       <div class="check-item">
