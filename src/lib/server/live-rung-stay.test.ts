@@ -80,6 +80,7 @@ const GPU: HwDevice = {
   amfTranscoding: [],
   qsvSystem: [],
   bDepth1: [],
+  lowPower: [],
   full: ["hevc"],
 };
 const actualHw = await import("./hwenc");
