@@ -166,7 +166,10 @@ OS ごとの置き場、Compose を手で置くとき、上げ方と設定の書
 **不具合と質問は [Issue](https://github.com/danything/denpa/issues) で受け付けます。** 設定の「その他」→「ログ」の「Issue にする」を押すと、
 バージョンと環境とログが入った Issue を作れます。内容を確かめてから送ってください。
 Issue を送るには GitHub のアカウント (無料) が要ります。無ければ [作ってから](https://github.com/signup) 送ってください。
-X などの DM での個別の対応は、[GitHub Sponsors](https://github.com/sponsors/5ym) で支援してくださっている方だけにしています。
+
+denpa はお金をもらって運営しているサービスではありません。不具合は、使っている人に原因を調べる手伝い (ログを送る・直したものを試す) をしてもらいながら直します。
+手伝ってもらえない不具合には対応しません。手伝いの最初の一歩は Issue で報告することです。
+手伝うのが難しいときは、[GitHub Sponsors](https://github.com/sponsors/5ym) で支援してください。支援してくださっている方には、X などの DM で個別に対応します。
 
 ## 謝辞
 
