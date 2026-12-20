@@ -136,9 +136,9 @@ test.describe("PWA", () => {
    */
   test("土台の高さに画面単位を使わない", async () => {
     const layout = await readFile("src/routes/Shell.svelte", "utf8");
-    // 土台は `<div class="shell">`。高さの決まりはそのファイルの <style> の `.shell` にある
+    // 土台は `<div class={["shell", …]}>`。高さの決まりはそのファイルの <style> の `.shell` にある
     expect(
-      /<div\s+class="shell\b/.test(layout),
+      /<div\s+class=(?:"|\{\[")shell\b/.test(layout),
       "土台の class が見つからない",
     ).toBe(true);
     const rules = [...layout.matchAll(/\.shell[^{]*\{([^}]*)\}/g)]
