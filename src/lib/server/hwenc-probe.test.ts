@@ -74,8 +74,16 @@ afterAll(() => {
   config.v4l2Dir = v4l2DirBefore;
 });
 
-const { probe, describeDevice, liveHw, hwArgs, hwChain, hwReady, hwEncode } =
-  await import("./hwenc");
+const {
+  probe,
+  describeDevice,
+  liveHw,
+  hwArgs,
+  hwChain,
+  hwReady,
+  hwEncode,
+  liveHwArgs,
+} = await import("./hwenc");
 
 /** i965 らしい返事 */
 function i965(argv: string[]): number {
@@ -155,7 +163,7 @@ test("H.264・H.265 は初めから CQP で試し、ICQ では試さない", asy
  * **低電力のエンコーダを先に試す** (#3820)。Intel の Gen12 はシェーダのエンコーダも持ち、FFmpeg は指定が無いと
  * そちらを選んで遅い。低電力で通ったコーデックは、録画もライブも `-low_power 1` でエンコードする
  */
-test("低電力のエンコーダで通ったコーデックは、録画もライブも低電力で使い、ほかの指定では試さない", async () => {
+test("H.265 が低電力のエンコーダで通れば録画もライブも低電力で使い、ほかの指定では試さない。H.264 は試さない", async () => {
   answer = i965;
   lowPowerOk = true;
   calls.length = 0;
@@ -163,30 +171,37 @@ test("低電力のエンコーダで通ったコーデックは、録画もラ�
     const { devices } = await probe();
     const device = devices[0]!;
     expect(device.vaapi).toEqual(["hevc", "h264"]);
-    expect(device.lowPower).toEqual(["hevc", "h264"]);
+    expect(device.lowPower).toEqual(["hevc"]);
     expect(describeDevice(device)).toBe(
-      "VA-API: H.265 (低電力) / H.264 (低電力)、ライブはデコードから GPU: H.265 / H.264",
+      "VA-API: H.265 (低電力) / H.264、ライブはデコードから GPU: H.265 / H.264",
     );
-    for (const codec of ["hevc", "h264"] as const) {
-      const trials = calls.filter(
-        (argv) => argv.includes(`${codec}_vaapi`) && !argv.includes("-hwaccel"),
-      );
-      // 低電力で通ったら、指定なしでは試さない
-      expect(trials.map((argv) => argv.includes("-low_power"))).toEqual([true]);
-      const way = hwChain(codec, 0, devices)[0]!;
-      expect(way.lowPower).toBe(true);
-      expect(hwArgs(way, codec).encoder.slice(0, 3)).toEqual([
-        `${codec}_vaapi`,
-        "-low_power",
-        "1",
-      ]);
-    }
+    const trials = (codec: string) =>
+      calls
+        .filter(
+          (argv) =>
+            argv.includes(`${codec}_vaapi`) && !argv.includes("-hwaccel"),
+        )
+        .map((argv) => argv.includes("-low_power"));
+    // 低電力で通ったら、指定なしでは試さない
+    expect(trials("hevc")).toEqual([true]);
+    expect(trials("h264")).toEqual([false]);
+    const way = hwChain("hevc", 0, devices)[0]!;
+    expect(way.lowPower).toBe(true);
+    expect(hwArgs(way, "hevc").encoder.slice(0, 3)).toEqual([
+      "hevc_vaapi",
+      "-low_power",
+      "1",
+    ]);
     // デコードから GPU の試し (ライブと同じ引数) も低電力
-    const full = calls.filter((argv) => argv.includes("-hwaccel"));
-    expect(full).toHaveLength(2);
-    expect(full.every((argv) => argv.join(" ").includes("-low_power 1"))).toBe(
-      true,
+    const full = calls.find(
+      (argv) => argv.includes("-hwaccel") && argv.includes("hevc_vaapi"),
     );
+    expect(full?.join(" ")).toContain("-low_power 1");
+    // ビットレートで指定する段 (VBR) には付けない
+    expect(
+      liveHwArgs({ way, full: true }, "hevc", { height: 720, bps: 3_000_000 })
+        .encoder,
+    ).not.toContain("-low_power");
   } finally {
     lowPowerOk = false;
   }
