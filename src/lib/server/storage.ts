@@ -312,6 +312,7 @@ export function writeFailure(
   if (unc && runningAsSystem())
     return "本体が SYSTEM で動いているため、ネットワークの共有に書き込めません。-User を付けて install.ps1 を実行し直し、本体をユーザーで動かしてください";
   if (process.platform === "darwin" && code === "EPERM")
-    return "macOS のプライバシー保護のため、このディスクに書き込めません。システム設定の「プライバシーとセキュリティ」の「フルディスクアクセス」に /Library/Application Support/denpa/server/bun を足してください";
+    // 足すのは動いている実行ファイル (インストーラが入れる本体は `server/app/denpa`。前のバージョンは `server/bun`)
+    return `macOS のプライバシー保護のため、このディスクに書き込めません。システム設定の「プライバシーとセキュリティ」の「フルディスクアクセス」に ${process.execPath} を足してください`;
   return `${dir} に書き込めません (${(thrown as Error).message})`;
 }
