@@ -12,7 +12,7 @@ import { chromium, devices } from "playwright";
 // 組んだサイトの場所 (既定はリポジトリの根から見た site/_site)
 const root = resolve(process.argv[2] ?? "site/_site");
 const pages = [
-  "/denpa/",
+  "/denpa/README.html",
   "/denpa/docs/install.html",
   "/denpa/docs/screens.html",
   "/denpa/docs/agent.html",
