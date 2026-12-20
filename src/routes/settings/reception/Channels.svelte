@@ -494,7 +494,7 @@
           <span class="tag" data-testid="scan-state"
             >{scan.state === "canceled" ? "中断" : stateLabel(scan.state)}</span
           >
-          {#if scan.phase}
+          {#if scan.state === "running" && scan.phase}
             <span class="muted">{scan.phase}</span>
           {/if}
           <span class="num" data-testid="scan-found"

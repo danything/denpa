@@ -10,7 +10,9 @@
   let { data, form }: { data: PageData; form: ActionData } = $props();
 
   /** 再発行と削除は 2 回押させる。押し間違えると、気付くまで警報が届かない (`arming`) */
-  const confirming = arming('[data-testid^="eew-"]');
+  const confirming = arming(
+    '[data-testid^="eew-reissue"], [data-testid^="eew-delete"]',
+  );
   /** 2 回押しのキー (同じ `confirming` を分け合う) */
   const REISSUE = 1;
   const DELETE = 2;

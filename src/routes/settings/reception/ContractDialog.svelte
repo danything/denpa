@@ -76,7 +76,7 @@
         errorMessage = message ? String(message) : failed;
       }
     } catch (err) {
-      errorMessage = String(err);
+      errorMessage = `${failed}: ${err instanceof Error ? err.message : String(err)}`;
     } finally {
       busy = null;
     }
@@ -128,6 +128,8 @@
     untrack(() => {
       if (shouldOpen) {
         if (!element.open) {
+          errorMessage = null;
+          resultMessage = null;
           element.showModal();
           box?.focus();
         }

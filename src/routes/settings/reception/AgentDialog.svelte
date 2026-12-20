@@ -105,6 +105,8 @@
     }
     video.srcObject = stream;
     await video.play().catch(() => {});
+    // 再生を待つ間に閉じた・中断したなら、`stopScan` はもう済んでいる。読み取りの繰り返しを残さない
+    if (!scanning) return;
     const Detector = (
       window as unknown as {
         BarcodeDetector: new (options: { formats: string[] }) => {

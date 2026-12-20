@@ -48,6 +48,6 @@ export const actions = {
       prefecture,
       bmlNetwork: form.get("bmlNetwork") === "on",
     });
-    return { success: true, saved: true };
+    return { success: true };
   },
 } satisfies Actions;

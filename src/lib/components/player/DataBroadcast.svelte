@@ -353,7 +353,7 @@
     place();
   }
 
-  /** リモコンの d。`AribKeyCode.DataButton` と同じ値 (番号で書く理由は `Remote.svelte`) */
+  /** リモコンの d。`bml/engine.ts` の `KEY.data` と同じ値 (番号で書く理由は `Remote.svelte`) */
   const DATA_BUTTON = 20;
 
   /**

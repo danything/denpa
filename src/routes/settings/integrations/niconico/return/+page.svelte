@@ -57,7 +57,7 @@
       };
       if (body.ok === true)
         return goto(back, {
-          replaceState: true,
+          replace: true,
         });
       fail(body.message ?? `連携できませんでした (HTTP ${res.status})`);
     } catch {

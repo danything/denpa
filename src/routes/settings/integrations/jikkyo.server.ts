@@ -28,7 +28,7 @@ export const actions = {
       jikkyoLive.closeAll();
       niconicoLive.closeAll();
     }
-    return { success: true, saved: true };
+    return { success: true };
   },
   unlinkNiconico: async (event) => {
     const refused = tokenRefusal(event.locals);
