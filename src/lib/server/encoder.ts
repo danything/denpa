@@ -2806,16 +2806,14 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   /*
    * **サムネイルは元の TS から取る** (復号した TS を消す前に)。エンコードした AV1 をデコードし直すと
    * ソフトウェアデコードで数百コマぶん重い。元の TS の MPEG-2/H.264 なら軽い。
-   * 位置は元の TS の時刻で決める (`thumbnailPlace`)。CM があれば本編の最初の区間から取る (CM の映像を避ける)
+   * 位置は元の TS の時刻で決める (`thumbnailPlace`)。CM があれば本編のいちばん長い区間から取る (CM の映像を避ける)
    */
   // 測った元の TS の尺。途中で切れた録画は予定の尺より短く、予定の尺で決めると位置が尺を超えて何も出ない
   const duration = Number.isFinite(measured.duration)
     ? measured.duration
     : (recording.end_at - recording.start_at) / 1000;
   const content =
-    detection !== null && detection.cm.length > 0
-      ? own(primary.skip).keep[0]
-      : undefined;
+    detection !== null && detection.cm.length > 0 ? own(primary.skip).keep : [];
   await writeThumbnail(
     output,
     duration,
@@ -2823,13 +2821,10 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       source: sourceTs,
       place: thumbnailPlace(duration, {
         skip: primary.skip,
-        content:
-          content === undefined
-            ? null
-            : {
-                start: content.start + primary.skip,
-                end: content.end + primary.skip,
-              },
+        content: content.map((range) => ({
+          start: range.start + primary.skip,
+          end: range.end + primary.skip,
+        })),
       }),
     },
     uhd,

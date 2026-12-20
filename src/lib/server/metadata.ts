@@ -120,7 +120,9 @@ export function buildThumbnailArgs(
  * エンコードしたもの (AV1) をデコードし直さず、元の TS (MPEG-2/H.264) から取る。AV1 のソフトウェアデコードは
  * 数百コマでも重い。選ぶコマはエンコードしたものから取っていた頃と同じ。
  *
- * - **CM がある** (`content` = 本編の最初の区間) … 区間の先頭から測る。区間が短ければその真ん中
+ * - **CM がある** (`content` = 本編の区間) … いちばん長い区間の先頭から測る。区間が短ければその真ん中。
+ *   最初の区間はアニメではアバンと OP に当たりやすく、OP の 1 コマがサムネイルになっていた。
+ *   いちばん長い区間は本編そのもの。長さが同じなら前の区間
  * - **CM 無し** … エンコードしたものの先頭 (`skip` 秒捨てた所) から `thumbnailPosition` 秒 (短ければ尺の 1/3)
  *
  * 区間が分かるときは、その終わりまでしか読まない (候補に CM を混ぜない)。
@@ -128,23 +130,30 @@ export function buildThumbnailArgs(
  */
 export function thumbnailPlace(
   durationSec: number,
-  cm: { skip: number; content: Range | null } = { skip: 0, content: null },
+  cm: { skip: number; content: readonly Range[] } = { skip: 0, content: [] },
 ): ThumbnailPlace {
   const head =
     Number.isFinite(durationSec) && durationSec > 0
       ? Math.min(config.thumbnailPosition, durationSec / 3)
       : config.thumbnailPosition;
-  const content = cm.content;
-  if (
-    content !== null &&
-    Number.isFinite(content.start) &&
-    Number.isFinite(content.end)
-  ) {
+  const content = longest(cm.content);
+  if (content !== null) {
     const segment = Math.max(0, content.end - content.start);
     const offset = Math.min(config.thumbnailPosition, segment / 2);
     return { at: content.start + offset, limit: segment - offset };
   }
   return { at: Math.max(0, cm.skip) + head };
+}
+
+/** いちばん長い区間 (長さが同じなら前のもの)。時刻が数でない区間は外す。無ければ null */
+function longest(ranges: readonly Range[]): Range | null {
+  let best: Range | null = null;
+  for (const range of ranges) {
+    if (!Number.isFinite(range.start) || !Number.isFinite(range.end)) continue;
+    if (best === null || range.end - range.start > best.end - best.start)
+      best = range;
+  }
+  return best;
 }
 
 /**

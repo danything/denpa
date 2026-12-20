@@ -74,22 +74,40 @@ describe("thumbnailPlace (元の TS の時刻で決める)", () => {
   const position = config.thumbnailPosition;
 
   test("CM 無し: 先頭を捨てた所から数える", () => {
-    expect(thumbnailPlace(1800, { skip: 0.93, content: null })).toEqual({
+    expect(thumbnailPlace(1800, { skip: 0.93, content: [] })).toEqual({
       at: 0.93 + position,
     });
     // 短い番組は尺の 1/3
-    expect(thumbnailPlace(60, { skip: 0.5, content: null })).toEqual({
+    expect(thumbnailPlace(60, { skip: 0.5, content: [] })).toEqual({
       at: 20.5,
     });
     // 元の TS を渡さない (エンコードしない録画) なら動画の先頭から
     expect(thumbnailPlace(1800)).toEqual({ at: position });
   });
 
-  test("CM がある: 本編の最初の区間の先頭から測り、区間の終わりまで読む", () => {
+  test("CM がある: 本編のいちばん長い区間の先頭から測り、区間の終わりまで読む", () => {
+    // 最初の区間 (アバンと OP) より、CM 明けの長い区間から取る
     expect(
       thumbnailPlace(1800, {
         skip: 0.93,
-        content: { start: 95.5, end: 700 },
+        content: [
+          { start: 5, end: 160 },
+          { start: 250, end: 900 },
+          { start: 990, end: 1700 },
+        ],
+      }),
+    ).toEqual({
+      at: 990 + position,
+      limit: 1700 - 990 - position,
+    });
+    // 長さが同じなら前の区間
+    expect(
+      thumbnailPlace(1800, {
+        skip: 0.93,
+        content: [
+          { start: 95.5, end: 700 },
+          { start: 800, end: 1404.5 },
+        ],
       }),
     ).toEqual({
       at: 95.5 + position,
@@ -99,11 +117,29 @@ describe("thumbnailPlace (元の TS の時刻で決める)", () => {
     expect(
       thumbnailPlace(1800, {
         skip: 0.93,
-        content: { start: 100, end: 140 },
+        content: [{ start: 100, end: 140 }],
       }),
     ).toEqual({
       at: 120,
       limit: 20,
     });
+  });
+
+  test("時刻が数でない区間は外す。全部外れたら CM 無しと同じ", () => {
+    expect(
+      thumbnailPlace(1800, {
+        skip: 0.93,
+        content: [
+          { start: Number.NaN, end: 1700 },
+          { start: 100, end: 140 },
+        ],
+      }),
+    ).toEqual({ at: 120, limit: 20 });
+    expect(
+      thumbnailPlace(1800, {
+        skip: 0.93,
+        content: [{ start: 0, end: Number.POSITIVE_INFINITY }],
+      }),
+    ).toEqual({ at: 0.93 + position });
   });
 });
