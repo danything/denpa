@@ -19,24 +19,24 @@
 
 import { ascii, joinBytes } from "@danything/arib/bytes";
 
-import { NON_SYNC } from "./fmp4";
+import {
+  NON_SYNC,
+  TFHD_BASE_OFFSET,
+  TFHD_DESCRIPTION,
+  TFHD_DURATION,
+  TFHD_SIZE,
+  TRUN_CTO,
+  TRUN_DATA_OFFSET,
+  TRUN_DURATION,
+  TRUN_FIRST_FLAGS,
+  TRUN_FLAGS,
+  TRUN_SIZE,
+} from "./fmp4";
 import { type NalCodec, startable } from "./random-access";
 
 /** sample_flags の sample_depends_on (2 ビット) */
 const DEPENDS_MASK = 0x03000000;
 const DEPENDS_YES = 0x01000000;
-
-const TRUN_DATA_OFFSET = 0x01;
-const TRUN_FIRST_FLAGS = 0x04;
-const TRUN_DURATION = 0x100;
-const TRUN_SIZE = 0x200;
-const TRUN_FLAGS = 0x400;
-const TRUN_CTO = 0x800;
-
-const TFHD_BASE_OFFSET = 0x01;
-const TFHD_DESCRIPTION = 0x02;
-const TFHD_DURATION = 0x08;
-const TFHD_SIZE = 0x10;
 
 function boxType(bytes: Uint8Array, at: number): string {
   return ascii(bytes, at + 4, 4);

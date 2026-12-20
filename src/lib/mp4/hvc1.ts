@@ -16,7 +16,23 @@
 
 import { concatBytes, u32 } from "@danything/arib/bytes";
 
-import { boxes, Fmp4Splitter, type Fmp4Track, readInit } from "../ts/fmp4";
+import {
+  boxes,
+  Fmp4Splitter,
+  type Fmp4Track,
+  readInit,
+  TFHD_BASE_IS_MOOF,
+  TFHD_BASE_OFFSET,
+  TFHD_DESCRIPTION,
+  TFHD_DURATION,
+  TFHD_SIZE,
+  TRUN_CTO,
+  TRUN_DATA_OFFSET,
+  TRUN_DURATION,
+  TRUN_FIRST_FLAGS,
+  TRUN_FLAGS,
+  TRUN_SIZE,
+} from "../ts/fmp4";
 import { be32, box, type Fmp4Segment, fullBox } from "./fmp4";
 import {
   hvcC,
@@ -30,20 +46,6 @@ import {
   sampleData,
   sampleNals,
 } from "./hevc";
-
-/** tfhd の印 */
-const TFHD_BASE_OFFSET = 0x01;
-const TFHD_DESCRIPTION = 0x02;
-const TFHD_DURATION = 0x08;
-const TFHD_SIZE = 0x10;
-const TFHD_BASE_IS_MOOF = 0x020000;
-/** trun の印 */
-const TRUN_DATA_OFFSET = 0x01;
-const TRUN_FIRST_FLAGS = 0x04;
-const TRUN_DURATION = 0x100;
-const TRUN_SIZE = 0x200;
-const TRUN_FLAGS = 0x400;
-const TRUN_CTO = 0x800;
 
 /** `data` に並ぶボックスのうち `path` を辿った先の中身を `edit` で置き換え、包むボックスの大きさを書き直す */
 function editPath(

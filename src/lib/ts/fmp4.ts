@@ -433,6 +433,21 @@ function audioSpecificConfig(esds: Uint8Array): Uint8Array<ArrayBuffer> | null {
 /** sample_flags の `sample_is_non_sync_sample` (ISO/IEC 14496-12 §8.8.3.1) */
 export const NON_SYNC = 0x10000;
 
+/** tfhd の印 (§8.8.7.1) */
+export const TFHD_BASE_OFFSET = 0x01;
+export const TFHD_DESCRIPTION = 0x02;
+export const TFHD_DURATION = 0x08;
+export const TFHD_SIZE = 0x10;
+export const TFHD_SAMPLE_FLAGS = 0x20;
+export const TFHD_BASE_IS_MOOF = 0x020000;
+/** trun の印 (§8.8.8.1) */
+export const TRUN_DATA_OFFSET = 0x01;
+export const TRUN_FIRST_FLAGS = 0x04;
+export const TRUN_DURATION = 0x100;
+export const TRUN_SIZE = 0x200;
+export const TRUN_FLAGS = 0x400;
+export const TRUN_CTO = 0x800;
+
 /**
  * メディアセグメント (`moof` + `mdat`。間に別のボックスが挟まってもよい) を読む。**知らないトラックのコマは捨てる。**
  * 壊れていたら、そこまでに読めたぶんを返す
@@ -470,11 +485,14 @@ function readTraf(
     at += 4;
     return h.getUint32(at - 4);
   };
-  if (flags & 0x01) at += 8; // base-data-offset (扱わない。上の説明)
-  if (flags & 0x02) at += 4; // sample-description-index
-  const duration0 = field((flags & 0x08) !== 0, track.defaults.duration);
-  const size0 = field((flags & 0x10) !== 0, track.defaults.size);
-  const flags0 = field((flags & 0x20) !== 0, track.defaults.flags);
+  if (flags & TFHD_BASE_OFFSET) at += 8; // base-data-offset (扱わない。上の説明)
+  if (flags & TFHD_DESCRIPTION) at += 4; // sample-description-index
+  const duration0 = field(
+    (flags & TFHD_DURATION) !== 0,
+    track.defaults.duration,
+  );
+  const size0 = field((flags & TFHD_SIZE) !== 0, track.defaults.size);
+  const flags0 = field((flags & TFHD_SAMPLE_FLAGS) !== 0, track.defaults.flags);
 
   const tfdt = child(traf, "tfdt");
   let dts = 0;
@@ -493,18 +511,20 @@ function readTraf(
     const count = r.getUint32(4);
     let p = 8;
     let offset = 0;
-    if (tflags & 0x01) {
+    if (tflags & TRUN_DATA_OFFSET) {
       offset = r.getInt32(p);
       p += 4;
     }
     let first: number | null = null;
-    if (tflags & 0x04) {
+    if (tflags & TRUN_FIRST_FLAGS) {
       first = r.getUint32(p);
       p += 4;
     }
     // 1 コマぶんの並び (長さ・大きさ・印・合成時刻のずれのうち、書いてあるもの)
     const each =
-      [0x100, 0x200, 0x400, 0x800].filter((bit) => tflags & bit).length * 4;
+      [TRUN_DURATION, TRUN_SIZE, TRUN_FLAGS, TRUN_CTO].filter(
+        (bit) => tflags & bit,
+      ).length * 4;
     if (p + each * count > body.length) return false;
     /** 1 コマぶんの並びから次の 4 バイトを読む。バージョン 1 の合成時刻のずれは符号あり (B フレームで負になる) */
     const next = (signed = false): number => {
@@ -515,11 +535,11 @@ function readTraf(
     // data_offset の無い trun (前の trun の続き) は、denpa の ffmpeg は出さない (いつも付ける) ので扱わない
     let position = origin + offset;
     for (let i = 0; i < count; i++) {
-      const duration = tflags & 0x100 ? next() : duration0;
-      const size = tflags & 0x200 ? next() : size0;
+      const duration = tflags & TRUN_DURATION ? next() : duration0;
+      const size = tflags & TRUN_SIZE ? next() : size0;
       const fallback = i === 0 && first !== null ? first : flags0;
-      const sampleFlags = tflags & 0x400 ? next() : fallback;
-      const shift = tflags & 0x800 ? next(body[0] !== 0) : 0;
+      const sampleFlags = tflags & TRUN_FLAGS ? next() : fallback;
+      const shift = tflags & TRUN_CTO ? next(body[0] !== 0) : 0;
       if (position < 0 || position + size > data.length) return false;
       out.push({
         track: track.id,

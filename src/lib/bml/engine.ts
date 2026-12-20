@@ -1,5 +1,5 @@
 /**
- * データ放送のエンジン。**web-bml を置き換える自前の実装** (Svelte から切り離してある)。
+ * データ放送のエンジン (Svelte から切り離してある)。
  *
  *     const bml = createBml({ root, fonts, ip, store, onVideoRect, onVisible, onReceiving });
  *     bml.feed(message);        // サーバの ResponseMessage をそのまま
