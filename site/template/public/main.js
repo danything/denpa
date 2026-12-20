@@ -10,8 +10,8 @@ export default {
       a.href = `https://github.com/danything/denpa/blob/main/${new URL(href, location.href).href.slice(root.length)}`;
     }
 
-    // Amazon のリンクの rel は site/postbuild.sh が HTML に書き込むが、DocFX が外へのリンクの rel を
-    // "noopener noreferrer nofollow" に書き換えるので、書き換わったら sponsored を足し直す
+    // Amazon のリンクの rel は site/postbuild.sh が HTML に書き込む。docfx.min.js は start() を呼んだあと、
+    // 外へのリンクの rel を "noopener noreferrer nofollow" に書き換えるので、書き換わるたびに sponsored を足し直す
     const amazon = document.querySelectorAll(
       'article a[href^="https://www.amazon.co.jp/"]',
     );
@@ -24,6 +24,7 @@ export default {
     amazon.forEach((a) =>
       new MutationObserver(sponsor).observe(a, { attributeFilter: ["rel"] }),
     );
+    sponsor();
 
     const box = Object.assign(document.createElement("div"), {
       style: "margin-bottom: 1rem",
@@ -38,6 +39,7 @@ export default {
     });
     js.onload = () =>
       new window.PagefindUI({
+        baseUrl: new URL(root).pathname,
         element: box,
         showSubResults: true,
         showImages: false,

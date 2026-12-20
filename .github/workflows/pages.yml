@@ -51,9 +51,15 @@ jobs:
         run: dotnet tool install -g docfx --version "$DOCFX_VERSION"
 
       # docs から docs の外 (../src など) へのリンクは InvalidFileLink の警告になる。
-      # サイトでは site/template/public/main.js が GitHub に向ける
+      # サイトでは site/template/public/main.js が GitHub に向けるので通す。
+      # docs と README の中どうしのリンク切れ (ファイルと見出し) は落とす
       - name: Build
-        run: docfx site/docfx.json
+        run: |
+          docfx site/docfx.json | tee "$RUNNER_TEMP/docfx.log"
+          if grep -E 'InvalidBookmark|InvalidFileLink: Invalid file link:\(~/\.\./(docs/|README\.md)' "$RUNNER_TEMP/docfx.log"; then
+            echo "::error::docs と README の中のリンクが切れています"
+            exit 1
+          fi
 
       # Amazon のリンクの rel、前のサイトの URL (/denpa/<名前>/) の転送、sitemap-index.xml (site/postbuild.sh)
       - name: Post-process
