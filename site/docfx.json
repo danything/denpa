@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/docfx/main/schemas/docfx.schema.json",
+  "build": {
+    "content": [
+      { "src": "..", "files": ["README.md", "docs/*.md"] },
+      { "files": ["toc.yml", "docs/toc.yml"] }
+    ],
+    "resource": [
+      { "src": "..", "files": ["docs/images/**"] },
+      { "files": ["logo.svg", "favicon.svg", "google18935a10e4dde734.html"] }
+    ],
+    "output": "_site",
+    "template": ["default", "modern", "template"],
+    "sitemap": { "baseUrl": "https://danything.github.io/denpa/" },
+    "globalMetadata": {
+      "_appName": "denpa",
+      "_appTitle": "denpa",
+      "_appLogoPath": "logo.svg",
+      "_appFaviconPath": "favicon.svg",
+      "_lang": "ja",
+      "_appFooter": "Amazon のアソシエイトとして、denpa は適格販売により収入を得ています。",
+      "_enableSearch": false
+    }
+  }
+}

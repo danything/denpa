@@ -51,6 +51,14 @@
         "# renovate: datasource=(?<datasource>[a-z-]+?) depName=(?<depName>\\S+?)\\s+java-version: \"(?<currentValue>\\d+)\""
       ],
       "extractVersionTemplate": "^(?<version>\\d+)"
+    },
+    {
+      "description": "文書サイトを組む DocFX と Pagefind (.github/workflows/pages.yml の `# renovate:` 付きの env)",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/pages\\.yml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[a-z-]+?) depName=(?<depName>\\S+?)\\s+[A-Z0-9_]+: (?<currentValue>\\S+)"
+      ]
     }
   ],
   "packageRules": [

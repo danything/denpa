@@ -6,7 +6,7 @@ ignorePatterns = [
   # drizzle-kit が出すもの
   "drizzle/",
   # Search Console の確認用 (Google が決めた中身のまま)
-  "site/public/",
+  "site/google*.html",
   # 区点と突き合わせる表
   "packages/arib/src/b24-tables.ts",
   # SOPS が書き直す

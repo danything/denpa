@@ -1,7 +1,7 @@
 name: Pages
 
 # 文書サイト (https://danything.github.io/denpa/) を組んで出す。中身は docs/ と README.md で、
-# site/ (Astro + Starlight) が取り込んで組む (site/scripts/import-docs.ts)。
+# DocFX が site/docfx.json のとおりに組み、Pagefind が検索の索引を作る。
 # PR では組むのとアクセシビリティの検査 (axe) だけ。出すのは main に入ったときだけ。
 # 必須のチェックにはしない (docs の PR を止めない。壊れていたら main で気づいて直す)
 on:
@@ -12,66 +12,81 @@ on:
       - "README.md"
       - "site/**"
       - ".github/workflows/pages.yml"
-      - ".github/actions/setup-bun/**"
   pull_request:
     paths:
       - "docs/**"
       - "README.md"
       - "site/**"
       - ".github/workflows/pages.yml"
-      - ".github/actions/setup-bun/**"
   workflow_dispatch: {}
 
 permissions:
   contents: read
 
+env:
+  # renovate: datasource=nuget depName=docfx
+  DOCFX_VERSION: 2.82.0
+  # renovate: datasource=npm depName=pagefind
+  PAGEFIND_VERSION: 1.6.0
+  # renovate: datasource=npm depName=playwright
+  PLAYWRIGHT_VERSION: 1.66.1
+  # renovate: datasource=npm depName=@axe-core/playwright
+  AXE_VERSION: 4.14.1
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: site
     steps:
-      # 最終更新日は `git log` で docs ごとに読むので、履歴を全部取る
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          fetch-depth: 0
+          dotnet-version: "11.0.101"
 
-      - name: Set up bun
-        uses: ./.github/actions/setup-bun
-
-      # astro は Node で動く。ランナーの既定の Node は古いことがあるので、バージョンを決めて入れる
+      # Pagefind は npx で動かす。ランナーの既定の Node は古いことがあるので、バージョンを決めて入れる
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.1
 
-      # site/ は本体と別に package.json と bun.lock を持つ。本体の依存は入れない
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
+      - name: Install DocFX
+        run: dotnet tool install -g docfx --version "$DOCFX_VERSION"
 
-      # prebuild で docs と README を取り込んでから組む。
-      # GOOGLE_SITE_VERIFICATION は Search Console の確認用 (Actions の変数。無ければ出さない)。
-      # GITHUB_TOKEN はトップの構造化データに最新のバージョンを入れるのに使う (取れなければバージョンを省く)
+      # docs から docs の外 (../src など) へのリンクは InvalidFileLink の警告になる。
+      # site/postbuild.sh が GitHub に向けるので通す。bash にして pipefail を効かせ、docfx の失敗も落とす。
+      # docs と README の中どうしのリンク切れ (ファイルと見出し) は落とす
       - name: Build
-        run: bun run build
-        env:
-          GOOGLE_SITE_VERIFICATION: ${{ vars.GOOGLE_SITE_VERIFICATION }}
-          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          docfx site/docfx.json | tee "$RUNNER_TEMP/docfx.log"
+          if grep -E 'InvalidBookmark|InvalidFileLink: Invalid file link:\(~/\.\./(docs/|README\.md)' "$RUNNER_TEMP/docfx.log"; then
+            echo "::error::docs と README の中のリンクが切れています"
+            exit 1
+          fi
 
-      # WCAG 2.1 A/AA の serious・critical で落とす (site/tests/a11y.spec.ts)
-      - name: Install Chromium
-        run: bunx playwright install --with-deps chromium
+      # docs の外へのリンク、Amazon のリンクの rel、トップと前のサイトの URL の転送、sitemap-index.xml (site/postbuild.sh)
+      - name: Post-process
+        run: site/postbuild.sh
 
+      # npm の pagefind は日本語の分かち書きができる extended のバイナリを使う
+      - name: Search index (Pagefind)
+        run: npx -y "pagefind@$PAGEFIND_VERSION" --site site/_site --root-selector article
+
+      # WCAG 2.1 A/AA の serious・critical で落とす (site/a11y.mjs)。Playwright と axe はリポジトリの依存に入れず、別の場所に入れる
       - name: Accessibility check (axe)
-        run: bun run test:a11y
+        run: |
+          npm i --prefix "$RUNNER_TEMP/a11y" "playwright@$PLAYWRIGHT_VERSION" "@axe-core/playwright@$AXE_VERSION"
+          "$RUNNER_TEMP/a11y/node_modules/.bin/playwright" install --with-deps chromium
+          cp site/a11y.mjs "$RUNNER_TEMP/a11y/"
+          node "$RUNNER_TEMP/a11y/a11y.mjs" site/_site
 
       - name: Upload Pages artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: site/dist
+          path: site/_site
 
   deploy:
     if: github.event_name != 'pull_request'
