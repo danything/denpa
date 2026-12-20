@@ -207,7 +207,7 @@ test("H.265 が低電力のエンコーダでも通れば、録画とライブ�
   }
 });
 
-test("低電力でデコードから GPU に通せなければ、H.265 は低電力をやめて指定なしで試し直す", async () => {
+test("低電力でデコードから GPU に通せなければ、デコードから GPU のライブだけ指定なしにし、録画は低電力のまま", async () => {
   // 低電力でデコードから GPU に通す試しだけが落ちる
   answer = (argv) =>
     argv.includes("-hwaccel") && argv.includes("-low_power") ? 1 : i965(argv);
@@ -217,11 +217,15 @@ test("低電力でデコードから GPU に通せなければ、H.265 は低電
   try {
     const { devices } = await probe();
     const device = devices[0]!;
-    expect(device.lowPower).toEqual([]);
+    expect(device.lowPower).toEqual(["hevc"]);
+    expect(device.fullPlain).toEqual(["hevc"]);
     expect(device.full).toEqual(["hevc", "h264"]);
     const way = hwChain("hevc", 0, devices)[0]!;
-    expect(way.lowPower).toBeUndefined();
-    expect(hwArgs(way, "hevc").encoder).not.toContain("-low_power");
+    expect(way.lowPower).toBe(true);
+    expect(hwArgs(way, "hevc").encoder).toContain("-low_power");
+    const live = liveHw("hevc", 0, devices)!;
+    expect(live.full).toBe(true);
+    expect(liveHwArgs(live, "hevc").encoder).not.toContain("-low_power");
     expect(
       calls
         .filter(

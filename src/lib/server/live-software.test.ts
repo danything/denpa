@@ -158,6 +158,7 @@ describe("ソフトウェアで流せるか (softwareFits)", () => {
       qsvSystem: [],
       bDepth1: [],
       lowPower: [],
+      fullPlain: [],
       full: ["hevc", "h264"],
     };
     // H.265 は GPU に載るので、ソフトウェアの x265 としては並べない

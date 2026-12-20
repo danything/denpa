@@ -30,6 +30,7 @@ describe("サーバの機材", () => {
       qsvSystem: [],
       bDepth1: [],
       lowPower: [],
+      fullPlain: [],
       full: [],
     };
     expect(gpuText({ probed: true, devices: [device], message: "" })).toBe(
