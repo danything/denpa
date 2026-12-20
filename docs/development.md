@@ -124,8 +124,8 @@ TypeScript だけの PR では、Test denpa の最初のジョブの開始から
 
 **組の数は、同時に動くランナーの数で決まります。** GitHub のランナーは、無料のプランではアカウントの workflow を全部合わせて
 同時に 20 台までです ([GitHub の上限](https://docs.github.com/en/actions/reference/limits))。TypeScript だけの PR では、
-E2E のほかに test.yml の Linux のジョブが 8、CodeQL と claude-review が 5 あります。組を増やすと、その分だけ空きを待つジョブが増えます。
-全部のジョブを足すと 2,200 ランナー秒ほどで、20 台で割った 110 秒ほどが全体の時間の下限です。
+E2E のほかに test.yml の Linux のジョブが 8、claude-review が 1 あります。組を増やすと、その分だけ空きを待つジョブが増えます。
+全部のジョブを足すと 2,000 ランナー秒ほどで、20 台で割った 100 秒ほどが全体の時間の下限です。
 E2E の組は準備と片付けに 30 秒ほどかかるので、組を増やしても下限は下がりません。
 
 - **1 本のスペックは 80 秒以下にします。** 組の時間の下限は、いちばん長いファイル 1 本の時間です。80 秒を超えたら、確かめる中身はそのままで、describe やテストの切れ目で
@@ -177,8 +177,7 @@ Linux の WebKit は H.264 の fMP4 を再生できないので、iPhone の Saf
 PR で飛ばしたものが main で赤くなったら、見て直します。
 
 main は ruleset の必須チェックで守ってあります。`check`・`unit`・`agent`・`agent-conformance`・`agent-asicen-mock`・`install-linux`・`talos`・
-`agent-windows`・`agent-windows-install`・`agent-macos`・`e2e (1)`〜`(14)`・`claude-review` と、CodeQL の
-`codeql / Analyze (actions・c-cpp・csharp・javascript-typescript)` です。確かめるには `gh api repos/danything/denpa/rules/branches/main`。
+`agent-windows`・`agent-windows-install`・`agent-macos`・`e2e (1)`〜`(14)`・`claude-review` です。確かめるには `gh api repos/danything/denpa/rules/branches/main`。
 
 ### 中身を回すジョブを決める
 
@@ -197,8 +196,6 @@ main は ruleset の必須チェックで守ってあります。`check`・`unit
 - test.yml・ci-changes.sh・`.github/actions/` (いくつもの workflow が使う composite action)・global.json を触ったときは全部回します。bundle を回すときは windows・macos・android も回します (配布物を確かめるジョブがそちらで組んだエージェントを使い、Android の APK にも同じ denpa 本体を入れる)
 - 回したか飛ばしたかは `changes` ジョブの Summary に出ます。`changes` が落ちたときも、必須チェックのジョブは回します
 - e2e だけはジョブを走らせ、`changes` を待たずにそれぞれのジョブの最初の段で決めて、中身の段を飛ばします。E2E がいちばん長いので、始まりを遅らせないためです
-- CodeQL の C# の解析は、PR が `agent/`・`tray/`・C# のファイル・global.json・codeql.yml を触っていなければ飛ばします (codeql.yml の `language-paths`。中身は 5ym/repo-config の共有の workflow)。
-  matrix の 1 つだけはジョブの `if` で飛ばせないので、ジョブは走らせて解析の段を飛ばします。main への push と週 1 回の実行では全部解析します
 - `check`・`unit`・`agent`・`agent-conformance`・`agent-asicen-mock`・`install-linux`・`talos` はいつも回します。どれも ubuntu のランナーで 1 分ほどです。
   `changes` の後に始めるのは、ランナーの同時に動く数 (20 台) を超えたときに E2E が先にランナーを取るためです ([並べて流す](#並べて流す))。
   単体テストは `--parallel=2` で 2 つのプロセスに分けて流します (3 つ以上にすると、時間を測るテストが CPU の取り合いで落ちる)
