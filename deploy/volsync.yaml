@@ -48,7 +48,9 @@ metadata:
 spec:
   sourcePVC: denpa-encoded
   trigger:
-    schedule: "15 19 * * *"
+    # 録画は GB 単位で楽天の 5G の上りでは数時間かかるので、ほかの PVC (18:00〜19:55 UTC) の後に 1 本だけで走らせる
+    # (danything/gitops の deploy/volsync/application.yaml)
+    schedule: "0 20 * * *"
   restic:
     repository: volsync-denpa-encoded
     copyMethod: Snapshot
