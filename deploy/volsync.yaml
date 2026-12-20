@@ -45,7 +45,7 @@ metadata:
     # gitops の月次の復元チェック (deploy/backup/restore-check.yaml) で取り出さず、restic check の 1% だけにする。
     # 録画は大きく、中身は ffmpeg の出力で開いて見るものが無い
     backup.doany.io/restore-check: check-only
-    # 週 1 回にしているあいだ、gitops の日次の通知 (deploy/backup/notify.yaml) が 26 時間でなく 7 日 + 余裕で見る。毎日に戻したら消す
+    # 週 1 回のあいだ、gitops の日次の通知 (deploy/backup/notify.yaml) の経過時間の上限を 26 時間でなく 7 日 + 余裕 (200 時間) にする。毎日に戻したら消す
     backup.doany.io/max-age-hours: "200"
 spec:
   sourcePVC: denpa-encoded
