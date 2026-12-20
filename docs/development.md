@@ -66,9 +66,10 @@ PR を出して自分でマージします。急ぐときは Actions から手�
 Pagefind で検索の索引を作ったものです。main に入ると Actions の **Pages** (`.github/workflows/pages.yml`) が組んで出します。
 docs と README の中どうしのリンク (ファイルと見出し) が切れていると、PR の Pages の build が失敗します。
 設定は `site/` にあります。左の一覧は `site/docs/toc.yml` で、docs を足したらここにも足します。
-`site/template/public/main.js` は検索欄を置き、docs の外 (`../src` など) へのリンクを GitHub に向けます。
-docfx のあとに `site/postbuild.sh` が、Amazon のリンクに `rel="sponsored nofollow"` を書き込み、前のサイトの URL (`/denpa/<名前>/`) に
-今の文書へ転送するページを作ります。DocFX は外へのリンクの rel を画面で書き換えるので、main.js が `sponsored` を足し直します。
+`site/template/public/main.js` は検索欄を置きます。
+docfx のあとに `site/postbuild.sh` が、docs の外 (`../src` など) へのリンクを GitHub に向け、Amazon のリンクに
+`rel="sponsored nofollow"` を書き込み、トップ (`/denpa/`) と前のサイトの URL (`/denpa/<名前>/`) に転送するページを作ります。
+DocFX は外へのリンクの rel を画面で書き換えるので、main.js が `sponsored` を足し直します。
 
 手元ではコンテナの中で組みます。`site/_site` に書き出し、公開先と同じ `/denpa/` の下で配って `http://localhost:8000/denpa/` で開けます。
 

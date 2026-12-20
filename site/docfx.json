@@ -3,7 +3,7 @@
   "build": {
     "content": [
       { "src": "..", "files": ["README.md", "docs/*.md"] },
-      { "files": ["index.md", "toc.yml", "docs/toc.yml"] }
+      { "files": ["toc.yml", "docs/toc.yml"] }
     ],
     "resource": [
       { "src": "..", "files": ["docs/images/**"] },

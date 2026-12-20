@@ -1,15 +1,8 @@
 // modern テンプレートが読む設定 (https://dotnet.github.io/docfx/docs/template.html)。
-// サイトに無いファイル (../src など) へのリンクを GitHub に向け、Amazon のリンクの rel を保ち、
-// Pagefind の検索欄を本文の上に置く
+// Amazon のリンクの rel を保ち、Pagefind の検索欄を本文の上に置く
 export default {
   start() {
     const root = new URL("../", import.meta.url).href;
-    for (const a of document.querySelectorAll("article a[href]")) {
-      const href = a.getAttribute("href");
-      if (/^[a-z]+:|^#|\.html(#|$)|(^|\/)images\//i.test(href)) continue;
-      a.href = `https://github.com/danything/denpa/blob/main/${new URL(href, location.href).href.slice(root.length)}`;
-    }
-
     // Amazon のリンクの rel は site/postbuild.sh が HTML に書き込む。docfx.min.js は start() を呼んだあと、
     // 外へのリンクの rel を "noopener noreferrer nofollow" に書き換えるので、書き換わるたびに sponsored を足し直す
     const amazon = document.querySelectorAll(
