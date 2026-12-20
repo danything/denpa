@@ -182,8 +182,8 @@ test("H.265 が低電力のエンコーダでも通れば、録画とライブ�
             argv.includes(`${codec}_vaapi`) && !argv.includes("-hwaccel"),
         )
         .map((argv) => argv.includes("-low_power"));
-    // 指定なし (段を下げたライブが使う) を先に試し、通ったら低電力でも試す
-    expect(trials("hevc")).toEqual([false, true]);
+    // 指定なしを先に試し、通ったら低電力で録画 (CQP) とライブの段 (VBR) を試す
+    expect(trials("hevc")).toEqual([false, true, true]);
     expect(trials("h264")).toEqual([false]);
     const way = hwChain("hevc", 0, devices)[0]!;
     expect(way.lowPower).toBe(true);
@@ -197,13 +197,41 @@ test("H.265 が低電力のエンコーダでも通れば、録画とライブ�
       (argv) => argv.includes("-hwaccel") && argv.includes("hevc_vaapi"),
     );
     expect(full?.join(" ")).toContain("-low_power 1");
-    // ビットレートで指定する段 (VBR) には付けない
+    // 段を下げたライブ (VBR) も低電力
     expect(
       liveHwArgs({ way, full: true }, "hevc", { height: 720, bps: 3_000_000 })
         .encoder,
-    ).not.toContain("-low_power");
+    ).toContain("-low_power");
   } finally {
     lowPowerOk = false;
+  }
+});
+
+test("低電力でデコードから GPU に通せなければ、H.265 は低電力をやめて指定なしで試し直す", async () => {
+  // 低電力でデコードから GPU に通す試しだけが落ちる
+  answer = (argv) =>
+    argv.includes("-hwaccel") && argv.includes("-low_power") ? 1 : i965(argv);
+  lowPowerOk = true;
+  calls.length = 0;
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { devices } = await probe();
+    const device = devices[0]!;
+    expect(device.lowPower).toEqual([]);
+    expect(device.full).toEqual(["hevc", "h264"]);
+    const way = hwChain("hevc", 0, devices)[0]!;
+    expect(way.lowPower).toBeUndefined();
+    expect(hwArgs(way, "hevc").encoder).not.toContain("-low_power");
+    expect(
+      calls
+        .filter(
+          (argv) => argv.includes("-hwaccel") && argv.includes("hevc_vaapi"),
+        )
+        .map((argv) => argv.includes("-low_power")),
+    ).toEqual([true, false]);
+  } finally {
+    lowPowerOk = false;
+    warn.mockRestore();
   }
 });
 

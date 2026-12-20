@@ -274,13 +274,17 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * Gen12 の TGL・ADL (N100 など) は、それとシェーダのエンコーダ (PAK + VME。`VAEntrypointEncSlice`) の両方を持ち、
  * FFmpeg は `-low_power` が無いとシェーダのほうを選ぶ (vaapi_encode.c の `vaapi_encode_entrypoints_normal`)。
  * シェーダは GPU の EU を使うので遅く、N100 では動きの多い放送の H.265 が実時間の 0.74 倍だった。低電力なら 2.06 倍で、
- * qp 24 の XPSNR と大きさはどちらもほぼ同じ (#3820)。H.265 は指定なしの試しのエンコードが通ったら低電力でも試し、通れば CQP のエンコードに低電力を使う (`probeLinux`)。
- * 低電力を持たないドライバ (AMD の Mesa・ICL より前の Intel) は低電力の試しが落ちて、指定なしで今までどおり動く。
- * MTL 以降の Intel は 2 つが 1 つの入口 (中身は低電力) にまとまっているので、同じく指定なしで動くはず (実機では確かめていない)。
+ * qp 24 の XPSNR と大きさはどちらもほぼ同じ (#3820)。
+ *
+ * **H.265 は、指定なしの試しのエンコードが通ったら低電力でも試し、通れば録画もライブも全部低電力でエンコードする。**
+ * 低電力では録画の CQP とライブの段を下げた VBR の両方を試す (`lowPowerWorks`)。デコードから GPU に通す
+ * ライブの試し (`probeFull`) が低電力で落ちたら、そのコーデックは低電力をやめて指定なしで試し直す。
+ * どの経路も、使う指定で一度は試してある。低電力を持たないドライバ (AMD の Mesa・ICL より前の Intel) は
+ * 低電力の試しが落ちて、指定なしで今までどおり動く。MTL 以降の Intel は 2 つが 1 つの入口 (中身は低電力) に
+ * まとまっているので、同じく指定なしで動くはず (実機では確かめていない)。
  *
  * **H.264 には付けない。** N100 の H.264 は指定なしで実時間の 2 倍出ていて、ICL より前の Intel の低電力の H.264 は
- * B フレームを使えないことがあり、測っていない。**ビットレートで指定するライブの段 (VBR) にも付けない** (`liveHwArgs`)。
- * 低電力の試しは CQP だけで、低電力の VBR が通るかは分からない。段を下げたライブは指定なし (N100 ならシェーダ) で動かす。映像が小さいので間に合うと見ているが、測っていない
+ * B フレームを使えないことがあり、測っていない
  *
  * ## ICQ を持たないドライバの AV1 は CQP で指定する
  *
@@ -1092,8 +1096,7 @@ export function liveHwArgs(
   // 録画の遅くても小さくする指定 (`VAAPI_SLOW`) は足さない
   const encoder = [
     `${codec}_vaapi`,
-    // 低電力は CQP でしか試していないので、ビットレートで指定する段 (VBR) には付けない
-    ...(cap === null ? lowPower(way) : []),
+    ...lowPower(way),
     ...(cap === null
       ? vaapiQuality(way, codec, LIVE_QP)
       : ["-rc_mode", "VBR", "-b:v", String(bps), "-maxrate:v", String(bps)]),
@@ -1639,6 +1642,33 @@ async function tryOn(
   return true;
 }
 
+/**
+ * **低電力のエンコーダで、録画の指定 (CQP) とライブの段を下げた指定 (VBR) の両方が通るか** (`HwDevice.lowPower`)。
+ * 低電力を使うと決めたら、録画もライブもどの段も低電力でエンコードするので、両方を確かめる。
+ * 持たないドライバ (AMD・ICL より前の Intel) では落ちるのが決まっているので、ログに出さない
+ */
+async function lowPowerWorks(path: string, codec: HwCodec): Promise<boolean> {
+  const way: HwWay = { device: path, kind: "vaapi", lowPower: true };
+  if ((await tryWayFor(way, codec, true)) !== "ok") return false;
+  const live = liveHwArgs({ way, full: false }, codec, LOW_POWER_RUNG);
+  const vbr = await trial(
+    [
+      ...live.input,
+      ...PROBE_SOURCE,
+      "-vf",
+      live.filter.join(","),
+      "-c:v",
+      ...live.encoder,
+    ],
+    `${live.encoder[0]} (${path}、-low_power 1、VBR)`,
+    true,
+  );
+  return vbr === "ok";
+}
+
+/** 低電力の VBR を試す段 (`lowPowerWorks`)。通るかを見るだけなので値は何でもよい */
+const LOW_POWER_RUNG: RungCap = { height: 720, bps: 3_000_000 };
+
 async function probeLinux(): Promise<HwDevice[]> {
   const devices: HwDevice[] = [];
   for (const path of findDevices()) {
@@ -1648,19 +1678,8 @@ async function probeLinux(): Promise<HwDevice[]> {
       const first = await tryWayFor({ device: path, kind: "vaapi" }, codec);
       if (first === "ok") {
         device.vaapi.push(codec);
-        /*
-         * H.265 は低電力のエンコーダでも試し、通れば録画とライブの CQP はそちらを使う (`hwArgs` の説明)。
-         * 持たないドライバ (AMD・ICL より前の Intel) は落ちるので、ログに出さない。指定なしも試しておくのは、
-         * ビットレートで指定するライブの段 (VBR) が指定なしでエンコードするため
-         */
-        if (
-          codec === "hevc" &&
-          (await tryWayFor(
-            { device: path, kind: "vaapi", lowPower: true },
-            codec,
-            true,
-          )) === "ok"
-        )
+        // H.265 は低電力のエンコーダでも試し、通ればそちらを使う (`hwArgs` の説明)
+        if (codec === "hevc" && (await lowPowerWorks(path, codec)))
           device.lowPower.push(codec);
         continue;
       }
@@ -1831,21 +1850,30 @@ async function probeFull(devices: HwDevice[]): Promise<void> {
     for (const device of devices) {
       for (const kind of FULL_KINDS) {
         for (const codec of device[kind]) {
+          const full = (way: HwWay) => {
+            const hw = liveHwArgs({ way, full: true }, codec);
+            return tryEncode(
+              [
+                ...hw.input,
+                "-i",
+                sample,
+                "-vf",
+                hw.filter.join(","),
+                "-c:v",
+                ...hw.encoder,
+              ],
+              `${hw.encoder[0]} (${device.path}${wayNote(way)}、デコードから GPU)`,
+            );
+          };
           const way = wayOf(device, kind, codec);
-          const hw = liveHwArgs({ way, full: true }, codec);
-          const ok = await tryEncode(
-            [
-              ...hw.input,
-              "-i",
-              sample,
-              "-vf",
-              hw.filter.join(","),
-              "-c:v",
-              ...hw.encoder,
-            ],
-            `${hw.encoder[0]} (${device.path}、デコードから GPU)`,
-          );
-          if (ok) device.full.push(codec);
+          if (await full(way)) {
+            device.full.push(codec);
+            continue;
+          }
+          // 低電力でデコードから GPU に通せなければ、そのコーデックは録画もライブも低電力をやめて試し直す
+          if (way.lowPower !== true) continue;
+          device.lowPower = device.lowPower.filter((c) => c !== codec);
+          if (await full(wayOf(device, kind, codec))) device.full.push(codec);
         }
       }
     }
