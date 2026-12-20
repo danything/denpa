@@ -20,6 +20,9 @@
       "_lang": "ja",
       "_appFooter": "Amazon のアソシエイトとして、denpa は適格販売により収入を得ています。",
       "_enableSearch": false
+    },
+    "fileMetadata": {
+      "_disableBreadcrumb": { "../README.md": true }
     }
   }
 }
