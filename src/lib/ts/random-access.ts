@@ -17,7 +17,7 @@
 
 import { BitReader } from "@danything/arib/bits";
 
-import { rbsp } from "#lib/mp4/hevc.js";
+import { nalType as hevcNalType, rbsp } from "#lib/mp4/hevc.js";
 export type NalCodec = "h264" | "hevc";
 
 /** NAL の長さを書くバイト数 (avcC の 5 バイト目、hvcC の 22 バイト目の下 2 ビット + 1)。読めなければ null */
@@ -60,7 +60,7 @@ export function avcSliceType(nal: Uint8Array): number | null {
 
 /** NAL の種類 (nal_unit_type) */
 function nalType(codec: NalCodec, nal: Uint8Array): number {
-  return codec === "h264" ? nal[0]! & 0x1f : (nal[0]! >> 1) & 0x3f;
+  return codec === "h264" ? nal[0]! & 0x1f : hevcNalType(nal);
 }
 
 /** コマの中のスライスの NAL を順に返す。長さが壊れていれば、そこまで */

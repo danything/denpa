@@ -8,6 +8,15 @@
 
 import { concatBytes } from "@danything/arib/bytes";
 
+import {
+  TFHD_BASE_IS_MOOF,
+  TRUN_CTO,
+  TRUN_DATA_OFFSET,
+  TRUN_DURATION,
+  TRUN_FLAGS,
+  TRUN_SIZE,
+} from "../ts/fmp4";
+
 const TIMESCALE = 90_000;
 
 /** 映像のトラック (HEVC) */
@@ -263,8 +272,9 @@ export function initSegment(tracks: readonly Mp4Track[]): Uint8Array {
 const KEY_FLAGS = 0x02000000;
 const DEPENDENT_FLAGS = 0x01010000;
 
-/** trun の印: data-offset・duration・size・flags・composition time offset */
-const TRUN_FLAGS = 0x000001 | 0x000100 | 0x000200 | 0x000400 | 0x000800;
+/** trun に書く欄: data-offset・duration・size・flags・composition time offset */
+const TRUN_WRITTEN =
+  TRUN_DATA_OFFSET | TRUN_DURATION | TRUN_SIZE | TRUN_FLAGS | TRUN_CTO;
 
 function moof(
   sequence: number,
@@ -276,7 +286,7 @@ function moof(
   const trun = fullBox(
     "trun",
     1, // composition time offset を符号つきで書く
-    TRUN_FLAGS,
+    TRUN_WRITTEN,
     be32(samples.length),
     be32(dataOffset),
     samples.flatMap((s) => [
@@ -291,7 +301,7 @@ function moof(
     fullBox("mfhd", 0, 0, be32(sequence)),
     box(
       "traf",
-      fullBox("tfhd", 0, 0x020000, be32(trackId)), // default-base-is-moof
+      fullBox("tfhd", 0, TFHD_BASE_IS_MOOF, be32(trackId)),
       fullBox("tfdt", 1, 0, be64(decodeTime)),
       trun,
     ),
