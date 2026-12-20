@@ -38,7 +38,7 @@ test.describe("GPU で H.265 をエンコードする", () => {
     writeFileSync(`${stack.hwDir}/renderD128`, "1");
     await page.getByTestId("hw-probe").click();
     await expect(page.getByTestId("hw-device")).toContainText(
-      "VA-API: AV1 / H.265 / H.264",
+      "VA-API: AV1 / H.265 (低電力) / H.264",
     );
     await expect(page.getByTestId("codec-hevc")).toBeVisible();
     // エンコーダに「ソフトウェア」を置かない
