@@ -267,7 +267,8 @@
   {#if playing !== null}
     <div class="player">
       {#if !canvasMode && src !== null}
-        <!-- svelte-ignore a11y_media_has_caption -->
+        <!-- 再生は一覧で録画を選んだ操作から始まるので、音ありの autoplay でよい -->
+        <!-- svelte-ignore a11y_media_has_caption, a11y_autoplay -->
         <video
           bind:this={video}
           {src}
