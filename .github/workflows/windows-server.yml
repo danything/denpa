@@ -19,7 +19,7 @@ name: Windows server bundle
 # バージョンと組み方と gcc が変わるまで使い回す (ffmpeg の configure の引数だけを変えたときに、この 2 つを組み直さないため)。
 #
 # 組むのは呼んだ workflow のコミット (リリースならタグ)。コミットを入力で受けて取り出すことはしない
-# (入力のコミットを取り出したジョブがキャッシュに書けると、main のキャッシュを汚せる。CodeQL の cache poisoning)
+# (入力のコミットを取り出したジョブがキャッシュに書けると、main のキャッシュを汚せる。cache poisoning)
 
 on:
   workflow_call:

@@ -39,7 +39,7 @@ permissions:
 # TypeScript だけの PR では、最初のジョブの開始から最後のジョブの終わりまでが 2 分 20 秒ほどです (10 組だった頃は 4 分 30 秒ほど)。
 #
 # **GitHub のランナーは、アカウントの全部の workflow を合わせて同時に 20 台までです** (無料のプランの上限)。
-# TypeScript だけの PR では、この workflow の Linux のジョブが 22、CodeQL と claude-review が 5 で、上限を超えます。
+# TypeScript だけの PR では、この workflow の Linux のジョブが 22、claude-review が 1 で、上限を超えます。
 # いちばん長い E2E が先にランナーを取るように、E2E と changes のほかは changes の後に始めます (`needs: changes`)。
 # changes は数秒で終わり、後から始めるジョブはどれも E2E より短いので、空いたランナーへ順に入って E2E より先に終わります。
 # changes が落ちても回すよう `!cancelled()` を付けます (if で飛ばした必須チェックは成功として数えられるため)
