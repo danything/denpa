@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/docfx/main/schemas/docfx.schema.json",
+  "build": {
+    "content": [
+      { "src": "..", "files": ["README.md", "docs/*.md"] },
+      { "files": ["index.md", "toc.yml", "docs/toc.yml"] }
+    ],
+    "resource": [
+      { "src": "..", "files": ["docs/images/**"] },
+      { "files": ["logo.svg", "favicon.svg", "google18935a10e4dde734.html"] }
+    ],
+    "output": "_site",
+    "template": ["default", "modern", "template"],
+    "globalMetadata": {
+      "_appName": "denpa",
+      "_appTitle": "denpa",
+      "_appLogoPath": "logo.svg",
+      "_appFaviconPath": "favicon.svg",
+      "_lang": "ja",
+      "_enableSearch": false
+    }
+  }
+}

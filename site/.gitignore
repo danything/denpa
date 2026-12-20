@@ -1,8 +1,3 @@
-# ビルドの成果物と Astro の作業場所
-dist/
-.astro/
-# scripts/import-docs.ts が ../docs と ../README.md から毎回書き出すもの
-src/content/docs/
-src/assets/docs/
-public/images/
-src/generated/
+# docfx と Pagefind が書き出すもの
+_site/
+obj/

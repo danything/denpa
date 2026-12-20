@@ -1,0 +1,5 @@
+# 上の一覧。文書の左の一覧は docs/toc.yml
+- name: 文書
+  href: docs/
+- name: GitHub
+  href: https://github.com/danything/denpa

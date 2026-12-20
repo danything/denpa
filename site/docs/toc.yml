@@ -1,0 +1,60 @@
+# 左の一覧。name を書かない項目は、その文書の先頭の H1 になる
+- name: はじめる
+  expanded: true
+  items:
+    - href: ../../docs/install.md
+    - href: ../../docs/install-mac.md
+    - href: ../../docs/install-windows.md
+    - href: ../../docs/install-talos.md
+    - href: ../../docs/screens.md
+    - href: ../../docs/faq.md
+    - href: ../../docs/v2.md
+- name: チューナー
+  expanded: true
+  items:
+    - href: ../../docs/tuners.md
+    - href: ../../docs/tuner-pt3.md
+    - href: ../../docs/tuner-it930x.md
+    - href: ../../docs/tuner-px-s1ud.md
+- name: 乗り換え
+  expanded: true
+  items:
+    - href: ../../docs/switch.md
+    - href: ../../docs/migrate.md
+- name: 使う
+  expanded: true
+  items:
+    - href: ../../docs/watch.md
+    - href: ../../docs/offline.md
+    - href: ../../docs/library.md
+- name: 運用
+  expanded: true
+  items:
+    - href: ../../docs/config.md
+    - href: ../../docs/auth.md
+- name: 外から使う
+  expanded: true
+  items:
+    - href: ../../docs/api.md
+- name: 仕組み
+  expanded: true
+  items:
+    - href: ../../docs/architecture.md
+    - href: ../../docs/agent.md
+    - href: ../../docs/data.md
+    - href: ../../docs/stream.md
+    - href: ../../docs/stream-history.md
+    - href: ../../docs/player.md
+    - href: ../../docs/encode.md
+    - href: ../../docs/cm.md
+    - href: ../../docs/logo.md
+- name: 手を入れる
+  expanded: true
+  items:
+    - href: ../../docs/development.md
+    - href: ../../docs/app.md
+    - href: ../../docs/writing.md
+    - href: ../../docs/design.md
+    - href: ../../docs/licenses.md
+    - href: ../../docs/install-android.md
+    - href: ../../docs/tuner-xbox-one.md
