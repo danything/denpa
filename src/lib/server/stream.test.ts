@@ -29,6 +29,27 @@ describe("ffmpeg の標準入力を閉じる", () => {
     }
   });
 
+  test("Windows でパイプの切断に付くコードも、ログに残さない", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const code of ["ECONNRESET", "ENOTCONN", "EOF"]) {
+        const error = Object.assign(new Error(code), { code });
+        endInput({ stdin: { end: () => Promise.reject(error) } });
+        endInput({
+          stdin: {
+            end() {
+              throw error;
+            },
+          },
+        });
+      }
+      await Bun.sleep(0);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("パイプの切断以外で閉じられなかったときはログに残す", async () => {
     const error = new Error("I/O error");
     const warn = spyOn(console, "warn").mockImplementation(() => {});

@@ -390,6 +390,17 @@ export async function run(
 }
 
 /**
+ * 相手が先に閉じたパイプに書いたときのエラーのコード。Linux と Mac は EPIPE。
+ * Windows (libuv) は同じ場面で ECONNRESET・ENOTCONN・EOF を返すことがある
+ */
+const CLOSED_PIPE: ReadonlySet<string> = new Set([
+  "EPIPE",
+  "ECONNRESET",
+  "ENOTCONN",
+  "EOF",
+]);
+
+/**
  * 子プロセスの標準入力を閉じる。書きかけがあると end は Promise を返す。
  * ライブを止めるときは、この直後に ffmpeg を止めるので、あとから EPIPE が届くことがある。
  * 書き終わるのを待つと、入力を読まない ffmpeg を止められない。ここでは失敗の受け取り手を付けておく。
@@ -397,7 +408,8 @@ export async function run(
 export function endInput(proc: { stdin: unknown }): void {
   const onError = (error: unknown) => {
     // 相手が先に閉じていれば、もう書き出す先は無い
-    if ((error as NodeJS.ErrnoException | null)?.code === "EPIPE") return;
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code !== undefined && CLOSED_PIPE.has(code)) return;
     console.warn("[stream] 子プロセスの標準入力を閉じられませんでした", error);
   };
   try {
