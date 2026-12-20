@@ -160,10 +160,10 @@ test("H.264・H.265 は初めから CQP で試し、ICQ では試さない", asy
 });
 
 /*
- * **低電力のエンコーダを先に試す** (#3820)。Intel の Gen12 はシェーダのエンコーダも持ち、FFmpeg は指定が無いと
- * そちらを選んで遅い。低電力で通ったコーデックは、録画もライブも `-low_power 1` でエンコードする
+ * **H.265 は低電力のエンコーダでも試す** (#3820)。Intel の Gen12 はシェーダのエンコーダも持ち、FFmpeg は指定が無いと
+ * そちらを選んで遅い。通れば録画とライブの CQP を `-low_power 1` でエンコードする
  */
-test("H.265 が低電力のエンコーダで通れば録画もライブも低電力で使い、ほかの指定では試さない。H.264 は試さない", async () => {
+test("H.265 が低電力のエンコーダでも通れば、録画とライブの CQP は低電力で使う。H.264 は試さない", async () => {
   answer = i965;
   lowPowerOk = true;
   calls.length = 0;
@@ -182,8 +182,8 @@ test("H.265 が低電力のエンコーダで通れば録画もライブも低�
             argv.includes(`${codec}_vaapi`) && !argv.includes("-hwaccel"),
         )
         .map((argv) => argv.includes("-low_power"));
-    // 低電力で通ったら、指定なしでは試さない
-    expect(trials("hevc")).toEqual([true]);
+    // 指定なし (段を下げたライブが使う) を先に試し、通ったら低電力でも試す
+    expect(trials("hevc")).toEqual([false, true]);
     expect(trials("h264")).toEqual([false]);
     const way = hwChain("hevc", 0, devices)[0]!;
     expect(way.lowPower).toBe(true);

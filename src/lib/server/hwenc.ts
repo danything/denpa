@@ -268,19 +268,19 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * レート制御を決めるときにもするので、それが通るドライバなら通る。
  * `-b_depth 2` は B フレームを L1 の参照にできないドライバ (Radeon 610M の Mesa 25.3.6) で落ちるので、H.264・H.265 は `-b_depth 1` でも試す (`probeLinux`)。
  *
- * ## Intel の H.265 は低電力のエンコーダを先に使う (`-low_power 1`)
+ * ## Intel の H.265 は低電力のエンコーダを使う (`-low_power 1`)
  *
  * **値を決めた Arc A310 (DG2) は、低電力のエンコーダ (VDEnc。`VAEntrypointEncSliceLP`) しか持たない。**
  * Gen12 の TGL・ADL (N100 など) は、それとシェーダのエンコーダ (PAK + VME。`VAEntrypointEncSlice`) の両方を持ち、
  * FFmpeg は `-low_power` が無いとシェーダのほうを選ぶ (vaapi_encode.c の `vaapi_encode_entrypoints_normal`)。
  * シェーダは GPU の EU を使うので遅く、N100 では動きの多い放送の H.265 が実時間の 0.74 倍だった。低電力なら 2.06 倍で、
- * qp 24 の XPSNR と大きさはどちらもほぼ同じ (#3820)。H.265 の試しのエンコードは低電力を先に試し、落ちたら下の指定で試す (`probeLinux`)。
- * 低電力を持たないドライバ (AMD の Mesa・ICL より前の Intel) は落ちて、指定なしで今までどおり動く。
+ * qp 24 の XPSNR と大きさはどちらもほぼ同じ (#3820)。H.265 は指定なしの試しのエンコードが通ったら低電力でも試し、通れば CQP のエンコードに低電力を使う (`probeLinux`)。
+ * 低電力を持たないドライバ (AMD の Mesa・ICL より前の Intel) は低電力の試しが落ちて、指定なしで今までどおり動く。
  * MTL 以降の Intel は 2 つが 1 つの入口 (中身は低電力) にまとまっているので、同じく指定なしで動くはず (実機では確かめていない)。
  *
  * **H.264 には付けない。** N100 の H.264 は指定なしで実時間の 2 倍出ていて、ICL より前の Intel の低電力の H.264 は
  * B フレームを使えないことがあり、測っていない。**ビットレートで指定するライブの段 (VBR) にも付けない** (`liveHwArgs`)。
- * 試しのエンコードは CQP でしか試しておらず、低電力の VBR が通るかは分からないため
+ * 低電力の試しは CQP だけで、低電力の VBR が通るかは分からない。段を下げたライブは指定なし (N100 ならシェーダ) で動かす。映像が小さいので間に合うと見ているが、測っていない
  *
  * ## ICQ を持たないドライバの AV1 は CQP で指定する
  *
@@ -1644,24 +1644,24 @@ async function probeLinux(): Promise<HwDevice[]> {
   for (const path of findDevices()) {
     const device = emptyDevice(path, labelOf(path));
     for (const codec of HW_CODECS) {
-      // H.265 は低電力のエンコーダを先に試す。持たないドライバ (AMD・ICL より前の Intel) は落ちて、下の指定で試す (`hwArgs` の説明)
-      const lowPower =
-        codec === "hevc"
-          ? await tryWayFor(
-              { device: path, kind: "vaapi", lowPower: true },
-              codec,
-              true,
-            )
-          : "failed";
-      if (lowPower === "ok") {
-        device.vaapi.push(codec);
-        device.lowPower.push(codec);
-        continue;
-      }
       // H.264・H.265 は初めから CQP で、AV1 は ICQ で試す (`hwArgs` の説明)
       const first = await tryWayFor({ device: path, kind: "vaapi" }, codec);
       if (first === "ok") {
         device.vaapi.push(codec);
+        /*
+         * H.265 は低電力のエンコーダでも試し、通れば録画とライブの CQP はそちらを使う (`hwArgs` の説明)。
+         * 持たないドライバ (AMD・ICL より前の Intel) は落ちるので、ログに出さない。指定なしも試しておくのは、
+         * ビットレートで指定するライブの段 (VBR) が指定なしでエンコードするため
+         */
+        if (
+          codec === "hevc" &&
+          (await tryWayFor(
+            { device: path, kind: "vaapi", lowPower: true },
+            codec,
+            true,
+          )) === "ok"
+        )
+          device.lowPower.push(codec);
         continue;
       }
       // AV1 はエンコードがあれば CQP で、B フレームを L1 の参照にできないドライバの H.264・H.265 は -b_depth 1 で試し直す (docs/encode.md)
