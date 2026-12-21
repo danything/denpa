@@ -11,10 +11,14 @@ import { FOLD, foldForSearch, toHalfWidth } from "../fold";
 const DECORATION =
   /[【[(]\s*(新|終|再|字|解|デ|二|多|SS|初|最終回|無料|無|生|映)\s*[】\])]/g;
 
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の DECORATION から作る
+const DECORATION_WHOLE = new RegExp(`^${DECORATION.source}$`);
+
 // 同じ記号の外字 (🈟🈡🈑…)。番組表は規格の字のまま持つので、こちらも落とす
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の表 FOLD の字から作る
 const DECORATION_MARK = new RegExp(
   `[${[...FOLD]
-    .filter(([, folded]) => new RegExp(`^${DECORATION.source}$`).test(folded))
+    .filter(([, folded]) => DECORATION_WHOLE.test(folded))
     .map(([mark]) => mark)
     .join("")}]`,
   "gu",
@@ -168,6 +172,7 @@ const SEASON_LABEL =
   String.raw`|(?<![a-z0-9])(?:season\s*\.?\s*\d{1,2}|\d{1,2}\s*(?:st|nd|rd|th)\s*season)(?![a-z0-9]))`;
 
 // 括弧ごと (`【第2期】` `(Season 2)` `「シーズン2」`) か、表記だけ
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の SEASON_LABEL から作る
 const SEASON_ANYWHERE = new RegExp(
   String.raw`[【[(「『<]\s*${SEASON_LABEL}\s*[】\])」』>]|${SEASON_LABEL}`,
   "gi",

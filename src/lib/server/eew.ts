@@ -28,6 +28,7 @@ const SECRET_KEY = "eewSecret";
 const RECEIVED_KEY = "eewReceivedAt";
 
 /** 秘密の形式 (`auth.ts` の `OPEN_PATHS` と同じもの) */
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- auth.ts と共有する定数の形式
 const SECRET_SHAPE = new RegExp(`^${EEW_SECRET}$`);
 
 /** 受ける本文の上限 (バイト)。sonae の本文は 1 KB ほど */
@@ -146,6 +147,7 @@ function forgetReceived(): void {
 export function eewSecretMatches(secret: string): boolean {
   if (!SECRET_SHAPE.test(secret)) return false;
   const hash = stored(SECRET_KEY);
+  // nosemgrep: javascript_timing_rule-possible-timing-attacks -- 有無を見るだけ。秘密は下の timingSafeEqual で比べる
   if (hash === undefined) return false;
   const given = Buffer.from(sha256(secret), "hex");
   const kept = Buffer.from(hash, "hex");

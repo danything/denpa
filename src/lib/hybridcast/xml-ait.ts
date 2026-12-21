@@ -39,6 +39,7 @@ export function parseXmlAit(text: string): HybridcastLink[] {
 
 /** `name` という要素 (接頭辞は問わない) の中身を順に */
 function* elements(text: string, name: string): Generator<string> {
+  // nosemgrep: javascript_dos_rule-non-literal-regexp -- name は呼ぶ側が書いた定数の要素名
   const pattern = new RegExp(
     `<(?:[\\w.-]+:)?${name}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w.-]+:)?${name}\\s*>`,
     "g",

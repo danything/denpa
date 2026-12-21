@@ -82,6 +82,7 @@ export async function hubFetch(
   if (res.status !== 401) return res;
   await res.body?.cancel();
   // hub がトークンを忘れた (30 日使わなかった・hub のデータが消えた)。取り直す
+  // nosemgrep: javascript_timing_rule-possible-timing-attacks -- 自分で持つトークン同士の比べで、外から来た値ではない
   if (storedToken() === token) await issue();
   return send(await hubToken());
 }

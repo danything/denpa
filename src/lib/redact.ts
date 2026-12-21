@@ -174,6 +174,7 @@ function replaceKnown(
   for (const value of sorted) {
     const body = escapeRegExp(value);
     out = out.replace(
+      // nosemgrep: javascript_dos_rule-non-literal-regexp -- 値は escapeRegExp でエスケープしてある
       new RegExp(word ? `(?<![\\w.-])${body}(?![\\w-])` : body, "gi"),
       mask,
     );

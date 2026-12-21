@@ -41,6 +41,7 @@ interface Grant {
 const grants = new Map<string, Grant>();
 
 /** トークンの形式。`auth.ts` の `OPEN_PATHS` と同じもの (`HC_TOKEN`) */
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- auth.ts と共有する定数の形式
 export const TOKEN = new RegExp(`^${HC_TOKEN}$`);
 
 /** `origin` (`http(s)://host[:port]`) へ中継するトークンを出す */

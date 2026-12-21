@@ -35,6 +35,7 @@ export function issue(at: number = Date.now()): string {
 
 /** 使う。**使えるのは 1 回だけ** */
 export function redeem(token: string | null, at: number = Date.now()): boolean {
+  // nosemgrep: javascript_timing_rule-possible-timing-attacks -- null かどうかを見るだけで、値は比べない
   if (token === null) return false;
   sweep(at);
   return issued.delete(token);
