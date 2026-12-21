@@ -63,9 +63,8 @@
   ],
   "packageRules": [
     {
-      "description": "Dockerfile の土台のイメージと GitHub Actions は digest (コミットの SHA) で留める。タグも残す (イメージは `名前:タグ@sha256:…`、アクションは `@<SHA> # vX.Y.Z`) ので、Renovate はタグと digest を一緒に上げる。タグだけで足したものには、Renovate が digest を足す PR を出す。5ym/repo-config の共有ワークフローは持ち主の設定を main で追うので外す",
-      "matchManagers": ["dockerfile", "github-actions"],
-      "matchPackageNames": ["!5ym/repo-config"],
+      "description": "Dockerfile の土台のイメージは digest で留める。タグも残す (`名前:タグ@sha256:…`) ので、Renovate はタグと digest を一緒に上げる。タグだけで足したものには、Renovate が digest を足す PR を出す。GitHub Actions の SHA の固定は共通の設定 (5ym/repo-config) でしている",
+      "matchManagers": ["dockerfile"],
       "pinDigests": true
     },
     {

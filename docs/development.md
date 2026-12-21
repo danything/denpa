@@ -396,7 +396,7 @@ ASICEN 系の機材の子プロセスに組み込む asicen-userland は `agent/
 
 上げるのは Renovate 任せで、`# renovate:` の注釈と `renovate.json` の `customManagers` で
 場所を教えてあります。タグのあるものはタグで、無いものはブランチの先頭のコミット (`git-refs`) で追います。
-digest もタグと一緒に Renovate が上げ、タグだけで足した土台やアクションには digest を足す PR を出します (`renovate.json` の `pinDigests`)。
+digest もタグと一緒に Renovate が上げ、タグだけで足した土台やアクションには digest を足す PR を出します (土台は `renovate.json` の `pinDigests`、アクションは共通の設定 5ym/repo-config の `helpers:pinGitHubActionDigests`)。
 `renovate.json` の書き方は `docker compose run --rm unit bunx --package renovate renovate-config-validator` で確かめます。
 
 ## Android 向けのエージェント
