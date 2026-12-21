@@ -81,10 +81,16 @@ jobs:
           key: ${{ steps.key.outputs.key }}
 
       # dav1d は meson で、zimg は autotools (configure を autoreconf で作る) で組む。cmake はランナーに入っている。
-      # x64 は x264・SVT-AV1・dav1d・ffmpeg の x86 のアセンブリに nasm が要る
+      # x64 は x264・SVT-AV1・dav1d・ffmpeg の x86 のアセンブリに nasm が要る。
+      # meson は venv に入れる。Homebrew の meson は依存の Python を入れ、Intel のランナーではランナーの Python と
+      # /usr/local/bin のファイルがぶつかって brew link が失敗する
       - name: Install build tools
         if: steps.cache.outputs.cache-hit != 'true'
-        run: brew install meson ninja autoconf automake libtool ${{ matrix.arch == 'x64' && 'nasm' || '' }}
+        run: |
+          brew install ninja autoconf automake libtool ${{ matrix.arch == 'x64' && 'nasm' || '' }}
+          python3 -m venv "$RUNNER_TEMP/meson"
+          "$RUNNER_TEMP/meson/bin/pip" install --quiet meson
+          echo "$RUNNER_TEMP/meson/bin" >> "$GITHUB_PATH"
 
       # 組み上がり (入れ先は .github/ffmpeg-macos.sh の `deps`)。ffmpeg が当たらなかったときだけ、戻すか組んで保存する
       # (.github/actions/ffmpeg-dep)。ffmpeg 本体は成功したときだけ保存する
