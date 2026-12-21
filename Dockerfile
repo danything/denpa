@@ -386,42 +386,36 @@ RUN mkdir -p /out/dri /out/doc && \
 # Intel の GPU の VA-API ドライバ (iHD_drv_video.so。docs/encode.md「GPU でエンコードする」)。amd64 だけ
 #
 # **Debian の intel-media-va-driver-non-free は使わず、Intel Media Driver をソースから組む。** trixie のパッケージは
-# 25.2.3 で、Panther Lake の一部 (Wildcat Lake の 8086:fd80 など) を知らず、ドライバの初期化で落ちる。
-# 新しい世代に追いつくのを Debian の次のリリースまで待たずに済むよう、上流のリリースを Renovate で上げる。
+# 25.2.3 で、Wildcat Lake (8086:fd80 など) の ID が入っておらず、ドライバの初期化に失敗する。上流のリリースを Renovate で上げる。
 # **シェーダ (カーネル) を全部入れて組む** (上流の既定の `ENABLE_KERNELS`・`ENABLE_NONFREE_KERNELS`)。ソースの無いシェーダを
-# 抜くと、シェーダを使うエンコード (Skylake〜Comet Lake の H.265、Broadwell のエンコード全部) ができない。
-# 世代は外さない (Debian のパッケージと同じく、上流が受け持つ世代を全部入れる)。
-# ライセンスは MIT (一部 BSD-3-Clause)。cmrtlib (C for Media のランタイム) は ffmpeg が使わないので組まない。
+# 抜くと、シェーダを使うエンコード (Skylake〜Comet Lake の H.265、Broadwell のエンコード全部) ができない。世代は外さない。
 #
 # **大きさを優先して組む** (`UFO_VARIANT=nano`。上流が用意している、速さより大きさを取る組み方で、-Os と LTO)。
-# エンコードは GPU の回路やシェーダがやり、ドライバの CPU 側は命令を作って渡すくらいなので、速さへの響きは小さいはず (実機では見ていない)。
-# **denpa が使わないコーデックも外す。** denpa が GPU でするのは H.264・H.265・AV1 のエンコードと、放送の MPEG-2 のデコード、
-# インタレ解除と縮小 (VP) だけ。外すのは VC-1・VVC のデコード、VP8・JPEG のデコードとエンコード、VP9・MPEG-2 のエンコード。
-# H.264・H.265・AV1 のデコードは、録画やほかのソフトのファイルを GPU でデコードするときのために残す。
-# VP9 のデコードは、外すと上流のコードがリンクできない (ほかの所が VP9 のデコードの部品を使っている) ので残す
+# 速さへの響きは mesa 段と同じく小さいはず (実機では見ていない)。nano では上流が `_FORTIFY_SOURCE` を付けないので、
+# Debian のパッケージと同じく足す。
+# **denpa が使わないコーデックも外す。** ffmpeg 段で VA-API に入れてあるのは H.264・H.265・AV1 のエンコードと、
+# MPEG-2・H.264 のデコード (`--enable-hwaccel`)、インタレ解除と縮小だけ。外すのは VC-1・AV1・VVC のデコード、
+# VP8・JPEG のデコードとエンコード、VP9・MPEG-2 のエンコード。H.265 と VP9 のデコードは、外すと組めない (上流のほかの所がその部品を使っている) ので残す
 #
-# ドライバが繋ぐ gmmlib (libigdgmm) も上流のリリースを組む。上流の CMake は共有ライブラリしか組まない (静的に繋ぐには
-# 上流の CMake を書き換えることになる) ので、`libigdgmm.so.12` を /out/lib に置き、runtime-libs 段で ffmpeg の libav* と同じ
-# /usr/local/lib に置く。/usr/local/lib は ld.so の既定の検索先ではないので、ドライバにその場所を RUNPATH で書き込む
-# (ffmpeg の `--enable-rpath` と同じ)。libdrm はドライバが自分のものを抱えていて繋がない
+# ドライバが繋ぐ gmmlib (libigdgmm) も組む。バージョンは media-driver のリリースノートの Dependencies に書かれたものに合わせる
+# (renovate.json)。上流の CMake は共有ライブラリしか組まないので、`libigdgmm.so.12` を runtime-libs 段で ffmpeg の libav* と同じ
+# /usr/local/lib に置き、ドライバにその場所を RUNPATH で書き込む (ffmpeg の `--enable-rpath` と同じ)。
+# libdrm はドライバの中に上流のコードを持っていて、繋がない
 #
-# **libva は trixie のもの (2.22) のまま組む。** 上流のリリースノートは libva 2.24 と組んだと書くが、CMake が求めるのは
-# 1.8 以上で、新しい API はヘッダのバージョンを見て外れる。ドライバはヘッダのバージョンの入口
-# (`__vaDriverInit_1_22`) を出すので、同じ libva を使う ffmpeg と実行時の libva2 がそのまま読める。
-# libva まで組むと、ffmpeg 段と runtime-libs 段の libva も入れ替えることになる
+# **libva は trixie の 2.22 のまま組む。** CMake が求めるのは 1.8 以上で、ドライバは `__vaDriverInit_1_22` を出すので、
+# 同じ libva の ffmpeg と libva2 がそのまま読める (上流のノートの 2.24 に上げると ffmpeg 段と runtime-libs 段も入れ替えになる)。
 # arm64 では組まない (Intel の GPU を載せた arm の機械はまず無い)。空の /out を残し、runtime-libs 段の COPY が通るようにする
 # ---------------------------------------------------------------------------
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS intel-media
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG TARGETARCH
 # renovate: datasource=github-tags depName=intel/gmmlib extractVersion=^intel-gmmlib-(?<version>\d+\.\d+\.\d+)$
-ARG GMMLIB_VERSION=22.11.0
+ARG GMMLIB_VERSION=22.10.2
 # 上流はリリースより先に次のバージョンのタグを打つので、タグではなくリリースで追う
 # renovate: datasource=github-releases depName=intel/media-driver extractVersion=^intel-media-(?<version>\d+\.\d+\.\d+)$
 ARG INTEL_MEDIA_VERSION=26.3.5
 # **組むのは要るものだけ** (ドライバの .so と gmmlib だけ。試験の ULT・`MEDIA_RUN_TEST_SUITE`・gmmlib の `RUN_TEST_SUITE`、cmrtlib は外す)。
-# ninja で全部のコアを使って組む。段の入力は土台の digest・バージョンの ARG・この RUN だけで、コードの COPY は無いので、
-# CI のレジストリのキャッシュ (buildcache) が効き、組み直すのは Renovate がどれかを上げたときだけ (ffmpeg 段の「digest で固定する」と同じ)
+# コードの COPY が無いので、組み直すのは土台の digest かバージョンが変わったときだけ (ffmpeg 段と同じ)
 RUN mkdir -p /out/dri /out/lib /out/doc && \
     if [ "${TARGETARCH}" = amd64 ]; then \
       apt-get update && \
@@ -435,7 +429,9 @@ RUN mkdir -p /out/dri /out/lib /out/doc && \
       $curl "https://github.com/intel/media-driver/archive/refs/tags/intel-media-${INTEL_MEDIA_VERSION}.tar.gz" | tar -xz -C /tmp/media --strip-components=1 && \
       cmake -S /tmp/media -B /tmp/media/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUFO_VARIANT=nano \
         -DBUILD_CMRTLIB=OFF -DMEDIA_RUN_TEST_SUITE=OFF \
-        -DVC1_Decode_Supported=no -DVP8_Decode_Supported=no -DVP8_Encode_Supported=no \
+        -DCMAKE_C_FLAGS=-D_FORTIFY_SOURCE=2 -DCMAKE_CXX_FLAGS=-D_FORTIFY_SOURCE=2 \
+        -DVC1_Decode_Supported=no -DAV1_Decode_Supported=no \
+        -DVP8_Decode_Supported=no -DVP8_Encode_Supported=no \
         -DVP9_Encode_VDEnc_Supported=no -DVVC_Decode_Supported=no \
         -DJPEG_Decode_Supported=no -DJPEG_Encode_Supported=no -DMPEG2_Encode_VME_Supported=no \
         -DCMAKE_SKIP_BUILD_RPATH=ON -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-rpath,/usr/local/lib && \
