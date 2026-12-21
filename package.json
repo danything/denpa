@@ -19,7 +19,7 @@
     "drizzle-orm": "^0.45.4",
     "svelte": "^5.63.0",
     "unplugin-icons": "^24.0.1",
-    "vite": "^8.4.4"
+    "vite": "^8.4.5"
   },
   "private": true,
   "scripts": {
