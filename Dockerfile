@@ -391,18 +391,18 @@ RUN mkdir -p /out/dri /out/doc && \
 # 抜くと、シェーダを使うエンコード (Skylake〜Comet Lake の H.265、Broadwell のエンコード全部) ができない。世代は外さない。
 #
 # **大きさを優先して組む** (`UFO_VARIANT=nano`。上流が用意している、速さより大きさを取る組み方で、-Os と LTO)。
-# 速さへの響きは mesa 段と同じく小さいはず (実機では見ていない)。nano では上流が `_FORTIFY_SOURCE` を付けないので、
+# 速さへの響きは mesa 段と同じく小さいはず (実機では見ていない)。上流はドライバ (nano のとき) にも gmmlib にも `_FORTIFY_SOURCE` を付けないので、
 # Debian のパッケージと同じく足す。
 # **denpa が使わないコーデックも外す。** ffmpeg 段で VA-API に入れてあるのは H.264・H.265・AV1 のエンコードと、
 # MPEG-2・H.264 のデコード (`--enable-hwaccel`)、インタレ解除と縮小だけ。外すのは VC-1・AV1・VVC のデコード、
-# VP8・JPEG のデコードとエンコード、VP9・MPEG-2 のエンコード。H.265 と VP9 のデコードは、外すと組めない (上流のほかの所がその部品を使っている) ので残す
+# VP8・JPEG のデコードとエンコード、VP9・MPEG-2 のエンコード。H.265 のデコードは外すとコンパイルが、VP9 のデコードは外すとリンクが失敗するので残す
 #
 # ドライバが繋ぐ gmmlib (libigdgmm) も組む。バージョンは media-driver のリリースノートの Dependencies に書かれたものに合わせる
 # (renovate.json)。上流の CMake は共有ライブラリしか組まないので、`libigdgmm.so.12` を runtime-libs 段で ffmpeg の libav* と同じ
 # /usr/local/lib に置き、ドライバにその場所を RUNPATH で書き込む (ffmpeg の `--enable-rpath` と同じ)。
 # libdrm はドライバの中に上流のコードを持っていて、繋がない
 #
-# **libva は trixie の 2.22 のまま組む。** CMake が求めるのは 1.8 以上で、ドライバは `__vaDriverInit_1_22` を出すので、
+# **libva は trixie の 2.22 のまま組む。** CMake が求めるのは VA-API 1.8 (libva 2.8) 以上で、ドライバは `__vaDriverInit_1_22` を出すので、
 # 同じ libva の ffmpeg と libva2 がそのまま読める (上流のノートの 2.24 に上げると ffmpeg 段と runtime-libs 段も入れ替えになる)。
 # arm64 では組まない (Intel の GPU を載せた arm の機械はまず無い)。空の /out を残し、runtime-libs 段の COPY が通るようにする
 # ---------------------------------------------------------------------------
@@ -424,7 +424,7 @@ RUN mkdir -p /out/dri /out/lib /out/doc && \
       mkdir -p /tmp/gmmlib /tmp/media && \
       $curl "https://github.com/intel/gmmlib/archive/refs/tags/intel-gmmlib-${GMMLIB_VERSION}.tar.gz" | tar -xz -C /tmp/gmmlib --strip-components=1 && \
       cmake -S /tmp/gmmlib -B /tmp/gmmlib/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_INSTALL_LIBDIR=lib \
-        -DRUN_TEST_SUITE=OFF && \
+        -DRUN_TEST_SUITE=OFF -DCMAKE_C_FLAGS=-D_FORTIFY_SOURCE=2 -DCMAKE_CXX_FLAGS=-D_FORTIFY_SOURCE=2 && \
       ninja -C /tmp/gmmlib/build install && \
       $curl "https://github.com/intel/media-driver/archive/refs/tags/intel-media-${INTEL_MEDIA_VERSION}.tar.gz" | tar -xz -C /tmp/media --strip-components=1 && \
       cmake -S /tmp/media -B /tmp/media/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUFO_VARIANT=nano \

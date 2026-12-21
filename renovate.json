@@ -92,12 +92,15 @@
       "allowedVersions": "<26"
     },
     {
-      "description": "Intel Media Driver と gmmlib (Dockerfile の intel-media 段) は 1 つの PR にまとめ、自動ではマージしない。gmmlib は media-driver のリリースノートの Dependencies に書かれたバージョンに合わせる (gmmlib はリリースが無くタグだけで、次の media-driver 向けのタグが先に打たれる)。PR ではノートを見て gmmlib のバージョンを直す",
-      "matchPackageNames": ["intel/media-driver", "intel/gmmlib"],
-      "groupName": "intel-media-driver",
-      "groupSlug": "intel-media-driver",
+      "description": "Intel Media Driver (Dockerfile の intel-media 段) は自動ではマージしない。PR では media-driver のリリースノートの Dependencies を見て、Dockerfile の GMMLIB_VERSION を手で合わせる",
+      "matchPackageNames": ["intel/media-driver"],
       "automerge": false,
       "addLabels": ["needs-review"]
+    },
+    {
+      "description": "gmmlib (Dockerfile の intel-media 段) は Renovate で上げない。リリースが無くタグだけで、次の media-driver 向けのタグが先に打たれるため。media-driver の PR で、リリースノートに書かれたバージョンに手で合わせる",
+      "matchPackageNames": ["intel/gmmlib"],
+      "enabled": false
     },
     {
       "description": "danything/denpa-font のバージョンは vX.Y のタグだけ (元フォントを置いた source-… のリリースはバージョンではない)",
