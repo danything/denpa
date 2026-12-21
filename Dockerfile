@@ -352,7 +352,7 @@ RUN case "${TARGETARCH}" in \
 # LLVM (libLLVM 120 MB) を引き込み、イメージが展開後で約 170 MB 増える。radeonsi と VA-API だけを
 # LLVM 無しで組むと 1 ファイルで済む (radeonsi は Mesa 24.0 から LLVM 無しで組め、シェーダは ACO で組む)。
 # **大きさを優先して組む** (`buildtype=minsize`)。release の 18 MB が 13 MB になる (LTO を足しても 0.4 MB しか減らない)。
-# エンコードは GPU の回路がやり、ドライバの CPU 側は命令を渡すくらいなので、速さへの響きは小さいはず (実機では見ていない)。
+# エンコードは GPU の回路がやり、ドライバの CPU 側は命令を渡すくらいなので、速さへの影響は小さいはず (実機では見ていない)。
 # `video-codecs=all` は、既定では外れる H.264・H.265 のエンコードとデコードを入れるため (AV1 は既定で入る)。
 # ドライバが繋ぐ libdrm_amdgpu・libelf・libexpat・libzstd は Debian のもので、runtime-libs 段が ldd で辿って運ぶ
 #
@@ -391,7 +391,7 @@ RUN mkdir -p /out/dri /out/doc && \
 # 抜くと、シェーダを使うエンコード (Skylake〜Comet Lake の H.265、Broadwell のエンコード全部) ができない。世代は外さない。
 #
 # **大きさを優先して組む** (`UFO_VARIANT=nano`。上流が用意している、速さより大きさを取る組み方で、-Os と LTO)。
-# 速さへの響きは mesa 段と同じく小さいはず (実機では見ていない)。上流はドライバ (nano のとき) にも gmmlib にも `_FORTIFY_SOURCE` を付けないので、
+# 速さへの影響は mesa 段と同じく小さいはず (実機では見ていない)。上流はドライバ (nano のとき) にも gmmlib にも `_FORTIFY_SOURCE` を付けないので、
 # Debian のパッケージと同じく足す。
 # **denpa が使わないコーデックも外す。** ffmpeg 段で VA-API に入れてあるのは H.264・H.265・AV1 のエンコードと、
 # MPEG-2・H.264 のデコード (`--enable-hwaccel`)、インタレ解除と縮小だけ。外すのは VC-1・AV1・VVC のデコード、
@@ -409,6 +409,7 @@ RUN mkdir -p /out/dri /out/doc && \
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS intel-media
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG TARGETARCH
+# Renovate では上げない (renovate.json)。media-driver を上げる PR で、そのリリースノートに書かれたバージョンに手で合わせる
 # renovate: datasource=github-tags depName=intel/gmmlib extractVersion=^intel-gmmlib-(?<version>\d+\.\d+\.\d+)$
 ARG GMMLIB_VERSION=22.10.2
 # 上流はリリースより先に次のバージョンのタグを打つので、タグではなくリリースで追う
