@@ -352,7 +352,7 @@ RUN case "${TARGETARCH}" in \
 # LLVM (libLLVM 120 MB) を引き込み、イメージが展開後で約 170 MB 増える。radeonsi と VA-API だけを
 # LLVM 無しで組むと 1 ファイルで済む (radeonsi は Mesa 24.0 から LLVM 無しで組め、シェーダは ACO で組む)。
 # **大きさを優先して組む** (`buildtype=minsize`)。release の 18 MB が 13 MB になる (LTO を足しても 0.4 MB しか減らない)。
-# エンコードは GPU の回路がやり、ドライバの CPU 側は命令を渡すくらいなので、速さへの響きは小さいはず (実機では見ていない)。
+# エンコードは GPU の回路がやり、ドライバの CPU 側は命令を渡すくらいなので、速さへの影響は小さいはず (実機では見ていない)。
 # `video-codecs=all` は、既定では外れる H.264・H.265 のエンコードとデコードを入れるため (AV1 は既定で入る)。
 # ドライバが繋ぐ libdrm_amdgpu・libelf・libexpat・libzstd は Debian のもので、runtime-libs 段が ldd で辿って運ぶ
 #
@@ -379,6 +379,68 @@ RUN mkdir -p /out/dri /out/doc && \
       ninja -C build && \
       strip --strip-unneeded -o /out/dri/radeonsi_drv_video.so build/src/gallium/targets/va/libgallium_drv_video.so && \
       mkdir /out/doc/mesa && cp docs/license.rst /out/doc/mesa/ && \
+      rm -rf /var/lib/apt/lists/* /tmp/*; \
+    fi
+
+# ---------------------------------------------------------------------------
+# Intel の GPU の VA-API ドライバ (iHD_drv_video.so。docs/encode.md「GPU でエンコードする」)。amd64 だけ
+#
+# **Debian の intel-media-va-driver-non-free は使わず、Intel Media Driver をソースから組む。** trixie のパッケージは
+# 25.2.3 で、Wildcat Lake (8086:fd80 など) の ID が入っておらず、ドライバの初期化に失敗する。上流のリリースを Renovate で上げる。
+# **シェーダ (カーネル) を全部入れて組む** (上流の既定の `ENABLE_KERNELS`・`ENABLE_NONFREE_KERNELS`)。ソースの無いシェーダを
+# 抜くと、シェーダを使うエンコード (Skylake〜Comet Lake の H.265、Broadwell のエンコード全部) ができない。世代は外さない。
+#
+# **大きさを優先して組む** (`UFO_VARIANT=nano`。上流が用意している、速さより大きさを取る組み方で、-Os と LTO)。
+# 速さへの影響は mesa 段と同じく小さいはず (実機では見ていない)。上流はドライバ (nano のとき) にも gmmlib にも `_FORTIFY_SOURCE` を付けないので、
+# Debian のパッケージと同じく足す。
+# **denpa が使わないコーデックも外す。** ffmpeg 段で VA-API に入れてあるのは H.264・H.265・AV1 のエンコードと、
+# MPEG-2・H.264 のデコード (`--enable-hwaccel`)、インタレ解除と縮小だけ。外すのは VC-1・AV1・VVC のデコード、
+# VP8・JPEG のデコードとエンコード、VP9・MPEG-2 のエンコード。H.265 のデコードは外すとコンパイルが、VP9 のデコードは外すとリンクが失敗するので残す
+#
+# ドライバが繋ぐ gmmlib (libigdgmm) も組む。バージョンは media-driver のリリースノートの Dependencies に書かれたものに合わせる
+# (renovate.json)。上流の CMake は共有ライブラリしか組まないので、`libigdgmm.so.12` を runtime-libs 段で ffmpeg の libav* と同じ
+# /usr/local/lib に置き、ドライバにその場所を RUNPATH で書き込む (ffmpeg の `--enable-rpath` と同じ)。
+# libdrm はドライバの中に上流のコードを持っていて、繋がない
+#
+# **libva は trixie の 2.22 のまま組む。** CMake が求めるのは VA-API 1.8 (libva 2.8) 以上で、ドライバは `__vaDriverInit_1_22` を出すので、
+# 同じ libva の ffmpeg と libva2 がそのまま読める (上流のノートの 2.24 に上げると ffmpeg 段と runtime-libs 段も入れ替えになる)。
+# arm64 では組まない (Intel の GPU を載せた arm の機械はまず無い)。空の /out を残し、runtime-libs 段の COPY が通るようにする
+# ---------------------------------------------------------------------------
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS intel-media
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+ARG TARGETARCH
+# Renovate では上げない (renovate.json)。media-driver を上げる PR で、そのリリースノートに書かれたバージョンに手で合わせる
+# renovate: datasource=github-tags depName=intel/gmmlib extractVersion=^intel-gmmlib-(?<version>\d+\.\d+\.\d+)$
+ARG GMMLIB_VERSION=22.10.2
+# 上流はリリースより先に次のバージョンのタグを打つので、タグではなくリリースで追う
+# renovate: datasource=github-releases depName=intel/media-driver extractVersion=^intel-media-(?<version>\d+\.\d+\.\d+)$
+ARG INTEL_MEDIA_VERSION=26.3.5
+# **組むのは要るものだけ** (ドライバの .so と gmmlib だけ。試験の ULT・`MEDIA_RUN_TEST_SUITE`・gmmlib の `RUN_TEST_SUITE`、cmrtlib は外す)。
+# コードの COPY が無いので、組み直すのは土台の digest かバージョンが変わったときだけ (ffmpeg 段と同じ)
+RUN mkdir -p /out/dri /out/lib /out/doc && \
+    if [ "${TARGETARCH}" = amd64 ]; then \
+      apt-get update && \
+      apt-get -y --no-install-recommends install curl ca-certificates build-essential cmake ninja-build pkg-config libdrm-dev libva-dev && \
+      curl="curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 20" && \
+      mkdir -p /tmp/gmmlib /tmp/media && \
+      $curl "https://github.com/intel/gmmlib/archive/refs/tags/intel-gmmlib-${GMMLIB_VERSION}.tar.gz" | tar -xz -C /tmp/gmmlib --strip-components=1 && \
+      cmake -S /tmp/gmmlib -B /tmp/gmmlib/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr/local -DCMAKE_INSTALL_LIBDIR=lib \
+        -DRUN_TEST_SUITE=OFF -DCMAKE_C_FLAGS=-D_FORTIFY_SOURCE=2 -DCMAKE_CXX_FLAGS=-D_FORTIFY_SOURCE=2 && \
+      ninja -C /tmp/gmmlib/build install && \
+      $curl "https://github.com/intel/media-driver/archive/refs/tags/intel-media-${INTEL_MEDIA_VERSION}.tar.gz" | tar -xz -C /tmp/media --strip-components=1 && \
+      cmake -S /tmp/media -B /tmp/media/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUFO_VARIANT=nano \
+        -DBUILD_CMRTLIB=OFF -DMEDIA_RUN_TEST_SUITE=OFF \
+        -DCMAKE_C_FLAGS=-D_FORTIFY_SOURCE=2 -DCMAKE_CXX_FLAGS=-D_FORTIFY_SOURCE=2 \
+        -DVC1_Decode_Supported=no -DAV1_Decode_Supported=no \
+        -DVP8_Decode_Supported=no -DVP8_Encode_Supported=no \
+        -DVP9_Encode_VDEnc_Supported=no -DVVC_Decode_Supported=no \
+        -DJPEG_Decode_Supported=no -DJPEG_Encode_Supported=no -DMPEG2_Encode_VME_Supported=no \
+        -DCMAKE_SKIP_BUILD_RPATH=ON -DCMAKE_SHARED_LINKER_FLAGS=-Wl,-rpath,/usr/local/lib && \
+      ninja -C /tmp/media/build iHD_drv_video && \
+      strip --strip-unneeded -o /out/dri/iHD_drv_video.so /tmp/media/build/media_driver/iHD_drv_video.so && \
+      strip --strip-unneeded -o /out/lib/libigdgmm.so.12 /usr/local/lib/libigdgmm.so.12 && \
+      install -D -m 644 /tmp/media/LICENSE.md /out/doc/intel-media-driver/LICENSE.md && \
+      install -D -m 644 /tmp/gmmlib/LICENSE.md /out/doc/gmmlib/LICENSE.md && \
       rm -rf /var/lib/apt/lists/* /tmp/*; \
     fi
 
@@ -459,15 +521,13 @@ FROM gcr.io/distroless/base-nossl-debian13:latest@sha256:aab9cf53da97798026be648
 # ここで Debian のパッケージを入れて ffmpeg を置き、要るファイルだけを /rootfs にまとめる。
 # 土台は ffmpeg 段と同じ digest (どちらも trixie なので、glibc のバージョンは distroless と揃う)
 #
-# libva* + intel-media-va-driver-non-free (iHD) は Intel の GPU (VA-API) 向け (上の ffmpeg 段の説明)。
+# libva* は Intel・AMD の GPU (VA-API) 向け (上の ffmpeg 段の説明)。
 # GPU の無い機械でも害は無い
-# (起動時の試しのエンコードが落ちて、ソフトウェアでエンコードするだけ)。**Intel のドライバは amd64 だけ**
-# (ffmpeg 段の説明。arm64 の Debian には無い)。libva は arm64 にも入れる。
+# (起動時の試しのエンコードが落ちて、ソフトウェアでエンコードするだけ)。**GPU のドライバは amd64 だけ**
+# (`intel-media` 段・`mesa` 段の説明)。libva は arm64 にも入れる。
 # arm64 の Rockchip MPP (librockchip_mpp.so.1) は ffmpeg 段で組んで /usr/local/lib に一緒に来る。
 # libdrm (rkmpp と VA-API が繋ぐ) は libva-drm2 の依存で入り、どちらも下の ldd で /rootfs に運ばれる
-# iHD は Debian の non-free のパッケージ (そのために non-free を足す)。free のパッケージはソースの無い GPU のカーネル (シェーダ) を
-# 抜いてあり、シェーダを使うエンコードができない。Skylake〜Comet Lake の H.265 と、Broadwell のエンコードは
-# どれもシェーダを使うので、free のパッケージでは GPU でエンコードできない。中身のライセンスは free のパッケージと同じ MIT
+# Intel の VA-API ドライバ (iHD) と、それが繋ぐ gmmlib (libigdgmm.so.12) は `intel-media` 段で組んだもの。
 # i965-va-driver は iHD が対応しない古い世代 (Haswell など) の内蔵 GPU 用。
 # AMD の VA-API ドライバ (radeonsi) は `mesa` 段で組んだもの。それが繋ぐライブラリ (libdrm-amdgpu1 など) と、
 # GPU の名前の一覧 (libdrm-common の amdgpu.ids) は Debian から入れる。これも amd64 だけ
@@ -476,11 +536,10 @@ FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98a
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG TARGETARCH
 RUN case "${TARGETARCH}" in \
-      amd64) gpu="intel-media-va-driver-non-free i965-va-driver libdrm-amdgpu1 libdrm-common libelf1t64 libexpat1 libzstd1" ;; \
+      amd64) gpu="i965-va-driver libdrm-amdgpu1 libdrm-common libelf1t64 libexpat1 libzstd1" ;; \
       arm64) gpu="" ;; \
       *) echo "対応していない arch: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
-    sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources && \
     apt-get update && \
     apt-get -y --no-install-recommends install \
       libx264-164 libdav1d7 libzimg2 \
@@ -490,17 +549,22 @@ RUN case "${TARGETARCH}" in \
 # ffmpeg / ffprobe と、2 つが共有する libav* (`ffmpeg` 段の説明)
 COPY --from=ffmpeg /out/bin/ /usr/local/bin/
 COPY --from=ffmpeg /out/lib/ /usr/local/lib/
-# AMD の VA-API ドライバ (`mesa` 段。arm64 では空)。Debian のパッケージのものではないので、下で別に扱う
+# Intel と AMD の VA-API ドライバ (`intel-media` 段・`mesa` 段。arm64 では空)。Debian のパッケージのものではないので、下で別に扱う。
+# iHD が繋ぐ libigdgmm.so.12 は libav* と同じ /usr/local/lib に置く (iHD に RUNPATH で書き込んである)
+COPY --from=intel-media /out/dri/ /usr/local/lib/dri/
+COPY --from=intel-media /out/lib/ /usr/local/lib/
 COPY --from=mesa /out/dri/ /usr/local/lib/dri/
-# 自前で組んだもののうち、Debian のパッケージの copyright に載らないもののライセンス (Opus・SVT-AV1・x265・arm64 の Rockchip MPP・amd64 の Mesa)
+# 自前で組んだもののうち、Debian のパッケージの copyright に載らないもののライセンス
+# (Opus・SVT-AV1・x265・arm64 の Rockchip MPP・amd64 の Intel Media Driver・gmmlib・Mesa)
 COPY --from=ffmpeg /out/doc/ /rootfs/usr/share/doc/
+COPY --from=intel-media /out/doc/ /rootfs/usr/share/doc/
 COPY --from=mesa /out/doc/ /rootfs/usr/share/doc/
 
 # /rootfs に写すもの:
 # - ffmpeg / ffprobe / libav* と、それらが繋ぐライブラリ (ldd で辿る)
-# - **dlopen で読むもの** (ldd には出ない): libva のドライバ (dri/ の iHD・i965)。ドライバはディレクトリ
-#   ごと写し、それらが繋ぐライブラリも ldd で辿る。`mesa` 段で組んだ AMD のドライバも同じ dri/ に置く
-#   (パッケージの記録は無いので status.d には載らない。ライセンスは /usr/share/doc/mesa)
+# - **dlopen で読むもの** (ldd には出ない): libva のドライバ (Debian の dri/ の i965)。ドライバはディレクトリ
+#   ごと写し、それらが繋ぐライブラリも ldd で辿る。`intel-media` 段と `mesa` 段で組んだドライバも同じ dri/ に置く
+#   (パッケージの記録は無いので status.d には載らない。ライセンスは /usr/share/doc/intel-media-driver・gmmlib・mesa)
 # **土台 (distroless) にもうあるもの (glibc など) は写さない** (名前で見分ける)。
 # 写したライブラリのパッケージの記録 (status.d) と copyright も置く。distroless と同じ置き方で、
 # 脆弱性の検査やライセンスの確かめが中身を読めるように。

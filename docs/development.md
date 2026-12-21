@@ -372,8 +372,9 @@ QEMU が要り、ffmpeg や AOT はかなり遅い)。
 
 **本体もエージェントも土台は distroless** (本体は libssl の無い `gcr.io/distroless/base-nossl-debian13`、エージェントは `gcr.io/distroless/cc-debian13`) で、シェルも apt も
 coreutils もありません。どちらも root で動きます。本体の ffmpeg が使うライブラリ
-(libva・Intel と AMD の VA-API ドライバなど) は、Dockerfile の `runtime-libs` 段で
+(libva・古い Intel の VA-API ドライバ i965 など) は、Dockerfile の `runtime-libs` 段で
 Debian のパッケージを入れてから要るファイルだけを写しています (dlopen で読むドライバはディレクトリごと)。
+Intel (iHD) と AMD (radeonsi) の VA-API ドライバは、`intel-media` 段と `mesa` 段でソースから組んだものを写します。
 足りないものが無いかは `.github/image-smoke.sh` が ld.so に依存を解決させて確かめます。
 
 本体は bun を置かず、`bun build --compile --trim` で 1 つにした実行ファイル (`/app/denpa`。Dockerfile の `compiled` 段) で動きます。
@@ -384,7 +385,7 @@ denpa が起動するのは ffmpeg / ffprobe だけで、シェルを通しま�
 
 ### 外から持ってくるものはバージョンで固定する
 
-ffmpeg・SVT-AV1・Opus・x265・Mesa・Rockchip MPP・Denpa Font は、どれも
+ffmpeg・SVT-AV1・Opus・x265・Intel Media Driver・gmmlib・Mesa・Rockchip MPP・Denpa Font は、どれも
 `ARG` / `ENV` にバージョン (タグかコミット) を書いてから取ってきます。同じコミットからビルドすれば同じ中身になります。
 ASICEN 系の機材の子プロセスに組み込む asicen-userland は `agent/asicen/build.sh` に (Linux のイメージ・Windows・Mac・Android のアプリで同じ)、Android 向けのエージェントに入れる OpenSSL は `.github/openssl-android.sh` に、NDK は `.github/workflows/android.yml` に、Android のアプリの AGP と依存は `android/gradle/libs.versions.toml` に、アプリに入れる bun は `.github/bun-android.sh` にバージョンを書いています。
 アプリに入れる ffmpeg は Dockerfile の `ffmpeg` 段からバージョンと部品を読み、x264・dav1d・zimg のバージョンは `.github/ffmpeg-android.sh` に書いています (Mac の `ffmpeg-macos.sh` と同じ)。
