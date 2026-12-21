@@ -222,6 +222,7 @@ function pair(target: Agent): Promise<void> {
   if (running !== undefined) return running;
   const done = (async () => {
     const token = target.pair;
+    // nosemgrep: javascript_timing_rule-possible-timing-attacks -- null かどうかを見るだけで、値は比べない
     if (token === null) {
       throw new Error(
         "エージェントとまだ組んでいません。TUNER_AGENT_URL に #pair=<合言葉> を付けてください (エージェントのログか `denpa-agent --pair` に出ます。docs/agent.md)",

@@ -311,6 +311,7 @@ class Session {
         return undefined;
       });
       if (token === undefined || this.closed) return;
+      // nosemgrep: javascript_timing_rule-possible-timing-attacks -- null かどうかを見るだけで、値は比べない
       if (token === null) return this.settle("unlinked");
       got = await this.watch(token, user);
     }

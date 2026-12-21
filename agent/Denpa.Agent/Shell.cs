@@ -14,6 +14,7 @@ public static class Shell
     /// <summary>起動する (<see cref="SpawnGate"/> の中で)。起動できなければ例外</summary>
     public static Process Start(ProcessStartInfo start)
     {
+        // nosemgrep: csharp_injection_rule-CommandInjection -- シェルを通さずに起動する (UseShellExecute は false)。実行ファイルと引数の配列は呼ぶ側のコードが決める
         lock (SpawnGate) return Process.Start(start) ?? throw new IOException($"{Path.GetFileName(start.FileName)} を起動できません");
     }
 

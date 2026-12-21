@@ -1423,6 +1423,7 @@ function labelOf(path: string): string {
  */
 export function findDevices(pattern = config.hwDevices): string[] {
   const dir = dirname(pattern);
+  // nosemgrep: javascript_dos_rule-non-literal-regexp -- 管理者の設定 HW_DEVICES から作り、* のほかはエスケープしてある
   const name = new RegExp(
     `^${basename(pattern).split("*").map(escapeRegExp).join(".*")}$`,
   );

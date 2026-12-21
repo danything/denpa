@@ -201,6 +201,7 @@ export function parseXml(source: string): XmlElement | null {
     if (selfClosing || VOID.has(name)) continue;
     // script と style の中身は文字のまま (中の < をタグと見ない)。閉じタグも接頭辞 (`</bml:script>`) を許す
     if (name === "script" || name === "style") {
+      // nosemgrep: javascript_dos_rule-non-literal-regexp -- name は script か style のどちらか
       const closer = new RegExp(`</(?:[\\w.-]+:)?${name}`, "ig");
       closer.lastIndex = at;
       const end = closer.exec(source)?.index ?? source.length;

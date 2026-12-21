@@ -47,6 +47,7 @@ import {
 } from "./schema";
 import { chosenLibrary, reachable, unreachableReason } from "./storage";
 
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の接尾辞をエスケープして作る
 const SIDECAR_ORPHAN = new RegExp(
   `^(.+?)(?:${SIDECAR_SUFFIXES.map(escapeRegExp).join("|")})$`,
   "i",
@@ -397,10 +398,12 @@ function restoreFound(): number {
 
 /** 動画そのものの拡張子。これの隣に置くものが「サイドカー」 */
 const VIDEO_EXTENSIONS = ["m2ts", "mmts", "ts", "mkv", "mp4"];
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の拡張子から作る
 const VIDEO = new RegExp(`\\.(?:${VIDEO_EXTENSIONS.join("|")})$`, "i");
 /** EPGStation の引き継ぎの書きかけ (`migrate.ts` の `temporaryPath`)。`.epgstation-12.m2ts.migrating` は下の `TRAILING` にも当たる */
 export const MIGRATING = /^\.epgstation-\d+\..+\.migrating$/;
 /** 作業ファイル。動画の名前をまるごと先頭に持つ (`….m2ts.chapters.txt`) */
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の拡張子から作る
 const TRAILING = new RegExp(
   `^(.+\\.(?:${VIDEO_EXTENSIONS.join("|")}))\\.[^/]+$`,
   "i",
@@ -411,6 +414,7 @@ const TRAILING = new RegExp(
  * チャプターの書き直しの `<動画>.<ジョブ>.post` と `<元の TS>.<ジョブ>.chapters.txt`。
  * 1 つめの括弧がジョブの番号
  */
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の拡張子から作る
 const WORKING = new RegExp(
   `^.+\\.(?:${VIDEO_EXTENSIONS.join("|")})\\.(\\d+)\\.(?:[a-z0-9]+\\.encoding(?:\\.post|\\.chapters\\.txt)?|post|chapters\\.txt)$`,
   "i",

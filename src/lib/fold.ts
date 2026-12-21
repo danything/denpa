@@ -150,6 +150,7 @@ export const FOLD = new Map<string, string>([
 const SELECTOR = /[\uFE0E\uFE0F]/gu;
 
 /** 寄せる字。1 文字ずつ見る (𠮷 は 2 単位なので、文字単位で回す) */
+// nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の表 FOLD の字から作る
 const KEYS = new RegExp(`[${[...FOLD.keys()].join("")}]`, "gu");
 
 /** 探す前に通す。大文字小文字・全角半角は呼ぶ側が揃える */

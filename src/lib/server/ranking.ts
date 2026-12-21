@@ -285,6 +285,7 @@ async function hub(
     Accept: "application/json",
     "User-Agent": userAgent(),
   };
+  // nosemgrep: javascript_timing_rule-possible-timing-attacks -- null かどうかを見るだけで、値は比べない
   if (token !== null) headers["Authorization"] = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   let res: Response;

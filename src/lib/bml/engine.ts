@@ -1059,6 +1059,7 @@ class Engine implements DomHost, BrowserHost, RenderHost {
           .includes("stylesheet")
       ) {
         text = await fetchText(element.attr("href") ?? "");
+        // nosemgrep: javascript_timing_rule-possible-timing-attacks -- token は読み込みの世代の番号で、秘密ではない
         if (token !== this.token) return false;
       }
       if (text !== null) rules.push(...parseStylesheet(text, rules.length));
@@ -1072,6 +1073,7 @@ class Engine implements DomHost, BrowserHost, RenderHost {
       this.charge(started);
       const data = ref === null ? null : await this.resources.fetch(ref);
       started = performance.now();
+      // nosemgrep: javascript_timing_rule-possible-timing-attacks -- token は読み込みの世代の番号で、秘密ではない
       if (token !== this.token) return false;
       if (data !== null) table = readClut(data.data);
     }
@@ -1083,11 +1085,13 @@ class Engine implements DomHost, BrowserHost, RenderHost {
         continue;
       }
       const source = await fetchText(src);
+      // nosemgrep: javascript_timing_rule-possible-timing-attacks -- token は読み込みの世代の番号で、秘密ではない
       if (token !== this.token) return false;
       scripts.push({ source: source ?? "", name: src });
     }
     // ここまでの読み込み・当てはめも数える。止めたなら替えない
     this.charge(started);
+    // nosemgrep: javascript_timing_rule-possible-timing-attacks -- token は読み込みの世代の番号で、秘密ではない
     if (token !== this.token) return false;
 
     // ここから文書を替える (以降は同期で積み終える)
@@ -1310,6 +1314,7 @@ class Engine implements DomHost, BrowserHost, RenderHost {
       case "abort":
         break;
     }
+    // nosemgrep: javascript_timing_rule-possible-timing-attacks -- token は読み込みの世代の番号で、秘密ではない
     if (token !== this.token) return;
     this.running = false;
     this.currentEvent = this.dom?.event({}) ?? null;
@@ -1990,6 +1995,7 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     }
     const token = this.token;
     return this.resources.lock(ref.component, ref.module, kind, (status) => {
+      // nosemgrep: javascript_timing_rule-possible-timing-attacks -- token は読み込みの世代の番号で、秘密ではない
       if (token !== this.token) return;
       for (const beitem of this.beitems("ModuleLocked")) {
         const target = this.moduleRef(beitem.attr("module_ref") ?? "");
