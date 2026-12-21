@@ -211,8 +211,13 @@ AMF の資料が書く AV1 の大きさは幅 256〜8192・高さ 128〜4352 で
   同じ素材・同じ ICQ 24 で VA-API のほうが少し画質が上でした (Y の PSNR で 44.87 dB と 44.48 dB)。
   2026-12-02 に linuxserver/ffmpeg 9.0.2 でライブの引数を測ったときは、H.265・AV1 もエンコードできました ([下の表](#ライブは別に選んだエンコーダで-gpu-に載る))。
 
-**Intel のドライバは Debian の non-free のパッケージです。** free のパッケージはソースの無いシェーダを抜いてあり、シェーダを使うエンコード
-(Skylake〜Comet Lake の H.265、Broadwell のエンコード全部) ができないためです。
+**Intel のドライバ (iHD) は上流のリリースをソースから組みます** (`Dockerfile` の intel-media 段)。Debian trixie のパッケージ (25.2.3) は
+Wildcat Lake (Panther Lake の一部) を知らず、ドライバの初期化で落ちたためです。上流の既定のとおりソースの無いシェーダも入れて組みます。
+シェーダを抜くと、シェーダを使うエンコード (Skylake〜Comet Lake の H.265、Broadwell のエンコード全部) ができません。
+イメージを大きくしないよう、上流の大きさを優先する組み方 (`UFO_VARIANT=nano`) にし、denpa が使わないコーデック
+(VC-1・VVC のデコード、VP8・JPEG のデコードとエンコード、VP9・MPEG-2 のエンコード) を外しています。
+対応する世代は上流のリリースノートのとおり (Broadwell〜Panther Lake など) で、それより前の世代 (Haswell など) は i965 (Debian のパッケージ) が受け持ちます。
+Wildcat Lake の実機ではまだ確かめていません。
 
 ### ライブは別に選んだエンコーダで GPU に載る
 
@@ -292,7 +297,7 @@ MSE に渡す codecs (`avc1.640029` = Level 4.1) は GPU でエンコードし�
 ブラウザは level で断らない前提でいます。GPU が init だけ出して終了したときは、画面は init を 2 回 (GPU のものとソフトウェアのもの)
 SourceBuffer に足し直しますが、SPS の違う init を足し直したときの MSE の振る舞いも見ていません。
 
-**Intel の VA-API ドライバは amd64 のイメージだけです** (Debian の arm64 に無い)。arm64 向けの VA-API ドライバはいま入れていない
+**Intel の VA-API ドライバは amd64 のイメージだけです** (Intel の GPU を載せた arm の機械が無い)。arm64 向けの VA-API ドライバはいま入れていない
 ので、実際にはソフトウェアでエンコードします (実機では未確認)。arm64 で GPU に当たるのは、下の Rockchip MPP と V4L2 M2M (Raspberry Pi 4 など) です。
 
 Helm は既定で `/dev/dri` を hostPath で渡してあります (`denpa.gpu.hostPath`。
