@@ -10,7 +10,6 @@ import {
   type LiveDeps,
   LONG_POLL,
   LONG_RETRY,
-  MAX_SESSIONS,
   NiconicoLive,
   RETRY_AFTER,
   type WatchResult,
@@ -124,6 +123,8 @@ function chat(id: string, at: number, text: string, hashed?: string): number[] {
 }
 
 const T = Date.UTC(2026, 10, 2, 12, 0, 0);
+/** テストで同時に開く上限 (本番は `MAX_SESSIONS`) */
+const MAX = 2;
 
 function harness(
   opts: {
@@ -194,7 +195,7 @@ function harness(
     bodies.push(body);
     return new Response(body.stream, { status: opts.status?.(url) ?? 200 });
   };
-  const live = new NiconicoLive(deps);
+  const live = new NiconicoLive(deps, MAX);
   /** 時計を進め、その間に来る目覚ましを鳴らす */
   const advance = (ms: number) => {
     const until = clock.now + ms;
@@ -345,7 +346,7 @@ describe("繋ぐ", () => {
     expect(h.live.touch("jk1")).toBe("connecting");
   });
 
-  test(`同時に開くのは ${MAX_SESSIONS} 本まで。超えたら長く呼ばれていないものを閉じる`, async () => {
+  test(`同時に開くのは ${MAX} 本まで。超えたら長く呼ばれていないものを閉じる`, async () => {
     const h = harness();
     const first = await connected(h, "jk1");
     h.advance(1_000);
@@ -621,7 +622,7 @@ describe("受ける", () => {
 });
 
 describe("上限と聴かれている局", () => {
-  test(`feed で聴かれている局は閉じない。${MAX_SESSIONS} つとも聴かれていれば新しい局は down。HOLD を過ぎれば開ける`, async () => {
+  test(`feed で聴かれている局は閉じない。${MAX} つとも聴かれていれば新しい局は down。HOLD を過ぎれば開ける`, async () => {
     const h = harness();
     const a = await connected(h, "jk1");
     await h.live.feed("jk1", null, null);
@@ -736,7 +737,7 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect(h.bodies.some((b) => b.url.endsWith("at=now"))).toBe(false);
   });
 
-  test(`保存のための接続はほかを閉じない。${MAX_SESSIONS} つ開いていれば busy`, async () => {
+  test(`保存のための接続はほかを閉じない。${MAX} つ開いていれば busy`, async () => {
     const h = harness();
     const a = await connected(h, "jk1");
     const b = await connected(h, "jk4");

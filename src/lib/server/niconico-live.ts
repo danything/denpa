@@ -13,7 +13,7 @@
  *   端末は `feed` で前回の番号より後を受け取る (ロングポーリング)。受けたコメントは家の端末にだけ渡す
  * - **繋ぐのは、書き込みの欄が開いているか、ライブの画面がその局のコメントを受けている間だけ。** 欄は 30 秒おきに `touch` を、
  *   ライブの画面は続けて `feed` を呼ぶ。`IDLE` の間どちらも呼ばれなければ閉じる。
- *   同じアカウントで開ける接続の数には上限がある (数は公開されていない) ので、同時に開くのは `MAX_SESSIONS` まで。
+ *   同じアカウントで開ける接続の数には上限がある (数は公開されていない) が、断られたら待つので、公式の実況がある局の数 (`MAX_SESSIONS`) まで開く。
  *   超えたら、聴かれていない (`feed` が待っていない・`HOLD` の間返していない) もののうち、いちばん長く呼ばれていないものを閉じる。
  *   全部聴かれていれば新しい局は開かない
  * - 録り終えた録画のコメントは、その局の接続の view から遡って読む (`readPast`)。接続が無ければ保存のための接続を開き、読み終えたら閉じる。
@@ -43,8 +43,8 @@ import {
 
 /** 呼ばれなくなってから閉じるまで (ms)。欄は 30 秒おきに呼ぶ */
 export const IDLE = 2 * 60_000;
-/** 同時に開く接続の上限。世帯で別々の局を観ることは多くないうえ、同じアカウントの接続の数には上限がある */
-export const MAX_SESSIONS = 2;
+/** 同時に開く接続の上限。公式の実況がある局の数 (局ごとに 1 本なので、全部の局を同時に受けられる)。ニコニコが多すぎると断ったら `LONG_RETRY` 待つ */
+export const MAX_SESSIONS = 10;
 /** 書き込みが来たとき、繋がるのを待つ上限 (ms) */
 export const CONNECT_WAIT = 10_000;
 /** 繋げなかったあと、次に試すまで (ms)。呼ばれるたびに hub を呼ばない */
@@ -641,7 +641,10 @@ export class NiconicoLive {
   /** サーバを起こすたびに変わる (`feed` の番号が続いているか) */
   readonly epoch = crypto.randomUUID();
 
-  constructor(private readonly deps: LiveDeps = server) {}
+  constructor(
+    private readonly deps: LiveDeps = server,
+    private readonly max = MAX_SESSIONS,
+  ) {}
 
   private log(reason: string): void {
     if (reason === this.lastReason) return;
@@ -715,7 +718,7 @@ export class NiconicoLive {
    * 閉じられなければ null。保存のための接続 (`save`) はほかを閉じない (呼ぶ側が空きを確かめる)
    */
   private start(channel: string, save = false): Session | null {
-    while (!save && this.sessions.size >= MAX_SESSIONS) {
+    while (!save && this.sessions.size >= this.max) {
       const free = [...this.sessions.values()]
         .filter((s) => s.save || !this.held(s.channel))
         .sort(
@@ -888,7 +891,7 @@ export class NiconicoLive {
         return { kind: "down" };
       // 追い出された・接続が多すぎると言われたあとは、しばらく開かない (保存の仕事が試し直す)
       if (this.deps.now() < this.saveBlocked) return { kind: "down" };
-      if (this.sessions.size >= MAX_SESSIONS) return { kind: "busy" };
+      if (this.sessions.size >= this.max) return { kind: "busy" };
       session = this.start(channel, true);
       if (session === null) return { kind: "busy" };
     }
