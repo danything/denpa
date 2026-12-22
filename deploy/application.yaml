@@ -57,7 +57,7 @@ spec:
 
         denpa:
           # LAN から来たときだけ何も聞かずに通す (docs/auth.md)
-          trustedNetworks: 10.10.0.0/16
+          trustedNetworks: 10.0.0.0/24
           # Gateway (Cilium の Envoy。hostNetwork) は Pod の網のアドレス (cilium_host) から繋いでくる
           # (実測 10.42.0.148)。ここから来たときだけ X-Forwarded-For を読む。値は Pod の網
           # (danything/gitops の talos/patches/cluster.yaml) で、同じ Gateway の後ろの
