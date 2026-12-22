@@ -344,6 +344,7 @@
       {#each list as item (item.id)}
         {const thumb = $derived(posterUrl(item))}
         {const progress = $derived(offline.entries[item.id]?.progress ?? null)}
+        {const waiting = $derived(offline.entries[item.id]?.waiting ?? false)}
         <li class="row item">
           {#if thumb !== null}
             <img src={thumb} alt="" class="thumb" />
@@ -375,7 +376,9 @@
           <div class="row-actions">
             {#if item.state === "downloading"}
               <span class="tag">
-                保存中{progress === null ? "…" : ` ${percent(progress)}`}
+                {waiting ? "接続を待っています" : "保存中"}{progress === null
+                  ? "…"
+                  : ` ${percent(progress)}`}
               </span>
             {:else if item.state === "failed"}
               <span class="tag error">保存に失敗</span>
