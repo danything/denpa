@@ -63,6 +63,11 @@
   ],
   "packageRules": [
     {
+      "description": "TypeScript は 6 系に留める。SvelteKit は TypeScript 7 があると同期 API で tsconfig を読み、Bun の上ではビルドが落ちる (oven-sh/bun#39747)。Bun で直ったら、package.json の typescript と一緒に外す。型の検査に使う 7 系 (`@typescript/native`) は別名なので当たらない",
+      "matchDepNames": ["typescript"],
+      "allowedVersions": "<7"
+    },
+    {
       "description": "Dockerfile の土台のイメージは digest で留める。タグも残す (`名前:タグ@sha256:…`) ので、Renovate はタグと digest を一緒に上げる。タグだけで足したものには、Renovate が digest を足す PR を出す。GitHub Actions の SHA の固定は共通の設定 (5ym/repo-config) でしている",
       "matchManagers": ["dockerfile"],
       "pinDigests": true
