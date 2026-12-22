@@ -1,6 +1,34 @@
 import { recordingFile } from "./recording-io";
 
 /**
+ * `Range` を読む。範囲は両端を含む。無い・読めない形式なら null (全部を返す)、大きさに収まらなければ `"unsatisfiable"` (416)。
+ * `bytes=100-` も `bytes=-500` (末尾から) も来る
+ */
+export function parseRange(
+  header: string | null,
+  size: number,
+): { from: number; to: number } | "unsatisfiable" | null {
+  const match =
+    header === null ? null : /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (match === null) return null;
+  const [, fromRaw, toRaw] = match;
+  let from: number;
+  let to: number;
+  if (fromRaw === "") {
+    const suffix = Number(toRaw);
+    if (!Number.isFinite(suffix) || suffix <= 0) return "unsatisfiable";
+    from = Math.max(0, size - suffix);
+    to = size - 1;
+  } else {
+    from = Number(fromRaw);
+    to = toRaw === "" ? size - 1 : Math.min(Number(toRaw), size - 1);
+  }
+  if (!Number.isFinite(from) || from >= size || to < from)
+    return "unsatisfiable";
+  return { from, to };
+}
+
+/**
  * 録画のファイルをそのまま返す。Range に対応する。
  *
  * プレイヤーは Range でシークする。対応していないと、
@@ -29,38 +57,21 @@ export function serveFile(
     });
   }
 
-  const unsatisfiable = () => {
+  const range = parseRange(request.headers.get("range"), size);
+  if (range === "unsatisfiable") {
     file.close();
     return new Response(null, {
       status: 416,
       headers: { "Content-Range": `bytes */${size}` },
     });
-  };
-  const range = request.headers.get("range");
-  const match =
-    range === null ? null : /^bytes=(\d*)-(\d*)$/.exec(range.trim());
-  if (match === null) {
+  }
+  if (range === null) {
     return new Response(file.stream(), {
       headers: { ...base, "Content-Length": String(size) },
     });
   }
 
-  // bytes=100-  も  bytes=-500 (末尾から)  も来る
-  const [, fromRaw, toRaw] = match;
-  let from: number;
-  let to: number;
-  if (fromRaw === "") {
-    const suffix = Number(toRaw);
-    if (!Number.isFinite(suffix) || suffix <= 0) return unsatisfiable();
-    from = Math.max(0, size - suffix);
-    to = size - 1;
-  } else {
-    from = Number(fromRaw);
-    to = toRaw === "" ? size - 1 : Math.min(Number(toRaw), size - 1);
-  }
-  if (!Number.isFinite(from) || from >= size || to < from)
-    return unsatisfiable();
-
+  const { from, to } = range;
   // `to` は Range と同じく末尾を含む
   return new Response(file.stream(from, to + 1), {
     status: 206,

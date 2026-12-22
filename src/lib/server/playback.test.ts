@@ -712,6 +712,34 @@ describe("流す (streamResponse)", () => {
       ).rejects.toMatchObject({ status: 400 });
   });
 
+  test("MPEG-2: Range は流す本文の先頭から数えて 206 で返す (テレビのアプリは末尾を求めて長さを知る)", async () => {
+    const rec = seed({ library_path: h264, ts_path: ts, encode_skip: 0.5 });
+    const query = new URLSearchParams({ codec: "mpeg2", from: "20" });
+    const first = await streamResponse(rec, query);
+    const start = Number(first.headers.get(OFFSET_HEADER));
+    const whole = new Uint8Array(await first.arrayBuffer());
+    const size = whole.length;
+
+    const tail = await streamResponse(rec, query, `bytes=${size - 500}-`);
+    expect(tail.status).toBe(206);
+    expect(tail.headers.get("Content-Range")).toBe(
+      `bytes ${size - 500}-${size - 1}/${size}`,
+    );
+    expect(tail.headers.get("Content-Length")).toBe("500");
+    expect(tail.headers.get(OFFSET_HEADER)).toBe(String(start + size - 500));
+    expect(new Uint8Array(await tail.arrayBuffer())).toEqual(
+      whole.subarray(size - 500),
+    );
+
+    const middle = await streamResponse(rec, query, "bytes=100-299");
+    expect(new Uint8Array(await middle.arrayBuffer())).toEqual(
+      whole.subarray(100, 300),
+    );
+    const beyond = await streamResponse(rec, query, `bytes=${size}-`);
+    expect(beyond.status).toBe(416);
+    expect(beyond.headers.get("Content-Range")).toBe(`bytes */${size}`);
+  });
+
   test("rawOffset は 0 から大きさまでの整数だけを読む", () => {
     expect(rawOffset("0", 10)).toBe(0);
     expect(rawOffset("10", 10)).toBe(10);
