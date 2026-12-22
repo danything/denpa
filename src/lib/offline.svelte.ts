@@ -6,30 +6,32 @@
  * (outbox) の入口になる。
  *
  * ダウンロードは **Background Fetch** (ブラウザに預ける。タブを閉じても続く)。
- * 対応していないブラウザ (Safari/Firefox) はページ主導の fetch に切り替え、
- * タブを開いたままにしてもらう。
+ * 対応していないブラウザ (Safari/Firefox) はページで受け取る。裏に回ると止まるので、
+ * 受け取ったぶんを残し、戻ったら続きから受け取る (`offline-receive.ts`)。
  */
 
 import { browser } from "$app/env";
 import type { SubmitFunction } from "$app/forms";
 import { resolve } from "$app/paths";
 
-import { afterPrevious } from "./after-previous";
 import {
   clearParts,
+  completed,
   downloadRequests,
   fetchId,
   fetchIdPrefix,
   offlineSource,
   type OfflineVideo,
   outbox,
+  ownParts,
+  partsHeld,
   parseFetchId,
   putPart,
   resumeQueue,
   storeResponse,
   videos,
 } from "./offline-db";
-import { streamParts } from "./stream-parts";
+import { GoneError, receiveVideo } from "./offline-receive";
 import type { PlayAxis } from "./ts/playback";
 
 /** 画面に映すぶんだけ。blob はここに持たない (要るときに IndexedDB から) */
@@ -37,6 +39,8 @@ interface OfflineEntry {
   state: "downloading" | "ready" | "failed";
   /** 落とせた割合 (0〜1)。測れない間は null (動いているだけのバーにする) */
   progress: number | null;
+  /** 途切れて、繋がるのを待っているか (ページで受け取るとき) */
+  waiting: boolean;
 }
 
 let entries = $state<Record<number, OfflineEntry>>({});
@@ -79,7 +83,11 @@ async function refresh(): Promise<void> {
   const next: Record<number, OfflineEntry> = {};
   for (const v of all) {
     // 進み具合は IndexedDB に無い (watchProgress が取得する)。読み直しで消さない
-    next[v.id] = { state: v.state, progress: entries[v.id]?.progress ?? null };
+    next[v.id] = {
+      state: v.state,
+      progress: entries[v.id]?.progress ?? null,
+      waiting: entries[v.id]?.waiting ?? false,
+    };
   }
   entries = next;
 
@@ -94,6 +102,13 @@ function setProgress(id: number, progress: number | null): void {
   const held = entries[id];
   if (held === undefined) return;
   entries = { ...entries, [id]: { ...held, progress } };
+}
+
+/** 繋がるのを待っているかを 1 件ぶん書き換える。変わらなければ何もしない (届くたびに呼ばれる) */
+function setWaiting(id: number, waiting: boolean): void {
+  const held = entries[id];
+  if (held === undefined || held.waiting === waiting) return;
+  entries = { ...entries, [id]: { ...held, waiting } };
 }
 
 /** 進み具合を見ている最中の録画。同じものを二重に見ない */
@@ -156,19 +171,18 @@ function watchProgress(
 /**
  * 開き直したとき、運んでいる最中のものに追いつく (預けた側のタブはもう無いかもしれない)。
  *
- * **突き合わせもする。** 控えは「保存中」なのに、ブラウザ側に対応する
- * ダウンロードもページで受け取っているものも無い (ページ主導のフォールバック中に
- * タブを閉じた・読み込み直した、SW が受け取りそこねた) なら、それはもう動いていない。失敗に倒して
- * やり直す入口にする (「保存中」のまま永遠に張り付かない)
+ * **突き合わせもする。** 控えは「保存中」なのに、ブラウザ側に対応するダウンロードが無いもの
+ * (ページで受け取っている途中で閉じた・読み込み直した、SW が受け取りきれなかった) は、ページで続きから受け取る。
+ * SW が仕舞っている最中なら、その録画のロックが空くまで待ってから状態を読み直す (`receiveInPage`)
  */
 async function watchRunning(): Promise<void> {
   try {
     const reg = await navigator.serviceWorker.ready;
     const alive = new Set<number>(inPage.keys());
-    // ページで受け取る方式 (Safari など) は、ページを閉じた・読み込み直した時点で止まっている
     for (const id of (await reg.backgroundFetch?.getIds()) ?? []) {
       const running = await reg.backgroundFetch?.get(id);
-      if (running === undefined) continue;
+      // 運び終えている。SW が仕舞い終えていなければ、下で続きを受け取る
+      if (running === undefined || running.result !== "") continue;
       const parsed = parseFetchId(running.id);
       if (parsed === null) continue;
       watchProgress(running, parsed);
@@ -177,11 +191,7 @@ async function watchRunning(): Promise<void> {
 
     for (const held of await videos.all()) {
       if (held.state !== "downloading" || alive.has(held.id)) continue;
-      held.state = "failed";
-      // ページで受け取りかけた塊は捨てて場所を空ける (やり直しは初めから)
-      delete held.parts;
-      await clearParts(held.id);
-      await videos.put(held);
+      receiveInPage(held);
     }
     await refresh();
   } catch {
@@ -203,6 +213,8 @@ export function startOffline(): void {
     const data = event.data as { type?: string; id?: number } | null;
     if (data?.type === "offline-saved" || data?.type === "offline-failed")
       void refresh();
+    // SW が受け取りきれなかった。残りをページで受け取る
+    if (data?.type === "offline-unfinished") void watchRunning();
     // 失敗は画面に知らせる (`failed`)
     if (data?.type === "offline-failed" && typeof data.id === "number")
       failed = data.id;
@@ -347,18 +359,21 @@ async function probeDownloads(
  * ページで受け取っている間の失敗は控えを「失敗」にして `failed` で知らせる
  * (Background Fetch の失敗と同じ経路)
  *
- * @returns どちらで受け取るか。`"page"` はタブを開いたままにしてもらう
+ * @returns どちらで受け取るか。`"page"` は denpa を閉じている間は進まない
  */
 export async function saveOffline(
   rec: SaveTarget,
 ): Promise<"background" | "page"> {
   // 押したらすぐ「保存中」にする。下見の間 (数百 ms〜) も、押せたのか分からない間を作らない
-  entries = { ...entries, [rec.id]: { state: "downloading", progress: null } };
+  entries = {
+    ...entries,
+    [rec.id]: { state: "downloading", progress: null, waiting: false },
+  };
   // 前に保存した行 (保存済み・失敗)。やり直しが始められなかったら、この行に戻す
   const before = await videos.get(rec.id).catch(() => undefined);
   let stored = false as boolean;
   try {
-    return await startSave(rec, () => (stored = true));
+    return await startSave(rec, before, () => (stored = true));
   } catch (error) {
     // 自分で書き込んだあとだけ手を入れる。下見で失敗したなら、前の行はそのまま
     if (stored) {
@@ -372,11 +387,17 @@ export async function saveOffline(
 
 async function startSave(
   rec: SaveTarget,
+  before: OfflineVideo | undefined,
   onStored: () => void,
 ): Promise<"background" | "page"> {
   const source = await offlineSource(rec, playable);
   const reg = await navigator.serviceWorker.ready;
-  const byPage = reg.backgroundFetch === undefined;
+  /** 前に失敗したときに受け取れていたぶん。あれば続きをページで受け取る */
+  const kept =
+    before?.state === "failed" && before.source === source
+      ? (await partsHeld(rec.id)).bytes
+      : 0;
+  const byPage = reg.backgroundFetch === undefined || kept > 0;
 
   /*
    * 下見して、在るものだけに絞る (Background Fetch は 404 が混ざると全体が失敗になる)。
@@ -389,7 +410,7 @@ async function startSave(
   const { urls, total, videoSize } = await probeDownloads(
     byPage ? requests.filter((url) => url.includes("/file?")) : requests,
   );
-  await ensureRoom(total ?? rec.ts_size);
+  await ensureRoom(Math.max(0, (total ?? rec.ts_size) - kept));
 
   /*
    * 試みの印。やり直しのたびに変える。Background Fetch は**同じ登録 ID が
@@ -407,13 +428,15 @@ async function startSave(
     attempt,
     state: "downloading",
     downloadedAt: Date.now(),
+    ...(videoSize === null ? {} : { videoBytes: videoSize }),
   };
   await videos.put(held);
   onStored();
 
   if (byPage) {
-    // 対応していないブラウザ。タブを開いたまま、ページで落とす (終わりは待たない)
-    downloadInPage(held, requests, videoSize);
+    // 続きが無ければ、残っている塊は別の試みのもの
+    if (kept === 0) await clearParts(rec.id);
+    receiveInPage(held);
     return "page";
   }
 
@@ -436,154 +459,128 @@ async function startSave(
   return "background";
 }
 
-/**
- * 動画を塊ごとに置き場へ書きながら受け取る ([stream-parts.ts](./stream-parts.ts))。
- * **全部をメモリに抱えない。** 900 MB を抱えていた頃は、iPhone の Safari のタブが重くなって
- * 落とされていた。1 塊は 16 MiB (書き込み待ちで抱えるのはこれだけ)
- */
-const PART_BYTES = 16 * 1024 * 1024;
-
-/**
- * 全体の大きさ。**届いた返事に無ければ、下見 (HEAD) で測った大きさ。** Cloudflare など
- * 間に入るものが Content-Length を外して送ることがあり、そのときは割合が出ず
- * 流れるだけの表示になっていた
- */
-function sizeOf(response: Response, probed: number | null): number | null {
-  const length = Number(response.headers.get("content-length"));
-  return Number.isFinite(length) && length > 0 ? length : probed;
-}
-
-/**
- * ページで受け取っている最中の録画があるか。画面を読み込み直すと受け取りが止まり、失敗として残る
- * (`Shell.svelte` は、その間は新しいバージョンの画面に替えない)
- */
-export function savingInPage(): boolean {
-  return inPage.size > 0;
-}
-
 /** ページで受け取っているなら止める (取り消し・削除) */
 function stopInPage(id: number): void {
   inPage.get(id)?.abort();
   inPage.delete(id);
 }
 
-/**
- * ページ主導のフォールバック。付属のデータの仕分けは SW の受け取りと同じ (`storeResponse`)。
- *
- * **付属のデータは動画と同時に取得する。** 字幕はサーバが録画から抜き出すので数秒かかる。
- * 動画の後に取得していた頃は、100% になってからしばらく「保存中」のままだった
- */
-function downloadInPage(
-  held: OfflineVideo,
-  requests: string[],
-  videoSize: number | null,
-): void {
-  stopInPage(held.id);
-  // 前の試みが終わるのを待ってから始める。abort しても書きかけの `putPart` は終わるまで
-  // 続くので、待たずに `clearParts` すると、そのあとに古い塊が書かれて余分な番号が残る
-  const control = new AbortController();
-  inPage.set(held.id, control);
-  void afterPrevious(
-    finishing,
-    held.id,
-    () => receiveInPage(held, requests, videoSize, control),
-    (error) => console.warn("端末への保存が止まりました", error),
-  );
+/** 次に試すまで待つ。繋がった・画面に戻ったら、その場で試す。裏に回っている間は試さない */
+function untilReachable(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const reachable = () =>
+      navigator.onLine && document.visibilityState === "visible";
+    const done = () => {
+      clearTimeout(timer);
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", retry);
+      signal.removeEventListener("abort", stop);
+    };
+    const retry = () => {
+      if (!reachable()) return;
+      done();
+      resolve();
+    };
+    const timer = setTimeout(retry, ms);
+    const stop = () => {
+      done();
+      reject(signal.reason);
+    };
+    if (signal.aborted) return stop();
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", retry);
+    signal.addEventListener("abort", stop);
+  });
 }
 
-/** ページで受け取っている最中、または後始末の最中の試み (番号ごと。終わるまで次を始めない) */
-const finishing = new Map<number, Promise<void>>();
+/**
+ * ページで受け取る。始めるときも、途切れたあとの続きも同じ (受け取ってある塊の次から)。終わりは待たない。
+ * 付属のデータの仕分けは SW の受け取りと同じ (`storeResponse`)
+ */
+function receiveInPage(held: OfflineVideo): void {
+  stopInPage(held.id);
+  const control = new AbortController();
+  inPage.set(held.id, control);
+  void ownParts(held.id, async () => {
+    // 待っている間に取り消された・ほかのタブか SW が仕舞い終えた・やり直された
+    const now = await videos.get(held.id);
+    if (
+      control.signal.aborted ||
+      now?.state !== "downloading" ||
+      now.attempt !== held.attempt
+    )
+      return;
+    await receive(now, control);
+  })
+    .catch((error: unknown) =>
+      console.warn("端末への保存が止まりました", error),
+    )
+    .finally(() => {
+      if (inPage.get(held.id) === control) inPage.delete(held.id);
+      // 一覧の読み直しに失敗しても、行は保存できている。画面は次の読み直しで追いつく
+      return refresh().catch((error: unknown) =>
+        console.warn("一覧を読み直せませんでした", error),
+      );
+    });
+}
 
-async function receiveInPage(
+async function receive(
   held: OfflineVideo,
-  requests: string[],
-  videoSize: number | null,
   control: AbortController,
 ): Promise<void> {
   const { signal } = control;
-  // 待っている間に取り消された・やり直された。何も始めない
-  if (signal.aborted) {
-    if (inPage.get(held.id) === control) inPage.delete(held.id);
-    return;
-  }
-  /** どれかが失敗したか (取り消しとは区別する。どちらも `signal` は abort される) */
-  let failure = null as { error: unknown } | null;
-  /** 1 つ受け取る。動画は塊ごとに書き、付属のデータは仕分ける */
-  const receive = async (url: string): Promise<void> => {
-    const video = url.includes("/file?");
-    const response = await fetch(url, { signal }).catch((error) => {
-      if (video || signal.aborted) throw error;
-      return null;
-    });
-    if (response === null || !response.ok) {
-      if (video) throw new Error("動画を取得できませんでした");
-      return; // 付属のデータは無い録画もある
-    }
-    if (!video || response.body === null) {
-      await storeResponse(held, url, response);
-      return;
-    }
-    const { parts } = await streamParts(
-      response.body,
-      PART_BYTES,
-      async (part, index) => {
-        // 取り消されたら書かない (消したあとに塊が戻ってこない)
-        if (signal.aborted) throw signal.reason;
-        await putPart(held.id, index, part);
-      },
-      sizeOf(response, videoSize),
-      (progress) => setProgress(held.id, progress),
-    );
-    held.parts = parts;
-    const type = response.headers.get("content-type");
-    if (type !== null) held.videoType = type;
+  const { id } = held;
+  /** この試みの行がまだあるか。ほかのタブで消されたら止める */
+  const check = async () => {
+    const now = await videos.row(id);
+    if (now === undefined || now.attempt !== held.attempt) control.abort();
+    signal.throwIfAborted();
   };
+  const [video, ...extras] = downloadRequests(id, held.source).map(
+    (url) => `${resolve("")}${url.slice(1)}`,
+  );
+  /*
+   * 付属のデータは動画と同時に取得する。字幕はサーバが録画から抜き出すので数秒かかり、動画の後に
+   * 取得すると、100% になってからしばらく「保存中」のままになる。無い録画もあるので、取れなければ飛ばす
+   */
+  const beside = Promise.all(
+    extras.map(async (url) => {
+      const response = await fetch(url, { signal }).catch(() => null);
+      if (response?.ok)
+        await storeResponse(held, url, response).catch(() => {});
+    }),
+  );
   try {
-    // 前の試みの塊が残っていたら捨てる (同じ番号に上書きすると、短くなったとき後ろが残る)
-    await clearParts(held.id);
-    /*
-     * **1 つ失敗したら残りも止め、全部が終わるのを待つ。** 付属のデータが先に失敗しても、
-     * 動画の受け取りは続いて塊を書く。止めずに塊を捨てると、捨てたあとに書かれて残る
-     */
-    await Promise.all(
-      requests.map(async (url) => {
-        try {
-          await receive(url);
-        } catch (error) {
-          if (!signal.aborted) {
-            failure = { error };
-            control.abort();
-          }
-        }
-      }),
-    );
-    if (failure !== null) throw failure.error;
+    const got = await receiveVideo({
+      url: video!,
+      signal,
+      size: held.videoBytes ?? null,
+      store: {
+        held: () => partsHeld(id),
+        put: async (index, part) => {
+          await check();
+          await putPart(id, index, part);
+        },
+        clear: () => clearParts(id),
+      },
+      onProgress: (progress) => setProgress(id, progress),
+      onWaiting: (waiting) => setWaiting(id, waiting),
+      wait: untilReachable,
+    });
+    await beside;
+    await check();
+    await videos.put(completed(held, got));
+  } catch (error) {
     if (signal.aborted) {
-      // 取り消された。行は消す側が消す。書きかけだった塊は、消したあとに書き終わることが
-      // あるので、ここでもう一度捨てる (やり直しが始まっていたらそちらのものなので触らない)
-      if (!inPage.has(held.id)) await clearParts(held.id).catch(() => {});
+      // 取り消された。行は消す側が消す。書きかけだった塊は、消したあとに書き終わることがあるので、もう一度捨てる
+      if ((await videos.row(id)) === undefined) await clearParts(id);
       return;
     }
-    held.state = "ready";
-    held.downloadedAt = Date.now();
-    await videos.put(held);
-  } catch {
-    if (signal.aborted && failure === null) return;
-    // 受け取りの終わりを待つあいだに消された・やり直しが始まった録画には、失敗の行を書き戻さない
-    if (inPage.get(held.id) !== control) return;
-    // 失敗は消さずに残す (やり直しの入口)。塊は捨てて場所を空ける
-    held.state = "failed";
-    delete held.parts;
-    await clearParts(held.id).catch(() => {});
-    await videos.put(held).catch(() => {});
-    failed = held.id;
-  } finally {
-    if (inPage.get(held.id) === control) inPage.delete(held.id);
+    // 失敗は消さずに残す (やり直しの入口)。受け取った塊も残し、やり直しは続きから。録画がもう無ければ捨てる
+    if (error instanceof GoneError) await clearParts(id);
+    await videos.put({ ...held, state: "failed" });
+    failed = id;
   }
-  // 一覧の読み直しに失敗しても、行は保存できている。画面は次の読み直しで追いつく
-  await refresh().catch((error: unknown) =>
-    console.warn("一覧を読み直せませんでした", error),
-  );
 }
 
 /** 端末から消して、**次にオンラインへ戻ったときサーバからも消す** (outbox) */

@@ -188,10 +188,10 @@
       offlineNote = {
         key: `offline-save-${rec.id}`,
         kind: "info",
-        // ページで受け取るブラウザ (Safari など) は、閉じると止まる
+        // ページで受け取るブラウザ (Safari など) は、裏に回ると止まる
         text:
           how === "page"
-            ? `端末への保存を始めました: ${rec.name}。終わるまでこのページを開いたままにしてください`
+            ? `端末への保存を始めました: ${rec.name}。別のアプリを開いている間は止まり、denpa に戻ると続きから保存します`
             : `端末への保存を始めました: ${rec.name}`,
       };
     } catch (error) {

@@ -184,7 +184,13 @@
         tone: "ok",
         running: true,
         label: "端末に保存中",
-        detail: held.progress === null ? null : percent(held.progress),
+        detail:
+          [
+            held.waiting ? "接続を待っています" : null,
+            held.progress === null ? null : percent(held.progress),
+          ]
+            .filter((part) => part !== null)
+            .join("・") || null,
       });
     } else if (held?.state === "ready") {
       problems.push({ kind: "saved", tone: "ok", label: "端末に保存済み" });

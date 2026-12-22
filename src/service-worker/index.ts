@@ -16,12 +16,18 @@ import { asset, resolve } from "$app/paths";
 import { self as worker } from "$app/service-worker";
 
 import {
+  clearParts,
+  completed,
+  kindOf,
   type OfflineVideo,
+  ownParts,
   parseFetchId,
+  putPart,
   storeResponse,
   videos,
 } from "#lib/offline-db.js";
 import { reach } from "#lib/reach.js";
+import { PART_BYTES, streamParts } from "#lib/stream-parts.js";
 
 /*
  * **接頭辞 (前段のものも込み。server/paths.ts) は SvelteKit が自分の置き場から求める。**
@@ -205,37 +211,72 @@ async function markFailed(held: OfflineVideo): Promise<void> {
   await tellClients({ type: "offline-failed", id: held.id });
 }
 
+/** その録画の塊を書く番になってから、まだ「保存中」の控えがあれば渡す */
+async function whileSaving(
+  event: BackgroundFetchEvent,
+  run: (held: OfflineVideo) => Promise<void>,
+): Promise<void> {
+  const parsed = parseFetchId(event.registration.id);
+  if (parsed === null) return;
+  await ownParts(parsed.id, async () => {
+    const held = await heldFor(event);
+    if (held?.state === "downloading") await run(held);
+  });
+}
+
 /**
  * ブラウザが運び終えた。**結果を IndexedDB へ移して初めて「保存済み」になる。**
- * 動画以外の付属のデータは無い録画もある (404)。取れたぶんだけ持つ
+ * 動画以外の付属のデータは無い録画もある (404)。取れたぶんだけ持つ。
+ *
+ * 動画は塊に分けて移し、**大きさが揃ったときだけ「保存済み」にする。** 1 つの Blob で受け取って大きさを
+ * 確かめていなかった頃は、中身が空の動画が「保存済み」になった。揃わなければ「保存中」のまま残し、
+ * 残りはページが受け取る (`offline.svelte.ts` の `watchRunning`。開いていなければ次に開いたとき)
  */
 worker.addEventListener("backgroundfetchsuccess", (event) => {
   event.waitUntil(
-    (async () => {
-      const held = await heldFor(event);
-      if (held === null) return;
-
+    whileSaving(event, async (held) => {
+      let video: Response | null = null;
       for (const record of await event.registration.matchAll()) {
-        // 1 つ読めなくても他は仕舞う。動画さえあれば観られる (下の確認)
+        // 1 つ読めなくても他は仕舞う。動画は最後に移す
         try {
-          const response = await record.responseReady.catch(() => null);
-          if (response === null || !response.ok) continue;
-          await storeResponse(held, record.request.url, response);
+          const response = await record.responseReady;
+          if (!response.ok) continue;
+          if (kindOf(record.request.url) === "video") video = response;
+          else await storeResponse(held, record.request.url, response);
         } catch {
           // その 1 つは保存しない
         }
       }
-
-      // 肝心の動画が無いなら保存とは言えない
-      if (held.video === undefined) return markFailed(held);
-      held.state = "ready";
-      held.downloadedAt = Date.now();
-      await videos.put(held);
+      const got = video === null ? null : await stow(held, video);
+      if (got === null) {
+        await videos.put(held);
+        await tellClients({ type: "offline-unfinished", id: held.id });
+        return;
+      }
+      await videos.put(completed(held, got));
       await event.updateUI?.({ title: `保存しました: ${held.name}` });
       await tellClients({ type: "offline-saved", id: held.id });
-    })(),
+    }),
   );
 });
+
+/** 運び終えた動画を塊に分けて移す。最後まで移せなければ null (移せたぶんの塊は残す) */
+async function stow(held: OfflineVideo, response: Response) {
+  const length = Number(response.headers.get("content-length"));
+  const size = held.videoBytes ?? (length > 0 ? length : null);
+  if (response.body === null) return null;
+  await clearParts(held.id);
+  const got = await streamParts(
+    response.body,
+    PART_BYTES,
+    (part, index) => putPart(held.id, index, part),
+    null,
+    () => {},
+  ).catch(() => null);
+  if (got === null || got.bytes === 0) return null;
+  if (size !== null && got.bytes !== size) return null;
+  return { ...got, type: response.headers.get("content-type") ?? "" };
+}
 
 /**
  * 失敗と取り消しは同じ扱い。途中まで運んだものは使えない。
@@ -244,11 +285,7 @@ worker.addEventListener("backgroundfetchsuccess", (event) => {
  * 見える。残った行から、そのままやり直せる
  */
 function drop(event: BackgroundFetchEvent): void {
-  event.waitUntil(
-    heldFor(event).then((held) =>
-      held === null ? undefined : markFailed(held),
-    ),
-  );
+  event.waitUntil(whileSaving(event, markFailed));
 }
 worker.addEventListener("backgroundfetchfail", drop);
 worker.addEventListener("backgroundfetchabort", drop);

@@ -4,7 +4,7 @@
  *
  * - `videos` … 落とした録画。動画の blob と、観るのに要る付属のデータ
  *   (字幕・チャプター・データ放送・ポスター) を 1 行にまとめて持つ
- * - `parts` … ページで受け取った動画の塊 (`OfflineVideo.parts`)。読むときに `videos` が
+ * - `parts` … 受け取った動画の塊 (`OfflineVideo.parts`)。途切れても残り、続きはその次から受け取る。読むときに `videos` が
  *   1 本の `video` につないで出すので、観る側は塊を扱わなくてよい
  * - `outbox` … オンラインに戻ったときにサーバへ伝えること (いまは削除だけ)
  * - `resume` … オフライン中に進んだ視聴位置。復帰時にまとめて送る
@@ -17,6 +17,7 @@ import {
   type EncodedSource,
   type PlayAxis,
 } from "./ts/playback";
+import type { PartsHeld } from "./stream-parts";
 
 /**
  * **どれを落とすか。** エンコード済みのファイルのうち、AV1 → H.265 → H.264 の順で `playable` (この端末で
@@ -87,11 +88,12 @@ export interface OfflineVideo {
   /** 動画の実体。downloading の間は無い */
   video?: Blob;
   /**
-   * 動画を塊で持っているときの塊の数 (`parts` の置き場)。**ページで受け取ったもの**
-   * (Background Fetch の無い iPhone の Safari) はこちら。全部をメモリに抱えると落とされる
-   * (`stream-parts.ts`)。読むときは `videos.get` / `all` が `video` につないで出す
+   * 動画を塊で持っているときの塊の数 (`parts` の置き場)。受け取り終えたら入れる。
+   * 全部をメモリに抱えると落とされる (`stream-parts.ts`)。読むときは `videos.get` / `all` が `video` につないで出す
    */
   parts?: number;
+  /** 動画の大きさ (サーバの答え)。受け取った大きさがこれに届いて初めて `ready` になる */
+  videoBytes?: number;
   /** 塊で持っているときの動画の形式 (`Content-Type`)。つないだ `video` に付ける */
   videoType?: string;
   /**
@@ -189,18 +191,16 @@ export function kindOf(
 /**
  * 落としたものを控えの正しい置き場に仕舞う。**SW の受け取りとページ主導の
  * フォールバックで同じ仕分け** (どちらか片方だけ直すと形式が食い違う)。
- * 動画だけは読み方を差し替えられる (ページ主導は進み具合を数えながら読む)
+ * 動画は塊に分けて書くので、ここでは扱わない (`offline-receive.ts`・SW)
  */
 export async function storeResponse(
   held: OfflineVideo,
   url: string,
   response: Response,
-  readVideo: (response: Response) => Promise<Blob> = (r) => r.blob(),
 ): Promise<void> {
   const kind = kindOf(url);
-  if (kind === null) return;
-  if (kind === "video") held.video = await readVideo(response);
-  else if (kind === "poster") held.poster = await response.blob();
+  if (kind === null || kind === "video") return;
+  if (kind === "poster") held.poster = await response.blob();
   else held[kind] = await response.json().catch(() => undefined);
 }
 
@@ -282,6 +282,51 @@ export async function clearParts(id: number): Promise<void> {
 }
 
 /**
+ * 受け取ってある塊の数と大きさ。先頭から番号が続いているぶんだけ数える
+ * (続きはその次から受け取る。`offline-receive.ts`)
+ */
+export async function partsHeld(id: number): Promise<PartsHeld> {
+  const rows = await tx<VideoPart[]>("parts", "readonly", (s) =>
+    s.getAll(partRange(id)),
+  );
+  let parts = 0;
+  let bytes = 0;
+  for (const row of rows) {
+    if (row.index !== parts) break;
+    parts += 1;
+    bytes += row.blob.size;
+  }
+  return { parts, bytes };
+}
+
+/**
+ * **1 つの録画の塊を書くのは 1 か所だけにする。** ページと SW、開いている 2 つのタブが同じ録画を受け取ると、
+ * 同じ番号の塊を書き合う。先に書いている側が終わるまで待つ
+ */
+export async function ownParts(
+  id: number,
+  run: () => Promise<void>,
+): Promise<void> {
+  await navigator.locks.request(`denpa-offline-${id}`, run);
+}
+
+/** 動画を受け取り終えた行 */
+export function completed(
+  held: OfflineVideo,
+  got: PartsHeld & { type: string },
+): OfflineVideo {
+  return {
+    ...held,
+    state: "ready",
+    downloadedAt: Date.now(),
+    parts: got.parts,
+    videoBytes: got.bytes,
+    // 続きをリクエストせずに揃っていたら、返事の形式が無い。保存するのはいつも Matroska
+    videoType: got.type || "video/x-matroska",
+  };
+}
+
+/**
  * 塊で持っている動画を 1 本の `video` につなぐ。**中身は写さない。** 置き場から出した
  * Blob はファイルを指しているだけなので、つないでもメモリには載らない。
  * 塊が欠けていたら (書いている途中で落とされた) `video` 無しで返す
@@ -307,6 +352,16 @@ async function joinParts(held: OfflineVideo): Promise<OfflineVideo> {
 const videoRows = table<OfflineVideo>("videos");
 
 /**
+ * **動画の無い「保存済み」は「失敗」として読む。** 大きさを確かめていなかった頃 (v2.81.1 まで) に、中身が空のまま
+ * 「保存済み」になった行が残っていることがある。やり直しの入口を出す
+ */
+function checked(held: OfflineVideo): OfflineVideo {
+  return held.state === "ready" && (held.video?.size ?? 0) === 0
+    ? { ...held, state: "failed" }
+    : held;
+}
+
+/**
  * 落とした録画。**塊で持っているものも、読むときは `video` がつながった形で出す**
  * (観る画面・/offline・SW は塊を扱わない)。書くときはつないだ `video` を行に戻さない
  * (塊と二重に持つことになる)。消すときは塊も消す
@@ -314,9 +369,16 @@ const videoRows = table<OfflineVideo>("videos");
 export const videos = {
   get: async (id: number) => {
     const held = await videoRows.get(id);
-    return held === undefined ? undefined : await joinParts(held);
+    return held === undefined ? undefined : checked(await joinParts(held));
   },
-  all: async () => Promise.all((await videoRows.all()).map(joinParts)),
+  /** 行だけ (塊をつながない) */
+  row: (id: number) => videoRows.get(id),
+  all: async () =>
+    Promise.all(
+      (await videoRows.all()).map(async (held) =>
+        checked(await joinParts(held)),
+      ),
+    ),
   put: (value: OfflineVideo) => {
     if (value.parts === undefined) return videoRows.put(value);
     const { video: _, ...rest } = value;

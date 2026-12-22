@@ -1,0 +1,109 @@
+import type { Page } from "@playwright/test";
+
+import { expect, goto, recordOne, setRecording, test } from "./helpers";
+
+/**
+ * **端末への保存は、途切れても続きから受け取る** (`src/lib/offline-receive.ts`・`offline.svelte.ts`)。
+ *
+ * 途中まで受け取ったところで閉じたことにする (IndexedDB に直に置く。置き方は `offline-db.ts` と同じ)。
+ */
+
+/** `videos` に 1 行、`parts` に塊を置く。読むときは行と、塊をつないだ中身 */
+async function put(
+  page: Page,
+  row: Record<string, unknown>,
+  part: number[] | null,
+): Promise<void> {
+  await page.evaluate(
+    async ({ row, part }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open("denpa-offline");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(["videos", "parts"], "readwrite");
+        tx.objectStore("videos").put(
+          row.state === "ready" ? { ...row, video: new Blob([]) } : row,
+        );
+        if (part !== null)
+          tx.objectStore("parts").put({
+            id: row.id,
+            index: 0,
+            blob: new Blob([new Uint8Array(part)]),
+          });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    },
+    { row, part },
+  );
+}
+
+async function saved(page: Page, id: number): Promise<number[]> {
+  return page.evaluate(async (id) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open("denpa-offline");
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const rows = await new Promise<{ blob: Blob }[]>((resolve, reject) => {
+      const req = db
+        .transaction("parts")
+        .objectStore("parts")
+        .getAll(IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    const whole = await new Blob(rows.map((r) => r.blob)).arrayBuffer();
+    return [...new Uint8Array(whole)];
+  }, id);
+}
+
+test("途中まで受け取って閉じた保存は、開き直すと続きから受け取り、空の「保存済み」は失敗として出す", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  await setRecording(request, {});
+  const id = Number((await recordOne(page, request)).id);
+  const url = `/api/recordings/${id}/file?source=encoded`;
+  const whole = [...(await (await request.get(url)).body())];
+  expect(whole.length).toBeGreaterThan(1);
+  const cut = Math.floor(whole.length / 2);
+  const row = {
+    id,
+    name: "途中の録画",
+    serviceName: "BS",
+    startAt: Date.now(),
+    durationMs: 5000,
+    source: "encoded",
+    attempt: "e2e",
+    downloadedAt: Date.now(),
+  };
+
+  await goto(page, "/");
+  // 中身が空のまま「保存済み」になっていた行 (v2.81.1 まで)
+  await put(page, { ...row, state: "ready" }, null);
+  await goto(page, "/offline");
+  await expect(page.getByText("保存に失敗")).toBeVisible();
+
+  const ranges: (string | undefined)[] = [];
+  page.on("request", (r) => {
+    if (r.url().endsWith(url) && r.method() === "GET")
+      ranges.push(r.headers()["range"]);
+  });
+  await put(
+    page,
+    { ...row, state: "downloading", videoBytes: whole.length },
+    whole.slice(0, cut),
+  );
+  await goto(page, "/offline");
+  await expect(
+    page.getByRole("button", { name: "再生", exact: true }),
+  ).toBeVisible({ timeout: 30_000 });
+  expect(ranges).toEqual([`bytes=${cut}-`]);
+  expect(await saved(page, id)).toEqual(whole);
+});

@@ -1,3 +1,12 @@
+/** 端末に保存する動画の 1 塊の大きさ。メモリに抱えるのは 2 塊まで */
+export const PART_BYTES = 16 * 1024 * 1024;
+
+/** 受け取って置いてある塊の数と、合わせた大きさ */
+export interface PartsHeld {
+  parts: number;
+  bytes: number;
+}
+
 /**
  * 届いた中身を、決まった大きさの塊に分けて渡す。**全部をメモリに抱えない**ための関数。
  *
@@ -18,7 +27,9 @@
  * @param onPart 塊が 1 つ溜まったら呼ぶ。**前の書き込みが終わってから次を呼ぶ** (重ならない)
  * @param total 全体の大きさ (分からなければ null。割合は知らせない)
  * @param onProgress 0〜1 の割合
- * @returns 渡した塊の数と、届いた合計
+ * @param options `from` は前に受け取ったぶん (続きを受け取るとき。番号と割合はその次から数える)。
+ *   `onBytes` は届くたびに呼ぶ
+ * @returns `from` も合わせた塊の数と大きさ。途中で切れたら、届いたところまで渡してから例外を投げる
  */
 export async function streamParts(
   body: ReadableStream<Uint8Array>,
@@ -26,12 +37,15 @@ export async function streamParts(
   onPart: (part: Blob, index: number) => Promise<void>,
   total: number | null,
   onProgress: (progress: number) => void,
-): Promise<{ parts: number; bytes: number }> {
+  {
+    from = { parts: 0, bytes: 0 },
+    onBytes,
+  }: { from?: PartsHeld; onBytes?: () => void } = {},
+): Promise<PartsHeld> {
   const reader = body.getReader();
   let pending: Uint8Array[] = [];
   let pendingBytes = 0;
-  let parts = 0;
-  let bytes = 0;
+  let { parts, bytes } = from;
   let told = -1;
   /** 書いている最中の塊。終わるのを待ってから次を書く */
   let writing: Promise<void> = Promise.resolve();
@@ -51,11 +65,16 @@ export async function streamParts(
 
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(async (error) => {
+        // 接続が切れた。届いたところまでは渡す (続きはその次から受け取れる)
+        await flush();
+        throw error;
+      });
       if (done) break;
       pending.push(value);
       pendingBytes += value.length;
       bytes += value.length;
+      onBytes?.();
       if (total !== null && total > 0) {
         const percent = Math.min(100, Math.floor((bytes / total) * 100));
         if (percent !== told) {
