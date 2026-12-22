@@ -40,6 +40,8 @@ export const POST: RequestHandler = async (event) => {
   // 先に返したほうに合わせて、もう一方も待つのをやめる (止めると、その時の中身ですぐ返る)。片方が失敗しても止める。
   // 初めての呼び出しは hub を待つ。hub に繋がるのを待つ間に止めると、「hub に繋がっていない」を端末が受け、次の返事まで書けない
   const first = after === null || epoch !== jikkyoLive.epoch;
+  // hub を待つ間に公式が失敗しても、処理されない例外にしない (失敗は下の `Promise.all` で受ける)
+  niconico.catch(() => {});
   try {
     await (first ? hub : Promise.race([hub, niconico]));
   } finally {
