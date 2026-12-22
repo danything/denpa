@@ -11,7 +11,7 @@ import { expect, goto, recordOne, setRecording, test } from "./helpers";
 /** `videos` に 1 行、`parts` に塊を置く。読むときは行と、塊をつないだ中身 */
 async function put(
   page: Page,
-  row: Record<string, unknown>,
+  row: { id: number; state: string; [key: string]: unknown },
   part: number[] | null,
 ): Promise<void> {
   await page.evaluate(
