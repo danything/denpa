@@ -519,7 +519,7 @@ function receiveInPage(held: OfflineVideo): void {
     )
     .finally(() => {
       if (inPage.get(held.id) === control) inPage.delete(held.id);
-      // 一覧の読み直しに失敗しても、行は保存できている。画面は次の読み直しで追いつく
+      // 一覧の再読み込みに失敗しても、行は保存できている。画面は次の再読み込みで追いつく
       return refresh().catch((error: unknown) =>
         console.warn("一覧を読み直せませんでした", error),
       );
@@ -590,7 +590,7 @@ async function receive(
       if ((await videos.row(id)) === undefined) await clearParts(id);
       return;
     }
-    // 失敗は消さずに残す (やり直しの入口)。受け取った塊も残し、やり直しは続きから。録画がもう無ければ捨てる
+    // 失敗は消さずに残す (再試行の入口)。受け取った塊も残し、再試行は続きから。録画がもう無ければ捨てる
     if (error instanceof GoneError) await clearParts(id);
     await videos.put({ ...held, state: "failed" });
     failed = id;

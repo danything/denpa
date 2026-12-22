@@ -135,6 +135,19 @@ describe("端末に保存する動画を受け取る (receiveVideo)", () => {
     expect(await bytes()).toEqual(video);
   });
 
+  test("測った大きさより長い録画が届いたら、測り直して初めから受け取る", async () => {
+    const { store, bytes } = memory();
+    let tries = 0;
+    // 大きさを書かない返事 (間に入るものが外した)
+    const request = async () => {
+      tries += 1;
+      return new Response(new Blob([video]).stream());
+    };
+    await run(store, request, { size: 600 });
+    expect(tries).toBe(2);
+    expect(await bytes()).toEqual(video);
+  });
+
   test("Range に答えないサーバなら、初めから受け取る", async () => {
     const { store, bytes } = memory();
     await store.put(0, new Blob([video.slice(0, 400)]));

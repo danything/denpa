@@ -18,7 +18,7 @@ const STALL_MS = 30_000;
 /** 1 バイトも進まずに続けて失敗したときの、次までの間 (ms)。使い切ったら `refused` の失敗だけ諦める */
 const RETRY_MS = [1000, 2000, 5000, 10_000, 20_000, 30_000];
 
-/** 録画がもう無い (404・410)。やり直しても取れない */
+/** 録画がもう無い (404・410)。再試行しても取得できない */
 export class GoneError extends Error {}
 
 /** 塊の置き場 */
@@ -143,7 +143,11 @@ export async function receiveVideo(
       );
       if (got.bytes > 0 && (size === null || got.bytes === size))
         return { ...got, type };
-      if (size !== null && got.bytes > size) await store.clear();
+      if (size !== null && got.bytes > size) {
+        // 測ってから録画が変わっていた。前の大きさでは終わらないので、測り直す
+        await store.clear();
+        size = null;
+      }
       if (got.bytes === from.bytes) refused = true;
       throw new Error("動画が途中で終わりました");
     } catch (error) {

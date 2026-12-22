@@ -301,7 +301,10 @@ export async function partsHeld(id: number): Promise<PartsHeld> {
 
 /**
  * **1 つの録画の塊を書くのは 1 か所だけにする。** ページと SW、開いている 2 つのタブが同じ録画を受け取ると、
- * 同じ番号の塊を書き合う。先に書いている側が終わるまで待つ
+ * 同じ番号の塊を書き合う。先に書いている側が終わるまで待つ。
+ *
+ * Background Fetch が運んでいる間、ページは同じ録画を受け取らない (`watchRunning`)。重なるのは、運び終えてから
+ * SW が始めるまでの間に画面を開いたときだけ。ページが先なら、SW は待ったあと、保存済みと分かって何もしない
  */
 export async function ownParts(
   id: number,
@@ -353,7 +356,7 @@ const videoRows = table<OfflineVideo>("videos");
 
 /**
  * **動画の無い「保存済み」は「失敗」として読む。** 大きさを確かめていなかった頃 (v2.81.1 まで) に、中身が空のまま
- * 「保存済み」になった行が残っていることがある。やり直しの入口を出す
+ * 「保存済み」になった行が残っていることがある。再試行の入口を出す
  */
 function checked(held: OfflineVideo): OfflineVideo {
   return held.state === "ready" && (held.video?.size ?? 0) === 0
