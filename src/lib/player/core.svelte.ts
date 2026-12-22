@@ -54,6 +54,7 @@ import {
 } from "#lib/components/player/unslip.js";
 import { writeCookie } from "#lib/cookie.js";
 import { broadcastHevcPlayable, browserHevcProbe } from "#lib/hevc-4k.js";
+import { msePlayable, probeAv1 } from "#lib/mse-playable.js";
 import { read, write } from "#lib/keep.js";
 import {
   holdsDown,
@@ -2091,9 +2092,9 @@ export function playbackCore(options: PlaybackCoreOptions) {
     return picked.Source.isTypeSupported(type) ? picked : null;
   }
 
-  /** MSE で受け取れるか (`#lib/live.ts` の `codecsFor` で問い合わせる。サーバが渡すものと同じ) */
+  /** MSE で再生できるか (`#lib/live.ts` の `codecsFor` で問い合わせる。サーバが渡すものと同じ) */
   function mseCan(next: LiveCodec): boolean {
-    return pickMediaSource()?.Source.isTypeSupported(codecsFor(next)) ?? false;
+    return msePlayable(codecsFor(next));
   }
 
   /**
@@ -2527,6 +2528,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (needsRawCheck() && rawProblem === undefined) {
       rawProblem = rawUnsupported();
     }
+    // AV1 をデコードできるかを先に確かめる (1 回だけ。`#lib/mse-playable.ts`)
+    await probeAv1();
     // 4K の局なら、放送の HEVC を再生できるかを先に確かめる (1 回だけ。`#lib/hevc-4k.ts`)
     if (broadcastKind() === "hevc" && broadcastHevc === undefined) {
       broadcastHevc = await probeBroadcastHevc();

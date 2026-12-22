@@ -308,4 +308,66 @@ test.describe("観る画面でその場で流す", () => {
     await expect.poll(() => asked.length).toBeGreaterThan(0);
     expect(asked[0]?.searchParams.get("codec")).toBe("h264");
   });
+
+  /**
+   * **AV1 を MSE で受け取れると答えても、`decodingInfo` がデコードできないと答えたら H.264 をリクエストする** (`#lib/mse-playable.ts`)。
+   * iOS のシミュレータの Safari がこの組み合わせで、「読み込み中」のまま止まっていた
+   */
+  test("AV1 をデコードできない端末では、H.264 をリクエストする", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { id } = await recordOne(page, request);
+    // Safari と同じく、エンコード済みの Matroska を直には読めないことにする
+    await page.addInitScript(() => {
+      const ask = HTMLMediaElement.prototype.canPlayType;
+      HTMLMediaElement.prototype.canPlayType = function (type) {
+        return type.includes("matroska") ? "" : ask.call(this, type);
+      };
+    });
+    await page.route(`**/api/recordings/${id}/playback`, (route) =>
+      route.fulfill({
+        json: {
+          duration: 1800,
+          axis: "encoded",
+          audios: [{ id: "0", label: "主音声" }],
+          offers: [
+            {
+              codec: "av1",
+              way: "file",
+              source: "encoded",
+              codecs: "av01.0.08M.08,opus",
+            },
+            { codec: "h264", way: "stream", codecs: "avc1.640029,mp4a.40.2" },
+            { codec: "av1", way: "stream", codecs: "av01.0.08M.08,Opus" },
+          ],
+        },
+      }),
+    );
+    await page.route(`**/api/recordings/${id}/stream?**`, (route) =>
+      route.fulfill({ status: 200, contentType: "video/mp4", body: "" }),
+    );
+
+    const asked = streamRequests(page);
+    await goto(page, `/watch/${id}`);
+    await expect.poll(() => asked.length).toBeGreaterThan(0);
+    expect(asked[0]?.searchParams.get("codec")).toBe("av1");
+
+    await page.addInitScript(() => {
+      const media = navigator.mediaCapabilities;
+      const ask = media.decodingInfo.bind(media);
+      media.decodingInfo = async (config: MediaDecodingConfiguration) => {
+        const info = await ask(config);
+        return config.video?.contentType.includes("av01") === true
+          ? { ...info, supported: false }
+          : info;
+      };
+    });
+    await page.goto("about:blank");
+    asked.length = 0;
+    await goto(page, `/watch/${id}`);
+    await expect.poll(() => asked.length).toBeGreaterThan(0);
+    expect(asked[0]?.searchParams.get("codec")).toBe("h264");
+  });
 });
