@@ -581,13 +581,13 @@ jobs:
           done
           # helm は chart を送ってから、それを読み戻してバージョンのタグを付ける。GHCR は受け取った直後の
           # 読み戻しに 404 を返すことがあり、タグの無い chart だけが残る (v2.81.1 で 7 回続けて起きた)。
-          # 同じ .tgz を送り直すと中身のダイジェストも同じなので、少し待って送り直せばタグだけが付く
+          # 同じ .tgz を送り直すと中身のダイジェストも同じなので、少し待って送り直せばタグが付くはず
           for tgz in dist/*.tgz; do
-            for wait in 10 20 40 60 0; do
+            for delay in 10 20 40 60 0; do
               if helm push "$tgz" "oci://${{ env.REGISTRY }}/${{ github.repository_owner }}/charts"; then
                 continue 2
               fi
-              [ "$wait" = 0 ] || sleep "$wait"
+              [ "$delay" = 0 ] || sleep "$delay"
             done
             echo "::error::$tgz を送れませんでした"
             exit 1
