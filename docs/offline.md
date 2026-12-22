@@ -10,6 +10,7 @@
 
 - [src/lib/offline-db.ts](../src/lib/offline-db.ts) … IndexedDB (ページと SW の共有層)
 - [src/lib/offline.svelte.ts](../src/lib/offline.svelte.ts) … 画面側 (保存・進捗・削除・outbox)
+- [src/lib/offline-receive.ts](../src/lib/offline-receive.ts) … ページで受け取る (途切れたら続きから)
 - [src/service-worker/index.ts](../src/service-worker/index.ts) … Background Fetch の受け取りとオフラインの入口
 - [src/routes/offline/+page.svelte](../src/routes/offline/+page.svelte) … 保存済み一覧 + 内蔵プレイヤー
 - [src/routes/api/recordings/[id]/+server.ts](../src/routes/api/recordings/[id]/+server.ts) … `DELETE` (outbox の宛先)
@@ -20,7 +21,7 @@
 [一覧・詳細] ──押す──▶ ダウンロード (Background Fetch)
      │                     backgroundFetch.fetch() でブラウザに預ける (タブを閉じても続く)
      │                     動画は端末がデコードできるコーデック (AV1 → H.265 → H.264 の順)
-     │                     SW の backgroundfetchsuccess → IndexedDB に blob 保存
+     │                     SW の backgroundfetchsuccess → IndexedDB に塊に分けて保存 (大きさが揃ったら保存済み)
      │
      ├─観る──▶ オンライン: /watch が blob を使う (字幕・チャプター・データ放送も)
      │          オフライン: /offline の内蔵プレイヤー (動画だけ)
@@ -102,6 +103,7 @@ DB 名は `denpa-offline` で、ストアは次の 4 つです (正は [offline-
    `backgroundfetchfail` / `backgroundfetchabort` は `state='failed'` として残す。
 5. 対応していないブラウザ (Safari / Firefox) は、ページで受け取る。機能検出は `'backgroundFetch' in swReg`。
    付属のデータの仕分けは SW の受け取りと共有 (`storeResponse`)。
+   Background Fetch のあるブラウザでも、SW が受け取りきれなかった残りと、塊が残っている失敗の再試行はページで受け取る。
    - **途切れたら続きから受け取る** (`offline-receive.ts`)。別のアプリに切り替える・画面を消すと、ブラウザは受け取りを止める。
      受け取った塊は残し、繋がったとき・画面に戻ったときに、`Range` で残りだけをリクエストする。
      途切れたら失敗にして塊も捨てていた頃は、終わるまで画面を開いておかないと、長い録画を保存できなかった
