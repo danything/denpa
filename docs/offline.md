@@ -105,7 +105,7 @@ DB 名は `denpa-offline` で、ストアは次の 4 つです (正は [offline-
      録画の大きさが分からないときだけ丸ごと預ける
    - **受け取る大きさの 2 倍の空きが要る** (`roomForBackground`)。ブラウザの置き場から IndexedDB へ写し終えるまで、
      両方に置かれる (1.3 GB の録画で 2.7 GB を使った)。足りなければ 1 倍で済むページで受け取る
-4. 運び終えても途中で諦めても (`backgroundfetchsuccess` / `backgroundfetchfail`)、SW が運び終えたぶんを塊に分けて
+4. 運び終えても途中で失敗しても (`backgroundfetchsuccess` / `backgroundfetchfail`)、SW が運び終えたぶんを塊に分けて
    IndexedDB へ移し、大きさが揃えば `state='ready'`。揃わなければ `downloading` のまま残し、残りだけを預け直す
    (`resumeSave`。denpa を開いていなければ、次に開いたとき)。1 バイトも進まなかったら、残りはページで受け取る (`byPage`)。
    ブラウザのダウンロード表示から取り消された (`backgroundfetchabort`) ときは `state='failed'` で残す。

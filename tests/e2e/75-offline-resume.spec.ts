@@ -41,6 +41,19 @@ async function put(
   );
 }
 
+/**
+ * ページで受け取る方式だけにする。Background Fetch は、Playwright の Chromium では登録できても 0% から進まない
+ */
+async function pageOnly(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    Object.defineProperty(
+      ServiceWorkerRegistration.prototype,
+      "backgroundFetch",
+      { value: undefined },
+    );
+  });
+}
+
 async function saved(page: Page, id: number): Promise<number[]> {
   return page.evaluate(async (id) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -67,6 +80,7 @@ test("途中まで受け取って閉じた保存は、開き直すと続きか�
   request,
 }) => {
   test.setTimeout(120_000);
+  await pageOnly(page);
   await setRecording(request, {});
   const id = Number((await recordOne(page, request)).id);
   const url = `/api/recordings/${id}/file?source=encoded`;
@@ -108,21 +122,12 @@ test("途中まで受け取って閉じた保存は、開き直すと続きか�
   expect(await saved(page, id)).toEqual(whole);
 });
 
-/*
- * ページで受け取る方式だけを試す。Background Fetch は、Playwright の Chromium では登録できても 0% から進まない
- */
 test("「端末に保存」を押すと、動画が全部揃って保存済みになる", async ({
   page,
   request,
 }) => {
   test.setTimeout(120_000);
-  await page.addInitScript(() => {
-    Object.defineProperty(
-      ServiceWorkerRegistration.prototype,
-      "backgroundFetch",
-      { value: undefined },
-    );
-  });
+  await pageOnly(page);
   await setRecording(request, {});
   const id = Number((await recordOne(page, request)).id);
   const url = `/api/recordings/${id}/file?source=encoded`;

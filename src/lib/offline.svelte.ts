@@ -433,7 +433,9 @@ async function startSave(
   );
   const rest = Math.max(0, (total ?? rec.ts_size) - kept);
   await ensureRoom(rest);
-  byPage ||= !(await roomForBackground(rest));
+  // 大きさが分からないと残りだけを預けられない。続きはページで受け取る
+  byPage ||=
+    (kept > 0 && videoSize === null) || !(await roomForBackground(rest));
 
   const attempt = newAttempt();
   const held: OfflineVideo = {
