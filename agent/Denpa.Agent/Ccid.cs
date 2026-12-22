@@ -44,6 +44,23 @@ public static class CcidMessage
     public const byte PowerOff = 0x63;
     public const byte XfrBlock = 0x6F;
 
+    // リーダーの応答の種類
+    public const byte DataBlock = 0x80;
+    public const byte SlotStatus = 0x81;
+    public const byte Parameters = 0x82;
+
+    /// <summary>
+    /// 応答の種類が命令に合うか (CCID 1.1 の 6.1)。対応していない命令に、失敗の SlotStatus で応答するリーダーがあるので、それも受ける
+    /// </summary>
+    public static bool Answers(byte command, CcidReply reply) =>
+        reply.Type == command switch
+        {
+            PowerOn or XfrBlock => DataBlock,
+            SetParameters => Parameters,
+            _ => SlotStatus,
+        }
+        || (reply.Type == SlotStatus && reply.Failed);
+
     // bError のうち、T=1 でブロックを送り直せば済むもの
     public const byte IccMute = 0xFE;
     public const byte ParityError = 0xFD;
@@ -115,7 +132,7 @@ public static class CcidMessage
 /// </summary>
 public sealed class CcidLink : ICardLink
 {
-    /// <summary>番号の合わない応答を、例外にするまでに読み飛ばす数 (前のプロセスが残した応答など)</summary>
+    /// <summary>番号か種類の合わない応答を、例外にするまでに読み飛ばす数 (前のプロセスが残した応答など)</summary>
     private const int MaxStale = 8;
 
     /// <summary>
@@ -123,6 +140,12 @@ public sealed class CcidLink : ICardLink
     /// B-CAS で 1 回の転送を待つのは 6.4 秒ほど (5 秒 + BWT) なので、十分に長い
     /// </summary>
     private const long TimeExtensionLimitMs = 30_000;
+
+    /// <summary>
+    /// 電源を切ってから入れるまで置く時間 (ms)。ISO/IEC 7816-3 は 10 ms 以上空けるよう求めている。
+    /// 空けずに入れるとカードがリセットされず、ATR を返さないことがある
+    /// </summary>
+    private const int PowerOffPauseMs = 20;
 
     private readonly IBulkPipe _pipe;
     private byte _seq;
@@ -174,36 +197,19 @@ public sealed class CcidLink : ICardLink
         }
         _t1 = null;
         Atr = null;
+        byte[] raw;
         try
         {
-            Call(CcidMessage.PowerOff, []);
+            raw = PowerCycle();
         }
-        catch (IOException) when (!_portReset)
+        catch (IOException error) when (!_portReset && error is not (CardAbsentException or CardMuteException or UsbGoneException))
         {
-            // 最初の命令から応答が無いなら、リーダーが固まっている。ポートをリセットして 1 回だけやり直す
+            // 電源の命令に応答が無いなら、リーダーが固まっている。ポートをリセットして 1 回だけやり直す
             _portReset = true;
-            Log.Write($"[{Name}] 応答しないので、USB のポートをリセットします");
+            Log.Write($"[{Name}] {error.Message}。USB のポートをリセットしてやり直します");
             _pipe.ResetPort();
-            Call(CcidMessage.PowerOff, []);
+            raw = PowerCycle();
         }
-        _powered = false;
-
-        byte[]? raw = null;
-        string? why = null;
-        foreach (var select in PowerSelects())
-        {
-            var reply = Call(CcidMessage.PowerOn, [], select);
-            _powered = true;
-            if (reply.Absent) throw new CardAbsentException($"{Name} にカードが挿さっていません");
-            if (!reply.Failed && reply.Data.Length > 0)
-            {
-                raw = reply.Data;
-                break;
-            }
-            why = CcidMessage.Describe(reply.Error);
-            Call(CcidMessage.PowerOff, []);
-        }
-        if (raw is null) throw new IOException($"{Name} のカードに電源を入れても ATR が来ません ({why})");
 
         var atr = Denpa.Agent.Atr.Parse(raw);
         if (Interface.Tpdu && !atr.T1) throw new IOException($"T=1 に対応していないカードです (ATR {Convert.ToHexString(raw)})");
@@ -229,6 +235,43 @@ public sealed class CcidLink : ICardLink
         if (Atr is null) throw new InvalidOperationException($"{Name} はまだ Reset していません");
         return _t1 is not null ? _t1.Transmit(apdu) : TransmitApdu(apdu);
     }
+
+    /// <summary>電源を切ってから入れ直し、ATR を返す。どの電圧でも ATR が来なければ、電圧ごとの理由を並べた <see cref="CardMuteException"/></summary>
+    private byte[] PowerCycle()
+    {
+        PowerDown();
+        var why = new List<string>();
+        foreach (var select in PowerSelects())
+        {
+            // 応答が無いまま失敗しても、閉じるときに切るように先に立てる
+            _powered = true;
+            var reply = Call(CcidMessage.PowerOn, [], select);
+            if (reply.Absent) throw new CardAbsentException($"{Name} にカードが挿さっていません");
+            if (!reply.Failed && reply.Data.Length > 0) return reply.Data;
+            why.Add($"{Volts(select)}: {(reply.Failed ? CcidMessage.Describe(reply.Error) : "ATR が空です")}");
+            PowerDown();
+        }
+        throw new CardMuteException($"{Name} のカードに電源を入れても ATR が来ません ({string.Join("、", why)})");
+    }
+
+    /// <summary>電源を切り、次に入れられるまで待つ</summary>
+    private void PowerDown()
+    {
+        Call(CcidMessage.PowerOff, []);
+        _powered = false;
+        Thread.Sleep(PowerOffPauseMs);
+    }
+
+    /// <summary>リーダーは応答しているが、カードが ATR を返さない。ポートをリセットしても変わらないので、固まったリーダーと分ける</summary>
+    private sealed class CardMuteException(string message) : IOException(message);
+
+    private static string Volts(byte select) => select switch
+    {
+        1 => "5V",
+        2 => "3V",
+        3 => "1.8V",
+        _ => "電圧は自動",
+    };
 
     /// <summary>bPowerSelect の試す順。0 = 自動、1 = 5V、2 = 3V、3 = 1.8V</summary>
     private IEnumerable<byte> PowerSelects()
@@ -333,10 +376,10 @@ public sealed class CcidLink : ICardLink
     }
 
     /// <summary>
-    /// 命令を 1 つ送って、**同じ番号の**応答を返す。
+    /// 命令を 1 つ送って、**番号と種類の合う**応答を返す。
     ///
     /// <para>
-    /// 番号の違う応答は読み飛ばす (前のプロセスが途中で終わって残した応答など)。
+    /// 番号か種類の違う応答は読み飛ばす (前のプロセスが途中で終わって残した応答など。番号はどのプロセスも 0 から数えるので、番号だけでは見分けられない)。
     /// 時間延長 (カードがまだ処理している) は来るたびに読み直す。
     /// </para>
     /// </summary>
@@ -348,9 +391,9 @@ public sealed class CcidLink : ICardLink
         for (var stale = 0; ;)
         {
             var reply = CcidMessage.Parse(ReadMessage(timeoutMs));
-            if (reply.Seq != seq)
+            if (reply.Seq != seq || !CcidMessage.Answers(type, reply))
             {
-                if (++stale > MaxStale) throw new IOException($"{Name} の応答の番号が合いません");
+                if (++stale > MaxStale) throw new IOException($"{Name} の応答が命令と合いません");
                 continue;
             }
             if (reply.TimeExtension)
