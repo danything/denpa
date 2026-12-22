@@ -579,8 +579,18 @@ jobs:
             helm lint "$chart"
             helm package "$chart" --version "$v" --app-version "$v" --destination dist
           done
+          # helm は chart を送ってから、それを読み戻してバージョンのタグを付ける。GHCR は受け取った直後の
+          # 読み戻しに 404 を返すことがあり、タグの無い chart だけが残る (v2.81.1 で 7 回続けて起きた)。
+          # 同じ .tgz を送り直すと中身のダイジェストも同じなので、少し待って送り直せばタグだけが付く
           for tgz in dist/*.tgz; do
-            helm push "$tgz" "oci://${{ env.REGISTRY }}/${{ github.repository_owner }}/charts"
+            for wait in 10 20 40 60 0; do
+              if helm push "$tgz" "oci://${{ env.REGISTRY }}/${{ github.repository_owner }}/charts"; then
+                continue 2
+              fi
+              [ "$wait" = 0 ] || sleep "$wait"
+            done
+            echo "::error::$tgz を送れませんでした"
+            exit 1
           done
 
       # main の先頭にバージョンを書く。タグを付けたコミットではなく **いまの main** から枝を
