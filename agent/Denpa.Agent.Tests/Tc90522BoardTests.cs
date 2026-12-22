@@ -239,12 +239,12 @@ public class Tc90522BoardTests
             var before = clock.Sleeps.Count;
             var frontend = device.Frontend(2);
             Assert.StartsWith("TC90522 0x10", frontend.Chips);
-            // 切る (GPIOH2 ← 0、GPIOH7 ← 1) → 20 ms → 入れる (GPIOH7 ← 0、80 ms、GPIOH2 ← 1、20 ms)。順と待ちは開くときと同じ
+            // 切る (GPIOH2 ← 0、GPIOH7 ← 1) → 100 ms → 入れる (GPIOH2 ← 1、GPIOH7 ← 0) → 80 ms → リセットのパルス (GPIOH2 ← 0、20 ms、GPIOH2 ← 1、20 ms)。IT930x の仕様書 7.2 の [P] の順
             Assert.AreSequenceEqual(new[]
             {
-                "W D8B7=00", "W D8C3=01", "W D8C3=00", "W D8B7=01",
-            }, Lines(usb, line => Starts(line, "W D8C3", "W D8B7")).TakeLast(4));
-            Assert.AreSequenceEqual(new[] { 20, 80, 20 }, clock.Sleeps.Skip(before).Take(3));
+                "W D8B7=00", "W D8C3=01", "W D8B7=01", "W D8C3=00", "W D8B7=00", "W D8B7=01",
+            }, Lines(usb, line => Starts(line, "W D8C3", "W D8B7")).TakeLast(6));
+            Assert.AreSequenceEqual(new[] { 100, 80, 20, 20 }, clock.Sleeps.Skip(before).Take(4));
             // やり直しは、チューナーの初期化の先頭から
             Assert.AreEqual(2, bus.Log.Count(line => line == "11 RT710 ?4"));
             Assert.AreEqual("10 0F=13", bus.Log[^1]);
@@ -346,7 +346,7 @@ public class Tc90522BoardTests
 
             // チューナーが応答しないときは、読めなかった理由を出して、ほかの行は出す
             bus[0x11].Tuners[Rt710.Address].FailReads = 1;
-            Assert.AreEqual("RT710 の PLL  読めません (RT710 が応答しません (偽物))", dish.Diagnose()[1]);
+            Assert.StartsWith("RT710 の PLL  読めません (RT710 が応答しません (偽物) [I2C の ", dish.Diagnose()[1]);
         }
         finally
         {
@@ -1173,8 +1173,8 @@ public class Tc90522BoardTests
         var code = It930xProbe.Execute(() => usb, () => It930xFirmware.Code, output, _ => { }, null, null, Q3);
         var text = output.ToString();
         Assert.AreEqual(0, code);
-        Assert.Contains("受信機 0 (バス 2) RT710: 読めません (RT710 が応答しません (偽物))", text);
-        Assert.Contains("受信機 2 (バス 2) R850: 読めません (R850 が応答しません (偽物))", text);
+        Assert.Contains("受信機 0 (バス 2) RT710: 読めません (RT710 が応答しません (偽物) [I2C の ", text);
+        Assert.Contains("受信機 2 (バス 2) R850: 読めません (R850 が応答しません (偽物) [I2C の ", text);
         Assert.Contains("受信機 3 (バス 2) R850: 00 = 0x00", text);
         Assert.Contains("電源: 切りました", text);
     }

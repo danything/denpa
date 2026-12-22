@@ -134,6 +134,21 @@ internal sealed class FakeIt930x : IUsbDevice
     /// <summary>次の応答の状態のバイト</summary>
     public byte StatusNext { get; set; }
 
+    /// <summary>
+    /// 次の段の I2C (0x002A・0x002B) が返す状態 (引数はバスと 7 ビットのアドレス)。0 でなければ、チップに渡さず、データの無い応答を返す
+    /// (実機の PX-MLT5U のサンプルが返した状態は 0x17)
+    /// </summary>
+    public Func<byte, byte, byte>? I2cStatus { get; set; }
+
+    /// <summary>I2C が失敗する状態なら、その応答を返して true</summary>
+    private bool I2cFails(byte sequence, byte bus, byte address)
+    {
+        if (I2cStatus?.Invoke(bus, address) is not { } status || status == 0) return false;
+        StatusNext = status;
+        Reply(sequence, []);
+        return true;
+    }
+
     private bool _gone;
 
     /// <summary>遅れて届く応答を置く (次の読み出しで返る)</summary>
@@ -333,6 +348,7 @@ internal sealed class FakeIt930x : IUsbDevice
                 if (bytes.Length != length) throw new InvalidOperationException($"I2C の書く長さが違う ({length}、中身 {bytes.Length} バイト)");
                 if ((address & 1) != 0) throw new InvalidOperationException($"I2C のアドレスが 8 ビットの書き込みの形でない (0x{address:X2})");
                 Note($"I2C W {bus} {address >> 1:X2} {Convert.ToHexString(bytes)}");
+                if (I2cFails(sequence, bus, (byte)(address >> 1))) break;
                 if (!I2c.TryGetValue(bus, out var target)) throw new InvalidOperationException($"I2C のバス {bus} に何もつながっていない");
                 target.Write((byte)(address >> 1), bytes);
                 Reply(sequence, []);
@@ -343,6 +359,7 @@ internal sealed class FakeIt930x : IUsbDevice
                 if (payload.Length != 3) throw new InvalidOperationException($"GENERIC_READ の中身が 3 バイトでない ({payload.Length})");
                 var (length, bus, address) = (payload[0], payload[1], payload[2]);
                 Note($"I2C R {bus} {address >> 1:X2} {length}");
+                if (I2cFails(sequence, bus, (byte)(address >> 1))) break;
                 if (!I2c.TryGetValue(bus, out var target)) throw new InvalidOperationException($"I2C のバス {bus} に何もつながっていない");
                 var bytes = new byte[length];
                 target.Read((byte)(address >> 1), bytes);

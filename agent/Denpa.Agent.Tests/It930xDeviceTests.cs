@@ -200,6 +200,155 @@ public class It930xDeviceTests
         }
     }
 
+    /// <summary>GPIOH7 (受信機の電源) と GPIOH2 (リセット) に書いた行</summary>
+    private static List<string> PowerLines(FakeIt930x usb)
+    {
+        lock (usb.Log) return [.. usb.Log.Where(line => line.StartsWith("W D8C3=", StringComparison.Ordinal) || line.StartsWith("W D8B7=", StringComparison.Ordinal))];
+    }
+
+    /// <summary>
+    /// 電源が入っている間に GPIOH2 が 1 → 0 → 1 と動くまで、どのチップも I2C に応答しない (状態 0x17)。開くときの手順では電源の入る前から 0 なので、応答しないままになる。
+    /// 電源を切ると、また応答しなくなる
+    /// </summary>
+    private static void NeedsResetPulse(FakeIt930x usb)
+    {
+        var (powered, reset, fell, ready) = (false, true, false, false);
+        usb.OnNote = line =>
+        {
+            switch (line)
+            {
+                case "W D8C3=00":
+                    powered = true;
+                    break;
+                case "W D8C3=01":
+                    (powered, fell, ready) = (false, false, false);
+                    break;
+                case "W D8B7=00":
+                    if (powered && !reset) fell = true;
+                    reset = true;
+                    ready = false;
+                    break;
+                case "W D8B7=01":
+                    if (powered && fell) ready = true;
+                    reset = false;
+                    break;
+            }
+        };
+        usb.I2cStatus = (_, _) => ready ? (byte)0 : (byte)0x17;
+    }
+
+    [TestMethod]
+    public void どの受信機も初期化できていなければ_リセットのパルスをかけて電源を入れ直し_1_回だけやり直す()
+    {
+        var (usb, _, _) = Fake();
+        NeedsResetPulse(usb);
+        var clock = new FakeClock();
+        var device = Open(usb, "9-61", clock);
+        try
+        {
+            var (lines, sleeps) = (PowerLines(usb).Count, clock.Sleeps.Count);
+            Assert.AreEqual((byte)0x90, ((CxdReceiver)device.Frontend(0)).Chip.ChipId);
+            // 切る → 100 ms → 入れる (GPIOH2 ← 1、GPIOH7 ← 0) → 80 ms → リセットのパルス (20 ms ずつ)。IT930x の仕様書 7.2 の [P] の順
+            Assert.AreSequenceEqual(new[] { "W D8B7=00", "W D8C3=01", "W D8B7=01", "W D8C3=00", "W D8B7=00", "W D8B7=01" }, PowerLines(usb).Skip(lines));
+            Assert.AreSequenceEqual(new[] { 100, 80, 20, 20 }, clock.Sleeps.Skip(sleeps).Take(4));
+            // ほかの受信機は、電源を入れ直さずに初期化できる
+            device.Frontend(1);
+            Assert.AreEqual(lines + 6, PowerLines(usb).Count);
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle("9-61", TimeSpan.Zero);
+        }
+    }
+
+    [TestMethod]
+    public void カードなどが機材を使っていれば_電源は切らずにリセットのパルスだけをかけてやり直す()
+    {
+        var (usb, _, _) = Fake();
+        NeedsResetPulse(usb);
+        var clock = new FakeClock();
+        var device = Open(usb, "9-62", clock);
+        var card = Open(usb, "9-62", clock);
+        try
+        {
+            var (lines, sleeps) = (PowerLines(usb).Count, clock.Sleeps.Count);
+            Assert.AreEqual((byte)0x90, ((CxdReceiver)device.Frontend(0)).Chip.ChipId);
+            Assert.AreSequenceEqual(new[] { "W D8B7=00", "W D8B7=01" }, PowerLines(usb).Skip(lines));
+            Assert.AreSequenceEqual(new[] { 20, 20 }, clock.Sleeps.Skip(sleeps).Take(2));
+        }
+        finally
+        {
+            card.Release();
+            device.Release();
+            It930xDevice.CloseIfIdle("9-62", TimeSpan.Zero);
+        }
+    }
+
+    [TestMethod]
+    public void 入れ直しても応答しなければ_何番目の_I2C_かを添えて失敗にし_次からは入れ直さない()
+    {
+        var (usb, _, _) = Fake();
+        usb.I2cStatus = (_, _) => 0x17;
+        var device = Open(usb, "9-63", new FakeClock());
+        try
+        {
+            // 初期化の最初の書き込み (CXD2856 の仕様書 2.2 の手順 1)。受信機 0 の X はバス 3 の 0x67
+            var error = Assert.Throws<IOException>(() => device.Frontend(0));
+            Assert.Contains("受信機 0 を初期化できません", error.Message);
+            Assert.Contains("状態 0x17", error.Message);
+            Assert.Contains("[I2C の 1 番目: バス 3、アドレス 0x67、レジスタ 0x00 から 1 バイトの書き込み]", error.Message);
+            Assert.IsFalse(device.Faulted);
+            var tried = PowerLines(usb).Count;
+            error = Assert.Throws<IOException>(() => device.Frontend(1));
+            Assert.Contains("[I2C の 1 番目: バス 1、アドレス 0x6E、レジスタ 0x00 から 1 バイトの書き込み]", error.Message);
+            Assert.AreEqual(tried, PowerLines(usb).Count);
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle("9-63", TimeSpan.Zero);
+        }
+    }
+
+    [TestMethod]
+    public void 初期化できた受信機があれば_ほかの受信機が応答しなくても電源とリセットに触らない()
+    {
+        var (usb, _, _) = Fake();
+        // 受信機 0 の T (バス 3 の 0x65) だけが応答しない。X には 12 回書けて、13 番目で失敗する
+        usb.I2cStatus = (bus, address) => bus == 3 && address == 0x65 ? (byte)0x17 : (byte)0;
+        var device = Open(usb, "9-64", new FakeClock());
+        try
+        {
+            device.Frontend(1);
+            // 使い終えて、開いている受信機が無くなっても同じ
+            device.Rest(1);
+            var lines = PowerLines(usb).Count;
+            var error = Assert.Throws<IOException>(() => device.Frontend(0));
+            Assert.Contains("[I2C の 13 番目: バス 3、アドレス 0x65、", error.Message);
+            Assert.AreEqual(lines, PowerLines(usb).Count);
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle("9-64", TimeSpan.Zero);
+        }
+    }
+
+    [TestMethod]
+    public void I2C_の読み出しの失敗にも_バスとアドレスと番号を添える()
+    {
+        var usb = new FakeIt930x { I2cStatus = (_, _) => 0x17 };
+        var bus = new It930xI2cBus(new It930xBridge(usb, _ => { }), 1);
+        Assert.Throws<It930xException>(() => bus.Write(0x6C, [0xFD]));
+        var error = Assert.Throws<It930xException>(() => bus.Read(0x6C, new byte[1]));
+        Assert.Contains("[I2C の 2 番目: バス 1、アドレス 0x6C、1 バイトの読み出し]", error.Message);
+        // ファームウェアの確認などが見る値は変えない
+        Assert.AreEqual(It930xFailure.Status, error.Failure);
+        Assert.AreEqual((ushort)0x002A, error.Command);
+        Assert.AreEqual((byte)0x17, error.Status);
+    }
+
     [TestMethod]
     public void 開くと_EP_0x84_の転送要求を出し_最初の受信機が流し始めるときに入力を全部開け_閉じるときは入力を閉じてから読み出しを止める()
     {
