@@ -16,7 +16,8 @@ import { resolve } from "$app/paths";
 import type { Step } from "#lib/adapt.js";
 import { codecsFor, type LiveCodec } from "#lib/live.js";
 import type { StreamUrl } from "#lib/remux-player.js";
-import { pickMediaSource, wantsCleanStart } from "#lib/ts/media-source.js";
+import { msePlayable } from "#lib/mse-playable.js";
+import { wantsCleanStart } from "#lib/ts/media-source.js";
 import {
   AUDIO_TYPE,
   type CanvasCodec,
@@ -151,11 +152,7 @@ export class RecordingFeed {
   }
 }
 
-/** 端末が MSE で受け取れるコーデック (`?playable=`。段を下げたときはこの中からサーバが選ぶ) */
+/** 端末が MSE で再生できるコーデック (`?playable=`。段を下げたときはこの中からサーバが選ぶ) */
 export function playable(): LiveCodec[] {
-  const source = pickMediaSource();
-  if (source === null) return [];
-  return ENCODED_ORDER.filter((codec) =>
-    source.Source.isTypeSupported(codecsFor(codec)),
-  );
+  return ENCODED_ORDER.filter((codec) => msePlayable(codecsFor(codec)));
 }

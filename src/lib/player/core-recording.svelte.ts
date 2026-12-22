@@ -55,6 +55,7 @@ import type { PlaybackTarget } from "#lib/components/player/wiring.svelte.js";
 import { driveGate } from "#lib/drive-gate.svelte.js";
 import { handoff, HANDOFF_GIVE_UP, handoffTarget } from "#lib/handoff.js";
 import { broadcastHevcPlayable, browserHevcProbe } from "#lib/hevc-4k.js";
+import { msePlayable, probeAv1 } from "#lib/mse-playable.js";
 import { CODEC_LABEL } from "#lib/hw.js";
 import { read as stored, write as remind } from "#lib/keep.js";
 import { WATCH_HIDDEN_CODECS } from "#lib/live-choice.js";
@@ -795,9 +796,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     return {
       play: (type) => document.createElement("video").canPlayType(type) !== "",
       mse: (type) =>
-        type === BROADCAST_HEVC
-          ? broadcastHevc
-          : (pickMediaSource()?.Source.isTypeSupported(type) ?? false),
+        type === BROADCAST_HEVC ? broadcastHevc : msePlayable(type),
       mpeg2: rawCapable && !rawGaveUp,
     };
   }
@@ -811,6 +810,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       const [held, got] = await Promise.all([
         localLookup,
         ready ? loadPlayback() : null,
+        // AV1 をデコードできるかは、形式を選ぶ前に確かめる (`ability`)
+        probeAv1(),
       ]);
       localCopy = held;
       info = got;
