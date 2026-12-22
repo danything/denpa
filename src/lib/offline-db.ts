@@ -366,7 +366,7 @@ function checked(held: OfflineVideo): OfflineVideo {
 
 /**
  * 落とした録画。**塊で持っているものも、読むときは `video` がつながった形で出す**
- * (観る画面・/offline・SW は塊を扱わない)。書くときはつないだ `video` を行に戻さない
+ * (観る画面と /offline は塊を扱わない)。書くときはつないだ `video` を行に戻さない
  * (塊と二重に持つことになる)。消すときは塊も消す
  */
 export const videos = {
