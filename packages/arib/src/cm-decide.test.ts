@@ -1098,6 +1098,35 @@ describe("ロゴの区間の外で判断できなかった所", () => {
     ]);
   });
 
+  test("2 秒までの間隔で続く判断できなかった所は、最後のすぐ後ろでロゴが出れば番組、間が長ければ CM", () => {
+    const cm = (gap: number) =>
+      round(
+        decideCm(
+          recording(
+            900,
+            [7.4, 300, 360, 420],
+            [
+              { start: 7.7, end: 299.8 },
+              { start: 420.3, end: 900 },
+            ],
+            {
+              ...span,
+              logoBlind: [
+                { start: 300.2, end: 360 },
+                { start: 360 + gap, end: 420 },
+              ],
+            },
+          ),
+        ),
+      );
+    expect(cm(1)).toEqual([{ start: 0, end: 7.4 }]);
+    // 1 つ目の後ろはロゴが無いのが 3 秒見えているので CM。2 つ目はすぐ後ろでロゴが出るので番組
+    expect(cm(3)).toEqual([
+      { start: 0, end: 7.4 },
+      { start: 300, end: 360 },
+    ]);
+  });
+
   test("番組表どおりの始まりより前の、判断できなかった所は録画の先頭の CM のまま", () => {
     // 前の番組の終わりの白い場面 (2〜28 秒)。番組は 30 秒から
     const input = recording(

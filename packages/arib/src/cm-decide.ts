@@ -657,21 +657,17 @@ function logoIndex(input: CmInput, spans: Range[], joints: number[]) {
    * ロゴの区間の外で判断できなかった所 (欠けた所は除く)。すぐ後ろでロゴが出たものだけ、CM 2 本 (`BLIND_MAX`) より長ければ
    * ロゴが見えたものとし、それまでならどちらにも数えない (ほかはロゴの無い秒)
    */
-  const blind = subtract(subtract(input.logoBlind ?? [], merged), missing);
+  const blind = beforeRise(
+    subtract(subtract(input.logoBlind ?? [], merged), missing),
+    merged,
+  );
   // 録画の先頭と末尾に入った前後の番組 (番組表の尺の外) は見えたものにしない。そこの CM は尺を問わずに外すため
   const { programStart = 0, programLength = duration } = input;
-  const rising = beforeRise(blind, merged);
   const blindLong = intersect(
-    blind.filter((s, i) => rising[i] && blindLength(s, joints) > BLIND_MAX),
+    blind.filter((s) => blindLength(s, joints) > BLIND_MAX),
     [{ start: programStart, end: programStart + programLength }],
   );
-  const blindShort = blind.filter(
-    (s) =>
-      blindLength(s, joints) <= BLIND_MAX &&
-      merged.some(
-        (m) => m.start >= s.end - 1e-6 && m.start - s.end <= BLIND_RISE,
-      ),
-  );
+  const blindShort = blind.filter((s) => blindLength(s, joints) <= BLIND_MAX);
   /**
    * 0 から `t` までのロゴの区間の秒 / そのうち見えないまま持ち越された秒 (欠けた所は除く) /
    * 映像の欠けた秒 / そのうちロゴの区間に入る秒 / ロゴの区間の外で判断できなかった秒 (CM 2 本より長い所 / それまでの所)
@@ -716,16 +712,18 @@ function logoIndex(input: CmInput, spans: Range[], joints: number[]) {
 }
 
 /**
- * 判断できなかった所 (`blind`。始まりの順) のそれぞれについて、すぐ後ろ (`BLIND_RISE` 秒まで) でロゴが出るか。
- * 同じ間隔までで続く判断できなかった所は、ひと続きの白い場面とみて最後の後ろを見る
+ * 判断できなかった所のうち、すぐ後ろ (`BLIND_RISE` 秒まで) でロゴが出るもの。
+ * `BLIND_RISE` 秒までの間隔で続く所は、ひと続きの白い場面とみて最後の後ろを見る
  */
-function beforeRise(blind: Range[], merged: Range[]): boolean[] {
+function beforeRise(blind: Range[], merged: Range[]): Range[] {
+  const sorted = [...blind].sort((a, b) => a.start - b.start);
   const near = (s: Range, next: Range) =>
     next.start >= s.end - 1e-6 && next.start - s.end <= BLIND_RISE;
-  const rising = blind.map((s) => merged.some((m) => near(s, m)));
-  for (let i = blind.length - 2; i >= 0; i--)
-    rising[i] ||= rising[i + 1]! && near(blind[i]!, blind[i + 1]!);
-  return rising;
+  const kept: Range[] = [];
+  for (const s of sorted.reverse())
+    if (merged.some((m) => near(s, m)) || (kept[0] && near(s, kept[0])))
+      kept.unshift(s);
+  return kept;
 }
 
 /** 「見えた」とみなすロゴの点 (`logo-detect` の、消えたとみなす境目) */
