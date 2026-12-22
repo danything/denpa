@@ -187,7 +187,7 @@
 
   /**
    * 実況のコメント (docs/watch.md の「実況のコメント」)。世帯の設定 (`data.jikkyoAllowed`) と端末の ⚙ の両方がオンで、
-   * 局を映している間だけ NX-Jikkyo に繋ぐ。ニコニコと連携していれば (`data.niconico`)、同じ間だけ公式のコメントも
+   * 局を映している間だけ denpa-hub のコメントを受ける。同じ間だけ、公式のニコニコ実況のコメントも
    * denpa のサーバから受ける (`official.ts` の `OfficialReader`)。局を替えたら繋ぎ直す
    */
   const jikkyoOn = jikkyoSwitch();
@@ -200,7 +200,7 @@
     data.jikkyoAllowed && jikkyoOn.on && player.tuned !== null,
   );
   $effect(() => {
-    jikkyo.set(jikkyoChannel, jikkyoActive, data.niconico);
+    jikkyo.set(jikkyoChannel, jikkyoActive);
   });
   onMount(() => () => {
     jikkyo.close();
@@ -209,7 +209,7 @@
 
   /**
    * 実況に書き込む 1 行 (`JikkyoCompose`)。出せるのは流しているときと同じ条件 (世帯と端末の両方がオンで、映している局に
-   * 実況のチャンネルがある) で、書き込み用の設定は無い。書き先はニコニコと連携していれば公式のニコニコ実況、ほかは NX-Jikkyo (`data.niconico`)。置き場はコメントの一覧の下 (下の `canList`)。
+   * 実況のチャンネルがある) で、書き込み用の設定は無い。書き先はニコニコと連携していれば公式のニコニコ実況、ほかは denpa-hub (`data.niconico`)。置き場はコメントの一覧の下 (下の `canList`)。
    * 一覧を出せない形 (横にしたスマホ・全画面) では、右端の列の同じボタンで映像の上 (操作バーのすぐ上) に開き (`writing`)、
    * 開いている間は操作バーを引っ込めない
    */

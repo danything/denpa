@@ -328,6 +328,8 @@ export async function boot(
       DENPA_GITHUB_API: stack.webhookUrl,
       // ニコニコとの連携は偽の denpa-hub が中継する
       DENPA_HUB: stack.hubUrl,
+      // 公式の実況の視聴ページ。偽の hub は 404 を返すので、匿名では受けられない (外へは繋がない)
+      NICONICO_LIVE_URL: stack.hubUrl,
       DENPA_TEST_TIMING: JSON.stringify({
         ...TEST_TIMING,
         UPDATE_CHECK_INTERVAL: 1000,

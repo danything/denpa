@@ -964,7 +964,7 @@ export const jikkyoSaves = sqliteTable(
     from_at: integer("from_at").notNull(),
     to_at: integer("to_at").notNull(),
     official: text("official", { enum: JIKKYO_SAVE_OFFICIAL }).notNull(),
-    /** 公式から読めた区間。この区間では、過去ログの `nicolive` (NX-Jikkyo が公式から取り込んだもの) を捨てる */
+    /** 公式から読めた区間。この区間では、`nicolive` (NX-Jikkyo が公式から取り込んだもの。前に保存した録画にだけある) を捨てる */
     official_from: integer("official_from"),
     official_to: integer("official_to"),
     kakolog: text("kakolog", { enum: JIKKYO_SAVE_KAKOLOG }).notNull(),

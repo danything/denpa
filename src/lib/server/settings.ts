@@ -79,8 +79,8 @@ interface Settings {
   bmlNetwork: boolean;
   /**
    * **実況のコメントを流せるようにするか。既定はオフ。** オンのときだけ、局の一覧に実況のチャンネル (`jikkyo`) が入り、
-   * 端末の ⚙ に「実況」の行が出る。コメントは denpa のサーバが denpa-hub から受けて端末に渡す (`server/jikkyo-live.ts`)。
-   * hub には、どの局をいつ観ているかが届く。書き込みは hub へ (ニコニコと連携していれば公式の実況へ。`server/niconico-live.ts`)
+   * 端末の ⚙ に「実況」の行が出る。コメントは denpa のサーバが denpa-hub と公式のニコニコ実況から受けて端末に渡す
+   * (`server/jikkyo-live.ts`・`server/niconico-live.ts`)。hub とニコニコには、どの局をいつ観ているかが届く。書き込みは hub へ (ニコニコと連携していれば公式の実況へ。`server/niconico-live.ts`)
    */
   jikkyo: boolean;
   /** **実況の NG ワード** (世帯で 1 つ)。含むコメントは流さない (`#lib/jikkyo/ng.ts`)。設定の 1 キーに JSON の配列で持つ */

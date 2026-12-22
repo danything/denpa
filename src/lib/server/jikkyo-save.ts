@@ -6,11 +6,11 @@
  *
  * - **区間は放送時刻で持つ。** 録画の先頭 (`tsHeadOf`) と録り始める予定の早いほうの `HEAD_PAD` 前から、録り終えた時刻の
  *   `TAIL_PAD` 後まで。先頭を測り直しても区間はずれない
- * - **公式の段** (ニコニコと連携している世帯だけ)。録り終えて `OFFICIAL_DELAY` 後に、公式の実況の view から遡って読む
+ * - **公式の段** (ニコニコと連携していなければ匿名で)。録り終えて `OFFICIAL_DELAY` 後に、公式の実況の view から遡って読む
  *   (`niconico-live.readPast`)。読めるのはいまの番組 (その日の 4:00 から) の中だけなので、すぐ読む。区間がまるごと前の番組にあれば繋がずに `none`。
  *   接続が上限まで開いている・繋げないときは `OFFICIAL_RETRY` ごとに `OFFICIAL_TRIES` 回まで試す。途中で読めなくなったときは `OFFICIAL_TRIES` 回まで読み直し
  *   (最後の回は読めたところまでを書く)。追い出された・接続が多すぎると言われたら、公式からは保存しない (`none`)。
- *   連携していない・読んでいる間に連携を外したら `unlinked`。1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (過去ログの `nicolive` を捨てない)。全体の上限を過ぎて止めたら読み直さない
+ *   連携しておらず公式の実況が無い局・読んでいる間に連携を外したら `unlinked`。1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (抜けのある区間を、読めたことにしないため)。全体の上限を過ぎて止めたら読み直さない
  * - **過去ログの段。** 区間の終わりから 10 分後 (録り終えて 12 分後) に denpa-hub から取る (`/jikkyo/channels/{ch}/kakolog`。`KAKOLOG_CHUNK` ごとに分ける)。
  *   取りきれない (`complete` が false・hub に届かない) ときは、区間の終わりから `KAKOLOG_WAITS` の時刻に、合わせて 4 回まで取る。
  *   それでも足りなければ、取れたぶんを `partial` で保存する
@@ -150,8 +150,8 @@ export function readSavedComment(raw: unknown): SavedComment | null {
   return comment;
 }
 
-/** 公式から読んだコメントを保存する形に。流さないものは null */
-function officialComment(chat: OfficialChat): SavedComment | null {
+/** 公式から読んだコメントを、保存する・返す形に。流さないものは null */
+export function officialComment(chat: OfficialChat): SavedComment | null {
   return readSavedComment({
     at: chat.at,
     text: chat.text,
@@ -452,9 +452,9 @@ async function officialStage(
       });
       if (result.malformed > 0)
         warnShape(
-          "公式の実況の過去のコメントに読み取れないものがあります。ニコニコの応答の形式が変わったかもしれません。録画の保存では、NX-Jikkyo が公式から取り込んだコメントも残します",
+          "公式の実況の過去のコメントに読み取れないものがあります。ニコニコの応答の形式が変わったかもしれません。読めたコメントだけを保存します",
         );
-      // 1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (抜けたぶんを過去ログの nicolive で埋めるため)
+      // 1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (抜けのある区間を、読めたことにしないため)
       const read = comments.length > 0 && result.to > result.from;
       const span = read && result.malformed === 0;
       const state: Row["official"] = !read
@@ -673,7 +673,8 @@ export function completeSaved(
   kakolog: readonly SavedComment[],
 ): void {
   const merged = mergeComments(
-    saved.comments.filter((c) => c.src === "official"),
+    // hub は公式のコメントを配らないので、前に保存した `nicolive` も残す
+    saved.comments.filter((c) => c.src === "official" || c.src === "nicolive"),
     saved.official,
     kakolog.filter((c) => c.at >= saved.from && c.at < saved.to),
   );

@@ -22,7 +22,7 @@ interface LiveComment {
   at: number;
   text: string;
   mail?: string;
-  /** `hub`・`nx`・`nicolive` (ほかの値もそのまま渡す) */
+  /** `hub`・`nx`・`nicolive` (いまの hub は配らない)。ほかの値もそのまま渡す */
   src: string;
   id?: string;
 }

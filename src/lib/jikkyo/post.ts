@@ -96,7 +96,7 @@ export const spacing = new Spacing();
 
 /**
  * **自分の書き込みが戻ってきたものを 1 回だけ捨てる。** 送れたらすぐ自分で流すので、戻ってきた同じものは流さない。
- * 戻ってくるのは、公式に書いたものを NX-Jikkyo が取り込んで流してくるもの (`src: "nicolive"`。`feed.svelte.ts`)。
+ * 戻ってくるのは、公式に書いて公式から受けたもの (`official.ts` の `OfficialReader`)。
  * 捨てるのは、送ってから `ECHO_SPAN` の間に届いた本文が同じものを 1 件ずつ
  */
 export class Echoes {

@@ -51,9 +51,8 @@ export class JikkyoFeed {
   private ngSeen = new WeakMap<Comment, boolean>();
   private readonly cursor = new Cursor();
   private live: LiveReader | null = null;
-  /** 公式のニコニコ実況のコメントの受け手 (連携している世帯のライブだけ。同じ `/api/jikkyo/feed` で受ける) */
+  /** 公式のニコニコ実況のコメントの受け手 (ライブと追っかけ。同じ `/api/jikkyo/feed` で受ける) */
   private reader: OfficialReader | null = null;
-  private official = false;
   private channel: string | null = null;
   private active = false;
   /** 書き込みの返事を待っている */
@@ -84,29 +83,22 @@ export class JikkyoFeed {
    * 局を替えた・オン/オフを替えた。替わったら繋ぎ直す。局が替わったら控えも捨てる。
    * @param channel 実況のチャンネル。実況の無い局・世帯の設定がオフなら null
    * @param on 流すか (端末の設定がオンのとき)
-   * @param official ニコニコと連携している (公式のコメントも denpa のサーバから受ける。ライブだけ)
    */
-  set(channel: string | null, on: boolean, official = false): void {
+  set(channel: string | null, on: boolean): void {
     const active = on && channel !== null;
-    if (
-      channel === this.channel &&
-      active === this.active &&
-      official === this.official
-    )
-      return;
+    if (channel === this.channel && active === this.active) return;
     if (channel !== this.channel) this.cursor.reset();
     else this.cursor.pause();
     this.channel = channel;
     this.active = active;
-    this.official = official;
     this.stopSources();
     if (!active || !this.receives || channel === null) return;
     // NX-Jikkyo が読めなくても、hub の独自コメントは流れて書けるので「読めない」にはしない (hub に届かないときだけ)
-    if (official)
-      this.reader = new OfficialReader({
-        comments: (comments) => this.cursor.receive(comments),
-        boundary: () => this.refresh(),
-      });
+    // 公式のコメントも denpa のサーバから受ける (連携していなければ、サーバが匿名で受ける)
+    this.reader = new OfficialReader({
+      comments: (comments) => this.cursor.receive(comments),
+      boundary: () => this.refresh(),
+    });
     this.live = new LiveReader(
       channel,
       resolve("api/jikkyo/feed"),
@@ -125,7 +117,7 @@ export class JikkyoFeed {
    * 過去ログから `from` から `to()` までを取る。録画は開いたときに 1 回 (`every` を省く)、録画中の追っかけは
    * `every` ごとに新しいところを取り足す。取ったところは控えが覚えているので、同じ区間を 2 度訊かない。
    * **10 分より新しいところは、取っても「埋めた」ことにしない** (過去ログにまだ入りきっていない。そこはライブの購読の直近 15 分が埋める)。
-   * 録り終えてすぐ開いた録画は、そこが埋まるまで `KAKOLOG_REFRESH` ごとに取り足す。読めなければ (hub が取りきれなかったときも)
+   * 録り終えてすぐ開いた録画は、そこが埋まるまで `KAKOLOG_REFRESH` ごとに取り足す。読めなければ (サーバが取りきれなかったときも)
    * 「いまは読めない」にして、60 秒後にもう一度試す
    */
   kakolog(from: number, to: () => number, every?: number): void {
@@ -149,7 +141,7 @@ export class JikkyoFeed {
           );
           if (run !== this.kakologRun) return;
           if (got.odd > 0) warnShape("過去ログの返事の形式が一部違います");
-          // hub が過去ログ API から取りきれなかったら、取れた分だけ流し、埋めたことにはしない
+          // サーバが hub か公式から取りきれなかったら、取れた分だけ流し、埋めたことにはしない
           this.cursor.receive(
             got.comments,
             got.complete ? [start, Math.min(stop, settled)] : undefined,

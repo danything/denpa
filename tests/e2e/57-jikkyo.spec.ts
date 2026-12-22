@@ -17,7 +17,7 @@ import { deviceOn, fakeComments, setJikkyo } from "./jikkyo";
  * **ニコニコ実況のコメント** (docs/watch.md の「実況」)。既定はオフで、世帯の設定 (連携の「実況」) と
  * 端末の ⚙ の両方がオンのときだけ流す。
  *
- * **外 (NX-Jikkyo・過去ログ API) には繋がない。** 端末は denpa のサーバにだけ繋ぎ、サーバは偽の denpa-hub (`tests/fake/denpa-hub.ts`) に繋ぐ
+ * **外 (NX-Jikkyo・過去ログ API・ニコニコ) には繋がない。** 端末は denpa のサーバにだけ繋ぎ、サーバは偽の denpa-hub (`tests/fake/denpa-hub.ts`) に繋ぐ
  * (流し方は `fakeComments` で決める)。勢いの中継 (`/api/jikkyo/ranking`) は画面からの呼び出しを `page.route` で差し替える
  * (サーバの中継そのものは単体テストで見る)。
  *

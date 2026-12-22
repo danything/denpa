@@ -10,7 +10,6 @@ import {
   type LiveDeps,
   LONG_POLL,
   LONG_RETRY,
-  MAX_SESSIONS,
   NiconicoLive,
   RETRY_AFTER,
   type WatchResult,
@@ -124,12 +123,16 @@ function chat(id: string, at: number, text: string, hashed?: string): number[] {
 }
 
 const T = Date.UTC(2026, 10, 2, 12, 0, 0);
+/** テストで同時に開く上限 (本番は `MAX_SESSIONS`) */
+const MAX = 2;
 
 function harness(
   opts: {
     watch?: (token: string, channel: string) => WatchResult;
     token?: () => string | null;
     user?: string | null;
+    /** 連携していないときの接続先 */
+    anonymous?: (channel: string) => WatchResult;
     /** 更新で hub に届かない */
     renewFails?: boolean;
     /** メッセージサーバの HTTP の状態 (既定 200) */
@@ -150,6 +153,14 @@ function harness(
       return (
         opts.watch?.(t, channel) ?? {
           url: `wss://watch.example/${channel}`,
+        }
+      );
+    },
+    anonymous: async (channel) => {
+      asked.push({ token: "", channel, user: "" });
+      return (
+        opts.anonymous?.(channel) ?? {
+          url: `wss://anonymous.example/${channel}`,
         }
       );
     },
@@ -184,7 +195,7 @@ function harness(
     bodies.push(body);
     return new Response(body.stream, { status: opts.status?.(url) ?? 200 });
   };
-  const live = new NiconicoLive(deps);
+  const live = new NiconicoLive(deps, MAX);
   /** 時計を進め、その間に来る目覚ましを鳴らす */
   const advance = (ms: number) => {
     const until = clock.now + ms;
@@ -213,8 +224,16 @@ function harness(
 }
 
 /** 繋いで、最初の返事 (`seat`) まで */
-async function connected(h: ReturnType<typeof harness>, channel = "jk1") {
-  expect(h.live.touch(channel)).toBe("connecting");
+async function connected(
+  h: ReturnType<typeof harness>,
+  channel = "jk1",
+  anonymous = false,
+) {
+  // 連携していなければ、書き込みの欄 (`touch`) からは繋がない
+  const state = anonymous
+    ? (await h.live.feed(channel, null, null)).state
+    : h.live.touch(channel);
+  expect(state).toBe("connecting");
   await h.flush();
   const socket = h.sockets.at(-1)!;
   socket.open();
@@ -229,7 +248,11 @@ async function connected(h: ReturnType<typeof harness>, channel = "jk1") {
       vposBaseTime: new Date(T - 60_000).toISOString(),
     },
   });
-  expect(h.live.touch(channel)).toBe("ready");
+  expect(
+    anonymous
+      ? (await h.live.feed(channel, null, null)).state
+      : h.live.touch(channel),
+  ).toBe("ready");
   return socket;
 }
 
@@ -323,7 +346,7 @@ describe("繋ぐ", () => {
     expect(h.live.touch("jk1")).toBe("connecting");
   });
 
-  test(`同時に開くのは ${MAX_SESSIONS} 本まで。超えたら長く呼ばれていないものを閉じる`, async () => {
+  test(`同時に開くのは ${MAX} 本まで。超えたら長く呼ばれていないものを閉じる`, async () => {
     const h = harness();
     const first = await connected(h, "jk1");
     h.advance(1_000);
@@ -473,8 +496,12 @@ async function settle(h: ReturnType<typeof harness>, times = 8) {
 const VIEW = "https://mpn.example/api/view/v4/abc";
 
 /** 繋いで `messageServer` を受け、view の `at=now` → 次の view → セグメントまで進める。セグメントの返事を返す */
-async function receiving(h: ReturnType<typeof harness>, channel = "jk1") {
-  const socket = await connected(h, channel);
+async function receiving(
+  h: ReturnType<typeof harness>,
+  channel = "jk1",
+  anonymous = false,
+) {
+  const socket = await connected(h, channel, anonymous);
   socket.receive({
     type: "messageServer",
     data: { viewUri: VIEW, hashedUserId: "a:own" },
@@ -595,7 +622,7 @@ describe("受ける", () => {
 });
 
 describe("上限と聴かれている局", () => {
-  test(`feed で聴かれている局は閉じない。${MAX_SESSIONS} つとも聴かれていれば新しい局は down。HOLD を過ぎれば開ける`, async () => {
+  test(`feed で聴かれている局は閉じない。${MAX} つとも聴かれていれば新しい局は down。HOLD を過ぎれば開ける`, async () => {
     const h = harness();
     const a = await connected(h, "jk1");
     await h.live.feed("jk1", null, null);
@@ -710,7 +737,7 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect(h.bodies.some((b) => b.url.endsWith("at=now"))).toBe(false);
   });
 
-  test(`保存のための接続はほかを閉じない。${MAX_SESSIONS} つ開いていれば busy`, async () => {
+  test(`保存のための接続はほかを閉じない。${MAX} つ開いていれば busy`, async () => {
     const h = harness();
     const a = await connected(h, "jk1");
     const b = await connected(h, "jk4");
@@ -783,7 +810,7 @@ describe("録画の保存のために過去のコメントを読む", () => {
     const lines = warn.mock.calls.map((c) => String(c[0]));
     warn.mockRestore();
     expect(lines).toContain(
-      "[niconico] 録画の保存のために jk4 の接続を開いて 3 秒後に、jk1 の接続が切れました",
+      "[niconico] 過去のコメントを読むために jk4 の接続を開いて 3 秒後に、jk1 の接続が切れました",
     );
   });
 
@@ -797,10 +824,74 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect(await reading).toEqual({ kind: "unlinked" });
   });
 
-  test("連携していなければ unlinked", async () => {
+  test("連携しておらず、匿名で観られない局なら unlinked", async () => {
     const h = harness({ user: null });
-    expect((await h.live.readPast("jk1", T - 30_000, T)).kind).toBe("unlinked");
+    expect((await h.live.readPast("jk141", T - 30_000, T)).kind).toBe(
+      "unlinked",
+    );
     expect(h.asked).toEqual([]);
+  });
+
+  test("連携していなくても、匿名の接続の view から読む", async () => {
+    const h = harness({ user: null });
+    await receiving(h, "jk1", true);
+    const reading = h.live.readPast("jk1", T - 30_000, T);
+    await serve(h, [chat("p1", T - 10_000, "過去")]);
+    expect(await reading).toMatchObject({
+      kind: "read",
+      chats: [{ text: "過去" }],
+    });
+  });
+});
+
+describe("連携していないとき (匿名)", () => {
+  test("画面が受けている間だけ匿名の接続先に繋ぐ。書けない", async () => {
+    const h = harness({ user: null });
+    await h.live.feed("jk1", null, null);
+    await h.flush();
+    expect(h.sockets.map((s) => s.url)).toEqual([
+      "wss://anonymous.example/jk1",
+    ]);
+    expect(h.live.touch("jk1")).toBe("unlinked");
+    expect(await h.live.post("jk1", "a", DEFAULT_POST_STYLE)).toBe("unlinked");
+    h.advance(IDLE);
+    expect(h.sockets[0]!.closed).toBe(true);
+  });
+
+  test("公式の実況が無い局には繋がない", async () => {
+    const h = harness({ user: null });
+    expect((await h.live.feed("jk141", null, null)).state).toBe("down");
+    expect(h.asked).toEqual([]);
+  });
+
+  test("接続先を受け取れなければ down にし、RETRY_AFTER の間は試し直さない", async () => {
+    const h = harness({
+      user: null,
+      anonymous: () => ({ error: "視聴ページ HTTP 503", status: 503 }),
+    });
+    await h.live.feed("jk1", null, null);
+    await h.flush();
+    expect((await h.live.feed("jk1", null, null)).state).toBe("down");
+    h.advance(RETRY_AFTER - 1);
+    await h.live.feed("jk1", null, null);
+    expect(h.asked).toHaveLength(1);
+    h.advance(1);
+    await h.live.feed("jk1", null, null);
+    expect(h.asked).toHaveLength(2);
+  });
+
+  test("連携したら、匿名の接続を閉じてアカウントで繋ぎ直す", async () => {
+    const opts: { user?: string | null } = { user: null };
+    const h = harness(opts);
+    await h.live.feed("jk1", null, null);
+    await h.flush();
+    opts.user = "12345678";
+    expect(h.live.touch("jk1")).toBe("connecting");
+    await h.flush();
+    expect(h.sockets.map((s) => [s.url, s.closed])).toEqual([
+      ["wss://anonymous.example/jk1", true],
+      ["wss://watch.example/jk1", false],
+    ]);
   });
 });
 
