@@ -205,7 +205,7 @@ const SCENES: Record<string, Scene> = {
         const channel = services.find((s) => s.id === DENPA.id)?.jikkyo;
         if (typeof channel !== "string")
           throw new Error(`${DENPA.name} に実況のチャンネルが当たっていません`);
-        // 0.4〜0.9 秒おきに 1 件ずつ、書かれた時刻を今にして流す。出どころは公式 (NX-Jikkyo が取り込んだもの)
+        // 0.4〜0.9 秒おきに 1 件ずつ、書かれた時刻を今にして流す。出どころは NX-Jikkyo
         let next = 0;
         let timer: ReturnType<typeof setTimeout> | null = null;
         const emit = () => {
@@ -214,7 +214,7 @@ const SCENES: Record<string, Scene> = {
             at: Date.now(),
             text: line.text,
             mail: line.mail ?? "184",
-            src: "nicolive",
+            src: "nx",
           };
           fetch(`${stack.hubUrl}/__control/jikkyo/emit`, {
             method: "POST",

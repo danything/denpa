@@ -138,8 +138,8 @@ interface ReaderEvents {
  * 自分ではリクエストしない。ライブのコメントと同じ `POST /api/jikkyo/feed` の呼び出しに、続きの番号を `official` として載せ (`body`)、
  * 返事の `official` を読む (`apply`。`live.ts` の `LiveReader`)。端末から denpa のサーバへのロングポーリングを 1 本にするため
  *
- * - **境 (`boundary`) より後は公式、前は NX-Jikkyo が取り込んだもの** を流す。境は max(サーバが受け続けている始まり, 最初の返事の時刻)。
- *   サーバが受けられていなければ境は無く、NX-Jikkyo の取り込み (`src: "nicolive"`) を全部流す (`feed.svelte.ts` の `receiveLive`)
+ * - **境 (`boundary`) より後のコメントだけを流す。** 境は max(サーバが受け続けている始まり, 最初の返事の時刻)。
+ *   サーバが受けられていなければ境は無い。購読から来た `src: "nicolive"` は、境より後なら `feed.svelte.ts` の `receiveLive` が捨てる (いまの hub は配らない)
  * - サーバが返す番号 (`seq`) の続きをリクエストする。サーバを起こし直した (`epoch` が違う) ら最初から
  * - 世帯のアカウントが書いたもの (`own`) のうち、この端末が送ってから 60 秒以内の同じ本文は 1 回だけ捨てる (送れたときにもう流している)
  * - 受けられなければ (`fail`) 境を無くす

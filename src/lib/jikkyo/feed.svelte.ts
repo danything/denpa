@@ -117,7 +117,7 @@ export class JikkyoFeed {
    * 過去ログから `from` から `to()` までを取る。録画は開いたときに 1 回 (`every` を省く)、録画中の追っかけは
    * `every` ごとに新しいところを取り足す。取ったところは控えが覚えているので、同じ区間を 2 度訊かない。
    * **10 分より新しいところは、取っても「埋めた」ことにしない** (過去ログにまだ入りきっていない。そこはライブの購読の直近 15 分が埋める)。
-   * 録り終えてすぐ開いた録画は、そこが埋まるまで `KAKOLOG_REFRESH` ごとに取り足す。読めなければ (hub が取りきれなかったときも)
+   * 録り終えてすぐ開いた録画は、そこが埋まるまで `KAKOLOG_REFRESH` ごとに取り足す。読めなければ (サーバが取りきれなかったときも)
    * 「いまは読めない」にして、60 秒後にもう一度試す
    */
   kakolog(from: number, to: () => number, every?: number): void {
@@ -141,7 +141,7 @@ export class JikkyoFeed {
           );
           if (run !== this.kakologRun) return;
           if (got.odd > 0) warnShape("過去ログの返事の形式が一部違います");
-          // hub が過去ログ API から取りきれなかったら、取れた分だけ流し、埋めたことにはしない
+          // サーバが hub か公式から取りきれなかったら、取れた分だけ流し、埋めたことにはしない
           this.cursor.receive(
             got.comments,
             got.complete ? [start, Math.min(stop, settled)] : undefined,

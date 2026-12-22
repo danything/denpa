@@ -810,7 +810,7 @@ describe("録画の保存のために過去のコメントを読む", () => {
     const lines = warn.mock.calls.map((c) => String(c[0]));
     warn.mockRestore();
     expect(lines).toContain(
-      "[niconico] 録画の保存のために jk4 の接続を開いて 3 秒後に、jk1 の接続が切れました",
+      "[niconico] 過去のコメントを読むために jk4 の接続を開いて 3 秒後に、jk1 の接続が切れました",
     );
   });
 

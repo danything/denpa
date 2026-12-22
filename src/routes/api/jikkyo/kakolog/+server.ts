@@ -13,6 +13,7 @@ import {
   savedFor,
   SEGMENT_SETTLE,
 } from "#lib/server/jikkyo-save.js";
+import { hasOfficial } from "#lib/server/niconico-anonymous.js";
 import { niconicoLive } from "#lib/server/niconico-live.js";
 import { programStart } from "#lib/server/niconico-view.js";
 import { settings } from "#lib/server/settings.js";
@@ -56,15 +57,19 @@ const OFFICIAL_WAIT = 20_000;
 
 /**
  * まだ公式から保存していない区間 (録画中の追っかけなど) のコメントを、公式から読む。読めるのは今の番組 (4:00 から) の中だけ。
- * 読めなければ空で返し、ほかのコメントは流す
+ * 読めなければ空で返し、ほかのコメントは流す。公式の実況がある局で読めなかったときは `failed` (端末に取り直してもらう)
  */
 async function officialPast(
   channel: string,
   spans: readonly (readonly [number, number])[],
   from: number,
   to: number,
-): Promise<{ comments: SavedComment[]; span: [number, number] | null }> {
-  const none = { comments: [], span: null };
+): Promise<{
+  comments: SavedComment[];
+  span: [number, number] | null;
+  failed: boolean;
+}> {
+  const none = { comments: [], span: null, failed: false };
   const now = Date.now();
   const start = Math.max(from, programStart(now));
   const end = Math.min(to, now - SEGMENT_SETTLE);
@@ -73,13 +78,17 @@ async function officialPast(
   const past = await niconicoLive
     .readPast(channel, start, end, AbortSignal.timeout(OFFICIAL_WAIT))
     .catch(() => null);
-  if (past?.kind !== "read") return none;
+  if (past?.kind !== "read") return { ...none, failed: hasOfficial(channel) };
   const comments = past.chats.flatMap((chat) => {
     const c = officialComment(chat);
     return c === null ? [] : [c];
   });
   const whole = comments.length > 0 && past.malformed === 0;
-  return { comments, span: whole ? [past.from, past.to] : null };
+  return {
+    comments,
+    span: whole ? [past.from, past.to] : null,
+    failed: past.failed && hasOfficial(channel),
+  };
 }
 
 /** hub の返事の 1 件の時刻 (読めなければ null) */
@@ -94,6 +103,7 @@ function atOf(raw: unknown): number | null {
  * - 先に、録り終えたときに保存したもの (`jikkyo-save.ts`) を引く。保存した区間で覆われ、過去ログも取りきれているなら、hub に繋がずに返す
  * - そうでなければ denpa-hub に渡し、返事 `{"comments":[…],"complete":bool}` に保存した公式のコメントを混ぜて返す
  *   (公式から読めた区間では、`nicolive` を捨てる)。公式から保存していない区間が今の番組 (4:00 から) にあれば、その場で公式から読んで混ぜる。
+ *   公式の実況がある局で読めなければ、hub が取りきれていても `complete: false` で返す。
  *   hub に届かなければ、保存したものか公式から読めたものがあればそれを `complete: false` で、無ければ 503
  * - 過去ログを取りきれないまま保存した録画 (区間の終わりから 10 分たったもの) と重なれば、hub にはその保存の区間まで広げて渡し
  *   (3 日まで)、hub が取りきれたと返したらその場で書き直す。返すのは `[from, to)` だけ
@@ -179,14 +189,15 @@ export const GET: RequestHandler = async ({ url }) => {
     const at = atOf(raw);
     return at === null || (at >= from && at < to);
   });
+  const whole = complete && !past.failed;
   if (saved.length === 0 && own.length === 0)
-    return json({ comments: inRange, complete });
+    return json({ comments: inRange, complete: whole });
   // 公式から読めた区間の `nicolive` を捨てる
   const kept = inRange.filter((raw) => {
     const c = readSavedComment(raw);
     return !(c?.src === "nicolive" && inOfficial(spans, c.at));
   });
-  return json({ comments: merge(kept, own), complete });
+  return json({ comments: merge(kept, own), complete: whole });
 };
 
 /** hub の返事に、足りないもの (同じ時刻・同じ本文が無いもの) を足して時刻の順に並べる */

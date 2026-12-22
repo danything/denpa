@@ -112,7 +112,7 @@
   /** 公式に書くときのリクエスト先。欄が開いている間だけ接続を保つ */
   let writer: OfficialWriter | null = null;
 
-  /** 書けるか。公式ならサーバの接続、NX-Jikkyo なら端末の接続 */
+  /** 書けるか。公式なら公式の実況への接続、denpa-hub なら hub への接続 (どちらも denpa のサーバが張る) */
   function writable(): boolean {
     return writer === null ? feed.writable : writer.state === "ready";
   }

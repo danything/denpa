@@ -1,6 +1,6 @@
 /**
  * **ニコニコのアカウントとの連携** (世帯で 1 つ)。ニコニコの OAuth は denpa-hub が中継する
- * (クライアントのシークレットとニコニコ固有の値は hub だけが持つ。手順は denpa-hub の docs/niconico.md)。
+ * (クライアントのシークレットと OAuth の値は hub だけが持つ。手順は denpa-hub の docs/niconico.md)。
  *
  * 1. 連携を始める (`startLink`): P-256 の鍵の組を作り、秘密鍵は**このプロセスのメモリにだけ** 10 分持つ
  *    (DB にもファイルにも書かない。再起動したら連携をやり直す)。画面は hub の `/niconico/authorize` へ移る

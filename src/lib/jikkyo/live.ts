@@ -1,6 +1,6 @@
 /**
  * **ライブの実況のコメントを denpa のサーバから受ける** (端末の側)。端末は外 (NX-Jikkyo・過去ログ API) へ繋がない。
- * サーバが denpa-hub から局ごとに 1 本で受けたものを、`POST /api/jikkyo/feed` で続きから受ける (`server/jikkyo-live.ts`)。
+ * サーバが denpa-hub から局ごとに 1 本で受けたものを、`POST /api/jikkyo/feed` で続きから受ける (`server/jikkyo-live.ts`)。公式のコメントも同じ呼び出しで受ける (`OfficialPart`)。
  *
  * - 前に受けた番号 (`seq`) と印 (`epoch`) を渡す。サーバは続きが来るか 20 秒たつまで返事を待つので、受けたらすぐ次を呼ぶ
  * - 初めての呼び出しは直近 15 分を受ける (録画中の追っかけの、過去ログに入る前の 10 分もここで埋まる)
@@ -10,7 +10,7 @@
 import { isOperatorCommand, readMail } from "./command";
 import type { Comment } from "./comments";
 
-/** 出どころの付いたコメント。`src` は `hub`・`nx`・`nicolive`・`official` (録画のために保存した公式のもの。知らない値は `nx` と同じに扱う) */
+/** 出どころの付いたコメント。`src` は `hub`・`nx`・`nicolive` (前に保存した録画だけ)・`official` (過去ログの、公式から読んだもの。知らない値は `nx` と同じに扱う) */
 export interface LiveComment extends Comment {
   src: string;
   /** hub の独自コメントの ID (自分の書き込みが戻ってきたのを見分ける) */
