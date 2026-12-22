@@ -620,10 +620,10 @@ function measure(ranges: Range[]): (t: number) => number {
  * 入れず、別に数える (`unseen`)。その先頭もロゴの消え際に足す。
  *
  * **ロゴの区間の外で、後ろが見えずに判断できなかった所 (`logoBlind`) は、長さと後ろを見て数える。** ロゴの判定はそこで
- * 直前の「消えた」を持ち越しているだけで、ロゴが無かったとは言い切れない。CM 2 本 (`BLIND_MAX`) より長く続く所は見えた秒に数える
+ * 直前の「消えた」を持ち越しているだけで、ロゴが無かったとは言い切れない。すぐ後ろ (`BLIND_RISE` 秒まで) でロゴが出て、CM 2 本 (`BLIND_MAX`) より長く続く所は見えた秒に数える
  * (区間の末尾の長い所を番組に数えるのと同じ考え。CM は 15 秒ごとに映像が替わる。30 秒の CM の終わりの白い背景は 15 秒を超えることがあるので、CM 2 本まで待つ。長さは端のはみ出しを除いて測る。`blindLength`)。それまでの所は、すぐ後ろ (`BLIND_RISE` 秒まで) で
  * ロゴが出たものだけ、見えた秒にもロゴの無い秒にも数えない。白い背景のあいだに番組が戻ったかもしれないため。
- * すぐ後ろでロゴが出ない所は、持ち越した「消えた」のままロゴの無い秒に数える。前後ともロゴが無いので、CM の中の白い場面と見てよい。
+ * すぐ後ろでロゴが出ない所は、長さによらず、持ち越した「消えた」のままロゴの無い秒に数える。前後ともロゴが無いので、CM の中の白い場面と見てよい。
  * これも数えないと、番組からロゴが消えた直後の白い CM で番組の秒にロゴの無い秒の減点が付かず、CM の先頭を番組と「CM の前の提供」に
  * する分け方や、尺の合わない短い CM を番組にする分け方が CM を上回る
  * (本番の録画 57 本の控えで、休みの最初の CM 167 か所に判断できない 5〜15.6 秒を置くと 2 か所)。
@@ -654,23 +654,20 @@ function logoIndex(input: CmInput, spans: Range[], joints: number[]) {
   /** ロゴの区間のうち、映像の欠けた所 */
   const hidden = intersect(merged, missing);
   /**
-   * ロゴの区間の外で判断できなかった所 (欠けた所は除く)。CM 2 本 (`BLIND_MAX`) より長く続く所はロゴが見えたものとして、
-   * それまでの所は、すぐ後ろでロゴが出たものだけどちらにも数えない (ほかはロゴの無い秒)
+   * ロゴの区間の外で判断できなかった所 (欠けた所は除く)。すぐ後ろでロゴが出たものだけ、CM 2 本 (`BLIND_MAX`) より長ければ
+   * ロゴが見えたものとし、それまでならどちらにも数えない (ほかはロゴの無い秒)
    */
-  const blind = subtract(subtract(input.logoBlind ?? [], merged), missing);
+  const blind = beforeRise(
+    subtract(subtract(input.logoBlind ?? [], merged), missing),
+    merged,
+  );
   // 録画の先頭と末尾に入った前後の番組 (番組表の尺の外) は見えたものにしない。そこの CM は尺を問わずに外すため
   const { programStart = 0, programLength = duration } = input;
   const blindLong = intersect(
     blind.filter((s) => blindLength(s, joints) > BLIND_MAX),
     [{ start: programStart, end: programStart + programLength }],
   );
-  const blindShort = blind.filter(
-    (s) =>
-      blindLength(s, joints) <= BLIND_MAX &&
-      merged.some(
-        (m) => m.start >= s.end - 1e-6 && m.start - s.end <= BLIND_RISE,
-      ),
-  );
+  const blindShort = blind.filter((s) => blindLength(s, joints) <= BLIND_MAX);
   /**
    * 0 から `t` までのロゴの区間の秒 / そのうち見えないまま持ち越された秒 (欠けた所は除く) /
    * 映像の欠けた秒 / そのうちロゴの区間に入る秒 / ロゴの区間の外で判断できなかった秒 (CM 2 本より長い所 / それまでの所)
@@ -714,6 +711,21 @@ function logoIndex(input: CmInput, spans: Range[], joints: number[]) {
   };
 }
 
+/**
+ * 判断できなかった所のうち、すぐ後ろ (`BLIND_RISE` 秒まで) でロゴが出るもの。
+ * `BLIND_RISE` 秒までの間隔で続く所は、ひと続きの白い場面とみて最後の後ろを見る
+ */
+function beforeRise(blind: Range[], merged: Range[]): Range[] {
+  const sorted = [...blind].sort((a, b) => a.start - b.start);
+  const near = (s: Range, next: Range) =>
+    next.start >= s.end - 1e-6 && next.start - s.end <= BLIND_RISE;
+  const kept: Range[] = [];
+  for (const s of sorted.reverse())
+    if (merged.some((m) => near(s, m)) || (kept[0] && near(s, kept[0])))
+      kept.unshift(s);
+  return kept;
+}
+
 /** 「見えた」とみなすロゴの点 (`logo-detect` の、消えたとみなす境目) */
 const SEEN_SCORE = LOGO_OFF;
 /** 前後 `SEEN_REACH` 秒にこのコマ数だけ `SEEN_SCORE` 以上の点があれば見えた (`logo-detect` の窓と同じ) */
@@ -734,7 +746,7 @@ const UNSEEN_MAX = 15 + CM_TOLERANCE;
 const BLIND_RISE = UNSEEN_MIN;
 
 /**
- * ロゴの区間の外で判断できなかった所を、ロゴが見えた秒に数える最短 (秒。CM 2 本ぶん)。**これより長いのは番組のまま。**
+ * ロゴの区間の外で判断できなかった所を、ロゴが見えた秒に数える最短 (秒。CM 2 本ぶん)。**これより長く、すぐ後ろでロゴが出たものは番組のまま。**
  * 30 秒の CM は、終わりの 15 秒を超えて白い背景が続くことがある。CM 1 本ぶん (`UNSEEN_MAX`) にしていた頃は、
  * 30 秒の CM の終わりの 19.7 秒が判断できず、そのあとすぐロゴが戻った休みで、60 秒の CM が最初の 15 秒だけになった
  * (本番の TBS のアニメ)
