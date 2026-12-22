@@ -58,7 +58,7 @@ describe("RecordingFeed のリクエスト先", () => {
     expect(feed.streamUrl("h264", 0, "0")).toEndWith("&clean=1");
   });
 
-  test("段 0 は選んだコーデックのまま、段を下げるなら受け取れるコーデックを添え、音声だけは audio", () => {
+  test("段 0 は選んだコーデックのまま、段を下げるなら再生できるコーデックを添え、音声だけは audio", () => {
     scope["MediaSource"] = supporting((type: string) => type.includes("avc1"));
     const feed = new RecordingFeed(() => 1);
     expect(feed.stepUrl(0, plan)(5, "0")).toBe(feed.streamUrl("av1", 5, "0"));
@@ -134,7 +134,7 @@ describe("playable", () => {
     expect(playable()).toEqual([]);
   });
 
-  test("受け取れるコーデックをエンコードの順で返す", () => {
+  test("再生できるコーデックをエンコードの順で返す", () => {
     scope["MediaSource"] = supporting((type: string) => !type.includes("hvc1"));
     expect(playable()).not.toContain("hevc");
     expect(playable().length).toBeGreaterThan(0);

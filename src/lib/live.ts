@@ -45,7 +45,7 @@ export const LIVE_CODECS: { id: LiveCodec; label: string }[] = [
  * いるので、その組に対応する値を返す。
  *
  * - `avc1.640029` … High profile / Level 4.1。1080p60 まで
- * - `av01.0.08M.08` … Main profile / Level 4.0 / 8 ビット。同じく 1080p60 まで
+ * - `av01.0.08M.08` … Main profile / Level 4.0 / 8 ビット。規格では 1080p30 まで (1080p60 は Level 4.1)
  * - `hvc1.1.6.L123.B0` … Main profile / Level 4.1。同じく 1080p60 まで。入れ物の中の名前は `hvc1` で配る
  *   (`server/live.ts` の `HEV1` と `mp4/hvc1.ts`。Safari は `hev1` を受け取らない)
  * - `Opus` … MP4 での Opus の名前 (中の箱の名前と同じく大文字の O)。Safari は小文字の `opus` を断る。

@@ -204,7 +204,7 @@ public sealed class CcidLink : ICardLink
         }
         catch (IOException error) when (!_portReset && error is not (CardAbsentException or CardMuteException or UsbGoneException))
         {
-            // 電源の命令に応答が無いなら、リーダーが固まっている。ポートをリセットして 1 回だけやり直す
+            // 電源の命令に応答が無いか、応答が壊れているなら、リーダーが固まっているとみなす。ポートをリセットして 1 回だけやり直す
             _portReset = true;
             Log.Write($"[{Name}] {error.Message}。USB のポートをリセットしてやり直します");
             _pipe.ResetPort();
