@@ -248,6 +248,9 @@ worker.addEventListener("backgroundfetchsuccess", (event) => {
         }
       }
       const got = video === null ? null : await stow(held, video);
+      // 移している間に消された・やり直された。行を書き戻さない
+      if ((await videos.row(held.id))?.attempt !== held.attempt)
+        return clearParts(held.id);
       if (got === null) {
         await videos.put(held);
         await tellClients({ type: "offline-unfinished", id: held.id });

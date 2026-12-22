@@ -465,21 +465,23 @@ function stopInPage(id: number): void {
   inPage.delete(id);
 }
 
-/** 次に試すまで待つ。繋がった・画面に戻ったら、その場で試す。裏に回っている間は試さない */
+/** 次に試すまで待つ。繋がった・画面に戻ったら、その場で試す */
 function untilReachable(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const reachable = () =>
-      navigator.onLine && document.visibilityState === "visible";
     const done = () => {
       clearTimeout(timer);
       window.removeEventListener("online", retry);
-      document.removeEventListener("visibilitychange", retry);
+      document.removeEventListener("visibilitychange", shown);
       signal.removeEventListener("abort", stop);
     };
     const retry = () => {
-      if (!reachable()) return;
+      // 繋がっていなければ `online` を待つ
+      if (!navigator.onLine) return;
       done();
       resolve();
+    };
+    const shown = () => {
+      if (document.visibilityState === "visible") retry();
     };
     const timer = setTimeout(retry, ms);
     const stop = () => {
@@ -488,7 +490,7 @@ function untilReachable(ms: number, signal: AbortSignal): Promise<void> {
     };
     if (signal.aborted) return stop();
     window.addEventListener("online", retry);
-    document.addEventListener("visibilitychange", retry);
+    document.addEventListener("visibilitychange", shown);
     signal.addEventListener("abort", stop);
   });
 }
@@ -524,6 +526,9 @@ function receiveInPage(held: OfflineVideo): void {
     });
 }
 
+/** 動画を受け取り終えてから、付属のデータを待つ長さ (ms) */
+const EXTRAS_MS = 30_000;
+
 async function receive(
   held: OfflineVideo,
   control: AbortController,
@@ -541,15 +546,20 @@ async function receive(
   );
   /*
    * 付属のデータは動画と同時に取得する。字幕はサーバが録画から抜き出すので数秒かかり、動画の後に
-   * 取得すると、100% になってからしばらく「保存中」のままになる。無い録画もあるので、取れなければ飛ばす
+   * 取得すると、100% になってからしばらく「保存中」のままになる。無い録画もあるので、断られたら飛ばす。
+   * 裏に回って途切れたものは、動画のあとでもう一度取得する
    */
-  const beside = Promise.all(
-    extras.map(async (url) => {
-      const response = await fetch(url, { signal }).catch(() => null);
-      if (response?.ok)
-        await storeResponse(held, url, response).catch(() => {});
-    }),
-  );
+  const missing = new Set(extras);
+  const takeExtras = () =>
+    Promise.all(
+      [...missing].map(async (url) => {
+        const response = await fetch(url, { signal }).catch(() => null);
+        if (response === null) return;
+        if (response.ok) await storeResponse(held, url, response);
+        missing.delete(url);
+      }),
+    ).catch(() => {});
+  const beside = takeExtras();
   try {
     const got = await receiveVideo({
       url: video!,
@@ -567,7 +577,11 @@ async function receive(
       onWaiting: (waiting) => setWaiting(id, waiting),
       wait: untilReachable,
     });
-    await beside;
+    // 裏に回っている間に切れて止まったままのものは待たない
+    await Promise.race([
+      beside.then(takeExtras),
+      new Promise((resolve) => setTimeout(resolve, EXTRAS_MS)),
+    ]);
     await check();
     await videos.put(completed(held, got));
   } catch (error) {
