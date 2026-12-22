@@ -134,6 +134,7 @@ import {
   recordingProbeInput,
   recordingStream,
 } from "./recording-io";
+import { parseRange } from "./serve";
 import { endInput, run } from "./stream";
 import { ownTranscode, transcodeRoom, yieldTranscodes } from "./transcode";
 import { tsProbe } from "./ts-probe";
@@ -1307,6 +1308,8 @@ function viewerOf(asked: string | null): string | null {
 export async function streamResponse(
   recording: Recording,
   query: URLSearchParams,
+  /** リクエストの `Range`。長さの決まっている元の TS (`codec=mpeg2`) だけで効く */
+  range: string | null = null,
 ): Promise<Response> {
   const asked = query.get("codec");
   const codec: PlayCodec | "audio" | null =
@@ -1333,7 +1336,7 @@ export async function streamResponse(
   if (codec === "mpeg2") {
     if (!plan.info.offers.some((o) => o.codec === "mpeg2"))
       error(404, "再生できない形式です");
-    return rawResponse(plan, from, query.get("offset"));
+    return rawResponse(plan, from, query.get("offset"), range);
   }
 
   // 段を下げないなら `offers` にあるものだけ。下げるなら、変換の元があればどの形式でもよい (コーデックはサーバが選ぶ)
@@ -1885,11 +1888,15 @@ async function tsAttempts(
  *
  * `offset` (`?offset=`) があれば、秒で探さずにそのバイト位置からちょうど流す。途中で切れた画面が、受け取ったバイトの
  * 続きをリクエストする (`ts/raw-resume.ts`)。パケットの切れ目に揃えない (画面は受け取った続きのバイトを待っている)
+ *
+ * `range` (`Range`) は、流す本文の先頭から数える。テレビのアプリの Media3 は、TS の長さを知るために本文の末尾を
+ * Range で求める。読まずに先頭から返していた頃は、アプリが末尾まで読み捨て、大きい録画で再生が始まるまで 10 分ほど掛かっていた
  */
 async function rawResponse(
   plan: PlaybackPlan,
   from: number,
   offset: string | null,
+  range: string | null,
 ): Promise<Response> {
   const ts = plan.ts;
   if (ts === null) error(404, "再生できない形式です");
@@ -1899,14 +1906,33 @@ async function rawResponse(
   const at = start ?? (await seekFrom(ts, plan.skip, from))?.at;
   if (at === undefined) error(404, "再生できない形式です");
   const origin = inWrap(ts.head + Math.round(plan.skip * CLOCK));
-  return new Response(recordingStream(ts.path, at), {
+  const size = ts.size - at;
+  const part = parseRange(range, size);
+  if (part === "unsatisfiable")
+    return new Response(null, {
+      status: 416,
+      headers: { "Content-Range": `bytes */${size}` },
+    });
+  const body =
+    part === null
+      ? recordingStream(ts.path, at)
+      : recordingStream(ts.path, at + part.from, at + part.to + 1);
+  return new Response(body, {
+    status: part === null ? 200 : 206,
     headers: {
       "Content-Type": "video/mp2t",
       "Cache-Control": "no-store",
+      "Accept-Ranges": "bytes",
+      ...(part === null
+        ? {}
+        : {
+            "Content-Length": String(part.to - part.from + 1),
+            "Content-Range": `bytes ${part.from}-${part.to}/${size}`,
+          }),
       // `live`・`chase` の放送のままと同じ値 (`codec=mpeg2` でリクエストされても `raw`)
       [CODEC_HEADER]: "raw",
       [ORIGIN_HEADER]: String(origin),
-      [OFFSET_HEADER]: String(at),
+      [OFFSET_HEADER]: String(at + (part?.from ?? 0)),
     },
   });
 }
