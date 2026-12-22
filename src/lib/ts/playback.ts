@@ -39,7 +39,7 @@ export interface PlayOffer {
   source?: EncodedSource;
   /**
    * 中身の codecs (`avc1.640028,opus`)。`file` は入れ物 (Matroska / WebM) の、`stream` は fMP4 の。
-   * 画面が `canPlayType` / `isTypeSupported` に聞くのに使う。`file` で中身を読めなかったときは無い
+   * 画面が `canPlayType` / `msePlayable` に問い合わせるのに使う。`file` で中身を読めなかったときは無い
    */
   codecs?: string;
 }
@@ -274,7 +274,7 @@ export type CodecChoice = "auto" | "h264" | "hevc" | "av1";
 export interface MediaAbility {
   /** `<video>` にそのまま渡して読めるか (`canPlayType` が空でない) */
   play(type: string): boolean;
-  /** MSE が受け取れるか (`isTypeSupported`)。MediaSource が無ければ false */
+  /** MSE で再生できるか (`#lib/mse-playable.ts` の `msePlayable`)。MediaSource が無ければ false */
   mse(type: string): boolean;
   /** 元の TS (MPEG-2) をこの端末でデコードできるか (`raw/support.ts` の `rawUnsupported`)。省けばできない */
   mpeg2?: boolean;
