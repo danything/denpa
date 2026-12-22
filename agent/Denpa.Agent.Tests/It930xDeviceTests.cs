@@ -336,6 +336,15 @@ public class It930xDeviceTests
     }
 
     [TestMethod]
+    public void 中身の無い_I2C_の書き込みは_送らずに断る()
+    {
+        var usb = new FakeIt930x { I2cStatus = (_, _) => 0x17 };
+        var bus = new It930xI2cBus(new It930xBridge(usb, _ => { }), 1);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => bus.Write(0x6C, []));
+        Assert.IsEmpty(usb.Log);
+    }
+
+    [TestMethod]
     public void I2C_の読み出しの失敗にも_バスとアドレスと番号を添える()
     {
         var usb = new FakeIt930x { I2cStatus = (_, _) => 0x17 };

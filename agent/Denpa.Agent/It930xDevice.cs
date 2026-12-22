@@ -21,7 +21,7 @@ internal sealed class It930xI2cBus(It930xBridge bridge, byte bus) : ICxdBus
         }
         catch (It930xException error)
         {
-            throw Locate(error, number, address, $"レジスタ 0x{data[0]:X2} から {data.Length - 1} バイトの書き込み");
+            throw Locate(error, number, address, data.IsEmpty ? "中身の無い書き込み" : $"レジスタ 0x{data[0]:X2} から {data.Length - 1} バイトの書き込み");
         }
     }
 
@@ -1409,14 +1409,23 @@ public sealed class It930xDevice
 
     /// <summary>
     /// 受信機の初期化に失敗したあとの、電源の入れ直し。電源が GPIOH7 の機種だけが使う。
-    /// PLEX の公開ドライバーの順 (IT930x の仕様書 7.2 の [P]) で、リセットを解除したまま電源を入れ、そのあとリセットのパルスを 1 回かける。
+    /// TC90522 の機種 (Q3・W3 系) は、切る → 20 ms → 入れる、の順で、入れる手順は開くときと同じ (<see cref="Power(bool)"/>。実機で動いている手順を変えない)。
+    /// </summary>
+    /// <remarks>
+    /// CXD2856ER の機種は、PLEX の公開ドライバーの順 (IT930x の仕様書 7.2 の [P]) で、リセットを解除したまま電源を入れ、そのあとリセットのパルスを 1 回かける。
     /// 開くときの手順 (<see cref="Power(It930xBridge, It930xModel, bool, Action{int})"/>) は電源が入る前からリセットをかけておくので、
     /// 電源が入ったあとの GPIOH2 の立ち下がりが無い。仕様書は、うまく初期化できないときにこのパルスを試すとしている。
     /// 電源を入れてからパルスまでの待ちは、[P] の 20 ms ではなく開くときと同じ 80 ms にする (仕様書に無い。電源の立ち上がりが遅い基板で、開くときより早くリセットを解除しないため)
-    /// </summary>
-    private void PowerCycleWithReset()
+    /// </remarks>
+    private void Repower()
     {
         Power(false);
+        if (Model.Demod != It930xDemod.Cxd2856)
+        {
+            _sleep(20);
+            Power(true);
+            return;
+        }
         // 電源が落ちきる前に入れ直さない (IT930x の仕様書 7.2)
         _sleep(PowerOffSettleMs);
         Bridge.Gpio(2, true);
@@ -1528,7 +1537,7 @@ public sealed class It930xDevice
                     Log.Write($"[{Label}] 受信機 {receiver} を初期化できませんでした ({error.Message})。{how}、もう一度試します");
                     _recovered = recovery;
                     if (recovery == It930xRecovery.Pulse) PulseReset();
-                    else if (Model.PowerWhileOpen) PowerCycleWithReset();
+                    else if (Model.PowerWhileOpen) Repower();
                     frontend = _board.Open(receiver);
                 }
                 _initialized = true;
@@ -1718,7 +1727,7 @@ public sealed class It930xDevice
         /// <summary>電源は切らずに、リセットのパルスだけをかける (<see cref="PulseReset"/>)</summary>
         Pulse,
 
-        /// <summary>電源を入れ直す (<see cref="PowerCycleWithReset"/>。電源が GPIOH3 の機種は受信機を開き直すと入れ直す)</summary>
+        /// <summary>電源を入れ直す (<see cref="Repower"/>。電源が GPIOH3 の機種は受信機を開き直すと入れ直す)</summary>
         PowerCycle,
     }
 
