@@ -25,12 +25,13 @@ import {
   outbox,
   ownParts,
   partsHeld,
+  partStore,
   parseFetchId,
-  putPart,
   resumeQueue,
   storeResponse,
   videos,
 } from "./offline-db";
+import { chunkRanges } from "./offline-chunks";
 import { GoneError, receiveVideo } from "./offline-receive";
 import type { PlayAxis } from "./ts/playback";
 
@@ -139,41 +140,62 @@ function watchProgress(
   const id = parsed.id;
 
   void (async () => {
-    try {
-      const sw = await navigator.serviceWorker.ready;
-      while (true) {
-        const running = await sw.backgroundFetch?.get(reg.id);
-        // 終わった (成功・失敗どちらでも登録は消える)。表示は SW の通知が変える
-        if (running === undefined || running.result !== "") return;
-        const show = () =>
-          setProgress(
-            id,
-            running.downloadTotal > 0
-              ? Math.min(1, running.downloaded / running.downloadTotal)
-              : null,
-          );
-        show();
-        running.addEventListener("progress", show);
-        try {
-          // 控えが消えた・状態が変わったなら見続ける理由が無い
-          if (entries[id]?.state !== "downloading") return;
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-        } finally {
-          running.removeEventListener("progress", show);
-        }
+    await follow(reg.id, id);
+    /*
+     * SW の通知は、画面が裏で止められていると届かないことがある。SW が仕舞い終えるのを待ってから自分でも読み直す
+     * (読み直さないと「保存中・98%」のまま残る)。SW が始める前に読むと、同じものをもう一度受け取り始めるので、少し置く
+     */
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+    await ownParts(id, async () => {});
+    await refresh();
+    if (entries[id]?.state === "downloading") await watchRunning();
+  })().catch((error: unknown) =>
+    console.warn("保存の状態を読み直せませんでした", error),
+  );
+}
+
+/** ブラウザが運び終えるか失敗するまで、進み具合を映す */
+async function follow(registration: string, id: number): Promise<void> {
+  try {
+    const sw = await navigator.serviceWorker.ready;
+    // 預けたのは残りだけ。前に受け取ったぶんも割合に入れる
+    const { bytes: kept } = await partsHeld(id);
+    while (true) {
+      const running = await sw.backgroundFetch?.get(registration);
+      // 終わった (成功・失敗どちらでも登録は消える)
+      if (running === undefined || running.result !== "") return;
+      const show = () =>
+        setProgress(
+          id,
+          running.downloadTotal > 0
+            ? Math.min(
+                1,
+                (kept + running.downloaded) / (kept + running.downloadTotal),
+              )
+            : null,
+        );
+      show();
+      running.addEventListener("progress", show);
+      try {
+        // 控えが消えた・状態が変わったなら見続ける理由が無い
+        if (entries[id]?.state !== "downloading") return;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      } finally {
+        running.removeEventListener("progress", show);
       }
-    } finally {
-      polling.delete(id);
     }
-  })();
+  } finally {
+    polling.delete(id);
+  }
 }
 
 /**
  * 開き直したとき、運んでいる最中のものに追いつく (預けた側のタブはもう無いかもしれない)。
  *
  * **突き合わせもする。** 控えは「保存中」なのに、ブラウザ側に対応するダウンロードが無いもの
- * (ページで受け取っている途中で閉じた・読み込み直した、SW が受け取りきれなかった) は、ページで続きから受け取る。
- * SW が仕舞っている最中なら、その録画のロックが空くまで待ってから状態を読み直す (`receiveInPage`)
+ * (ページで受け取っている途中で閉じた・読み込み直した、ブラウザが運びきれなかった) は、ページで続きから受け取る。
+ * **自動では預け直さない。** 押していないのに預けると、Android の Chrome は「複数のファイルのダウンロード」の
+ * 許可を求めて止まる。ページなら端末の空きも残りのぶんだけで済む
  */
 async function watchRunning(): Promise<void> {
   try {
@@ -213,7 +235,7 @@ export function startOffline(): void {
     const data = event.data as { type?: string; id?: number } | null;
     if (data?.type === "offline-saved" || data?.type === "offline-failed")
       void refresh();
-    // SW が受け取りきれなかった。残りをページで受け取る
+    // ブラウザが運びきれなかった。残りを受け取る
     if (data?.type === "offline-unfinished") void watchRunning();
     // 失敗は画面に知らせる (`failed`)
     if (data?.type === "offline-failed" && typeof data.id === "number")
@@ -270,15 +292,33 @@ async function playable(codec: "av1" | "hevc" | "h264"): Promise<boolean> {
   );
 }
 
-/** 保存に使ってよい残り容量か。動画そのもの + 一時領域ぶんの遊びを見る */
-async function ensureRoom(bytes: number): Promise<void> {
-  // 測れないブラウザではそのまま進む (入らなければ保存のところで失敗する)
+/** 保存に使ってよい残り容量。測れないブラウザでは Infinity (入らなければ保存のところで失敗する) */
+async function freeBytes(): Promise<number> {
   const { usage, quota } = await navigator.storage
     .estimate()
     .catch((): StorageEstimate => ({}));
-  if (quota !== undefined && usage !== undefined && quota - usage < bytes * 1.2)
+  return quota === undefined || usage === undefined ? Infinity : quota - usage;
+}
+
+/**
+ * Background Fetch に預けてよいか。**受け取る大きさの 3 倍の空きが要る。** ダウンロード中のファイル・ブラウザの置き場・
+ * IndexedDB の 3 か所に、写し終えるまで同じ動画が置かれる (Android の Chrome 133 で 600 MB の録画を保存すると、
+ * 1.7 GB を使った)。足りなければ 1 倍で済むページで受け取る。
+ *
+ * ここで見えるのはブラウザが決めた上限までの残りで、**端末の実際の空きではない** (Android の Chrome は、端末の空きが
+ * 1 GB を切っても 6 GB 残っていると答えた)。端末の空きが足りずに運びきれなければ、
+ * 残りをページで受け取る (`watchRunning`)
+ */
+async function roomForBackground(bytes: number): Promise<boolean> {
+  return (await freeBytes()) >= bytes * 3.2;
+}
+
+/** 空きが足りなければ断る。動画そのもの + 一時領域ぶんの遊びを見る */
+async function ensureRoom(bytes: number): Promise<void> {
+  const free = await freeBytes();
+  if (free < bytes * 1.2)
     throw new Error(
-      `端末の空き容量が足りません (残り ${Math.round((quota - usage) / 1e6)} MB)`,
+      `端末の空き容量が足りません (残り ${Math.round(free / 1e6)} MB)`,
     );
   // ブラウザの都合で勝手に消されないようにリクエストする。断られても致命ではない
   await navigator.storage.persist?.().catch(() => {});
@@ -392,12 +432,12 @@ async function startSave(
 ): Promise<"background" | "page"> {
   const source = await offlineSource(rec, playable);
   const reg = await navigator.serviceWorker.ready;
-  /** 前に失敗したときに受け取れていたぶん。あれば続きをページで受け取る */
+  /** 前に失敗したときに受け取れていたぶん。あれば続きから受け取る */
   const kept =
     before?.state === "failed" && before.source === source
       ? (await partsHeld(rec.id)).bytes
       : 0;
-  const byPage = reg.backgroundFetch === undefined || kept > 0;
+  let byPage = reg.backgroundFetch === undefined;
 
   /*
    * 下見して、在るものだけに絞る (Background Fetch は 404 が混ざると全体が失敗になる)。
@@ -410,14 +450,13 @@ async function startSave(
   const { urls, total, videoSize } = await probeDownloads(
     byPage ? requests.filter((url) => url.includes("/file?")) : requests,
   );
-  await ensureRoom(Math.max(0, (total ?? rec.ts_size) - kept));
+  const rest = Math.max(0, (total ?? rec.ts_size) - kept);
+  await ensureRoom(rest);
+  // 大きさが分からないと残りだけを預けられない。続きはページで受け取る
+  byPage ||=
+    (kept > 0 && videoSize === null) || !(await roomForBackground(rest));
 
-  /*
-   * 試みの印。やり直しのたびに変える。Background Fetch は**同じ登録 ID が
-   * 生きている間は再登録できない**ので、前回の残骸があっても必ず登録できる。
-   * 残骸の中止の通知が遅れて届いても、印が違えばこの控えは消されない (SW の drop)
-   */
-  const attempt = Math.random().toString(36).slice(2, 10);
+  const attempt = newAttempt();
   const held: OfflineVideo = {
     id: rec.id,
     name: rec.name,
@@ -433,30 +472,62 @@ async function startSave(
   await videos.put(held);
   onStored();
 
+  // 前回の残骸 (失敗したまま残っている登録) を先に中止する
+  await abortRunning(reg, rec.id);
+  // 続きが無ければ、残っている塊は別の試みのもの
+  if (kept === 0) await clearParts(rec.id);
   if (byPage) {
-    // 続きが無ければ、残っている塊は別の試みのもの
-    if (kept === 0) await clearParts(rec.id);
     receiveInPage(held);
     return "page";
   }
+  const extras = urls.filter((url) => !url.includes("/file?"));
+  await handOver(reg, held, kept, extras, total === null ? null : rest);
+  return "background";
+}
 
-  // 前回の残骸 (失敗したまま残っている登録) を先に中止する
-  await abortRunning(reg, rec.id);
-  // ブラウザに預ける。受け取りは SW (`service-worker/index.ts`)。
-  // downloadTotal は実測の合計 + 2% (転送の揺れぶん。超えたら打ち切られる)
+/**
+ * 試みの印。預けるたびに変える。Background Fetch は**同じ登録 ID が
+ * 生きている間は再登録できない**ので、前回の残骸があっても必ず登録できる。
+ * 残骸の中止の通知が遅れて届いても、印が違えばこの控えは消されない (SW の `heldFor`)
+ */
+function newAttempt(): string {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+/**
+ * ブラウザに預ける。受け取りは SW (`service-worker/index.ts`)。動画は `kept` バイト目からを分けて預ける
+ * (`offline-chunks.ts`)。大きさが分からなければ分けられないので、丸ごと預ける。
+ *
+ * @param extras 付属のデータの URL。小さいので動画より先に並べる
+ * @param rest 受け取る大きさの合計。分からなければ null。+2% は転送の揺れぶん (超えたら打ち切られる)
+ */
+async function handOver(
+  reg: ServiceWorkerRegistration,
+  held: OfflineVideo,
+  kept: number,
+  extras: string[],
+  rest: number | null,
+): Promise<void> {
+  const url = videoUrl(held);
+  const video =
+    held.videoBytes === undefined
+      ? [url]
+      : chunkRanges(kept, held.videoBytes).map(
+          (range) => new Request(url, { headers: { range } }),
+        );
   const running = await reg.backgroundFetch!.fetch(
-    fetchId(rec.id, source, attempt),
-    urls,
+    fetchId(held.id, held.source, held.attempt ?? ""),
+    [...extras, ...video],
     {
-      title: `denpa: ${rec.name}`,
-      ...(total === null ? {} : { downloadTotal: Math.round(total * 1.02) }),
+      title: `denpa: ${held.name}`,
+      ...(rest === null ? {} : { downloadTotal: Math.round(rest * 1.02) }),
     },
   );
-  // 前にページで受け取った塊が残っていたら捨てる (この行はもう塊を持たない)。
-  // 預けるのに失敗したときは前の行に戻すので、預けられたあとで捨てる
-  await clearParts(rec.id).catch(() => {});
   watchProgress(running);
-  return "background";
+}
+
+function videoUrl(held: OfflineVideo): string {
+  return `${resolve("")}${downloadRequests(held.id, held.source)[0]!.slice(1)}`;
 }
 
 /** ページで受け取っているなら止める (取り消し・削除) */
@@ -535,15 +606,16 @@ async function receive(
 ): Promise<void> {
   const { signal } = control;
   const { id } = held;
+  const store = partStore(id);
   /** この試みの行がまだあるか。ほかのタブで消されたら止める */
   const check = async () => {
     const now = await videos.row(id);
     if (now === undefined || now.attempt !== held.attempt) control.abort();
     signal.throwIfAborted();
   };
-  const [video, ...extras] = downloadRequests(id, held.source).map(
-    (url) => `${resolve("")}${url.slice(1)}`,
-  );
+  const extras = downloadRequests(id, held.source)
+    .slice(1)
+    .map((url) => `${resolve("")}${url.slice(1)}`);
   /*
    * 付属のデータは動画と同時に取得する。字幕はサーバが録画から抜き出すので数秒かかり、動画の後に
    * 取得すると、100% になってからしばらく「保存中」のままになる。無い録画もあるので、断られたら飛ばす。
@@ -562,16 +634,15 @@ async function receive(
   const beside = takeExtras();
   try {
     const got = await receiveVideo({
-      url: video!,
+      url: videoUrl(held),
       signal,
       size: held.videoBytes ?? null,
       store: {
-        held: () => partsHeld(id),
+        ...store,
         put: async (index, part) => {
           await check();
-          await putPart(id, index, part);
+          await store.put(index, part);
         },
-        clear: () => clearParts(id),
       },
       onProgress: (progress) => setProgress(id, progress),
       onWaiting: (waiting) => setWaiting(id, waiting),

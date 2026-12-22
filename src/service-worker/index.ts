@@ -15,6 +15,7 @@ import { assets, immutable } from "$app/manifest";
 import { asset, resolve } from "$app/paths";
 import { self as worker } from "$app/service-worker";
 
+import { stowVideo } from "#lib/offline-chunks.js";
 import {
   clearParts,
   completed,
@@ -22,12 +23,11 @@ import {
   type OfflineVideo,
   ownParts,
   parseFetchId,
-  putPart,
+  partStore,
   storeResponse,
   videos,
 } from "#lib/offline-db.js";
 import { reach } from "#lib/reach.js";
-import { PART_BYTES, streamParts } from "#lib/stream-parts.js";
 
 /*
  * **接頭辞 (前段のものも込み。server/paths.ts) は SvelteKit が自分の置き場から求める。**
@@ -225,33 +225,38 @@ async function whileSaving(
 }
 
 /**
- * ブラウザが運び終えた。**結果を IndexedDB へ移して初めて「保存済み」になる。**
- * 動画以外の付属のデータは無い録画もある (404)。取れたぶんだけ持つ。
+ * ブラウザが運び終えた (`success`)、または途中で失敗した (`fail`)。**運び終えたぶんを IndexedDB へ移し、
+ * 動画の大きさが揃ったときだけ「保存済み」にする。** 大きさを確かめていなかった頃は、中身が空の動画が
+ * 「保存済み」になった。動画以外の付属のデータは無い録画もある (404)。取れたぶんだけ持つ。
  *
- * 動画は塊に分けて移し、**大きさが揃ったときだけ「保存済み」にする。** 1 つの Blob で受け取って大きさを
- * 確かめていなかった頃は、中身が空の動画が「保存済み」になった。揃わなければ「保存中」のまま残し、
- * 残りはページが受け取る (`offline.svelte.ts` の `watchRunning`。開いていなければ次に開いたとき)
+ * 揃わなければ「保存中」のまま残し、残りはページが受け取る (`offline.svelte.ts` の `watchRunning`。
+ * 開いていなければ次に開いたとき)
  */
-worker.addEventListener("backgroundfetchsuccess", (event) => {
+function collect(event: BackgroundFetchEvent): void {
   event.waitUntil(
     whileSaving(event, async (held) => {
-      let video: Response | null = null;
+      const video: Response[] = [];
       for (const record of await event.registration.matchAll()) {
         // 1 つ読めなくても他は仕舞う。動画は最後に移す
         try {
           const response = await record.responseReady;
           if (!response.ok) continue;
-          if (kindOf(record.request.url) === "video") video = response;
+          if (kindOf(record.request.url) === "video") video.push(response);
           else await storeResponse(held, record.request.url, response);
         } catch {
           // その 1 つは保存しない
         }
       }
-      const got = video === null ? null : await stow(held, video);
+      const got = await stowVideo(
+        video,
+        partStore(held.id),
+        held.videoBytes ?? null,
+      );
       // 移している間に消された・やり直された。行を書き戻さない
-      if ((await videos.row(held.id))?.attempt !== held.attempt)
-        return clearParts(held.id);
-      if (got === null) {
+      const now = await videos.row(held.id);
+      if (now === undefined) return clearParts(held.id);
+      if (now.attempt !== held.attempt) return;
+      if (!got.whole) {
         await videos.put(held);
         await tellClients({ type: "offline-unfinished", id: held.id });
         return;
@@ -261,37 +266,17 @@ worker.addEventListener("backgroundfetchsuccess", (event) => {
       await tellClients({ type: "offline-saved", id: held.id });
     }),
   );
-});
-
-/** 運び終えた動画を塊に分けて移す。最後まで移せなければ null (移せたぶんの塊は残す) */
-async function stow(held: OfflineVideo, response: Response) {
-  const length = Number(response.headers.get("content-length"));
-  const size = held.videoBytes ?? (length > 0 ? length : null);
-  if (response.body === null) return null;
-  await clearParts(held.id);
-  const got = await streamParts(
-    response.body,
-    PART_BYTES,
-    (part, index) => putPart(held.id, index, part),
-    null,
-    () => {},
-  ).catch(() => null);
-  if (got === null || got.bytes === 0) return null;
-  if (size !== null && got.bytes !== size) return null;
-  return { ...got, type: response.headers.get("content-type") ?? "" };
 }
+worker.addEventListener("backgroundfetchsuccess", collect);
+worker.addEventListener("backgroundfetchfail", collect);
 
 /**
- * 失敗と取り消しは同じ扱い。途中まで運んだものは使えない。
- * **控えは消さずに「失敗」として残す。** ネットが遅くて途中で切れたとき、
- * 消してしまうと開き直したときに何も残らず「無かったことになった」ように
- * 見える。残った行から、そのままやり直せる
+ * ブラウザのダウンロード表示から取り消された。**控えは消さずに「失敗」として残す。**
+ * 消してしまうと開き直したときに何も残らず「無かったことになった」ように見える
  */
-function drop(event: BackgroundFetchEvent): void {
+worker.addEventListener("backgroundfetchabort", (event) => {
   event.waitUntil(whileSaving(event, markFailed));
-}
-worker.addEventListener("backgroundfetchfail", drop);
-worker.addEventListener("backgroundfetchabort", drop);
+});
 
 /** ブラウザのダウンロード表示を押したら、保存済みの一覧を開く */
 worker.addEventListener("backgroundfetchclick", (event) => {

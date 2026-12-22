@@ -10,6 +10,7 @@
 
 - [src/lib/offline-db.ts](../src/lib/offline-db.ts) … IndexedDB (ページと SW の共有層)
 - [src/lib/offline.svelte.ts](../src/lib/offline.svelte.ts) … 画面側 (保存・進捗・削除・outbox)
+- [src/lib/offline-chunks.ts](../src/lib/offline-chunks.ts) … 動画を分けて預け、運び終えたぶんを塊に移す
 - [src/lib/offline-receive.ts](../src/lib/offline-receive.ts) … ページで受け取る (途切れたら続きから)
 - [src/service-worker/index.ts](../src/service-worker/index.ts) … Background Fetch の受け取りとオフラインの入口
 - [src/routes/offline/+page.svelte](../src/routes/offline/+page.svelte) … 保存済み一覧 + 内蔵プレイヤー
@@ -98,12 +99,24 @@ DB 名は `denpa-offline` で、ストアは次の 4 つです (正は [offline-
    新しい控えを消さないよう、SW 側は印を照合する。
 3. **進み具合は 2 秒おきに `get()` で読み直す** (`watchProgress`)。`progress` イベントだけだと、
    遅い回線でブラウザが止めて再開したあとの通知が届かず、割合が張り付く。
-4. SW の `backgroundfetchsuccess` で、動画を塊に分けて IndexedDB へ移し、大きさが揃えば `state='ready'`。
-   揃わなければ `downloading` のまま残し、残りはページが受け取る (下記の 5。denpa を開いていなければ、次に開いたとき)。
-   `backgroundfetchfail` / `backgroundfetchabort` は `state='failed'` として残す。
+   - **動画は 64 MB ずつ、`Range` で分けて預ける** (`offline-chunks.ts`)。丸ごと預けていた頃は、途中で失敗すると
+     受け取ったぶんが全部無駄になった。録画の大きさが分からないときだけ丸ごと預ける
+   - **受け取る大きさの 3 倍の空きが要る。** ダウンロード中のファイル・ブラウザの置き場・IndexedDB の 3 か所に、写し終えるまで
+     同じ動画が置かれる (Android の Chrome 133 で 600 MB の録画を保存すると、1.7 GB を使った)。分けて預けても減らない
+   - **端末の実際の空きは、ページからは分からない。** `navigator.storage.estimate()` はブラウザが決めた上限までの残りで、
+     Android の Chrome 133 は、端末の空きが 1 GB を切っても 6 GB 残っていると答えた。空きが足りないと、途中までしか
+     書けていない動画が成功として届くこともある。なので、書き込みはトランザクションの確定まで待ち (`offline-db.ts` の `tx`)、
+     大きさが揃うまで保存済みにしない。見積もりで 3 倍に足りないと分かるときは、1 倍で済むページで受け取る (`roomForBackground`)
+4. 運び終えても途中で失敗しても (`backgroundfetchsuccess` / `backgroundfetchfail`)、SW が運び終えたぶんを塊に分けて
+   IndexedDB へ移し、大きさが揃えば `state='ready'`。揃わなければ `downloading` のまま残し、残りをページで受け取る
+   (`watchRunning`。denpa を開いていなければ、次に開いたとき)。自動では預け直さない。押していないのに預けると、Android の
+   Chrome は「複数のファイルのダウンロード」の許可を求めて止まり、SW から預けると一時停止で始まる (どちらも Chrome 133 で確認)。
+   ブラウザのダウンロード表示から取り消された (`backgroundfetchabort`) ときは `state='failed'` で残す。
 5. 対応していないブラウザ (Safari / Firefox) は、ページで受け取る。機能検出は `'backgroundFetch' in swReg`。
    付属のデータの仕分けは SW の受け取りと共有 (`storeResponse`)。
-   Background Fetch のあるブラウザでも、SW が受け取りきれなかった残りと、塊が残っている失敗の再試行はページで受け取る。
+   Background Fetch のあるブラウザでも、空きが足りないときと残りを受け取るとき (上の 3・4) はページで受け取る。
+   端末の空きを使い切ると、Android の Chrome は保存済みの録画も含めてサイトのデータを丸ごと消す (`persist()` が許可されていても
+   消えた)。残りをページで受け取るのは、必要な空きを増やさないためでもある。
    - **途切れたら続きから受け取る** (`offline-receive.ts`)。別のアプリに切り替える・画面を消すと、ブラウザは受け取りを止める。
      受け取った塊は残し、繋がったとき・画面に戻ったときに、`Range` で残りだけをリクエストする。
      途切れたら失敗にして塊も捨てていた頃は、終わるまで画面を開いておかないと、長い録画を保存できなかった

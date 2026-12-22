@@ -488,6 +488,8 @@
   .row {
     position: relative;
     display: flex;
+    /* 狭い画面で、長いボタンが番組名の幅を奪わないように、操作を次の行に送る */
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--dp-space-3);
     min-height: var(--dp-item-h);
@@ -508,7 +510,7 @@
   }
   .info {
     min-width: 0;
-    flex: 1 1 0%;
+    flex: 1 1 12rem;
   }
   .row-actions {
     flex-shrink: 0;
