@@ -93,8 +93,6 @@ export interface OfflineVideo {
    * 全部をメモリに抱えると落とされる (`stream-parts.ts`)。読むときは `videos.get` / `all` が `video` につないで出す
    */
   parts?: number;
-  /** Background Fetch に預けても 1 バイトも進まなかったか。次はページで受け取る */
-  byPage?: boolean;
   /** 動画の大きさ (サーバの答え)。受け取った大きさがこれに届いて初めて `ready` になる */
   videoBytes?: number;
   /** 塊で持っているときの動画の形式 (`Content-Type`)。つないだ `video` に付ける */

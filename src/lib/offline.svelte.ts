@@ -193,7 +193,9 @@ async function follow(registration: string, id: number): Promise<void> {
  * 開き直したとき、運んでいる最中のものに追いつく (預けた側のタブはもう無いかもしれない)。
  *
  * **突き合わせもする。** 控えは「保存中」なのに、ブラウザ側に対応するダウンロードが無いもの
- * (ページで受け取っている途中で閉じた・読み込み直した、ブラウザが運びきれなかった) は、続きから受け取る (`resumeSave`)
+ * (ページで受け取っている途中で閉じた・読み込み直した、ブラウザが運びきれなかった) は、ページで続きから受け取る。
+ * **自動では預け直さない。** 押していないのに預けると、Android の Chrome は「複数のファイルのダウンロード」の
+ * 許可を求めて止まる。ページなら端末の空きも残りのぶんだけで済む
  */
 async function watchRunning(): Promise<void> {
   try {
@@ -211,7 +213,7 @@ async function watchRunning(): Promise<void> {
 
     for (const held of await videos.all()) {
       if (held.state !== "downloading" || alive.has(held.id)) continue;
-      void resumeSave(reg, held);
+      receiveInPage(held);
     }
     await refresh();
   } catch {
@@ -299,14 +301,16 @@ async function freeBytes(): Promise<number> {
 }
 
 /**
- * Background Fetch に預けてよいか。**受け取る大きさの 2 倍の空きが要る。** ブラウザの置き場から IndexedDB へ
- * 写し終えるまで、両方に置かれる。足りなければ 1 倍で済むページで受け取る。
+ * Background Fetch に預けてよいか。**受け取る大きさの 3 倍の空きが要る。** ダウンロード中のファイル・ブラウザの置き場・
+ * IndexedDB の 3 か所に、写し終えるまで同じ動画が置かれる (Android の Chrome 133 で 600 MB の録画を保存すると、
+ * 1.7 GB を使った)。足りなければ 1 倍で済むページで受け取る。
  *
  * ここで見えるのはブラウザが決めた上限までの残りで、**端末の実際の空きではない** (Android の Chrome は、端末の空きが
- * 1 GB を切っても 6 GB 残っていると答えた)。端末の空きが足りないときは、預けたあとの失敗から立て直す (`resumeSave`)
+ * 1 GB を切っても 6 GB 残っていると答えた)。端末の空きが足りずに運びきれなければ、
+ * 残りをページで受け取る (`watchRunning`)
  */
 async function roomForBackground(bytes: number): Promise<boolean> {
-  return (await freeBytes()) >= bytes * 2.2;
+  return (await freeBytes()) >= bytes * 3.2;
 }
 
 /** 空きが足りなければ断る。動画そのもの + 一時領域ぶんの遊びを見る */
@@ -433,9 +437,7 @@ async function startSave(
     before?.state === "failed" && before.source === source
       ? (await partsHeld(rec.id)).bytes
       : 0;
-  let byPage =
-    reg.backgroundFetch === undefined ||
-    (before?.state === "failed" && before.byPage === true);
+  let byPage = reg.backgroundFetch === undefined;
 
   /*
    * 下見して、在るものだけに絞る (Background Fetch は 404 が混ざると全体が失敗になる)。
@@ -526,40 +528,6 @@ async function handOver(
 
 function videoUrl(held: OfflineVideo): string {
   return `${resolve("")}${downloadRequests(held.id, held.source)[0]!.slice(1)}`;
-}
-
-/**
- * 途中で止まった保存の続きを受け取る。**できるだけ残りもブラウザに預ける** (裏でも進む)。
- * 預けても進まなかったもの (`byPage`) と、空きが足りないものはページで受け取る。
- * SW が仕舞っている最中なら、その録画のロックが空くまで待ってから状態を読み直す
- */
-async function resumeSave(
-  reg: ServiceWorkerRegistration,
-  held: OfflineVideo,
-): Promise<void> {
-  if (reg.backgroundFetch !== undefined && held.byPage !== true) {
-    let handed = false;
-    await ownParts(held.id, async () => {
-      const now = await videos.row(held.id);
-      if (now?.state !== "downloading" || now.attempt !== held.attempt) {
-        handed = true;
-        return;
-      }
-      const kept = (await partsHeld(held.id)).bytes;
-      if (now.videoBytes === undefined || kept >= now.videoBytes) return;
-      const rest = now.videoBytes - kept;
-      if (!(await roomForBackground(rest))) return;
-      const next = { ...now, attempt: newAttempt() };
-      await videos.put(next);
-      await handOver(reg, next, kept, [], rest).then(
-        () => (handed = true),
-        // 預けられなかった。印を戻してページで受け取る
-        () => videos.put(now),
-      );
-    });
-    if (handed) return;
-  }
-  receiveInPage(held);
 }
 
 /** ページで受け取っているなら止める (取り消し・削除) */

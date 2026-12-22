@@ -229,8 +229,8 @@ async function whileSaving(
  * 動画の大きさが揃ったときだけ「保存済み」にする。** 大きさを確かめていなかった頃は、中身が空の動画が
  * 「保存済み」になった。動画以外の付属のデータは無い録画もある (404)。取れたぶんだけ持つ。
  *
- * 揃わなければ「保存中」のまま残し、残りは画面が受け取る (`offline.svelte.ts` の `resumeSave`。
- * 開いていなければ次に開いたとき)。1 バイトも進まなかったら、次はページで受け取るように `byPage` を付ける
+ * 揃わなければ「保存中」のまま残し、残りはページが受け取る (`offline.svelte.ts` の `watchRunning`。
+ * 開いていなければ次に開いたとき)
  */
 function collect(event: BackgroundFetchEvent): void {
   event.waitUntil(
@@ -247,15 +247,17 @@ function collect(event: BackgroundFetchEvent): void {
           // その 1 つは保存しない
         }
       }
-      const store = partStore(held.id);
-      const before = await store.held();
-      const got = await stowVideo(video, store, held.videoBytes ?? null);
+      const got = await stowVideo(
+        video,
+        partStore(held.id),
+        held.videoBytes ?? null,
+      );
       // 移している間に消された・やり直された。行を書き戻さない
       const now = await videos.row(held.id);
       if (now === undefined) return clearParts(held.id);
       if (now.attempt !== held.attempt) return;
       if (!got.whole) {
-        await videos.put({ ...held, byPage: got.bytes === before.bytes });
+        await videos.put(held);
         await tellClients({ type: "offline-unfinished", id: held.id });
         return;
       }
