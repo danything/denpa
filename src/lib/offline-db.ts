@@ -238,6 +238,11 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+/**
+ * 1 つ読み書きする。**トランザクションが確定するまで待つ。** `put` の受付 (`success`) が済んでも、Blob の中身は
+ * 確定までの間に書き込まれ、端末の空きが足りなければそこで失敗する。受付で「書けた」と返していた頃は、
+ * 書けていないのに「保存した」と伝えていた (Android の Chrome 133 で確認)
+ */
 async function tx<T>(
   store: Store,
   mode: IDBTransactionMode,
@@ -246,9 +251,10 @@ async function tx<T>(
   const db = await openDb();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const req = run(db.transaction(store, mode).objectStore(store));
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      const transaction = db.transaction(store, mode);
+      const req = run(transaction.objectStore(store));
+      transaction.oncomplete = () => resolve(req.result);
+      transaction.onabort = () => reject(transaction.error);
     });
   } finally {
     db.close();

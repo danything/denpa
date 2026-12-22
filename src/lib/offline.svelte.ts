@@ -140,38 +140,53 @@ function watchProgress(
   const id = parsed.id;
 
   void (async () => {
-    try {
-      const sw = await navigator.serviceWorker.ready;
-      // 預けたのは残りだけ。前に受け取ったぶんも割合に入れる
-      const { bytes: kept } = await partsHeld(id);
-      while (true) {
-        const running = await sw.backgroundFetch?.get(reg.id);
-        // 終わった (成功・失敗どちらでも登録は消える)。表示は SW の通知が変える
-        if (running === undefined || running.result !== "") return;
-        const show = () =>
-          setProgress(
-            id,
-            running.downloadTotal > 0
-              ? Math.min(
-                  1,
-                  (kept + running.downloaded) / (kept + running.downloadTotal),
-                )
-              : null,
-          );
-        show();
-        running.addEventListener("progress", show);
-        try {
-          // 控えが消えた・状態が変わったなら見続ける理由が無い
-          if (entries[id]?.state !== "downloading") return;
-          await new Promise((resolve) => setTimeout(resolve, 2000));
-        } finally {
-          running.removeEventListener("progress", show);
-        }
+    await follow(reg.id, id);
+    /*
+     * SW の通知は、画面が裏で止められていると届かないことがある。SW が仕舞い終えるのを待ってから自分でも読み直す
+     * (読み直さないと「保存中・98%」のまま残る)。SW が始める前に読むと、同じものをもう一度受け取り始めるので、少し置く
+     */
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+    await ownParts(id, async () => {});
+    await refresh();
+    if (entries[id]?.state === "downloading") await watchRunning();
+  })().catch((error: unknown) =>
+    console.warn("保存の状態を読み直せませんでした", error),
+  );
+}
+
+/** ブラウザが運び終えるか失敗するまで、進み具合を映す */
+async function follow(registration: string, id: number): Promise<void> {
+  try {
+    const sw = await navigator.serviceWorker.ready;
+    // 預けたのは残りだけ。前に受け取ったぶんも割合に入れる
+    const { bytes: kept } = await partsHeld(id);
+    while (true) {
+      const running = await sw.backgroundFetch?.get(registration);
+      // 終わった (成功・失敗どちらでも登録は消える)
+      if (running === undefined || running.result !== "") return;
+      const show = () =>
+        setProgress(
+          id,
+          running.downloadTotal > 0
+            ? Math.min(
+                1,
+                (kept + running.downloaded) / (kept + running.downloadTotal),
+              )
+            : null,
+        );
+      show();
+      running.addEventListener("progress", show);
+      try {
+        // 控えが消えた・状態が変わったなら見続ける理由が無い
+        if (entries[id]?.state !== "downloading") return;
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      } finally {
+        running.removeEventListener("progress", show);
       }
-    } finally {
-      polling.delete(id);
     }
-  })();
+  } finally {
+    polling.delete(id);
+  }
 }
 
 /**
@@ -285,8 +300,10 @@ async function freeBytes(): Promise<number> {
 
 /**
  * Background Fetch に預けてよいか。**受け取る大きさの 2 倍の空きが要る。** ブラウザの置き場から IndexedDB へ
- * 写し終えるまで、両方に置かれる (Chrome 159 で 1.3 GB の録画を保存すると、2.7 GB を使った)。
- * 足りなければ 1 倍で済むページで受け取る
+ * 写し終えるまで、両方に置かれる。足りなければ 1 倍で済むページで受け取る。
+ *
+ * ここで見えるのはブラウザが決めた上限までの残りで、**端末の実際の空きではない** (Android の Chrome は、端末の空きが
+ * 1 GB を切っても 6 GB 残っていると答えた)。端末の空きが足りないときは、預けたあとの失敗から立て直す (`resumeSave`)
  */
 async function roomForBackground(bytes: number): Promise<boolean> {
   return (await freeBytes()) >= bytes * 2.2;
