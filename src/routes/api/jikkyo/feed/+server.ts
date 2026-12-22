@@ -24,14 +24,11 @@ function cursor(value: unknown): number | null {
 export const POST: RequestHandler = async (event) => {
   const body = await readBody(event);
   const official = body["official"];
+  const after = cursor(body["after"]);
+  const epoch = typeof body["epoch"] === "string" ? body["epoch"] : null;
   const stop = new AbortController();
   const signal = AbortSignal.any([event.request.signal, stop.signal]);
-  const hub = jikkyoLive.feed(
-    body.channel,
-    cursor(body["after"]),
-    typeof body["epoch"] === "string" ? body["epoch"] : null,
-    signal,
-  );
+  const hub = jikkyoLive.feed(body.channel, after, epoch, signal);
   if (official === null || typeof official !== "object") return json(await hub);
   const o = official as Record<string, unknown>;
   const niconico = niconicoLive.feed(
@@ -40,9 +37,11 @@ export const POST: RequestHandler = async (event) => {
     typeof o["epoch"] === "string" ? o["epoch"] : null,
     signal,
   );
-  // 先に返したほうに合わせて、もう一方も待つのをやめる (止めると、その時の中身ですぐ返る)。片方が失敗しても止める
+  // 先に返したほうに合わせて、もう一方も待つのをやめる (止めると、その時の中身ですぐ返る)。片方が失敗しても止める。
+  // 初めての呼び出しは hub を待つ。hub に繋がるのを待つ間に止めると、「hub に繋がっていない」を端末が受け、次の返事まで書けない
+  const first = after === null || epoch !== jikkyoLive.epoch;
   try {
-    await Promise.race([hub, niconico]);
+    await (first ? hub : Promise.race([hub, niconico]));
   } finally {
     stop.abort();
   }
