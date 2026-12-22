@@ -10,7 +10,7 @@
     "@playwright/test": "^1.66.1",
     "@sveltejs/adapter-bun": "^1.0.3",
     "@sveltejs/kit": "^3.5.3",
-    "@sveltejs/ts-content-mapper": "^0.2.1",
+    "@sveltejs/ts-content-mapper": "^0.2.2",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@sveti/blades": "^3.1.4",
     "@types/bun": "^1.5.0",
