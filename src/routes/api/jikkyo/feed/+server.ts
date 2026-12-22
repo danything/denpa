@@ -17,7 +17,7 @@ function cursor(value: unknown): number | null {
  * 本文は `{"channel":"jk1","after":<前に受けた番号>,"epoch":"<前に受けた印>"}`。初めて (`after` が無い・`epoch` が違う) ならすぐ直近 15 分を返し、
  * そうでなければ続きが来るか 20 秒たつまで返事を待つ (`server/jikkyo-live.ts`)。
  *
- * ニコニコと連携している世帯のライブは `"official":{"after":…,"epoch":"…"}` も載せる。公式のコメント (`server/niconico-live.ts` の `feed`) も
+ * ライブと追っかけは `"official":{"after":…,"epoch":"…"}` も載せる。公式のコメント (`server/niconico-live.ts` の `feed`) も
  * 同じ返事の `official` に入れる (端末から denpa のサーバへのロングポーリングを 1 本にするため)。どちらかに続きが来たら、両方の今を返す。
  * 世帯の設定がオフなら 403
  */

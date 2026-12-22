@@ -1,5 +1,5 @@
 /**
- * **実況のコメント (サーバの受け持ち)。** ライブのコメントは denpa-hub から (`jikkyo-live.ts`)、ニコニコと連携していれば公式からも (`niconico-live.ts`) 受けて端末に渡す。
+ * **実況のコメント (サーバの受け持ち)。** ライブのコメントは denpa-hub から (`jikkyo-live.ts`)、公式のニコニコ実況からも (`niconico-live.ts`) 受けて端末に渡す。
  * 録画のコメント (`/api/jikkyo/kakolog`) は録り終えたときに保存したもの (`jikkyo-save.ts`) を先に引き、足りなければ denpa-hub から取る。
  * 公式の実況への書き込みはサーバが中継する (`niconico-live.ts`)。ここでサーバが渡すのは、ほかに次の 2 つ。
  *

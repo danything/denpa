@@ -1,10 +1,11 @@
 /**
- * **公式のニコニコ実況に書き込み、コメントを受ける** (ニコニコと連携しているとき。連携そのものは `niconico.ts`)。
+ * **公式のニコニコ実況のコメントを受け、書き込む。** 受けるのは連携していなくてもでき、書き込むのは連携しているときだけ (連携そのものは `niconico.ts`)。
  *
  * - **視聴の WebSocket は denpa のサーバが張る。** トークンも接続先の URL (それ自体が資格情報) も端末に出さない。
  *   端末が何台あっても、1 つの局に繋ぐのは 1 本。書き込みと受信で同じ接続を使う
  * - 接続先は denpa-hub の `/niconico/live/watch` から受け取る (局の ID とユーザー ID を渡し、アクセストークンを付ける)。
- *   ニコニコ固有の値は hub が持つ。hub が 401 を返したら 1 回だけトークンを更新してやり直す
+ *   ニコニコ固有の値は hub が持つ。hub が 401 を返したら 1 回だけトークンを更新してやり直す。
+ *   連携していなければ、公開の視聴ページから匿名の接続先を受け取る (`niconico-anonymous.ts`)。連携した・外したら、次に呼ばれたときに繋ぎ直す
  * - やり取りは NX-Jikkyo と同じ形式で、`startWatching` (映像はリクエストしない)・`ping` に `pong`・`seat` の間隔で `keepSeat`・
  *   `postComment` (いつも 184) に `postCommentResult` か `error`・`disconnect`・`reconnect` を使う。最初の返事が来たら書ける。
  *   書き込みの `vpos` の基準 (`vposBaseTime`) は、どの返事に載っていても読む (読めなければ繋いだ時刻)
@@ -30,6 +31,7 @@ import type { Comment } from "../jikkyo/comments";
 import { POST_GAP, type PostResult, REPLY_WAIT, vpos } from "../jikkyo/post";
 import { config, HUB_TIMEOUT, userAgent } from "./config";
 import { accessToken, linkState, renew } from "./niconico";
+import { anonymousWatch, hasOfficial } from "./niconico-anonymous";
 import type { OfficialChat } from "./niconico-messages";
 import {
   allowedHttp,
@@ -69,7 +71,7 @@ const SAVE_OVERLAP = 60_000;
 export type PastResult =
   /** 読めた (読めた区間が空のこともある) */
   | ({ kind: "read" } & PastChats)
-  /** 連携していない */
+  /** 読んでいる間に連携を外した・連携しておらず、匿名で観られる局でもない */
   | { kind: "unlinked" }
   /** 上限まで接続が開いている */
   | { kind: "busy" }
@@ -84,7 +86,7 @@ export type LiveState =
   | "connecting"
   /** 書ける */
   | "ready"
-  /** 連携していない・切れた */
+  /** 連携していない・切れた (書けない。受けるのは匿名でできる) */
   | "unlinked"
   /** 繋げない (番組が無い・hub やニコニコが断った・届かない・上限)。しばらく後にまた試す */
   | "down";
@@ -113,6 +115,8 @@ export type WatchResult = { url: string } | { error: string; status: number };
 export interface LiveDeps {
   /** hub の `/niconico/live/watch` */
   watch: (token: string, channel: string, user: string) => Promise<WatchResult>;
+  /** 連携していないときの接続先 (`niconico-anonymous.ts`) */
+  anonymous: (channel: string) => Promise<WatchResult>;
   open: (url: string) => WebSocket;
   /** メッセージサーバを読む */
   fetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -184,6 +188,7 @@ function toFeedComment(chat: OfficialChat): FeedComment | null {
 
 const server: LiveDeps = {
   watch: hubWatch,
+  anonymous: anonymousWatch,
   // Bun の WebSocket はヘッダーを付けられる。ニコニコはツールの名前が分かる User-Agent を求めている
   open: (url) =>
     new WebSocket(url, {
@@ -245,6 +250,8 @@ class Session {
   leases = 0;
   /** 追い出された・接続が多すぎると言われて閉じた */
   kicked = false;
+  /** 連携せずに開いた (受けるだけで、書けない) */
+  readonly anonymous: boolean;
 
   constructor(
     readonly channel: string,
@@ -255,6 +262,7 @@ class Session {
   ) {
     this.touched = deps.now();
     this.base = deps.now();
+    this.anonymous = deps.user() === null;
   }
 
   /** 欄・画面が呼んだ・書き込みが来た。閉じるまでの時間を延ばす */
@@ -292,6 +300,11 @@ class Session {
 
   async open(): Promise<void> {
     this.touch();
+    if (this.anonymous) {
+      const got = await this.watch(() => this.deps.anonymous(this.channel));
+      if (!this.closed) this.use(got);
+      return;
+    }
     const user = this.deps.user();
     let token =
       user === null
@@ -302,7 +315,9 @@ class Session {
           });
     if (token === undefined || this.closed) return;
     if (token === null || user === null) return this.settle("unlinked");
-    let got = await this.watch(token, user);
+    const ask = (token: string) =>
+      this.watch(() => this.deps.watch(token, this.channel, user));
+    let got = await ask(token);
     if ("error" in got && got.status === 401) {
       // アクセストークンが断られた。1 回だけ更新してやり直す
       // hub に届かないのは連携が切れたのとは別 (`niconico.accessToken`)。最初の取得と同じく down にする
@@ -313,23 +328,28 @@ class Session {
       if (token === undefined || this.closed) return;
       // nosemgrep: javascript_timing_rule-possible-timing-attacks -- null かどうかを見るだけで、値は比べない
       if (token === null) return this.settle("unlinked");
-      got = await this.watch(token, user);
+      got = await ask(token);
     }
     if (this.closed) return;
+    if ("error" in got && got.status === 401) return this.settle("unlinked");
+    this.use(got);
+  }
+
+  /** 受け取った接続先に繋ぐ */
+  private use(got: WatchResult): void {
     if ("error" in got) {
-      if (got.status === 401) return this.settle("unlinked");
       return this.fail(
         `${this.channel} の接続先を受け取れません (${got.error}${got.error === "insufficient_scope" ? "。連携で許可されたスコープが足りません" : ""})`,
       );
     }
     if (!allowedSocket(got.url))
-      return this.fail("denpa-hub が wss: でない接続先を返しました");
+      return this.fail("受け取った接続先が wss: ではありません");
     this.connect(got.url);
   }
 
-  private async watch(token: string, user: string): Promise<WatchResult> {
+  private async watch(ask: () => Promise<WatchResult>): Promise<WatchResult> {
     try {
-      return await this.deps.watch(token, this.channel, user);
+      return await ask();
     } catch (error) {
       return {
         error: error instanceof Error ? error.message : String(error),
@@ -654,12 +674,16 @@ export class NiconicoLive {
   }
 
   /**
-   * **欄が開いている (30 秒おきに呼ぶ)・画面がコメントを受けている。** 繋いでいなければ繋ぎ始め、いまの状態を返す。
-   * 繋げなかった局は決めた時刻まで試し直さない
+   * **書き込みの欄が開いている (30 秒おきに呼ぶ)。** 繋いでいなければ繋ぎ始め、いまの状態を返す。連携していなければ書けない
    */
   touch(channel: string): LiveState {
-    const session = this.sessions.get(channel);
-    if (session !== undefined && !session.ended) {
+    return this.deps.user() === null ? "unlinked" : this.enter(channel);
+  }
+
+  /** その局を使う (欄・画面)。繋いでいなければ繋ぎ始める。繋げなかった局は決めた時刻まで試し直さない */
+  private enter(channel: string): LiveState {
+    const session = this.current(channel);
+    if (session !== null) {
       session.promote();
       session.touch();
       // 繋がったあとの失敗は、前と同じ理由でも記録に残す (`open` は繋ぎ始めたところで返るので、繋がったかはここで見る)
@@ -668,8 +692,22 @@ export class NiconicoLive {
     }
     const retryAt = this.down.get(channel);
     if (retryAt !== undefined && this.deps.now() < retryAt) return "down";
-    if (this.deps.user() === null) return "unlinked";
+    if (!this.reachable(channel)) return "down";
     return this.start(channel)?.state ?? "down";
+  }
+
+  /** 繋げる局か。連携していなければ、匿名で観られる局だけ */
+  private reachable(channel: string): boolean {
+    return this.deps.user() !== null || hasOfficial(channel);
+  }
+
+  /** その局の開いている接続。連携した・外したあとは、前の開き方の接続を閉じて null */
+  private current(channel: string): Session | null {
+    const session = this.sessions.get(channel);
+    if (session === undefined || session.ended) return null;
+    if (session.anonymous === (this.deps.user() === null)) return session;
+    session.close();
+    return null;
   }
 
   /**
@@ -751,9 +789,7 @@ export class NiconicoLive {
   /** いまの状態 (繋ぎ始めない) */
   private peek(channel: string): LiveState {
     const session = this.sessions.get(channel);
-    if (session !== undefined && !session.ended) return session.state;
-    if (this.deps.user() === null) return "unlinked";
-    return "down";
+    return session !== undefined && !session.ended ? session.state : "down";
   }
 
   /**
@@ -769,7 +805,7 @@ export class NiconicoLive {
     signal?: AbortSignal,
   ): Promise<FeedReply> {
     const ch = this.channel(channel);
-    this.touch(channel);
+    this.enter(channel);
     const from = epoch === this.epoch ? after : null;
     if (from !== null && !ch.ring.some((r) => r.seq > from)) {
       ch.waiting++;
@@ -844,9 +880,9 @@ export class NiconicoLive {
     to: number,
     signal?: AbortSignal,
   ): Promise<PastResult> {
-    if (this.deps.user() === null) return { kind: "unlinked" };
-    let session: Session | null = this.sessions.get(channel) ?? null;
-    if (session === null || session.ended) {
+    if (!this.reachable(channel)) return { kind: "unlinked" };
+    let session = this.current(channel);
+    if (session === null) {
       const retryAt = this.down.get(channel);
       if (retryAt !== undefined && this.deps.now() < retryAt)
         return { kind: "down" };
@@ -873,7 +909,8 @@ export class NiconicoLive {
         signal,
       );
       // 読んでいる間に連携を外したら、読んだものは保存しない
-      if (this.deps.user() === null) return { kind: "unlinked" };
+      if (!session.anonymous && this.deps.user() === null)
+        return { kind: "unlinked" };
       // view を読めなければ、繋げなかったのと同じく試し直してもらう
       return past === null ? { kind: "down" } : { kind: "read", ...past };
     } finally {

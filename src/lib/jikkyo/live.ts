@@ -33,7 +33,7 @@ interface LiveEvents {
 }
 
 /**
- * 同じ呼び出しに載せる公式のコメントの受け手 (連携している世帯のライブ。`official.ts` の `OfficialReader`)。
+ * 同じ呼び出しに載せる公式のコメントの受け手 (ライブと追っかけ。`official.ts` の `OfficialReader`)。
  * 端末から denpa のサーバへのロングポーリングを 1 本にするため、公式のぶんも同じ `/api/jikkyo/feed` で受ける
  */
 export interface OfficialPart {

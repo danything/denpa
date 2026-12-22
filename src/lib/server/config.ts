@@ -273,6 +273,11 @@ export const config = {
    * テストでは偽物を指す
    */
   hubUrl: str("DENPA_HUB", "https://dh.doany.io").replace(/\/+$/, ""),
+  /** ニコニコ生放送の視聴ページ。連携していない世帯が公式の実況を匿名で受ける接続先を読む (niconico-anonymous.ts)。テストでは偽物を指す */
+  niconicoLiveUrl: str(
+    "NICONICO_LIVE_URL",
+    "https://live.nicovideo.jp",
+  ).replace(/\/+$/, ""),
 
   /** 録画の前後マージン (ms)。放送時刻のズレを吸収する */
   startMargin: num("START_MARGIN", 10 * SEC, { min: 0 }),

@@ -187,7 +187,7 @@
 
   /**
    * 実況のコメント (docs/watch.md の「実況のコメント」)。世帯の設定 (`data.jikkyoAllowed`) と端末の ⚙ の両方がオンで、
-   * 局を映している間だけ NX-Jikkyo に繋ぐ。ニコニコと連携していれば (`data.niconico`)、同じ間だけ公式のコメントも
+   * 局を映している間だけ denpa-hub のコメントを受ける。同じ間だけ、公式のニコニコ実況のコメントも
    * denpa のサーバから受ける (`official.ts` の `OfficialReader`)。局を替えたら繋ぎ直す
    */
   const jikkyoOn = jikkyoSwitch();
@@ -200,7 +200,7 @@
     data.jikkyoAllowed && jikkyoOn.on && player.tuned !== null,
   );
   $effect(() => {
-    jikkyo.set(jikkyoChannel, jikkyoActive, data.niconico);
+    jikkyo.set(jikkyoChannel, jikkyoActive);
   });
   onMount(() => () => {
     jikkyo.close();

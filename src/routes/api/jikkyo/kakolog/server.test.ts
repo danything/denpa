@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,6 +27,7 @@ const { jikkyoSaves } = await import("#lib/server/schema.js");
 const { store } = await import("#lib/server/settings.js");
 const { decodeComments, encodeComments, JIKKYO_SAVE_VERSION } =
   await import("#lib/server/jikkyo-save.js");
+const { niconicoLive } = await import("#lib/server/niconico-live.js");
 const { GET } = await import("./+server");
 
 /** 返事か、`error()` が送出した状態コード */
@@ -231,5 +232,45 @@ describe("保存したコメント", () => {
       comments: [{ at: 1_000, text: "a", src: "nx" }],
       complete: false,
     });
+  });
+});
+
+describe("公式から保存していない、今の番組の区間", () => {
+  test("公式から読んで混ぜ、同じ区間の nicolive を捨てる。hub に届かなくても返す", async () => {
+    const to = Date.now() - 10 * 60_000;
+    const from = to - 1_000;
+    const read = spyOn(niconicoLive, "readPast").mockResolvedValue({
+      kind: "read",
+      from,
+      to,
+      chats: [{ id: "1", at: from + 10, text: "公式", mail: "", own: false }],
+      malformed: 0,
+      failed: false,
+      timedOut: false,
+      packed: 0,
+      start: false,
+    });
+    try {
+      reply = () =>
+        Response.json({
+          comments: [
+            { at: from + 20, text: "取り込み", src: "nicolive" },
+            { at: from + 30, text: "NX", src: "nx" },
+          ],
+          complete: true,
+        });
+      const official = { at: from + 10, text: "公式", src: "official" };
+      expect(await ((await call(from, to)) as Response).json()).toEqual({
+        comments: [official, { at: from + 30, text: "NX", src: "nx" }],
+        complete: true,
+      });
+      reply = () => new Response("", { status: 502 });
+      expect(await ((await call(from, to)) as Response).json()).toEqual({
+        comments: [official],
+        complete: false,
+      });
+    } finally {
+      read.mockRestore();
+    }
   });
 });
