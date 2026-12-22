@@ -1,13 +1,6 @@
 namespace Denpa.Agent.Tests;
 
 /// <summary>リーダーが返すメッセージの種類 (CCID 1.1 の 6.2)。本体は Seq で応答を見分けるので、偽のリーダーだけが使う</summary>
-internal static class CcidAnswer
-{
-    public const byte DataBlock = 0x80;
-    public const byte SlotStatus = 0x81;
-    public const byte Parameters = 0x82;
-}
-
 /*
  * USB の CCID リーダーを直接扱うところ。
  *
@@ -105,7 +98,7 @@ public class CcidTests
         Assert.AreEqual("6F0200000000FF001000AABB", Convert.ToHexString(xfr));
 
         var reply = CcidMessage.Parse(Convert.FromHexString("80030000000007" + "000001" + "9000FF"));
-        Assert.AreEqual(CcidAnswer.DataBlock, reply.Type);
+        Assert.AreEqual(CcidMessage.DataBlock, reply.Type);
         Assert.AreEqual((byte)7, reply.Seq);
         Assert.AreEqual((byte)1, reply.Chain);
         Assert.AreEqual("9000FF", Convert.ToHexString(reply.Data));
@@ -153,6 +146,10 @@ public class CcidTests
             return n;
         }
 
+        public int Resets { get; private set; }
+
+        public void ResetPort() => Resets++;
+
         public void Dispose() => Disposed = true;
     }
 
@@ -160,7 +157,7 @@ public class CcidTests
     private static byte[] Reply(byte type, byte seq, byte status, byte error, ReadOnlySpan<byte> data, byte chain = 0) =>
         CcidMessage.Command(type, seq, data, status, error, chain);
 
-    private static byte[] Slot(CcidReply command, byte status = 0x01) => Reply(CcidAnswer.SlotStatus, command.Seq, status, 0, []);
+    private static byte[] Slot(CcidReply command, byte status = 0x01) => Reply(CcidMessage.SlotStatus, command.Seq, status, 0, []);
 
     /// <summary>
     /// B-CAS が挿さった PC Twin の偽物。カードは I ブロックに <paramref name="answer"/> を返す。
@@ -172,15 +169,15 @@ public class CcidTests
         return new FakeReader(command => command.Type switch
         {
             CcidMessage.PowerOff => [Slot(command)],
-            CcidMessage.PowerOn => [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, BcasAtr)],
-            CcidMessage.SetParameters => [Reply(CcidAnswer.Parameters, command.Seq, 0, 0, command.Data, 1)],
+            CcidMessage.PowerOn => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, BcasAtr)],
+            CcidMessage.SetParameters => [Reply(CcidMessage.Parameters, command.Seq, 0, 0, command.Data, 1)],
             CcidMessage.XfrBlock when command.Data[1] == 0xC1 =>
-                [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, T1Protocol.Block(0xE1, command.Data.AsSpan(3, 1)))],
+                [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, T1Protocol.Block(0xE1, command.Data.AsSpan(3, 1)))],
             CcidMessage.XfrBlock => (byte[][])
                 [
-                    Reply(CcidAnswer.DataBlock, (byte)(command.Seq - 1), 0, 0, [0x00]),
-                    Reply(CcidAnswer.DataBlock, command.Seq, 0x80, 1, []),
-                    Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, T1Protocol.Block((byte)(cardNs++ << 6), answer)),
+                    Reply(CcidMessage.DataBlock, (byte)(command.Seq - 1), 0, 0, [0x00]),
+                    Reply(CcidMessage.DataBlock, command.Seq, 0x80, 1, []),
+                    Reply(CcidMessage.DataBlock, command.Seq, 0, 0, T1Protocol.Block((byte)(cardNs++ << 6), answer)),
                 ],
             _ => throw new InvalidOperationException($"予期しない命令 0x{command.Type:X2}"),
         });
@@ -217,7 +214,7 @@ public class CcidTests
     public void カードが無ければ例外にする()
     {
         var reader = new FakeReader(command => command.Type == CcidMessage.PowerOn
-            ? [Reply(CcidAnswer.SlotStatus, command.Seq, 0x42, CcidMessage.IccMute, [])]
+            ? [Reply(CcidMessage.SlotStatus, command.Seq, 0x42, CcidMessage.IccMute, [])]
             : [Slot(command, 0x02)]);
         var link = new CcidLink("PC Twin", reader, Twin);
         Assert.Contains("挿さっていません", Assert.Throws<IOException>(() => link.Reset()).Message);
@@ -228,7 +225,7 @@ public class CcidTests
     public void ATR_が壊れていても閉じるときに電源を切る()
     {
         var reader = new FakeReader(command => command.Type == CcidMessage.PowerOn
-            ? [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, [0x3B, 0xFF])]
+            ? [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, [0x3B, 0xFF])]
             : [Slot(command)]);
         var link = new CcidLink("PC Twin", reader, Twin);
         Assert.Throws<IOException>(() => link.Reset());
@@ -244,15 +241,98 @@ public class CcidTests
     {
         var reader = new FakeReader(command => command.Type switch
         {
-            CcidMessage.PowerOn when command.Status == 1 => [Reply(CcidAnswer.SlotStatus, command.Seq, 0x41, CcidMessage.IccMute, [])],
-            CcidMessage.PowerOn => [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, BcasAtr)],
-            CcidMessage.SetParameters => [Reply(CcidAnswer.Parameters, command.Seq, 0, 0, command.Data, 1)],
-            CcidMessage.XfrBlock => [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, T1Protocol.Block(0xE1, [0xFE]))],
+            CcidMessage.PowerOn when command.Status == 1 => [Reply(CcidMessage.SlotStatus, command.Seq, 0x41, CcidMessage.IccMute, [])],
+            CcidMessage.PowerOn => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, BcasAtr)],
+            CcidMessage.SetParameters => [Reply(CcidMessage.Parameters, command.Seq, 0, 0, command.Data, 1)],
+            CcidMessage.XfrBlock => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, T1Protocol.Block(0xE1, [0xFE]))],
             _ => [Slot(command)],
         });
         var link = new CcidLink("PC Twin", reader, Twin);
         link.Reset();
         Assert.AreSequenceEqual([(byte)1, (byte)2], reader.Commands.Where(c => c.Type == CcidMessage.PowerOn).Select(c => c.Status), SequenceOrder.InAnyOrder);
+    }
+
+    /// <summary>
+    /// ACS ACR39U (072f:b100) の公開されているディスクリプタの値 (https://ccid.apdu.fr/ccid/readers/ACS_ACR39U_ICC_Reader.txt。
+    /// エンドポイントの番号は載っていないので仮)。TPDU 単位で、電圧は選べず、パラメータは ATR から自分で決める
+    /// </summary>
+    private static readonly CcidInterface Acr39u = new(0, 0x82, 0x02, 64, 0x000100B2, 271, 247, 0x07, 4800);
+
+    /// <summary>B-CAS が挿さった ACR39U の偽物。最初の <paramref name="silent"/> 回の PowerOn には応答しない</summary>
+    private static FakeReader Acr39uWithBcas(int silent = 0) => new(command => command.Type switch
+    {
+        CcidMessage.PowerOn when silent-- > 0 => [],
+        CcidMessage.PowerOn => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, BcasAtr)],
+        CcidMessage.PowerOff => [Slot(command)],
+        CcidMessage.XfrBlock => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, T1Protocol.Block(0xE1, command.Data.AsSpan(3, 1)))],
+        _ => throw new InvalidOperationException($"予期しない命令 0x{command.Type:X2}"),
+    });
+
+    [TestMethod]
+    public void ACR39U_は_SetParameters_を送らずに_B_CAS_を読む()
+    {
+        var reader = Acr39uWithBcas();
+        var link = new CcidLink("ACR39U", reader, Acr39u);
+        Assert.AreEqual(Convert.ToHexString(BcasAtr), Convert.ToHexString(link.Reset()));
+        Assert.AreEqual(247, link.Ifsd);
+        Assert.AreEqual(0, reader.Resets);
+    }
+
+    [TestMethod]
+    public void 電源を入れる命令に応答が無ければポートをリセットしてやり直す()
+    {
+        var reader = Acr39uWithBcas(silent: 1);
+        var link = new CcidLink("ACR39U", reader, Acr39u);
+        Assert.AreEqual(Convert.ToHexString(BcasAtr), Convert.ToHexString(link.Reset()));
+        Assert.AreEqual(1, reader.Resets);
+    }
+
+    /// <summary>番号はどのプロセスも 0 から数えるので、前のプロセスが残した応答と番号が重なる</summary>
+    [TestMethod]
+    public void 番号が同じでも種類の違う応答は読み飛ばす()
+    {
+        var reader = new FakeReader(command => command.Type switch
+        {
+            CcidMessage.PowerOff => (byte[][])[Reply(CcidMessage.DataBlock, command.Seq, 0, 0, [0x00]), Slot(command)],
+            CcidMessage.PowerOn => [Slot(command, 0x00), Reply(CcidMessage.DataBlock, command.Seq, 0, 0, BcasAtr)],
+            _ => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, T1Protocol.Block(0xE1, command.Data.AsSpan(3, 1)))],
+        });
+        var link = new CcidLink("ACR39U", reader, Acr39u);
+        Assert.AreEqual(Convert.ToHexString(BcasAtr), Convert.ToHexString(link.Reset()));
+        Assert.AreEqual(1, reader.Commands.Count(c => c.Type == CcidMessage.PowerOn));
+    }
+
+    [TestMethod]
+    public void ATR_が来なければ電圧ごとの理由を並べ_ポートはリセットしない()
+    {
+        var reader = new FakeReader(command => command.Type == CcidMessage.PowerOn
+            ? [Reply(CcidMessage.DataBlock, command.Seq, 0x41, command.Status == 1 ? CcidMessage.IccMute : (byte)0xF5, [])]
+            : [Slot(command)]);
+        var link = new CcidLink("ACR39U", reader, Acr39u);
+        var message = Assert.Throws<IOException>(() => link.Reset()).Message;
+        Assert.Contains("5V: カードが応答しません、3V: 対応していない電圧のカードです、1.8V: 対応していない電圧のカードです", message);
+        Assert.AreEqual(0, reader.Resets);
+    }
+
+    /// <summary>ISO/IEC 7816-3 は、電源を切ってから入れるまで 10 ms 以上空けるよう求めている</summary>
+    [TestMethod]
+    public void 電源を切ってから入れるまで_10_ms_以上空ける()
+    {
+        long off = 0;
+        var gaps = new List<TimeSpan>();
+        var reader = new FakeReader(command =>
+        {
+            if (command.Type == CcidMessage.PowerOn)
+            {
+                gaps.Add(System.Diagnostics.Stopwatch.GetElapsedTime(off));
+                return [Reply(CcidMessage.DataBlock, command.Seq, 0x41, CcidMessage.IccMute, [])];
+            }
+            off = System.Diagnostics.Stopwatch.GetTimestamp();
+            return [Slot(command)];
+        });
+        Assert.Throws<IOException>(() => new CcidLink("ACR39U", reader, Acr39u).Reset());
+        Assert.HasCount(3, gaps);
+        Assert.IsTrue(gaps.Min() >= TimeSpan.FromMilliseconds(10), $"{gaps.Min().TotalMilliseconds} ms");
     }
 
     [TestMethod]
@@ -262,10 +342,10 @@ public class CcidTests
         var info = Twin with { Features = CcidInterface.ExtendedApduLevel | CcidInterface.AutoParameters | CcidInterface.AutoVoltage, MaxMessage = 20 };
         var reader = new FakeReader(command => command.Type switch
         {
-            CcidMessage.PowerOn => [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, BcasAtr)],
-            CcidMessage.XfrBlock when command.Error == 1 => [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, [], 0x10)],
-            CcidMessage.XfrBlock when command.Error == 2 => [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, [0xAA, 0xBB], 1)],
-            CcidMessage.XfrBlock => [Reply(CcidAnswer.DataBlock, command.Seq, 0, 0, [0x90, 0x00], 2)],
+            CcidMessage.PowerOn => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, BcasAtr)],
+            CcidMessage.XfrBlock when command.Error == 1 => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, [], 0x10)],
+            CcidMessage.XfrBlock when command.Error == 2 => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, [0xAA, 0xBB], 1)],
+            CcidMessage.XfrBlock => [Reply(CcidMessage.DataBlock, command.Seq, 0, 0, [0x90, 0x00], 2)],
             _ => [Slot(command)],
         });
         var link = new CcidLink("APDU", reader, info);
