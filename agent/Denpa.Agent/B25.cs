@@ -47,11 +47,10 @@ namespace Denpa.Agent;
 /// </para>
 ///
 /// <para>
-/// **観る局の PAT と PMT を覚えていれば、本物を待たずにそれで流し始める** (<paramref name="memory"/>。<see cref="PsiMemory"/>)。
-/// 覚えたバイト列を本物と同じ <see cref="OnPat"/>・<see cref="OnPmt"/> に通して経路を組み、覚えた PMT が挙げる ECM の答えがそろえば流し始める。
-/// 出力の先頭には覚えた PAT と PMT のパケットを 1 組差し込む (サーバとクライアントは PMT を読むまで何も出さないため)。
-/// 本物が届いたら必ず突き合わせ、違えば本物で作り直す。確かめ終わるまでは、復号できないパケットと、どの PMT も挙げていない PID の
-/// スクランブルされたパケットを流さずに捨てる (<see cref="Check"/>)。使うのは、鍵の要る利用者がみな局を決めているときだけ
+/// **観る局の PAT と PMT を覚えていれば、本物を待たずに ECM をカードに問い合わせる** (<paramref name="memory"/>。<see cref="PsiMemory"/>)。
+/// 覚えたバイト列を本物と同じ <see cref="OnPat"/>・<see cref="OnPmt"/> に通して経路を組み、鍵を先に用意する。**流し始めるのは、本物の PAT・PMT と
+/// 突き合わせてから。** 違えば本物で作り直す。覚えた PMT で流し始めると、いまの番組に無い音声を待ち続けるプレイヤーがある (#3883)。
+/// 使うのは、鍵の要る利用者がみな局を決めているときだけ
 /// </para>
 /// </summary>
 /// <param name="keysWanted">
@@ -101,8 +100,6 @@ public sealed class Descrambler(
     private bool _holding = true;
     private byte[]? _hold;
     private int _held;
-    /// <summary>溜めたぶんの前に書き出す、覚えた PAT と PMT のパケット (<see cref="Head"/>)。書き出したら null</summary>
-    private byte[]? _head;
 
     /// <summary>いまそろえる局 (<c>services</c>)。塊を受けるたびに読み直す。null なら全部</summary>
     private IReadOnlySet<int>? _services;
@@ -124,27 +121,12 @@ public sealed class Descrambler(
     private bool _recalling;
     /// <summary>いまの PAT が覚えたもので、本物がまだ来ていない</summary>
     private bool _patRecalled;
-    /// <summary>覚えた PAT・PMT を読み込んだ。それで流し始めたかは <see cref="_settledOnRecall"/></summary>
+    /// <summary>覚えた PAT・PMT を読み込んだ</summary>
     private bool _recallLoaded;
     /// <summary>覚えた PMT で、本物がまだ来ていない局 (program_number → 覚えた PMT の PID)</summary>
     private readonly Dictionary<int, int> _recalledPmts = [];
     /// <summary>覚えた PAT・PMT の、どれかが本物と違った</summary>
     private bool _recallDiffered;
-    /// <summary>覚えた PAT・PMT を使った選局で、本物の PAT が来た時刻と、観る局の本物の PMT が最後に来た時刻 (ミリ秒。まだなら -1)</summary>
-    private long _realPatMs = -1, _realPmtMs = -1;
-    /// <summary>本物で確かめ終わる前に、覚えた PAT・PMT で溜めるのをやめた (出力の先頭に差し込んだ)</summary>
-    private bool _settledOnRecall;
-    /// <summary>
-    /// **覚えた PAT・PMT で流し始め、本物で確かめ終わるまでの間は true。** この間は、復号できないパケットと、
-    /// どの PMT も挙げていない PID のスクランブルされたパケットを捨てる (<see cref="Check"/>)
-    /// </summary>
-    private bool _checking;
-    /// <summary>確かめ待ちで捨てるのをやめる位置 (読んだパケットの数)。<see cref="_drainUntil"/> と同じく、溜める上限と同じ量</summary>
-    private long _checkUntil;
-    /// <summary>確かめ待ちで捨てたパケットの数</summary>
-    private long _discarded;
-    /// <summary>確かめ終わったときの 1 行 (<see cref="TakeChecked"/>)</summary>
-    private string? _checked;
 
     private readonly Section _pat = new(null);
     private byte[]? _patLast;
@@ -267,27 +249,16 @@ public sealed class Descrambler(
         var last = _lastEcm < 0 ? "" : $" (0x{_lastEcm:X4})";
         var arrived = _arrivedEcm < 0 ? "" : $" (0x{_arrivedEcm:X4})";
         var only = _settledFor is null ? "" : $" (局 {_settledFor})";
-        // 覚えた PAT・PMT で流し始めたら「覚えたもの」。本物の時刻は確かめ終わったときの 1 行 (TakeChecked) に出す
-        var pat = _settledOnRecall && _patMs < 0 ? "覚えたもの" : At(_patMs);
-        var pmt = _settledOnRecall ? "覚えたもの" : At(_pmtMs);
-        // 覚えたものを読み込んだが、本物の PAT・PMT が先にそろって本物で流し始めた。PAT・PMT の時刻は本物のもの
-        var loaded = _recallLoaded && !_settledOnRecall ? " / 覚えた PAT・PMT は読み込み済み (本物で開始)" : "";
-        return $"PAT {pat} / PMT {pmt}{only} / ECM 着 {At(_arrivedMs)}{arrived} / カード応答 {At(_ecmMs)}{last}{loaded}";
+        // 覚えた PAT・PMT を読み込んだ選局。PAT・PMT の時刻はいつも本物のもの
+        var recalled = !_recallLoaded ? ""
+            : Unconfirmed() ? " / 覚えた PAT・PMT を本物で確かめられませんでした"
+            : _recallDiffered ? " / 覚えた PAT・PMT は本物と違いました"
+            : " / 覚えた PAT・PMT は本物と同じでした";
+        return $"PAT {At(_patMs)} / PMT {At(_pmtMs)}{only} / ECM 着 {At(_arrivedMs)}{arrived} / カード応答 {At(_ecmMs)}{last}{recalled}";
     }
 
     /// <summary>
-    /// **覚えた PAT・PMT で流し始めた選局で、本物で確かめ終わったときの 1 行。** 1 回だけ返し、あとは null。
-    /// 本物と同じだったか・違って作り直したか・確かめられないまま上限を読んだかと、本物が来た時刻、捨てたパケットの数
-    /// </summary>
-    public string? TakeChecked()
-    {
-        var line = _checked;
-        _checked = null;
-        return line;
-    }
-
-    /// <summary>
-    /// **覚えた PAT・PMT を使えるなら、本物を待たずに経路を組む。** 選局して最初の塊で 1 回だけ決める。使うのは、鍵の要る利用者が
+    /// **覚えた PAT・PMT を使えるなら、本物を待たずに経路を組み、鍵を先に用意する。** 選局して最初の塊で 1 回だけ決める。使うのは、鍵の要る利用者が
     /// みな局を決めていて (<c>services</c> が null でない)、その局のどれも PMT を覚えていて、覚えた PAT が同じ PID で挙げているときだけ。
     /// 覚えたものは本物と同じ <see cref="OnPat"/>・<see cref="OnPmt"/> に通す (読み方を 2 つにしない)
     /// </summary>
@@ -307,105 +278,6 @@ public sealed class Descrambler(
 
     /// <summary>覚えた PAT・PMT のうち、本物がまだ来ていないものがあるか</summary>
     private bool Unconfirmed() => _patRecalled || _recalledPmts.Count > 0;
-
-    /// <summary>
-    /// 本物で確かめ終わったか。本物の PAT と、観る局の本物の PMT がそろい、観る局の ECM がどれも答えを受けた。
-    /// 本物の PMT で ECM が変わったら、新しい ECM の答えが来るまでを確かめ待ちに含める
-    /// </summary>
-    private bool Confirmed()
-    {
-        if (Unconfirmed() || !TablesReady()) return false;
-        foreach (var ecm in _ecms.Values)
-        {
-            if (Waits(ecm) && ecm.Last is null) return false;
-        }
-        return true;
-    }
-
-    /// <summary>
-    /// 確かめ待ちの 1 パケット。捨てるなら true。どの PMT も挙げていない PID のスクランブルされたパケットを捨てる (覚えた PMT に無い新しい ES かもしれない)。
-    /// 復号できなかったパケットは、復号してから捨てる (<see cref="Take"/>)。本物で確かめ終わるか、溜める上限と同じ量を読んだらやめる
-    /// </summary>
-    private bool Check(ReadOnlySpan<byte> packet)
-    {
-        if (!_keys)
-        {
-            _checking = false;
-            return false;
-        }
-        if (Confirmed())
-        {
-            FinishCheck(_recallDiffered ? "覚えた PAT・PMT が本物と違ったので、本物で作り直しました" : "覚えた PAT・PMT は本物と同じでした");
-            return false;
-        }
-        if (_packets >= _checkUntil)
-        {
-            FinishCheck($"覚えた PAT・PMT を本物で確かめられないまま {HoldLimit / 1024 / 1024} MB 読んだので、捨てずに流します");
-            return false;
-        }
-        if (!Unlisted(packet)) return false;
-        _discarded++;
-        return true;
-    }
-
-    /// <summary>どの PMT も挙げていない PID の、スクランブルされたパケットか</summary>
-    private bool Unlisted(ReadOnlySpan<byte> packet) =>
-        (packet[1] & 0x80) == 0 && packet[3] >> 6 != 0 && !_listed[TsSync.Pid(packet)];
-
-    private void FinishCheck(string result)
-    {
-        _checking = false;
-        _checked = $"{result} (本物の PAT {At(_realPatMs)}・PMT {At(_realPmtMs)}・捨てたのは {_discarded} パケット)";
-    }
-
-    /// <summary>
-    /// 出力の先頭に差し込む、いまの PAT と観る局の PMT のパケット。覚えたものを本物で作り直していれば本物。
-    /// 連続性カウンタは、溜めたぶんにその PID のパケットがあれば、そこへ続く値にする (無ければ 0 から)
-    /// </summary>
-    private byte[] Head(IReadOnlySet<int> wanted)
-    {
-        var head = new List<byte>();
-        Append(0, _patLast!);
-        foreach (var number in wanted.Order())
-        {
-            if (_pmts.TryGetValue(number, out var pmt) && _programs.TryGetValue(number, out var pid)) Append(pid, pmt);
-        }
-        return [.. head];
-
-        void Append(int pid, byte[] section)
-        {
-            var count = (section.Length + 1 + TsSync.Packet - 5) / (TsSync.Packet - 4);
-            var counter = FirstCounter(pid) is { } next ? next - count : 0;
-            var at = 0;
-            for (var index = 0; index < count; index++)
-            {
-                var packet = new byte[TsSync.Packet];
-                Array.Fill(packet, (byte)0xFF);
-                packet[0] = TsSync.Byte;
-                packet[1] = (byte)((index == 0 ? 0x40 : 0) | (pid >> 8));
-                packet[2] = (byte)pid;
-                packet[3] = (byte)(0x10 | ((counter + index) & 0x0F));
-                var start = 4;
-                // pointer_field 0
-                if (index == 0) packet[start++] = 0;
-                var take = Math.Min(TsSync.Packet - start, section.Length - at);
-                section.AsSpan(at, take).CopyTo(packet.AsSpan(start));
-                at += take;
-                head.AddRange(packet);
-            }
-        }
-    }
-
-    /// <summary>溜めたぶんで最初に来た、その PID のパケットの連続性カウンタ。無ければ null</summary>
-    private int? FirstCounter(int pid)
-    {
-        for (var at = 0; at < _held; at++)
-        {
-            var packet = _hold.AsSpan(at * TsSync.Packet, TsSync.Packet);
-            if (TsSync.Pid(packet) == pid) return packet[3] & 0x0F;
-        }
-        return null;
-    }
 
     /// <summary>溜めている間に鍵の出どころへ問い合わせた回数と往復の合計 (ロックの待ちを含む)。<see cref="HeldAt"/> と同じ 1 行に足す</summary>
     public string CardUse() => !_keys
@@ -529,20 +401,10 @@ public sealed class Descrambler(
         Release(output);
         if (held) return;
         if (_draining && Drain(packet)) return;
-        if (_checking && Check(packet)) return;
 
         var room = output.GetSpan(TsSync.Packet)[..TsSync.Packet];
         packet.CopyTo(room);
-        if (Unscramble(room, Route(room), usable: true))
-        {
-            // 確かめ待ちの間は、復号できなかったものを流さない (書きかけの場所は進めずに捨てる)
-            if (_checking)
-            {
-                _discarded++;
-                return;
-            }
-            _undecodable++;
-        }
+        if (Unscramble(room, Route(room), usable: true)) _undecodable++;
         output.Advance(TsSync.Packet);
     }
 
@@ -560,7 +422,7 @@ public sealed class Descrambler(
     /// </para>
     ///
     /// <para>
-    /// 復号できずにスクランブルされたまま残したら true。呼ぶ側が <see cref="Undecodable"/> に数えるか、確かめ待ちなら捨てる (<see cref="Check"/>)
+    /// 復号できずにスクランブルされたまま残したら true。呼ぶ側が <see cref="Undecodable"/> に数える
     /// </para>
     /// </summary>
     private bool Unscramble(Span<byte> packet, Ecm? ecm, bool usable)
@@ -642,7 +504,7 @@ public sealed class Descrambler(
             return true;
         }
         if (!TablesSettle()) return false;
-        if (_pmtMs < 0 && !Unconfirmed()) _pmtMs = _clock.ElapsedMilliseconds;
+        if (_pmtMs < 0) _pmtMs = _clock.ElapsedMilliseconds;
         foreach (var ecm in _ecms.Values)
         {
             if (!Waits(ecm)) continue;
@@ -681,10 +543,10 @@ public sealed class Descrambler(
     }
 
     /// <summary>
-    /// 溜めるのをやめてよい PAT・PMT か (<see cref="TablesReady"/>)。**全部の局を待つ (局を決めない利用者がいる) なら、覚えたものでは流し始めない。**
-    /// 覚えた PAT・PMT を使うのは観る局だけで溜めるのをやめるときに限る。全部の局を待つときは本物の PAT・PMT がそろうのを待つ
+    /// 溜めるのをやめてよい PAT・PMT か (<see cref="TablesReady"/>)。**覚えたものでは流し始めず、本物が来るまで待つ。**
+    /// カードの往復の間に本物が届くことが多く、待ちはほとんど増えない (docs/agent.md「B25 の復号もカードリーダーも自前」)
     /// </summary>
-    private bool TablesSettle() => TablesReady() && (Narrowed() is not null || !Unconfirmed());
+    private bool TablesSettle() => TablesReady() && !Unconfirmed();
 
     /// <summary>
     /// 溜めるのをやめる前に答えを待つ ECM か。PMT が挙げた ECM のうち、観る局が決まっていればその局の PMT が挙げたものだけ。
@@ -790,10 +652,6 @@ public sealed class Descrambler(
         // 観る局だけで溜めるのをやめた。ほかの局の PMT と ECM の答えがそろうまで、鍵を持てないものは捨てる (Drops)
         _draining = narrowed && _keys && !AllReady();
         _drainUntil = _packets + HoldLimit / TsSync.Packet;
-        // 覚えた PAT・PMT で流し始めた。本物で確かめ終わるまで、復号できないものを捨てる (Check)
-        var recalled = narrowed && _keys && Unconfirmed();
-        _checking = recalled;
-        _checkUntil = _packets + HoldLimit / TsSync.Packet;
         if (_held == 0) return;
         var usable = new bool[_held];
         for (var at = _held - 1; at >= 0; at--)
@@ -820,30 +678,11 @@ public sealed class Descrambler(
                 _dropped++;
                 continue;
             }
-            if (_checking && Unlisted(packet))
-            {
-                _discarded++;
-                continue;
-            }
-            if (Unscramble(packet, Route(packet), usable[at]))
-            {
-                if (_checking)
-                {
-                    _discarded++;
-                    continue;
-                }
-                _undecodable++;
-            }
+            if (Unscramble(packet, Route(packet), usable[at])) _undecodable++;
             if (kept != at) packet.CopyTo(_hold.AsSpan(kept * TsSync.Packet));
             kept++;
         }
         _held = kept;
-        // サーバとクライアントは PMT を読むまで何も出さないので、覚えた PAT と PMT を溜めたぶんの前に置く (1 回だけ)
-        if (recalled && !_settledOnRecall)
-        {
-            _settledOnRecall = true;
-            _head = Head(Narrowed()!);
-        }
     }
 
     /// <summary>
@@ -878,7 +717,6 @@ public sealed class Descrambler(
         _keys = false;
         if (_holding) Settle();
         StopDraining();
-        _checking = false;
         Release(output);
         foreach (var ecm in _ecms.Values) Forget(ecm);
     }
@@ -897,7 +735,6 @@ public sealed class Descrambler(
         _keys = true;
         _holding = true;
         StopDraining();
-        _checking = false;
         foreach (var ecm in _ecms.Values) Forget(ecm);
     }
 
@@ -919,11 +756,6 @@ public sealed class Descrambler(
     private void Release(IBufferWriter<byte> output)
     {
         if (_holding) return;
-        if (_head is not null)
-        {
-            output.Write(_head);
-            _head = null;
-        }
         if (_held == 0) return;
         output.Write(_hold.AsSpan(0, _held * TsSync.Packet));
         _hold = null;
@@ -1080,8 +912,7 @@ public sealed class Descrambler(
     private bool ConfirmPat(ReadOnlySpan<byte> section)
     {
         _patRecalled = false;
-        _realPatMs = _clock.ElapsedMilliseconds;
-        if (_holding && _patMs < 0) _patMs = _realPatMs;
+        if (_holding && _patMs < 0) _patMs = _clock.ElapsedMilliseconds;
         if (section.SequenceEqual(_patLast)) return false;
         _recallDiffered = true;
         var moved = PsiMemory.Tsid(section) != PsiMemory.Tsid(_patLast);
@@ -1110,7 +941,6 @@ public sealed class Descrambler(
         var arrived = _clock.ElapsedMilliseconds;
         // 覚えた PMT のあとで、その局について最初に来た本物の PMT。同じなら確かめ終わりで、作り直さない
         var recalled = !_recalling && _recalledPmts.Remove(number);
-        if (recalled) _realPmtMs = arrived;
         if (_pmts.TryGetValue(number, out var last) && section.SequenceEqual(last))
         {
             // 覚えたものと同じだったのは、PAT が変わってからのくり返しではない

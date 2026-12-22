@@ -857,17 +857,17 @@ public class TunerPoolTests
 
     /*
      * 覚えた PAT・PMT (PsiMemory)。偽のチューナーは、スクランブルされていない 2 局の TS (映像が先、PAT・PMT があと) をくり返し返す。
-     * 覚えたものを使えば、ライブの最初の塊は差し込んだ PAT から始まる。使わなければ本物の PMT まで溜めるので、映像から始まる
+     * 流し始めるのは本物の PMT まで溜めてからなので、ライブの最初の塊は映像から始まり、受けたパケットのほかは入らない
      */
     private const int Service = 0x0400, OtherService = 0x0401, OtherPmt = 0x0102, OtherVideo = 0x0121;
 
-    /// <summary>2 局の TS の 1 周。<paramref name="other"/> が false なら 2 局目の PMT を入れない</summary>
-    private static byte[] TwoServices(bool other = true)
+    /// <summary>2 局の TS の 1 周</summary>
+    private static byte[] TwoServices()
     {
         var ts = new B25Tests.Ts().Videos(5, null)
             .Pat((Service, B25Tests.PmtPid), (OtherService, OtherPmt))
-            .Pmt(B25Tests.PmtPid, Service, [], (B25Tests.VideoPid, []));
-        if (other) ts.Pmt(OtherPmt, OtherService, [], (OtherVideo, []));
+            .Pmt(B25Tests.PmtPid, Service, [], (B25Tests.VideoPid, []))
+            .Pmt(OtherPmt, OtherService, [], (OtherVideo, []));
         return [.. ts.Videos(5, null).Wire];
     }
 
@@ -880,10 +880,10 @@ public class TunerPoolTests
         while (read < bytes) read += (await sink.Reader.ReadAsync(cancel)).Length;
     }
 
-    /// <summary>**番組表の選局で覚えた PAT・PMT を、同じチャンネルのライブの選局がほかのチューナーで使う**</summary>
+    /// <summary>**番組表の選局で読んだ PAT・PMT を機材をまたいで覚え、同じチャンネルのライブの出力には本物だけを流す**</summary>
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
-    public async Task 番組表の選局で覚えた_PMT_を同じチャンネルのライブがほかのチューナーで使う()
+    public async Task 番組表の選局で_PMT_を覚え_同じチャンネルのライブには本物だけを流す()
     {
         var cancel = TestContext.CancellationToken;
         await Task.Yield();
@@ -897,8 +897,8 @@ public class TunerPoolTests
             var live = rig.Pool.Open("GR", "T27", 5, "live 1", pin: "fake:b", service: Service);
             var first = await live.Reader.ReadAsync(cancel);
 
-            // 最初の 1 パケットは並びを合わせるのに次を待つので、差し込みのあとに映像が 2 つ並ぶ
-            Assert.AreSequenceEqual(new[] { 0, B25Tests.PmtPid, B25Tests.VideoPid, B25Tests.VideoPid }, Pids(first));
+            Assert.IsNotNull(rig.Pool.Psi.For("GR", "T27").Recall(new HashSet<int> { Service }));
+            Assert.AreSequenceEqual([.. Enumerable.Repeat(B25Tests.VideoPid, 5), 0, B25Tests.PmtPid], Pids(first)[..7]);
             epg.Leave();
             live.Leave();
         }
@@ -906,54 +906,6 @@ public class TunerPoolTests
         {
             rig.Pool.CloseAll();
         }
-    }
-
-    /// <summary>
-    /// **2 局のライブが 1 つの選局を共有しているときは、両方の局の PMT を覚えていなければ使わない。** 片方だけなら本物の PAT・PMT を待つ
-    /// </summary>
-    [TestMethod]
-    [Timeout(30_000, CooperativeCancellation = true)]
-    [DataRow(true)]
-    [DataRow(false)]
-    public async Task 共有している_2_局のライブは両方の局を覚えているときだけ使う(bool both)
-    {
-        var cancel = TestContext.CancellationToken;
-        await Task.Yield();
-        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.FromMilliseconds(300), TimeSpan.FromMilliseconds(1), content: TwoServices());
-        try
-        {
-            // 番組表の選局で読んだことにする (both が false なら 2 局目の PMT は流れてこなかった)
-            var remembered = TwoServices(other: both);
-            new Descrambler(new NoCard(), keysWanted: () => false, memory: rig.Pool.Psi.For("GR", "T27"))
-                .DecodeAll(new MemoryStream(remembered), Stream.Null, cancel: TestContext.CancellationToken);
-
-            // 1 局目のライブが選局している間に、2 局目のライブが共有に入る
-            var opening = Background(() => rig.Pool.Open("GR", "T27", 5, "live 1", service: Service));
-            while (rig.Opened("fake:a").Count == 0) await Task.Delay(10, cancel);
-            Assert.IsTrue(rig.Opened("fake:a").Single().Tuning.Wait(TimeSpan.FromSeconds(10), cancel));
-            var second = rig.Pool.Open("GR", "T27", 5, "live 2", service: OtherService);
-            var first = await opening;
-            var chunk = await first.Reader.ReadAsync(cancel);
-
-            var pids = Pids(chunk);
-            if (both) Assert.AreSequenceEqual(new[] { 0, B25Tests.PmtPid, OtherPmt }, pids[..3]);
-            else Assert.AreEqual(B25Tests.VideoPid, pids[0]);
-            first.Leave();
-            second.Leave();
-        }
-        finally
-        {
-            rig.Pool.CloseAll();
-        }
-    }
-
-    /// <summary>鍵の要らない選局だけで使うカード。問い合わせられたら失敗にする</summary>
-    private sealed class NoCard : IKeySource
-    {
-        public CardInit Init() => throw new InvalidOperationException("カードに問い合わせました");
-        public EcmAnswer Ecm(ReadOnlySpan<byte> ecm) => throw new InvalidOperationException("カードに問い合わせました");
-        public int Emm(ReadOnlySpan<byte> payload) => throw new InvalidOperationException("カードに問い合わせました");
-        public int Confirm(ReadOnlySpan<byte> verificationData, ushort dateMjd) => throw new InvalidOperationException("カードに問い合わせました");
     }
 
     /*
