@@ -135,7 +135,7 @@ public sealed class TunerPool(
     private IReadOnlyList<TunerSpec> _specs = specs;
 
     /// <summary>
-    /// **選局で読んだ PAT と PMT** (<see cref="PsiMemory"/>)。どの選局 (番組表・ロゴ・スキャンも) も読んだものを覚え、ライブの選局が本物を待たずに流し始めるのに使う。
+    /// **選局で読んだ PAT と PMT** (<see cref="PsiMemory"/>)。どの選局 (番組表・ロゴ・スキャンも) も読んだものを覚え、ライブと録画の選局が、本物を待たずに ECM をカードに問い合わせるのに使う。
     /// 機材と受信機をまたいで 1 つ
     /// </summary>
     internal PsiMemory Psi { get; } = new();
@@ -1569,8 +1569,6 @@ internal sealed class Lease(int tuner, string name, string type, string channel)
                         ArrayPool<byte>.Shared.Return(chunk.Rented);
                     }
                     Push();
-                    // 覚えた PAT・PMT で流し始めた選局は、本物で確かめ終わったときにもう 1 行残す (docs/stream.md「本番の記録で割る」)
-                    if (b25?.TakeChecked() is { } verdict) Log.Write($"[{Name}] {Channel}: {verdict}");
                 }
             }
             if (!_stopped)

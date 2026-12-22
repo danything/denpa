@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 namespace Denpa.Agent;
 
 /// <summary>
-/// **選局で読んだ PAT と PMT を覚えておく。** 次に同じ局を選局したとき、本物の PAT・PMT を待たずに流し始めるため (<see cref="Descrambler"/>)。
+/// **選局で読んだ PAT と PMT を覚えておく。** 次に同じ局を選局したとき、本物の PAT・PMT を待たずに ECM をカードに問い合わせるため (<see cref="Descrambler"/>)。
 /// キーは種別・チャンネル・service_id。PAT はチャンネルごとに 1 つ、PMT は局ごとに 1 つ持つ。
 ///
 /// <para>

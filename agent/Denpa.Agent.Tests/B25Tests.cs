@@ -1505,9 +1505,6 @@ public class B25Tests
     /// <summary>出力のパケットの PID を並べる</summary>
     private static int[] Pids(byte[] ts) => [.. ts.Chunk(188).Select(packet => ((packet[1] & 0x1F) << 8) | packet[2])];
 
-    /// <summary>出力の先頭に差し込んだ PAT と PMT (1 パケットずつ) を除いた残り</summary>
-    private static byte[] AfterHead(byte[] output) => output[(2 * 188)..];
-
     /// <summary>1 つずつ渡し、最初に何か出てくるまでに渡したパケットの数</summary>
     private static int FedUntilOutput(Descrambler descrambler, byte[] wire, ArrayBufferWriter<byte> output)
     {
@@ -1534,11 +1531,11 @@ public class B25Tests
     }
 
     /// <summary>
-    /// **覚えた PAT・PMT があれば、本物の PAT・PMT を待たずに、先に来た ECM の答えで流し始める。** 出力の先頭には覚えた PAT と PMT を
-    /// ES より前に差し込む。あとから来た本物が覚えたものと同じなら、作り直さず、カードに問い合わせ直さない
+    /// **覚えた PAT・PMT があれば、先に来た ECM をその場でカードに問い合わせる。流し始めるのは本物の PAT・PMT が来てから。**
+    /// 本物が覚えたものと同じなら、カードに問い合わせ直さない
     /// </summary>
     [TestMethod]
-    public void 覚えた_PAT_PMT_で本物を待たずに流し始め_先頭に差し込む()
+    public void 覚えた_PAT_PMT_で先にカードへ問い合わせ_本物が来たら流し始める()
     {
         var slot = Remember(Channel());
         var ts = new Ts().Ecm(EcmPid, 1).Videos(3, 1)
@@ -1550,30 +1547,48 @@ public class B25Tests
         var descrambler = new Descrambler(cards, services: () => Watched, memory: slot);
         var output = new ArrayBufferWriter<byte>();
 
-        // ECM と、そのあとの映像 1 つで流し始める (本物の PAT は 4 つ後ろ)
-        var fed = FedUntilOutput(descrambler, wire, output);
-        Assert.AreEqual(2, fed);
-        Assert.AreSequenceEqual(new[] { 0, PmtPid, EcmPid, VideoPid }, Pids(output.WrittenSpan.ToArray()));
-        Assert.StartsWith("PAT 覚えたもの / PMT 覚えたもの (局 1024) / ", descrambler.HeldAt());
-        Assert.IsNull(descrambler.TakeChecked());
+        descrambler.Decode(wire.AsSpan(0, 4 * 188), output);
+        Assert.AreEqual("1", Generations(cards));
+        Assert.AreEqual(0, output.WrittenCount);
 
-        descrambler.Decode(wire.AsSpan(fed * 188), output);
+        // 本物の PAT と PMT まで読んだところで流し始める
+        Assert.AreEqual(2, FedUntilOutput(descrambler, wire[(4 * 188)..], output));
+        descrambler.Decode(wire.AsSpan(6 * 188), output);
         descrambler.Flush(output);
 
-        var all = output.WrittenSpan.ToArray();
-        Assert.AreEqual(-1, Diff(AfterHead(all), Expected(ts)));
+        Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), Expected(ts)));
         Assert.AreEqual(0, descrambler.Undecodable);
         Assert.AreEqual("1", Generations(cards));
-        Assert.MatchesRegex(@"^覚えた PAT・PMT は本物と同じでした \(本物の PAT \d+ms・PMT \d+ms・捨てたのは 0 パケット\)$", descrambler.TakeChecked());
-        Assert.IsNull(descrambler.TakeChecked());
+        Assert.MatchesRegex(@"^PAT \d+ms / PMT \d+ms \(局 1024\) / .* / 覚えた PAT・PMT は本物と同じでした$", descrambler.HeldAt());
     }
 
     /// <summary>
-    /// **覚えた PAT・PMT を読み込んだが、本物の PAT・PMT が ECM より先にそろったら、本物で流し始め、記録の 1 行に読み込んだことを出す。**
+    /// **覚えた PMT にだけある音声を、出力の PMT に載せない** (解説つきの番組が終わり、音声が 2 本から 1 本に減った。#3883)。
+    /// 最初の PMT しか読まないプレイヤーは、載っているのに流れてこない音声を待って再生を始めない
+    /// </summary>
+    [TestMethod]
+    public void 覚えた_PMT_にだけある音声は出力の_PMT_に載せない()
+    {
+        const int second = 0x0113;
+        var slot = Remember(new Ts().Pat((Service, PmtPid))
+            .Pmt(PmtPid, Service, Ca(EcmPid), (VideoPid, []), (AudioPid, []), (second, [])));
+        var ts = new Ts().Ecm(EcmPid, 1).Videos(2, 1)
+            .Pat((Service, PmtPid)).Pmt(PmtPid, Service, Ca(EcmPid), (VideoPid, []), (AudioPid, []))
+            .Payload(AudioPid, 1).Videos(1, 1);
+        var descrambler = new Descrambler(new Cards(), services: () => Watched, memory: slot);
+
+        var output = Run(descrambler, ts.Wire.ToArray());
+
+        // 流すのは受けたパケットだけなので、PMT は本物の 1 つだけになる
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
+        Assert.EndsWith(" / 覚えた PAT・PMT は本物と違いました", descrambler.HeldAt());
+    }
+
+    /// <summary>
     /// PMT の時刻は本物の PAT がそろってからのもので、覚えた PMT を読み込んだ時刻を入れない (本番で PMT が PAT より前の時刻になっていた)
     /// </summary>
     [TestMethod]
-    public void 覚えたものを読み込んで本物で流し始めたら記録に出し_PMT_の時刻は本物の_PAT_より前にしない()
+    public void 覚えたものを読み込んでも_PMT_の時刻は本物の_PAT_より前にしない()
     {
         var slot = Remember(Channel());
         // 本番と同じく、本物の PMT が本物の PAT より先に来る
@@ -1586,41 +1601,15 @@ public class B25Tests
         Thread.Sleep(30);
         descrambler.Decode(rest.Wire.ToArray(), output);
 
-        var held = descrambler.HeldAt();
-        var match = System.Text.RegularExpressions.Regex.Match(held, @"^PAT (\d+)ms / PMT (\d+)ms \(局 1024\) / .* / 覚えた PAT・PMT は読み込み済み \(本物で開始\)$");
+        var match = System.Text.RegularExpressions.Regex.Match(descrambler.HeldAt(), @"^PAT (\d+)ms / PMT (\d+)ms \(局 1024\) / ");
         Assert.IsTrue(match.Success);
         Assert.IsGreaterThanOrEqualTo(30, long.Parse(match.Groups[1].Value));
         Assert.IsGreaterThanOrEqualTo(long.Parse(match.Groups[1].Value), long.Parse(match.Groups[2].Value));
-        // 覚えたもので流し始めていないので、先頭に差し込まず、確かめ終わりの 1 行も無い
-        Assert.AreEqual(PmtPid, Pids(output.WrittenSpan.ToArray())[0]);
-        Assert.IsNull(descrambler.TakeChecked());
-    }
-
-    /// <summary>
-    /// **差し込む PAT・PMT の連続性カウンタは、溜めたぶんの同じ PID のパケットへ続ける。** 本物の PAT が先に溜まっていれば、その手前の値にする
-    /// </summary>
-    [TestMethod]
-    public void 差し込むパケットの連続性カウンタは溜めたぶんへ続ける()
-    {
-        var slot = Remember(Channel());
-        // 本物の PAT を 3 回流してから選局したところ (カウンタは 3 から)
-        var ts = new Ts().Pat((Service, PmtPid)).Pat((Service, PmtPid)).Pat((Service, PmtPid));
-        var start = ts.Wire.Count;
-        ts.Pat((Service, PmtPid)).Ecm(EcmPid, 1).Videos(1, 1);
-        var descrambler = new Descrambler(new Cards(), services: () => Watched, memory: slot);
-
-        var output = Run(descrambler, ts.Wire.ToArray()[start..], flush: false);
-
-        var pids = Pids(output);
-        Assert.AreEqual(0, pids[0]);
-        Assert.AreEqual(0, pids[2]);
-        Assert.AreEqual(2, output[3] & 0x0F);
-        Assert.AreEqual(3, output[2 * 188 + 3] & 0x0F);
     }
 
     /// <summary>
     /// **本物の PMT の ECM の PID が覚えたものと違えば、本物で作り直して新しい ECM で復号し、覚えたものを書き換える。**
-    /// 確かめ待ちの間、覚えた ECM の鍵で合わなかったパケットはスクランブルされたまま流さずに捨てる
+    /// 本物を待っていた間のパケットも、新しい ECM の鍵で復号する
     /// </summary>
     [TestMethod]
     public void 本物の_PMT_の_ECM_が違えば作り直して新しい_ECM_で復号し_覚えたものを書き換える()
@@ -1629,42 +1618,39 @@ public class B25Tests
         var memory = new PsiMemory();
         var slot = Remember(Channel(), memory);
         // 覚えた ECM の PID には別の鍵 (7) が流れていて、映像は新しい ECM の鍵 (2) でスクランブルされている
-        var before = new Ts().Ecm(EcmPid, 7).Payload(VideoPid, 2, pes: true).Videos(2, 2);
-        var after = new Ts().Pat((Service, PmtPid))
+        var ts = new Ts().Ecm(EcmPid, 7).Payload(VideoPid, 2, pes: true).Videos(2, 2)
+            .Pat((Service, PmtPid))
             .Pmt(PmtPid, Service, Ca(moved), (VideoPid, []))
             .Ecm(moved, 2).Payload(VideoPid, 2, pes: true).Videos(2, 2);
         var cards = new Cards();
         var descrambler = new Descrambler(cards, services: () => Watched, memory: slot);
 
-        var output = Run(descrambler, [.. before.Wire, .. after.Wire]);
+        var output = Run(descrambler, ts.Wire.ToArray());
 
-        Assert.AreSequenceEqual(new[] { 0, PmtPid }, Pids(output)[..2]);
-        Assert.AreEqual(-1, Diff(AfterHead(output), [.. Without(Expected(before), VideoPid), .. Expected(after)]));
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
         Assert.AreEqual(0, descrambler.Undecodable);
         Assert.AreEqual("7,2", Generations(cards));
-        Assert.MatchesRegex(@"^覚えた PAT・PMT が本物と違ったので、本物で作り直しました \(.*捨てたのは 3 パケット\)$", descrambler.TakeChecked());
+        Assert.EndsWith(" / 覚えた PAT・PMT は本物と違いました", descrambler.HeldAt());
         // 次の選局は新しい ECM の PMT を使う
         var recalled = memory.For("GR", "T27").Recall(Watched)!.Pmts[Service].Section;
         Assert.Contains("09040005E902", Convert.ToHexString(recalled));
     }
 
-    /// <summary>
-    /// **本物の PMT が覚えたものに無い ES を挙げていたら、確かめ待ちの間はその ES を捨て、本物が来たら流す** (音声が増えた・字幕が付いた)
-    /// </summary>
+    /// <summary>**本物の PMT が覚えたものに無い ES を挙げていたら、本物を待っていた間のぶんも復号して流す** (音声が増えた・字幕が付いた)</summary>
     [TestMethod]
-    public void 覚えた_PMT_に無い_ES_は確かめ待ちの間は捨て_本物が来たら流す()
+    public void 覚えた_PMT_に無い_ES_も先頭から復号して流す()
     {
         var slot = Remember(new Ts().Pat((Service, PmtPid)).Pmt(PmtPid, Service, Ca(EcmPid), (VideoPid, [])));
-        var before = new Ts().Ecm(EcmPid, 1).Videos(2, 1).Payload(AudioPid, 1);
-        var after = new Ts().Pat((Service, PmtPid))
+        var ts = new Ts().Ecm(EcmPid, 1).Videos(2, 1).Payload(AudioPid, 1)
+            .Pat((Service, PmtPid))
             .Pmt(PmtPid, Service, Ca(EcmPid), (VideoPid, []), (AudioPid, []))
             .Payload(AudioPid, 1).Videos(1, 1);
         var cards = new Cards();
         var descrambler = new Descrambler(cards, services: () => Watched, memory: slot);
 
-        var output = Run(descrambler, [.. before.Wire, .. after.Wire]);
+        var output = Run(descrambler, ts.Wire.ToArray());
 
-        Assert.AreEqual(-1, Diff(AfterHead(output), [.. Without(Expected(before), AudioPid), .. Expected(after)]));
+        Assert.AreEqual(-1, Diff(output, Expected(ts)));
         Assert.AreEqual(0, descrambler.Undecodable);
         Assert.AreEqual("1", Generations(cards));
     }
@@ -1683,7 +1669,7 @@ public class B25Tests
         var output = Run(descrambler, ts.Wire.ToArray());
 
         Assert.AreEqual(-1, Diff(output, Expected(ts)));
-        Assert.DoesNotContain("覚えたもの", descrambler.HeldAt());
+        Assert.EndsWith(" / 覚えた PAT・PMT は本物と違いました", descrambler.HeldAt());
         Assert.IsNull(slot.Recall(Watched));
     }
 
@@ -1704,7 +1690,7 @@ public class B25Tests
     }
 
     /// <summary>
-    /// **局を決めない利用者 (契約の復号テストなど) がいれば、覚えたものがあっても使わない。** 溜めている間にそういう利用者が入ったときも、本物の PAT・PMT を待ち、先頭に差し込まない
+    /// **局を決めない利用者 (契約の復号テストなど) がいれば、覚えたものがあっても使わない。** 溜めている間にそういう利用者が入ったら、本物の PAT の全部の局を待つ
     /// </summary>
     [TestMethod]
     [DataRow(false)]
@@ -1728,26 +1714,22 @@ public class B25Tests
         descrambler.Flush(output);
 
         Assert.AreEqual(-1, Diff(output.WrittenSpan.ToArray(), Expected(ts)));
-        Assert.DoesNotContain("覚えたもの", descrambler.HeldAt());
+        Assert.AreEqual(joined, descrambler.HeldAt().Contains("覚えた PAT・PMT"));
     }
 
-    /// <summary>**本物の PAT・PMT が来ないまま溜める上限と同じ量を読んだら、捨てるのをやめて流す**</summary>
+    /// <summary>**本物の PAT・PMT が来ないまま溜める上限まで読んだら、待つのをやめて流す**</summary>
     [TestMethod]
-    public void 本物が来ないまま上限まで読んだら捨てるのをやめて流す()
+    public void 本物が来ないまま上限まで読んだら待つのをやめて流す()
     {
-        const int unknown = 0x0130, extra = 46_000;
         var slot = Remember(Channel());
-        var ts = new Ts().Ecm(EcmPid, 1).Videos(1, 1);
-        for (var i = 0; i < extra; i++) ts.Payload(unknown, 1);
+        var ts = new Ts().Ecm(EcmPid, 1).Videos(46_000, 1);
         var descrambler = new Descrambler(new Cards(), services: () => Watched, memory: slot);
 
-        var output = Run(descrambler, ts.Wire.ToArray());
+        var output = Run(descrambler, ts.Wire.ToArray(), flush: false);
 
-        var passed = Pids(output).Count(pid => pid == unknown);
-        var limit = Descrambler.HoldLimit / 188;
-        Assert.IsGreaterThan(0, passed);
-        Assert.IsInRange(limit - 2, limit, extra - passed);
-        Assert.StartsWith("覚えた PAT・PMT を本物で確かめられないまま 8 MB 読んだので、捨てずに流します", descrambler.TakeChecked());
+        Assert.IsGreaterThanOrEqualTo(Descrambler.HoldLimit, output.Length);
+        Assert.AreEqual(-1, Diff(output, Expected(ts)[..output.Length]));
+        Assert.EndsWith(" / 覚えた PAT・PMT を本物で確かめられませんでした", descrambler.HeldAt());
     }
 
     /// <summary>覚えておく側は、種別とチャンネルごとに別に持ち、新しい PMT で書き換え、PAT の transport_stream_id が変わればそのチャンネルだけ捨てる</summary>
