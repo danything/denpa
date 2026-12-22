@@ -346,7 +346,7 @@ public class Tc90522BoardTests
 
             // チューナーが応答しないときは、読めなかった理由を出して、ほかの行は出す
             bus[0x11].Tuners[Rt710.Address].FailReads = 1;
-            Assert.AreEqual("RT710 の PLL  読めません (RT710 が応答しません (偽物))", dish.Diagnose()[1]);
+            Assert.StartsWith("RT710 の PLL  読めません (RT710 が応答しません (偽物) [I2C の ", dish.Diagnose()[1]);
         }
         finally
         {
@@ -1173,8 +1173,8 @@ public class Tc90522BoardTests
         var code = It930xProbe.Execute(() => usb, () => It930xFirmware.Code, output, _ => { }, null, null, Q3);
         var text = output.ToString();
         Assert.AreEqual(0, code);
-        Assert.Contains("受信機 0 (バス 2) RT710: 読めません (RT710 が応答しません (偽物))", text);
-        Assert.Contains("受信機 2 (バス 2) R850: 読めません (R850 が応答しません (偽物))", text);
+        Assert.Contains("受信機 0 (バス 2) RT710: 読めません (RT710 が応答しません (偽物) [I2C の ", text);
+        Assert.Contains("受信機 2 (バス 2) R850: 読めません (R850 が応答しません (偽物) [I2C の ", text);
         Assert.Contains("受信機 3 (バス 2) R850: 00 = 0x00", text);
         Assert.Contains("電源: 切りました", text);
     }

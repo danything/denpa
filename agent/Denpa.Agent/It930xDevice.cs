@@ -3,12 +3,43 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Denpa.Agent;
 
-/// <summary>ブリッジの I2C の 1 本のバス (<see cref="It930xBridge.I2cWrite"/>・<see cref="It930xBridge.I2cRead"/>)</summary>
+/// <summary>
+/// ブリッジの I2C の 1 本のバス (<see cref="It930xBridge.I2cWrite"/>・<see cref="It930xBridge.I2cRead"/>)。
+/// ブリッジのコマンドが失敗したら、どのチップへの何番目の読み書きだったかを失敗の文に添える。
+/// 番号はこのバスを作ってからの通し番号。CXD2856ER の受信機は初期化のたびに作るので、1 番目が初期化の先頭になる (<see cref="CxdBoard.Open"/>)
+/// </summary>
 internal sealed class It930xI2cBus(It930xBridge bridge, byte bus) : ICxdBus
 {
-    public void Write(byte address, ReadOnlySpan<byte> data) => bridge.I2cWrite(bus, address, data);
+    private long _count;
 
-    public void Read(byte address, Span<byte> data) => bridge.I2cRead(bus, address, data.Length).CopyTo(data);
+    public void Write(byte address, ReadOnlySpan<byte> data)
+    {
+        var number = Interlocked.Increment(ref _count);
+        try
+        {
+            bridge.I2cWrite(bus, address, data);
+        }
+        catch (It930xException error)
+        {
+            throw Locate(error, number, address, data.IsEmpty ? "中身の無い書き込み" : $"レジスタ 0x{data[0]:X2} から {data.Length - 1} バイトの書き込み");
+        }
+    }
+
+    public void Read(byte address, Span<byte> data)
+    {
+        var number = Interlocked.Increment(ref _count);
+        try
+        {
+            bridge.I2cRead(bus, address, data.Length).CopyTo(data);
+        }
+        catch (It930xException error)
+        {
+            throw Locate(error, number, address, $"{data.Length} バイトの読み出し");
+        }
+    }
+
+    private It930xException Locate(It930xException error, long number, byte address, string what) =>
+        new($"{error.Message} [I2C の {number} 番目: バス {bus}、アドレス 0x{address:X2}、{what}]", error.Failure, error.Command, error.Status);
 }
 
 /// <summary>
@@ -1376,6 +1407,42 @@ public sealed class It930xDevice
         }
     }
 
+    /// <summary>
+    /// 受信機の初期化に失敗したあとの、電源の入れ直し。電源が GPIOH7 の機種だけが使う。
+    /// TC90522 の機種 (Q3・W3 系) は、切る → 20 ms → 入れる、の順で、入れる手順は開くときと同じ (<see cref="Power(bool)"/>。実機で動いている手順を変えない)。
+    /// </summary>
+    /// <remarks>
+    /// CXD2856ER の機種は、PLEX の公開ドライバーの順 (IT930x の仕様書 7.2 の [P]) で、リセットを解除したまま電源を入れ、そのあとリセットのパルスを 1 回かける。
+    /// 開くときの手順 (<see cref="Power(It930xBridge, It930xModel, bool, Action{int})"/>) は電源が入る前からリセットをかけておくので、
+    /// 電源が入ったあとの GPIOH2 の立ち下がりが無い。仕様書は、うまく初期化できないときにこのパルスを試すとしている。
+    /// 電源を入れてからパルスまでの待ちは、[P] の 20 ms ではなく開くときと同じ 80 ms にする (仕様書に無い。電源の立ち上がりが遅い基板で、開くときより早くリセットを解除しないため)
+    /// </remarks>
+    private void Repower()
+    {
+        Power(false);
+        if (Model.Demod != It930xDemod.Cxd2856)
+        {
+            _sleep(20);
+            Power(true);
+            return;
+        }
+        // 電源が落ちきる前に入れ直さない (IT930x の仕様書 7.2)
+        _sleep(PowerOffSettleMs);
+        Bridge.Gpio(2, true);
+        Bridge.Gpio(Model.PowerPin, false);
+        _sleep(Model.PowerWaitMs);
+        PulseReset();
+    }
+
+    /// <summary>受信機のリセットのパルス (IT930x の仕様書 7.2 の [P])。GPIOH2 ← 0、20 ms、GPIOH2 ← 1、20 ms。電源は切らない</summary>
+    private void PulseReset()
+    {
+        Bridge.Gpio(2, false);
+        _sleep(20);
+        Bridge.Gpio(2, true);
+        _sleep(20);
+    }
+
     /// <summary>EP 0x84 を読み、受信機ごとの出口に分ける。閉じるか、読めなくなるまで</summary>
     private void ReadTs()
     {
@@ -1460,22 +1527,20 @@ public sealed class It930xDevice
                 {
                     frontend = _board.Open(receiver);
                 }
-                catch (IOException error) when (CanRepower(error))
+                catch (IOException error) when (Recovery(error) is var recovery and not It930xRecovery.None)
                 {
                     /*
-                     * 電源を入れた直後の初期化に失敗したら、電源を入れ直して 1 回だけやり直す (仕様書に無い)。リセットが足りずにチップが応答しないまま、
-                     * 機材を閉じるまで直らないことを避ける。切る → 20 ms → 入れる、の順と待ちは開くときと同じ (IT930x の仕様書 7.2)。
-                     * 電源が GPIOH3 の機種は、開くのに失敗したときに電源を切ってあり、開き直すと入れ直す
+                     * 電源を入れた直後の初期化に失敗したら、リセットをかけ直して 1 回だけやり直す。リセットが足りずにチップが応答しないまま、
+                     * 機材を閉じるまで直らないことを避ける。電源が GPIOH3 の機種は、開くのに失敗したときに電源を切ってあり、開き直すと入れ直す
                      */
-                    Log.Write($"[{Label}] 受信機 {receiver} を初期化できませんでした ({error.Message})。電源を入れ直して、もう一度試します");
-                    if (Model.PowerWhileOpen)
-                    {
-                        Power(false);
-                        _sleep(20);
-                        Power(true);
-                    }
+                    var how = recovery == It930xRecovery.Pulse ? "電源は切らずにリセットのパルスをかけて" : "電源を入れ直して";
+                    Log.Write($"[{Label}] 受信機 {receiver} を初期化できませんでした ({error.Message})。{how}、もう一度試します");
+                    _recovered = recovery;
+                    if (recovery == It930xRecovery.Pulse) PulseReset();
+                    else if (Model.PowerWhileOpen) Repower();
                     frontend = _board.Open(receiver);
                 }
+                _initialized = true;
                 if (AddOpen(receiver)) Log.Write($"[{Label}] 受信機 {receiver} を開きました ({frontend.Chips})");
                 return frontend;
             }
@@ -1654,16 +1719,46 @@ public sealed class It930xDevice
         StartNullCheck(receiver, Wiring(receiver).TsInput);
     }
 
-    /// <summary>
-    /// 初期化の失敗のあと、電源を入れ直してよいか。この機材で開いている受信機が無く、使っている側がいまの 1 つだけのとき
-    /// (カードや、Q3 のもう片方の側の受信機が使っていれば、その側の動作を止めてしまうので入れ直さない)。USB が抜けたときは入れ直さない。
-    /// CXD2856ER の機種は、受信機ごとに初期化して、失敗した受信機だけを次の選局でやり直すので、入れ直さない (CXD2856 の仕様書 2.2)
-    /// </summary>
-    private bool CanRepower(IOException error)
+    /// <summary>初期化の失敗のあとにすること (<see cref="Recovery"/>)。あとに並べたものほど強い</summary>
+    private enum It930xRecovery
     {
-        if (Model.Demod == It930xDemod.Cxd2856 || error is UsbGoneException || error.InnerException is UsbGoneException) return false;
-        if (AnyOpen) return false;
-        lock (_gate) return _users == 1;
+        None,
+
+        /// <summary>電源は切らずに、リセットのパルスだけをかける (<see cref="PulseReset"/>)</summary>
+        Pulse,
+
+        /// <summary>電源を入れ直す (<see cref="Repower"/>。電源が GPIOH3 の機種は受信機を開き直すと入れ直す)</summary>
+        PowerCycle,
+    }
+
+    /// <summary>この機材を開いてから、受信機を 1 つでも初期化できたか。<see cref="_openGate"/> の中で読み書きする</summary>
+    private bool _initialized;
+
+    /// <summary>この機材を開いてから、初期化の失敗のあとにしたこと。<see cref="_openGate"/> の中で読み書きする</summary>
+    private It930xRecovery _recovered;
+
+    /// <summary>
+    /// 初期化の失敗のあと、電源を入れ直すか、リセットのパルスだけをかけるか、何もしないか。USB が抜けたときと、この機材で開いている受信機があるときは何もしない。
+    ///
+    /// <para>
+    /// 電源を入れ直すのは、使っている側がいまの 1 つだけのとき (カードや、Q3 のもう片方の側の受信機が使っていれば、その側の動作を止めてしまうため)。
+    /// </para>
+    /// <para>
+    /// CXD2856ER の機種は受信機ごとに独立していて、失敗した受信機だけを次の選局でやり直せばよい (CXD2856 の仕様書 2.2)。そのため、電源を入れてから
+    /// 初期化できた受信機が 1 つでもあれば何もしない (初期化済みの受信機の設定も消さない)。1 つも無ければ、リセットが効いていないとみなす。
+    /// 内蔵カードリーダーやほかの受信機のチューナーが機材を取っていて電源を切れないときは、パルスだけをかける。GPIOH2 は受信機のリセットで、カードのリセットは GPIOH14 なので
+    /// (IT930x の仕様書 7.1)、カードには影響しないと推定する。どの受信機も応答しない機材で選局のたびに電源をオン/オフしないよう、機材を開いてから 1 回ずつにする
+    /// </para>
+    /// </summary>
+    private It930xRecovery Recovery(IOException error)
+    {
+        if (error is UsbGoneException || error.InnerException is UsbGoneException || AnyOpen) return It930xRecovery.None;
+        bool alone;
+        lock (_gate) alone = _users == 1;
+        if (Model.Demod != It930xDemod.Cxd2856) return alone ? It930xRecovery.PowerCycle : It930xRecovery.None;
+        if (_initialized) return It930xRecovery.None;
+        var recovery = alone ? It930xRecovery.PowerCycle : It930xRecovery.Pulse;
+        return recovery > _recovered ? recovery : It930xRecovery.None;
     }
 
     /// <summary>Q3 のもう片方の側を取る。見つからない・開けないときは、記録に出して見つかった側だけを使う</summary>
