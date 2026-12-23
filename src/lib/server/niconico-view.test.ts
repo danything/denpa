@@ -9,7 +9,7 @@ import {
 } from "./niconico-view";
 
 /*
- * 録画の保存のために、view から過去のコメントを遡って読む (`readPast`)。返事はここで組む (本物のサーバには繋がない)
+ * view から過去のコメントを遡って読む (`readPast`)。返事はここで組む (本物のサーバには繋がない)
  */
 
 function v(n: number): number[] {

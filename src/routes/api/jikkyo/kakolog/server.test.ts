@@ -48,8 +48,8 @@ function save(opts: {
   from?: number;
   to?: number;
   kakolog: "pending" | "complete" | "partial";
-  official?: [number, number] | null;
-  comments: { at: number; text: string; src: string }[];
+  /** null なら、まだ何も書いていない */
+  comments: { at: number; text: string; src: string }[] | null;
 }): void {
   orm()
     .insert(jikkyoSaves)
@@ -58,13 +58,10 @@ function save(opts: {
       channel: "jk1",
       from_at: opts.from ?? 0,
       to_at: opts.to ?? 60_000,
-      official: opts.official == null ? "none" : "complete",
-      official_from: opts.official?.[0] ?? null,
-      official_to: opts.official?.[1] ?? null,
       kakolog: opts.kakolog,
       version: JIKKYO_SAVE_VERSION,
-      data: encodeComments(opts.comments),
-      count: opts.comments.length,
+      data: opts.comments === null ? null : encodeComments(opts.comments),
+      count: opts.comments?.length ?? 0,
     })
     .run();
 }
@@ -104,31 +101,29 @@ describe("保存したコメント", () => {
     save({
       kakolog: "complete",
       comments: [
-        { at: 1_000, text: "a", src: "official" },
+        { at: 1_000, text: "a", src: "nx" },
         { at: 70_000, text: "外", src: "nx" },
       ],
     });
     const res = (await call(0, 30_000)) as Response;
     expect(await res.json()).toEqual({
-      comments: [{ at: 1_000, text: "a", src: "official" }],
+      comments: [{ at: 1_000, text: "a", src: "nx" }],
       complete: true,
     });
     expect(hubCalls).toBe(0);
   });
 
-  test("覆いきれなければ hub から取り、保存した公式のコメントを混ぜる (公式で埋めた区間の nicolive は捨てる)", async () => {
+  test("覆いきれなければ hub から取り、保存したものを混ぜる", async () => {
     save({
       to: 30_000,
       kakolog: "complete",
-      official: [0, 30_000],
-      comments: [{ at: 1_000, text: "公式", src: "official" }],
+      comments: [{ at: 1_000, text: "保存", src: "nx" }],
     });
     reply = () =>
       Response.json({
         comments: [
-          { at: 1_000, text: "公式", src: "nicolive" },
+          { at: 1_000, text: "保存", src: "nx" },
           { at: 2_000, text: "hub", src: "hub", id: "h1" },
-          { at: 40_000, text: "後", src: "nicolive" },
         ],
         complete: true,
       });
@@ -136,104 +131,44 @@ describe("保存したコメント", () => {
     expect(hubCalls).toBe(1);
     expect(await res.json()).toEqual({
       comments: [
-        { at: 1_000, text: "公式", src: "official" },
+        { at: 1_000, text: "保存", src: "nx" },
         { at: 2_000, text: "hub", src: "hub", id: "h1" },
-        { at: 40_000, text: "後", src: "nicolive" },
       ],
       complete: true,
     });
   });
 
-  test("過去ログを取りきれないまま保存したものは、hub にはその区間まで広げて渡し、取りきれたら書き直す。返すのはリクエストされた区間だけ", async () => {
-    // 観る画面は録画の先頭からリクエストする。保存の区間はそれより前から始まる
-    save({
-      kakolog: "partial",
-      official: [0, 60_000],
-      comments: [{ at: 1_000, text: "公式", src: "official" }],
-    });
-    reply = () =>
-      Response.json({
-        comments: [
-          { at: 1_000, text: "公式", src: "nicolive" },
-          { at: 3_000, text: "前", src: "nx" },
-          { at: 20_000, text: "中", src: "nx" },
-          { at: 55_000, text: "後", src: "nx" },
-        ],
-        complete: true,
-      });
-    const res = (await call(10_000, 50_000)) as Response;
-    expect(hubPath).toBe("/jikkyo/channels/jk1/kakolog?from=0&to=60000");
-    expect(await res.json()).toEqual({
-      comments: [{ at: 20_000, text: "中", src: "nx" }],
-      complete: true,
-    });
-    const row = orm().select().from(jikkyoSaves).get()!;
-    expect(row.kakolog).toBe("complete");
-    expect(decodeComments(row.data!)).toEqual([
-      { at: 1_000, text: "公式", src: "official" },
-      { at: 3_000, text: "前", src: "nx" },
-      { at: 20_000, text: "中", src: "nx" },
-      { at: 55_000, text: "後", src: "nx" },
-    ]);
-    // 次は hub を呼ばない
-    await call(10_000, 50_000);
-    expect(hubCalls).toBe(1);
-  });
-
-  test("書き直すとき、前に保存した nicolive は残す (hub は公式のコメントを返さない)", async () => {
-    save({
-      kakolog: "partial",
-      comments: [
-        { at: 1_000, text: "取り込み", src: "nicolive" },
-        { at: 2_000, text: "NX", src: "nx" },
-      ],
-    });
-    reply = () =>
-      Response.json({
-        comments: [{ at: 2_000, text: "NX", src: "nx" }],
-        complete: true,
-      });
-    await call();
-    const row = orm().select().from(jikkyoSaves).get()!;
-    expect(row.kakolog).toBe("complete");
-    expect(decodeComments(row.data!)).toEqual([
-      { at: 1_000, text: "取り込み", src: "nicolive" },
-      { at: 2_000, text: "NX", src: "nx" },
-    ]);
-  });
+  test.each([
+    ["取れたぶんだけを保存した", [{ at: 1_000, text: "前", src: "nx" }]],
+    ["まだ何も書いていない", null],
+  ])(
+    "過去ログを取りきれなかったもの (%s) は、hub にはその区間まで広げて渡し、取りきれたら書き直す。返すのはリクエストされた区間だけ",
+    async (_name, comments) => {
+      // 観る画面は録画の先頭からリクエストする。保存の区間はそれより前から始まる
+      save({ kakolog: "partial", comments });
+      const all = [
+        { at: 1_000, text: "前", src: "nx" },
+        { at: 20_000, text: "中", src: "nx" },
+        { at: 55_000, text: "後", src: "nx" },
+      ];
+      reply = () => Response.json({ comments: all, complete: true });
+      const res = (await call(10_000, 50_000)) as Response;
+      expect(hubPath).toBe("/jikkyo/channels/jk1/kakolog?from=0&to=60000");
+      expect(await res.json()).toEqual({ comments: [all[1]], complete: true });
+      const row = orm().select().from(jikkyoSaves).get()!;
+      expect(row.kakolog).toBe("complete");
+      expect(decodeComments(row.data!)).toEqual(all);
+      // 次は hub を呼ばない
+      await call(10_000, 50_000);
+      expect(hubCalls).toBe(1);
+    },
+  );
 
   test("書き直せない保存の区間までは広げない", async () => {
     save({ kakolog: "pending", comments: [] });
     reply = () => Response.json({ comments: [], complete: true });
     await call(10_000, 50_000);
     expect(hubPath).toBe("/jikkyo/channels/jk1/kakolog?from=10000&to=50000");
-  });
-
-  test("重なる別の保存で公式から読めた区間の nicolive は、保存したものからも捨てる", async () => {
-    save({
-      id: 1,
-      to: 30_000,
-      kakolog: "complete",
-      official: [0, 30_000],
-      comments: [{ at: 1_000, text: "公式", src: "official" }],
-    });
-    save({
-      id: 2,
-      kakolog: "complete",
-      comments: [
-        { at: 1_000, text: "取り込み", src: "nicolive" },
-        { at: 40_000, text: "後", src: "nicolive" },
-      ],
-    });
-    const res = (await call()) as Response;
-    expect(hubCalls).toBe(0);
-    expect(await res.json()).toEqual({
-      comments: [
-        { at: 1_000, text: "公式", src: "official" },
-        { at: 40_000, text: "後", src: "nicolive" },
-      ],
-      complete: true,
-    });
   });
 
   test("hub が取りきれていなければ書き直さない", async () => {
@@ -257,7 +192,7 @@ describe("保存したコメント", () => {
   });
 });
 
-describe("公式から保存していない、今の番組の区間", () => {
+describe("今の番組の区間の公式のコメント", () => {
   test("公式から読めなければ、hub が取りきれていても complete: false で返す (端末が取り直す)", async () => {
     const to = Date.now() - 10 * 60_000;
     const read = spyOn(niconicoLive, "readPast").mockResolvedValue({
@@ -275,7 +210,7 @@ describe("公式から保存していない、今の番組の区間", () => {
     }
   });
 
-  test("公式から読んで混ぜ、同じ区間の nicolive を捨てる。hub に届かなくても返す", async () => {
+  test("公式から読んで混ぜる。保存で覆われていても読み、保存には書かない。hub に届かなくても返す", async () => {
     const to = Date.now() - 10 * 60_000;
     const from = to - 1_000;
     const read = spyOn(niconicoLive, "readPast").mockResolvedValue({
@@ -290,17 +225,11 @@ describe("公式から保存していない、今の番組の区間", () => {
       start: false,
     });
     try {
-      reply = () =>
-        Response.json({
-          comments: [
-            { at: from + 20, text: "取り込み", src: "nicolive" },
-            { at: from + 30, text: "NX", src: "nx" },
-          ],
-          complete: true,
-        });
+      const nx = { at: from + 30, text: "NX", src: "nx" };
+      reply = () => Response.json({ comments: [nx], complete: true });
       const official = { at: from + 10, text: "公式", src: "official" };
       expect(await ((await call(from, to)) as Response).json()).toEqual({
-        comments: [official, { at: from + 30, text: "NX", src: "nx" }],
+        comments: [official, nx],
         complete: true,
       });
       reply = () => new Response("", { status: 502 });
@@ -308,6 +237,16 @@ describe("公式から保存していない、今の番組の区間", () => {
         comments: [official],
         complete: false,
       });
+      hubCalls = 0;
+      save({ from, to, kakolog: "complete", comments: [nx] });
+      expect(await ((await call(from, to)) as Response).json()).toEqual({
+        comments: [official, nx],
+        complete: true,
+      });
+      expect(hubCalls).toBe(0);
+      expect(
+        decodeComments(orm().select().from(jikkyoSaves).get()!.data!),
+      ).toEqual([nx]);
     } finally {
       read.mockRestore();
     }

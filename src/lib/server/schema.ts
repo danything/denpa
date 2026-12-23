@@ -937,19 +937,12 @@ export const cmMaterials = sqliteTable("cm_materials", {
   created_at: integer("created_at").notNull(),
 });
 
-/** 公式の段の進み具合 (`jikkyo-save.ts`) */
-export const JIKKYO_SAVE_OFFICIAL = [
-  "pending",
-  "complete",
-  "partial",
-  "none",
-  "unlinked",
-] as const;
-/** 過去ログの段の進み具合 */
+/** 過去ログの進み具合 (`jikkyo-save.ts`) */
 export const JIKKYO_SAVE_KAKOLOG = ["pending", "complete", "partial"] as const;
 
 /**
- * **録画の実況のコメントの保存** (録画 1 本に 1 行。`jikkyo-save.ts`)。録り終えたときに積み、公式の段と過去ログの段を進める。
+ * **録画の実況のコメントの保存** (録画 1 本に 1 行。`jikkyo-save.ts`)。録り終えたときに積み、過去ログを取って書く。
+ * 公式のニコニコ実況のコメントは保存しない。
  * 区間は放送時刻 (unix ms) で持つ。録画を消したらすぐ消す (`files.markDeleted`)。消し漏れは録画の行を片付けるときに消す (`files.pruneHistory`)
  */
 export const jikkyoSaves = sqliteTable(
@@ -963,14 +956,10 @@ export const jikkyoSaves = sqliteTable(
     /** 保存する区間 `[from_at, to_at)` */
     from_at: integer("from_at").notNull(),
     to_at: integer("to_at").notNull(),
-    official: text("official", { enum: JIKKYO_SAVE_OFFICIAL }).notNull(),
-    /** 公式から読めた区間。この区間では、`nicolive` (NX-Jikkyo が公式から取り込んだもの。前に保存した録画にだけある) を捨てる */
-    official_from: integer("official_from"),
-    official_to: integer("official_to"),
     kakolog: text("kakolog", { enum: JIKKYO_SAVE_KAKOLOG }).notNull(),
-    /** いまの段を試した回数 */
+    /** 試した回数 */
     attempts: integer("attempts").notNull().default(0),
-    /** 次に進める時刻。両方の段を終えたら NULL */
+    /** 次に進める時刻。終えたら NULL */
     next_at: integer("next_at"),
     /** 中身の形式のバージョン (`jikkyo-save.JIKKYO_SAVE_VERSION`) */
     version: integer("version").notNull(),

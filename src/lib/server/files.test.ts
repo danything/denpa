@@ -205,7 +205,6 @@ describe("古い履歴の片付け", () => {
       channel: "jk1",
       from_at: 0,
       to_at: 1,
-      official: "none" as const,
       kakolog: "complete" as const,
       version: 1,
     });
@@ -247,7 +246,6 @@ describe("古い履歴の片付け", () => {
         channel: "jk1",
         from_at: 0,
         to_at: 1,
-        official: "none",
         kakolog: "complete",
         version: 1,
       })
