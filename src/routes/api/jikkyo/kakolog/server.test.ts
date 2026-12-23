@@ -25,7 +25,7 @@ mock.module("#lib/server/jikkyo-hub.js", () => ({
 const { orm } = await import("#lib/server/db.js");
 const { jikkyoSaves } = await import("#lib/server/schema.js");
 const { store } = await import("#lib/server/settings.js");
-const { decodeComments, encodeComments, JIKKYO_SAVE_VERSION } =
+const { decodeComments, encodeComments, hubKakolog, JIKKYO_SAVE_VERSION } =
   await import("#lib/server/jikkyo-save.js");
 const { niconicoLive } = await import("#lib/server/niconico-live.js");
 const { GET } = await import("./+server");
@@ -163,6 +163,30 @@ describe("保存したコメント", () => {
       expect(hubCalls).toBe(1);
     },
   );
+
+  test("hub が公式から取り込んだコメントを返しても、保存も返却もしない", async () => {
+    save({ kakolog: "partial", comments: null });
+    const nx = { at: 2_000, text: "NX", src: "nx" };
+    reply = () =>
+      Response.json({
+        comments: [
+          { at: 1_000, text: "取り込み", src: "nicolive" },
+          nx,
+          { at: 3_000, text: "公式", src: "official" },
+        ],
+        complete: true,
+      });
+    const res = (await call()) as Response;
+    expect(await res.json()).toEqual({ comments: [nx], complete: true });
+    expect(
+      decodeComments(orm().select().from(jikkyoSaves).get()!.data!),
+    ).toEqual([nx]);
+    // 録り終えたときの保存も同じ
+    expect(await hubKakolog("jk1", 0, 60_000)).toEqual({
+      comments: [nx],
+      complete: true,
+    });
+  });
 
   test("書き直せない保存の区間までは広げない", async () => {
     save({ kakolog: "pending", comments: [] });

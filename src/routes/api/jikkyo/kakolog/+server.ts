@@ -6,6 +6,7 @@ import { hubFetch } from "#lib/server/jikkyo-hub.js";
 import {
   completeSaved,
   covers,
+  fromOfficial,
   readSavedComment,
   type SavedComment,
   savedFor,
@@ -38,8 +39,9 @@ async function officialPast(
   const start = Math.max(from, programStart(now));
   const end = Math.min(to, now - SEGMENT_SETTLE);
   if (end <= start) return { comments: [], failed: false };
+  const limit = AbortSignal.timeout(OFFICIAL_WAIT);
   const past = await niconicoLive
-    .readPast(channel, start, end, AbortSignal.timeout(OFFICIAL_WAIT))
+    .readPast(channel, start, end, limit)
     .catch(() => null);
   if (past?.kind !== "read")
     return { comments: [], failed: hasOfficial(channel) };
@@ -50,7 +52,8 @@ async function officialPast(
       const c = readSavedComment({ ...chat, src: "official" });
       return c === null ? [] : [c];
     }),
-    failed: past.failed && hasOfficial(channel),
+    // 上限で止めたなら、取り直しても長さは同じなので、読めたところまでにする
+    failed: past.failed && !limit.aborted && hasOfficial(channel),
   };
 }
 
@@ -131,7 +134,9 @@ export const GET: RequestHandler = async ({ url }) => {
     if (own.length === 0) error(503, "いまは過去ログを読めません");
     return json({ comments: merge([], own), complete: false });
   }
-  const hubComments = body.comments as unknown[];
+  const hubComments = (body.comments as unknown[]).filter(
+    (raw) => !fromOfficial(raw),
+  );
   const complete = body.complete === true;
   if (complete)
     for (const s of repairable)

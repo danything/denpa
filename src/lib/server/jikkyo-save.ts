@@ -132,6 +132,15 @@ export function readSavedComment(raw: unknown): SavedComment | null {
   return comment;
 }
 
+/**
+ * hub の返事の 1 件が、公式のニコニコ実況のコメントか (`nicolive` は NX-Jikkyo が公式から取り込んだもの)。
+ * いまの hub は配らないが、返ってきても保存せず、端末にも渡さない
+ */
+export function fromOfficial(raw: unknown): boolean {
+  const src = (raw as { src?: unknown } | null)?.src;
+  return src === "nicolive" || src === "official";
+}
+
 /** 同じ時刻・同じ本文のものを 1 つにして (先に来たほうを残す)、時刻の順に並べる */
 export function uniqueComments(
   comments: readonly SavedComment[],
@@ -157,7 +166,7 @@ export interface SaveDeps {
 }
 
 /** hub から過去ログを取る */
-async function hubKakolog(
+export async function hubKakolog(
   channel: string,
   from: number,
   to: number,
@@ -181,6 +190,7 @@ async function hubKakolog(
     throw new Error("過去ログの返事の形式が違います");
   const comments: SavedComment[] = [];
   for (const raw of body.comments as unknown[]) {
+    if (fromOfficial(raw)) continue;
     const comment = readSavedComment(raw);
     if (comment !== null && comment.at >= from && comment.at < to)
       comments.push(comment);
