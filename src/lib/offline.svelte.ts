@@ -31,7 +31,7 @@ import {
   storeResponse,
   videos,
 } from "./offline-db";
-import { chunkRanges } from "./offline-chunks";
+import { chunkRanges, inFetchOrder } from "./offline-chunks";
 import { GoneError, receiveVideo } from "./offline-receive";
 import type { PlayAxis } from "./ts/playback";
 
@@ -498,7 +498,7 @@ function newAttempt(): string {
  * ブラウザに預ける。受け取りは SW (`service-worker/index.ts`)。動画は `kept` バイト目からを分けて預ける
  * (`offline-chunks.ts`)。大きさが分からなければ分けられないので、丸ごと預ける。
  *
- * @param extras 付属のデータの URL。小さいので動画より先に並べる
+ * @param extras 付属のデータの URL。小さいので動画より先に受け取る
  * @param rest 受け取る大きさの合計。分からなければ null。+2% は転送の揺れぶん (超えたら打ち切られる)
  */
 async function handOver(
@@ -517,7 +517,7 @@ async function handOver(
         );
   const running = await reg.backgroundFetch!.fetch(
     fetchId(held.id, held.source, held.attempt ?? ""),
-    [...extras, ...video],
+    inFetchOrder([...extras, ...video]),
     {
       title: `denpa: ${held.name}`,
       ...(rest === null ? {} : { downloadTotal: Math.round(rest * 1.02) }),

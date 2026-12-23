@@ -230,7 +230,8 @@ async function whileSaving(
  * 「保存済み」になった。動画以外の付属のデータは無い録画もある (404)。取れたぶんだけ持つ。
  *
  * 揃わなければ「保存中」のまま残し、残りはページが受け取る (`offline.svelte.ts` の `watchRunning`。
- * 開いていなければ次に開いたとき)
+ * 開いていなければ次に開いたとき)。ブラウザのダウンロード表示から取り消された (`abort`) なら、運び終えたぶんは
+ * 移したうえで「失敗」として残す。自動では続けず、「保存を再試行」が続きから始まる
  */
 function collect(event: BackgroundFetchEvent): void {
   event.waitUntil(
@@ -257,6 +258,7 @@ function collect(event: BackgroundFetchEvent): void {
       if (now === undefined) return clearParts(held.id);
       if (now.attempt !== held.attempt) return;
       if (!got.whole) {
+        if (event.type === "backgroundfetchabort") return markFailed(held);
         await videos.put(held);
         await tellClients({ type: "offline-unfinished", id: held.id });
         return;
@@ -269,14 +271,7 @@ function collect(event: BackgroundFetchEvent): void {
 }
 worker.addEventListener("backgroundfetchsuccess", collect);
 worker.addEventListener("backgroundfetchfail", collect);
-
-/**
- * ブラウザのダウンロード表示から取り消された。**控えは消さずに「失敗」として残す。**
- * 消してしまうと開き直したときに何も残らず「無かったことになった」ように見える
- */
-worker.addEventListener("backgroundfetchabort", (event) => {
-  event.waitUntil(whileSaving(event, markFailed));
-});
+worker.addEventListener("backgroundfetchabort", collect);
 
 /** ブラウザのダウンロード表示を押したら、保存済みの一覧を開く */
 worker.addEventListener("backgroundfetchclick", (event) => {
