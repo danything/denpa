@@ -31,7 +31,7 @@
  * 部品どうしの前提 (modal は card、group は button と forms/basics、forms の残りは forms/basics) は、読む所にそろえる。
  *
  * 読まないもの: landmarks (body > main の余白だけで、画面は SvelteKit の <div style="display: contents"> の中なので当たらない。
- * body と main の初期化は document にある)・並べ方のクラス (container・grid・overflow-auto)・figure・色/日付/ファイルの入力欄・
+ * body の余白は下で自分で消す)・並べ方のクラス (container・grid・overflow-auto)・figure・色/日付/ファイルの入力欄・
  * dropdown・tooltip (どれも当てる要素が無い)、コード・検索欄の虫眼鏡・ナビ (当てたくない。前は読んでから打ち消していた)
  */
 @import "@sveti/blades/variables";
@@ -533,6 +533,7 @@ button[type="submit"] {
 html,
 body {
   height: 100%;
+  margin: 0;
 }
 /* ウィンドウごとスクロールする画面で飛んだ先 (`#節`) が、浮いたヘッダー (`--dp-header-space`。広い形だけ) の下に隠れないように */
 html {
