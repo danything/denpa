@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { chunkRanges, stowVideo } from "./offline-chunks";
+import { chunkRanges, inFetchOrder, stowVideo } from "./offline-chunks";
 import type { PartStore } from "./offline-receive";
 
 const MB = 1024 * 1024;
@@ -37,14 +37,28 @@ function piece(from: number, end: number, sent = end, size = 1000): Response {
 }
 
 describe("分けて預ける (chunkRanges)", () => {
-  test("64 MB ずつ、最後は末尾まで。続きからも分けられる", () => {
-    expect(chunkRanges(0, 130 * MB)).toEqual([
-      `bytes=0-${64 * MB - 1}`,
-      `bytes=${64 * MB}-${128 * MB - 1}`,
-      `bytes=${128 * MB}-${130 * MB - 1}`,
+  test("16 MiB ずつ、最後は末尾まで。続きからも分けられる", () => {
+    expect(chunkRanges(0, 34 * MB)).toEqual([
+      `bytes=0-${16 * MB - 1}`,
+      `bytes=${16 * MB}-${32 * MB - 1}`,
+      `bytes=${32 * MB}-${34 * MB - 1}`,
     ]);
     expect(chunkRanges(100, 200)).toEqual(["bytes=100-199"]);
     expect(chunkRanges(200, 200)).toEqual([]);
+  });
+});
+
+describe("預ける並び (inFetchOrder)", () => {
+  test("番号を文字列として比べた順に取り出すと、渡した順になる", () => {
+    for (const length of [0, 1, 10, 11, 25, 213]) {
+      const given = Array.from({ length }, (_, i) => i);
+      const placed = inFetchOrder(given);
+      const fetched = [...placed.keys()]
+        .map(String)
+        .sort()
+        .map((key) => placed[Number(key)]);
+      expect(fetched).toEqual(given);
+    }
   });
 });
 

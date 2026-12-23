@@ -10,8 +10,12 @@
 import type { PartStore } from "./offline-receive";
 import { PART_BYTES, type PartsHeld, streamParts } from "./stream-parts";
 
-/** 1 つのリクエストで受け取る大きさ */
-const CHUNK_BYTES = 64 * 1024 * 1024;
+/**
+ * 1 つのリクエストで受け取る大きさ。Android でアプリを終了すると、Chrome は受け取りかけのリクエスト (同時に 2 つ) を
+ * ほぼ初めから受け取り直す。64 MiB だった頃は、最大で 128 MiB を失った。小さくするほど、リクエストの数だけ
+ * 余分に時間が掛かる (Chrome 133 で 400 MB を 40 MB/s ほどで受け取ると、64 MiB の 7.5 秒が 10.2 秒になった)
+ */
+const CHUNK_BYTES = 16 * 1024 * 1024;
 
 /** `from` バイト目から末尾 (`size`) までを分けた `Range` の並び */
 export function chunkRanges(from: number, size: number): string[] {
@@ -19,6 +23,18 @@ export function chunkRanges(from: number, size: number): string[] {
   for (let at = from; at < size; at += CHUNK_BYTES)
     ranges.push(`bytes=${at}-${Math.min(at + CHUNK_BYTES, size) - 1}`);
   return ranges;
+}
+
+/**
+ * 渡した順に受け取られるように並べ替える。Chrome は預けた並びを、番号を文字列として比べた順
+ * (0・1・10・11…19・2…) に受け取る (Chrome 133)。そのまま預けると、途中で止まったときに先頭から続くのは
+ * 初めの 2 つだけで、ほかは受け取ってあっても使えない
+ */
+export function inFetchOrder<T>(requests: T[]): T[] {
+  const sorted = [...requests.keys()].map(String).sort();
+  const placed = Array.from<T>({ length: requests.length });
+  sorted.forEach((at, turn) => (placed[Number(at)] = requests[turn]!));
+  return placed;
 }
 
 /** 返事が動画のどこか (`end` は含まない)。位置が書いていなければ null */
