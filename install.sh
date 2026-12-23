@@ -134,6 +134,10 @@ ensure_genkan() {
       genkan_running
       return
     fi
+    # **途中まで作られたコンテナとネットワークを消してから試し直す。** ポートを取れずに失敗したコンテナをそのまま起動すると、
+    # 起動したことになるのに 80 番で待ち受けない (CI で実際に起きた)。ここに来るのは genkan ネットワークが無かったときだけなので、
+    # 消えるのはいま作ったもの。ボリュームは残る
+    (cd "$HOME/genkan" 2>/dev/null && docker compose down --remove-orphans) || true
     if [ "$try" -lt 3 ]; then
       say "genkan を入れられませんでした。$((try * 10)) 秒後に試し直します"
       sleep $((try * 10))
