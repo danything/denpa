@@ -341,6 +341,34 @@ public class BCasTests
     }
 
     [TestMethod]
+    [DataRow(true, DisplayName = "閉じられた機材")]
+    [DataRow(false, DisplayName = "時間切れ")]
+    public void 機材が閉じられたときと時間切れのときも繋ぎ直す(bool closed)
+    {
+        var first = new FakeLink("first", _ => throw (closed ? new ObjectDisposedException("usb 2-2.4.3") : new TimeoutException("時間切れ")));
+        var second = new FakeLink("second");
+        var finds = 0;
+        using var card = BCas.Open(() => ++finds == 1 ? [Candidate(first)] : [Candidate(second)]);
+
+        Assert.AreEqual(0x0200, card.Ecm(SampleEcm).Code);
+        Assert.AreEqual(2, finds);
+        Assert.IsTrue(first.Disposed);
+        Assert.AreEqual("second", card.Name);
+    }
+
+    [TestMethod]
+    public void 閉じられた機材に繋ぎ直しても駄目なら理由を日本語の例外にする()
+    {
+        static FakeLink Closed(string name) => new(name, _ => throw new ObjectDisposedException("usb 2-2.4.3"));
+        using var card = BCas.Open(() => [Candidate(Closed("closed"))]);
+
+        var error = Assert.Throws<IOException>(() => card.Ecm(SampleEcm));
+
+        Assert.AreEqual("カードとやり取りできません (機材が閉じられました / 繋ぎ直しても: 機材が閉じられました)", error.Message);
+        Assert.AreEqual("", card.Name);
+    }
+
+    [TestMethod]
     public void 繋ぎ直しても駄目なら例外にして次の呼び出しでまた探す()
     {
         var broken = new FakeLink("broken", _ => throw new IOException("USB が外れました"));

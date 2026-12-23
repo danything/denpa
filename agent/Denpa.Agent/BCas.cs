@@ -294,7 +294,13 @@ public sealed class BCas : IKeySource, IDisposable
 
     /// <summary>
     /// カードに 1 つ要求を送る。**接続が切れていたら 1 回だけ繋ぎ直して送り直す。**
-    /// <see cref="_gate"/> を持ったまま呼ぶ
+    /// <see cref="_gate"/> を持ったまま呼ぶ。
+    ///
+    /// <para>
+    /// チューナーの差し込み口では、USB が抜けたあと (PC のスリープからの復帰など) にチューナー側が機材を開き直すと、
+    /// カードが使っていた機材は閉じられて <see cref="ObjectDisposedException"/> になる。これも切れた接続として扱う
+    /// (扱わないと、エージェントを再起動するまで閉じた機材を使い続ける。#3903)
+    /// </para>
     /// </summary>
     private T Run<T>(Func<ICardLink, T> command)
     {
@@ -306,22 +312,28 @@ public sealed class BCas : IKeySource, IDisposable
         {
             return command(_link!);
         }
-        catch (IOException first)
+        catch (Exception first) when (Broken(first))
         {
-            Log.Write($"カードとのやり取りに失敗しました。繋ぎ直します ({_link?.Name}: {first.Message})");
+            Log.Write($"カードとのやり取りに失敗しました。繋ぎ直します ({_link?.Name}: {Reason(first)})");
             Drop();
             try
             {
                 Reconnect();
                 return command(_link!);
             }
-            catch (IOException again)
+            catch (Exception again) when (Broken(again))
             {
                 Drop();
-                throw new IOException($"カードとやり取りできません ({first.Message} / 繋ぎ直しても: {again.Message})", again);
+                throw new IOException($"カードとやり取りできません ({Reason(first)} / 繋ぎ直しても: {Reason(again)})", again);
             }
         }
     }
+
+    /// <summary>接続が切れたことを示す例外か。<see cref="CardRefusedException"/> は接続が生きているので含めない</summary>
+    private static bool Broken(Exception error) => error is IOException or TimeoutException or ObjectDisposedException;
+
+    /// <summary>記録と画面に出す理由。<see cref="ObjectDisposedException"/> の文は英語で、何が起きたか分からない</summary>
+    private static string Reason(Exception error) => error is ObjectDisposedException ? "機材が閉じられました" : error.Message;
 
     /// <summary>探し直す。**失敗したら <see cref="RetryAfter"/> のあいだは探さずに同じ理由で断る**</summary>
     private void Reconnect()
