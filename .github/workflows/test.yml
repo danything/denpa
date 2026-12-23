@@ -361,6 +361,9 @@ jobs:
           DENPA_VERSION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          # ランナーによっては、始める前から何かが 443 番で待ち受けている。その回は install.sh が genkan を入れないので、
+          # 使っているものをログに出し、genkan 越しの確認だけを飛ばす
+          taken=$(sudo ss -Hltnp 'sport = :80 or sport = :443')
           bash install.sh --no-open
           curl -fsS http://localhost:3000/api/health; echo
           # 組むときの合言葉 (~/denpa/.env) が、エージェントには AGENT_PAIR_TOKEN、denpa には TUNER_AGENT_URL の #pair= で届いている。
@@ -370,11 +373,16 @@ jobs:
           env_of() { docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(cd ~/denpa && docker compose ps -q "$1")"; }
           env_of tuner-agent | grep -qxF "AGENT_PAIR_TOKEN=$token"
           env_of denpa | grep -qxF "TUNER_AGENT_URL=https://tuner-agent:25252#pair=$token"
-          # ランナーの 80 / 443 は空いているので genkan が入り、http://denpa.localhost で開ける
-          curl -fsS --resolve denpa.localhost:80:127.0.0.1 http://denpa.localhost/api/health; echo
-          # 画面はログインなしで開ける: genkan 越しは、install.sh が書いた TRUSTED_PROXIES と genkan のゲートウェイで。
-          # 直には LAN の IP で (localhost は Docker のゲートウェイから来たように見えて、既定では信頼しない)
-          curl -fsS -o /dev/null --resolve denpa.localhost:80:127.0.0.1 http://denpa.localhost/
+          if [ -z "$taken" ]; then
+            # 80 / 443 が空いていれば genkan が入り、http://denpa.localhost で開ける
+            curl -fsS --resolve denpa.localhost:80:127.0.0.1 http://denpa.localhost/api/health; echo
+            # 画面はログインなしで開ける (install.sh が書いた TRUSTED_PROXIES と genkan のゲートウェイで)
+            curl -fsS -o /dev/null --resolve denpa.localhost:80:127.0.0.1 http://denpa.localhost/
+          else
+            echo "::notice::80 か 443 が使われているので、genkan 越しの確認を飛ばす: $taken"
+            test ! -e ~/genkan
+          fi
+          # 直に開くときは LAN の IP で (localhost は Docker のゲートウェイから来たように見えて、既定では信頼しない)
           curl -fsS -o /dev/null "http://$(ip route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}'):3000/"
           # 上げ直し。手を入れた compose.override.yml には触らないこと
           echo '# 手で足した行' >> ~/denpa/compose.override.yml
