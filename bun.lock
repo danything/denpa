@@ -12,7 +12,7 @@
         "@sveltejs/kit": "^3.7.0",
         "@sveltejs/ts-content-mapper": "^0.2.2",
         "@sveltejs/vite-plugin-svelte": "^7.4.0",
-        "@sveti/blades": "^3.1.4",
+        "@sveti/blades": "^3.1.5",
         "@types/bun": "^1.5.0",
         "@typescript/native": "npm:typescript@7.1.2",
         "drizzle-kit": "0.31.11",
@@ -166,7 +166,7 @@
 
     "@sveltejs/vite-plugin-svelte": ["@sveltejs/vite-plugin-svelte@7.4.0", "", { "dependencies": { "obug": "^3.0.0", "vitefu": "^1.1.2" }, "peerDependencies": { "svelte": "^5.46.4", "vite": "^8.0.0-beta.7 || ^8.0.0" } }, "sha512-axdrLTE4UTT2j7DNJpinwn/ltwKsnwCd+16Bpk1QDrECqbnijL9PBxe4yBduXldJ8PmToGsp1lne+7gFMI+O8g=="],
 
-    "@sveti/blades": ["@sveti/blades@3.1.4", "", {}, "sha512-NDTSNpDFTT8JmbeqlXqjLP3dHymdhJigHblgODLSut8pcweME3IPQh/KIJGncG7WLtdg2d0A5DN56V+sRF4isQ=="],
+    "@sveti/blades": ["@sveti/blades@3.1.5", "", {}, "sha512-xwOOt8Ce588STAVhkWY53dkxPnzR1Yj/Bk/cepyVU0KuXDmKGf5WFnfWqa3JSCtXsjqs/34A+PnjnFWrFLVQpA=="],
 
     "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 
