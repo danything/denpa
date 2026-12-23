@@ -548,7 +548,7 @@ function stop(): void {
   forgetWake();
   // 字幕のインデックスを後から埋める仕事も止める (読んでいる ffmpeg も止める。caption-index.ts)
   stopCaptionIndex();
-  // 実況のコメントの保存も止める (読んでいる公式のコメントも止める。jikkyo-save.ts)
+  // 実況のコメントの保存も止める (jikkyo-save.ts)
   stopJikkyoSave();
   started = false;
 }

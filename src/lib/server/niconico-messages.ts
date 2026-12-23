@@ -3,7 +3,7 @@
  *
  * - 依存を足さず、使うフィールドだけを読む小さな読み取り関数。未対応のフィールドは読み飛ばす
  * - 返事は「長さ (varint) + メッセージ」の並びで、少しずつ届く。`Delimited` が届いたぶんを溜めて、そろったものから返す
- * - view (`ChunkedEntry`) から使うのは `segment` (URI) と `next` (次の view の時刻)。録画の保存は、それより前のセグメント (`previous`) と
+ * - view (`ChunkedEntry`) から使うのは `segment` (URI) と `next` (次の view の時刻)。過去のコメントを読むときは、それより前のセグメント (`previous`) と
  *   前をまとめたもの (`backward`・`PackedSegment`) も読む。
  *   セグメント (`ChunkedMessage`) から使うのは `meta` の ID と投稿時刻、`message` のコメント (`chat` と `overflowed_chat`)
  * - **コメントの投稿者の ID・名前・番号は、自分の書き込みかを見たら捨てる。** 返すのは本文と時刻と流し方 (`mail` に組んだもの) だけ。
@@ -124,9 +124,9 @@ export class Delimited {
 export type Entry =
   /** `at` からのセグメントの URI と、その区間 (unix ms) */
   | { segment: string; from: number; until: number }
-  /** `at` より前のセグメント。ライブは読まず、録画の保存だけが読む */
+  /** `at` より前のセグメント。ライブは読まず、過去のコメントを読むときだけ使う */
   | { previous: string; from: number; until: number }
-  /** それより前をまとめたものの URI (無ければ null。番組の始まりまで来た) と、その区間の終わり。録画の保存だけが読む */
+  /** それより前をまとめたものの URI (無ければ null。番組の始まりまで来た) と、その区間の終わり。過去のコメントを読むときだけ使う */
   | { backward: string | null; until: number }
   | { next: number }
   /** 読まないもの */

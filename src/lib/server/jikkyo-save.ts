@@ -4,25 +4,18 @@
  * 録り終えたとき (`recorder.finish`) に積み、期限が来た行を 1 本ずつ進める。進み具合は DB にしか無いので、止めても次の起動で続きから。
  * 積まないのは、世帯の設定 (連携の「実況」) がオフ・実況の無い局・映像の無い録画・失敗した録画。エンコードとは関係なく、ファイルには触らない。
  *
+ * - **公式のニコニコ実況のコメントは保存しない。** 録画を見返すための保存は控えてほしいとニコニコから回答があったため。
+ *   保存するのは denpa-hub が配るもの (NX-Jikkyo の利用者のコメントと、hub の独自コメント) だけで、公式のものは観る側がその場で読む
+ *   (`/api/jikkyo/kakolog`)
  * - **区間は放送時刻で持つ。** 録画の先頭 (`tsHeadOf`) と録り始める予定の早いほうの `HEAD_PAD` 前から、録り終えた時刻の
  *   `TAIL_PAD` 後まで。先頭を測り直しても区間はずれない
- * - **公式の段** (ニコニコと連携していなければ匿名で)。録り終えて `OFFICIAL_DELAY` 後に、公式の実況の view から遡って読む
- *   (`niconico-live.readPast`)。読めるのはいまの番組 (その日の 4:00 から) の中だけなので、すぐ読む。区間がまるごと前の番組にあれば繋がずに `none`。
- *   接続が上限まで開いている・繋げないときは `OFFICIAL_RETRY` ごとに `OFFICIAL_TRIES` 回まで試す。途中で読めなくなったときは `OFFICIAL_TRIES` 回まで読み直し
- *   (最後の回は読めたところまでを書く)。追い出された・接続が多すぎると言われたら、公式からは保存しない (`none`)。
- *   連携しておらず公式の実況が無い局・読んでいる間に連携を外したら `unlinked`。1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (抜けのある区間を、読めたことにしないため)。全体の上限を過ぎて止めたら読み直さない
- * - **過去ログの段。** 区間の終わりから 10 分後 (録り終えて 12 分後) に denpa-hub から取る (`/jikkyo/channels/{ch}/kakolog`。`KAKOLOG_CHUNK` ごとに分ける)。
+ * - 区間の終わりから 10 分後 (録り終えて 12 分後) に denpa-hub から取る (`/jikkyo/channels/{ch}/kakolog`。`KAKOLOG_CHUNK` ごとに分ける)。
  *   取りきれない (`complete` が false・hub に届かない) ときは、区間の終わりから `KAKOLOG_WAITS` の時刻に、合わせて 4 回まで取る。
  *   それでも足りなければ、取れたぶんを `partial` で保存する
- * - **合わせて書く。** 公式から読めた区間では、過去ログの `nicolive` (NX-Jikkyo が公式から取り込んだもの) を捨て、
- *   同じ時刻・同じ本文のものを 1 つにする (`commentKey`)
- * - 書く前に、録画の行が消えていないか、世帯の設定がオンのままかを確かめる。消えていれば行ごと捨て、オフなら残りの段を取り消す
+ * - 書く前に、録画の行が消えていないか、世帯の設定がオンのままかを確かめる。消えていれば行ごと捨て、オフなら取り消す
  *   (保存したものは残す)
- * - 例外で終わった段も 1 回試したことに数え、段ごとの回数に届いたら次へ進む (`failStage`)
+ * - 例外で終わっても 1 回試したことに数え、`KAKOLOG_WAITS` の回数に届いたら `partial` にする (`failStage`)
  * - 1 本進めるたびに少なくとも `MIN_GAP` 待つ (hub の過去ログは 1 分に 30 回まで)
- *
- * どこまで遡れるか・接続の上限で断られたか・同じアカウントで同じ局をほかで観ていると保存のための接続で追い出し合うかは、実際のアカウントでまだ測っていない。測れるよう、読めた区間と遡った数、断られた理由を記録に残す
- * (URL とトークンは書かない)
  */
 import { and, asc, eq, gt, isNotNull, lt, lte } from "drizzle-orm";
 
@@ -34,10 +27,6 @@ import { config, HUB_TIMEOUT } from "./config";
 import { orm } from "./db";
 import { recordingJikkyo } from "./jikkyo";
 import { hubFetch } from "./jikkyo-hub";
-import { warnShape } from "./niconico";
-import type { OfficialChat } from "./niconico-messages";
-import { niconicoLive, type PastResult } from "./niconico-live";
-import { PAST_DEADLINE, programStart } from "./niconico-view";
 import { plannedStart, tsHeadOf } from "./recording";
 import { jikkyoSaves, recordings } from "./schema";
 import { settings } from "./settings";
@@ -48,13 +37,6 @@ export const JIKKYO_SAVE_VERSION = 1;
 /** 区間の前後の余裕 (ms) */
 export const HEAD_PAD = 60_000;
 export const TAIL_PAD = 120_000;
-/** 録り終えてから公式の段を始めるまで (ms) */
-export const OFFICIAL_DELAY = 30_000;
-/** 公式から読むのは、この時間より前に閉じたセグメントまで (ms)。セグメントは 16 秒ほどの区間 */
-export const SEGMENT_SETTLE = 20_000;
-/** 公式の接続を開けなかったときに試し直すまで (ms) と、試す回数 */
-export const OFFICIAL_RETRY = 2 * 60_000;
-export const OFFICIAL_TRIES = 4;
 /** 過去ログを取る時刻 (区間の終わりから。ms)。取りきれなければ次の時刻に取り直す */
 export const KAKOLOG_WAITS = [
   KAKOLOG_LAG,
@@ -71,7 +53,7 @@ const START_DELAY = 60_000;
 /** 進める行が無いとき、次に見るまで (ms) */
 const IDLE = 10 * 60_000;
 
-/** 保存するコメント。`src` は `hub`・`nx`・`nicolive`・`official` (公式から denpa のサーバが読んだもの) */
+/** 保存するコメント。`src` は `hub`・`nx`。観る側に返すときは、その場で公式から読んだ `official` も同じ形式で混ぜる */
 export interface SavedComment {
   at: number;
   text: string;
@@ -150,34 +132,21 @@ export function readSavedComment(raw: unknown): SavedComment | null {
   return comment;
 }
 
-/** 公式から読んだコメントを、保存する・返す形に。流さないものは null */
-export function officialComment(chat: OfficialChat): SavedComment | null {
-  return readSavedComment({
-    at: chat.at,
-    text: chat.text,
-    mail: chat.mail,
-    src: "official",
-  });
+/**
+ * hub の返事の 1 件が、公式のニコニコ実況のコメントか (`nicolive` は NX-Jikkyo が公式から取り込んだもの)。
+ * いまの hub は配らないが、返ってきても保存せず、端末にも渡さない
+ */
+export function fromOfficial(raw: unknown): boolean {
+  const src = (raw as { src?: unknown } | null)?.src;
+  return src === "nicolive" || src === "official";
 }
 
-/**
- * **公式から読んだものと過去ログを合わせる。** 公式から読めた区間 `span` では過去ログの `nicolive` を捨て、
- * 同じ時刻・同じ本文のものを 1 つにして (先に来たほうを残す)、時刻の順に並べる
- */
-export function mergeComments(
-  official: readonly SavedComment[],
-  span: readonly [number, number] | null,
-  kakolog: readonly SavedComment[],
+/** 同じ時刻・同じ本文のものを 1 つにして (先に来たほうを残す)、時刻の順に並べる */
+export function uniqueComments(
+  comments: readonly SavedComment[],
 ): SavedComment[] {
   const out = new Map<string, SavedComment>();
-  for (const comment of [...official, ...kakolog]) {
-    if (
-      comment.src === "nicolive" &&
-      span !== null &&
-      comment.at >= span[0] &&
-      comment.at < span[1]
-    )
-      continue;
+  for (const comment of comments) {
     const key = commentKey(comment);
     if (!out.has(key)) out.set(key, comment);
   }
@@ -186,12 +155,6 @@ export function mergeComments(
 
 /** 差し替えられるもの (単体テストで偽物を渡す) */
 export interface SaveDeps {
-  official: (
-    channel: string,
-    from: number,
-    to: number,
-    signal?: AbortSignal,
-  ) => Promise<PastResult>;
   /** hub の過去ログ (`KAKOLOG_CHUNK` より短い区間で呼ぶ)。取れなければ例外を送出する */
   kakolog: (
     channel: string,
@@ -203,7 +166,7 @@ export interface SaveDeps {
 }
 
 /** hub から過去ログを取る */
-async function hubKakolog(
+export async function hubKakolog(
   channel: string,
   from: number,
   to: number,
@@ -227,6 +190,7 @@ async function hubKakolog(
     throw new Error("過去ログの返事の形式が違います");
   const comments: SavedComment[] = [];
   for (const raw of body.comments as unknown[]) {
+    if (fromOfficial(raw)) continue;
     const comment = readSavedComment(raw);
     if (comment !== null && comment.at >= from && comment.at < to)
       comments.push(comment);
@@ -235,8 +199,6 @@ async function hubKakolog(
 }
 
 const server: SaveDeps = {
-  official: (channel, from, to, signal) =>
-    niconicoLive.readPast(channel, from, to, signal),
   kakolog: hubKakolog,
   now: () => Date.now(),
 };
@@ -263,6 +225,7 @@ export function scheduleJikkyoSave(recordingId: number, at = Date.now()): void {
     const target = recordingJikkyo(recording);
     if (target === null) return;
     const span = saveSpan(recording);
+    const next = kakologAt(span.to, 0, at);
     orm()
       .insert(jikkyoSaves)
       .values({
@@ -270,15 +233,14 @@ export function scheduleJikkyoSave(recordingId: number, at = Date.now()): void {
         channel: target.channel,
         from_at: span.from,
         to_at: span.to,
-        official: "pending",
         kakolog: "pending",
         attempts: 0,
-        next_at: at + OFFICIAL_DELAY,
+        next_at: next,
         version: JIKKYO_SAVE_VERSION,
       })
       .onConflictDoNothing()
       .run();
-    kickJikkyoSave(OFFICIAL_DELAY);
+    kickJikkyoSave(next);
   } catch (error) {
     console.warn(
       `[jikkyo-save] 録画 ${recordingId} の実況の保存を積めませんでした: ${error}`,
@@ -310,12 +272,7 @@ function earliestDue(): number | null {
   );
 }
 
-/** 時刻を分で (記録に残すため) */
-function minutes(ms: number): string {
-  return (ms / 60_000).toFixed(1);
-}
-
-/** 書いてよいか。録画の行が消えた・消した録画なら行を捨て、世帯の設定がオフなら残りの段を取り消す。書けなければ false */
+/** 書いてよいか。録画の行が消えた・消した録画なら行を捨て、世帯の設定がオフなら取り消す。書けなければ false */
 function writable(row: Row): boolean {
   const recording = orm()
     .select({ deleted_at: recordings.deleted_at })
@@ -336,7 +293,7 @@ function writable(row: Row): boolean {
   return true;
 }
 
-/** 残りの段を取り消す。まだ何も保存していなければ行ごと捨てる */
+/** 取り消す。まだ何も保存していなければ行ごと捨てる */
 function cancel(row: Row): void {
   if (row.data === null) {
     orm()
@@ -348,7 +305,6 @@ function cancel(row: Row): void {
   orm()
     .update(jikkyoSaves)
     .set({
-      official: row.official === "pending" ? "none" : row.official,
       kakolog: row.kakolog === "pending" ? "partial" : row.kakolog,
       next_at: null,
     })
@@ -356,135 +312,12 @@ function cancel(row: Row): void {
     .run();
 }
 
-/** 過去ログの段の、`attempts` 回目の時刻。区間の終わりから数える (過去ログに入るまで遅れるので、終わりの近くが入ってから取る) */
-function kakologAt(row: Row, attempts: number, at: number): number {
-  return Math.max(at, row.to_at + KAKOLOG_WAITS[attempts]!);
+/** 過去ログを取る `attempts` 回目の時刻。区間の終わり `to` から数える (過去ログに入るまで遅れるので、終わりの近くが入ってから取る) */
+function kakologAt(to: number, attempts: number, at: number): number {
+  return Math.max(at, to + KAKOLOG_WAITS[attempts]!);
 }
 
-/** 公式の段 */
-async function officialStage(
-  row: Row,
-  deps: SaveDeps,
-  signal?: AbortSignal,
-): Promise<void> {
-  const at = deps.now();
-  const end = Math.min(row.to_at, at - SEGMENT_SETTLE);
-  const id = row.recording_id;
-  // 区間がまるごと前の番組 (4:00 より前) にあれば、いまの view からは読めないので繋がない
-  const ended = programStart(at) >= end;
-  const result: PastResult | null = ended
-    ? null
-    : end > row.from_at
-      ? await deps.official(row.channel, row.from_at, end, signal)
-      : { kind: "down" };
-  if (signal?.aborted === true || !writable(row)) return;
-  const done = (
-    official: Row["official"],
-    set: Partial<typeof jikkyoSaves.$inferInsert> = {},
-  ) =>
-    orm()
-      .update(jikkyoSaves)
-      .set({
-        official,
-        attempts: 0,
-        next_at: kakologAt(row, 0, deps.now()),
-        ...set,
-      })
-      .where(eq(jikkyoSaves.recording_id, id))
-      .run();
-  if (result === null) {
-    console.log(
-      `[jikkyo-save] 録画 ${id}: 区間が公式の実況の前の番組 (4:00 より前) にあり読めないため、公式からは保存しません`,
-    );
-    done("none");
-    return;
-  }
-  const retry = (attempts: number) =>
-    orm()
-      .update(jikkyoSaves)
-      .set({ attempts, next_at: deps.now() + OFFICIAL_RETRY })
-      .where(eq(jikkyoSaves.recording_id, id))
-      .run();
-  switch (result.kind) {
-    case "unlinked":
-      done("unlinked");
-      return;
-    case "kicked":
-      console.warn(
-        `[jikkyo-save] 録画 ${id}: 公式の実況から追い出された・接続が多すぎると言われたため、公式からは保存しません`,
-      );
-      done("none");
-      return;
-    case "busy":
-    case "down": {
-      const attempts = row.attempts + 1;
-      const why =
-        result.kind === "busy"
-          ? "公式の実況の接続が上限まで開いている"
-          : "公式の実況に繋げない";
-      if (attempts >= OFFICIAL_TRIES) {
-        console.warn(
-          `[jikkyo-save] 録画 ${id}: ${why}ため、公式からは保存しません (${attempts} 回試しました)`,
-        );
-        done("none");
-        return;
-      }
-      console.log(
-        `[jikkyo-save] 録画 ${id}: ${why}ため、${OFFICIAL_RETRY / 60_000} 分後に再試行します (${attempts} 回目)`,
-      );
-      retry(attempts);
-      return;
-    }
-    case "read": {
-      const attempts = row.attempts + 1;
-      // 途中で読めなくなったら、回数が残っていれば読み直す。最後の回は読めたところまでを書く。
-      // 全体の上限を過ぎて止めた (`timedOut`) ときは、読み直しても長さは同じなので、読めたところまでを書く
-      if (result.failed && attempts < OFFICIAL_TRIES) {
-        console.log(
-          `[jikkyo-save] 録画 ${id}: 公式から途中までしか読めなかったため、${OFFICIAL_RETRY / 60_000} 分後に再試行します (読めた区間 ${minutes(result.to - result.from)} 分。${attempts} 回目)`,
-        );
-        retry(attempts);
-        return;
-      }
-      const comments = result.chats.flatMap((chat) => {
-        const c = officialComment(chat);
-        return c === null ? [] : [c];
-      });
-      if (result.malformed > 0)
-        warnShape(
-          "公式の実況の過去のコメントに読み取れないものがあります。ニコニコの応答の形式が変わったかもしれません。読めたコメントだけを保存します",
-        );
-      // 1 件も読めない・読み取れないメッセージがあれば、読めた区間を書かない (抜けのある区間を、読めたことにしないため)
-      const read = comments.length > 0 && result.to > result.from;
-      const span = read && result.malformed === 0;
-      const state: Row["official"] = !read
-        ? "none"
-        : span && result.from <= row.from_at && result.to >= end
-          ? "complete"
-          : "partial";
-      console.log(
-        `[jikkyo-save] 録画 ${id}: 公式から ${comments.length} 件 (読めた区間 ${minutes(read ? result.to - result.from : 0)} 分 / ${minutes(end - row.from_at)} 分、前をまとめたもの ${result.packed} 個${result.start ? "、番組の始まりまで遡りました" : ""}${result.failed ? "、途中で読めなくなりました" : ""}${result.timedOut ? `、${PAST_DEADLINE / 60_000} 分で読むのを止めました` : ""}${result.malformed > 0 ? `、読み取れないメッセージ ${result.malformed} 件` : ""})`,
-      );
-      const savedAt = deps.now();
-      done(
-        state,
-        read
-          ? {
-              ...(span
-                ? { official_from: result.from, official_to: result.to }
-                : {}),
-              data: encodeComments(comments),
-              count: comments.length,
-              saved_at: savedAt,
-            }
-          : {},
-      );
-      return;
-    }
-  }
-}
-
-/** 過去ログの段 */
+/** 過去ログを hub から取って書く */
 async function kakologStage(
   row: Row,
   deps: SaveDeps,
@@ -518,19 +351,12 @@ async function kakologStage(
     );
     orm()
       .update(jikkyoSaves)
-      .set({ attempts, next_at: kakologAt(row, attempts, deps.now()) })
+      .set({ attempts, next_at: kakologAt(row.to_at, attempts, deps.now()) })
       .where(eq(jikkyoSaves.recording_id, id))
       .run();
     return;
   }
-  // 公式のコメントを戻せなければ、公式から読めた区間も無いものとする (過去ログの nicolive を捨てない)
-  const decoded = row.data === null ? null : decodeComments(row.data);
-  const official = (decoded ?? []).filter((c) => c.src === "official");
-  const span =
-    decoded !== null && row.official_from !== null && row.official_to !== null
-      ? ([row.official_from, row.official_to] as const)
-      : null;
-  const merged = mergeComments(official, span, comments);
+  const unique = uniqueComments(comments);
   if (!complete)
     console.warn(
       `[jikkyo-save] 録画 ${id}: 過去ログを取りきれないまま保存しました (${reason})`,
@@ -541,19 +367,15 @@ async function kakologStage(
       kakolog: complete ? "complete" : "partial",
       attempts,
       next_at: null,
-      data: encodeComments(merged),
-      count: merged.length,
+      data: encodeComments(unique),
+      count: unique.length,
       saved_at: deps.now(),
-      // 戻せなかった公式のコメントは無いものとし、公式から読めた区間も消す (観る側が nicolive を捨てないように)
-      ...(row.data !== null && decoded === null
-        ? { official: "none" as const, official_from: null, official_to: null }
-        : {}),
     })
     .where(eq(jikkyoSaves.recording_id, id))
     .run();
 }
 
-/** 1 本の行を 1 段進める */
+/** 1 本の行を進める */
 export async function advanceSave(
   row: Row,
   deps: SaveDeps = server,
@@ -561,8 +383,7 @@ export async function advanceSave(
 ): Promise<void> {
   if (!writable(row)) return;
   try {
-    if (row.official === "pending") await officialStage(row, deps, signal);
-    else if (row.kakolog === "pending") await kakologStage(row, deps, signal);
+    if (row.kakolog === "pending") await kakologStage(row, deps, signal);
     else
       orm()
         .update(jikkyoSaves)
@@ -570,40 +391,24 @@ export async function advanceSave(
         .where(eq(jikkyoSaves.recording_id, row.recording_id))
         .run();
   } catch (error) {
-    // 止めたことで終わった段は、試したことに数えない
+    // 止めたことで終わったものは、試したことに数えない
     if (signal?.aborted === true) return;
     console.error(`[jikkyo-save] 録画 ${row.recording_id}: ${error}`);
     failStage(row, deps.now());
   }
 }
 
-/**
- * 例外で終わった段も、1 回試したことに数える (同じ行ばかり選ばず、試し続けない)。
- * 段ごとの回数 (`OFFICIAL_TRIES`・`KAKOLOG_WAITS`) に届いたら、公式は `none`、過去ログは `partial` にして次へ進む
- */
+/** 例外で終わったものも、1 回試したことに数える (同じ行ばかり選ばず、試し続けない)。`KAKOLOG_WAITS` の回数に届いたら `partial` にする */
 function failStage(row: Row, at: number): void {
   const attempts = row.attempts + 1;
-  const id = eq(jikkyoSaves.recording_id, row.recording_id);
-  if (row.official === "pending") {
-    orm()
-      .update(jikkyoSaves)
-      .set(
-        attempts >= OFFICIAL_TRIES
-          ? { official: "none", attempts: 0, next_at: kakologAt(row, 0, at) }
-          : { attempts, next_at: at + OFFICIAL_RETRY },
-      )
-      .where(id)
-      .run();
-    return;
-  }
   orm()
     .update(jikkyoSaves)
     .set(
       attempts >= KAKOLOG_WAITS.length
         ? { kakolog: "partial", attempts, next_at: null }
-        : { attempts, next_at: kakologAt(row, attempts, at) },
+        : { attempts, next_at: kakologAt(row.to_at, attempts, at) },
     )
-    .where(id)
+    .where(eq(jikkyoSaves.recording_id, row.recording_id))
     .run();
 }
 
@@ -612,13 +417,14 @@ export interface Saved {
   recording_id: number;
   from: number;
   to: number;
-  /** 公式から読めた区間 */
-  official: [number, number] | null;
   kakolog: Row["kakolog"];
   comments: SavedComment[];
 }
 
-/** その局の保存のうち、`[from, to)` に重なり中身があるもの */
+/**
+ * その局の保存のうち、`[from, to)` に重なるもの。まだ何も書いていなければ `comments` は空
+ * (過去ログを取りきれなかった `partial` なら、観る側が取りきれたときに `completeSaved` で書く)
+ */
 export function savedFor(channel: string, from: number, to: number): Saved[] {
   const rows = orm()
     .select()
@@ -629,22 +435,17 @@ export function savedFor(channel: string, from: number, to: number): Saved[] {
         gt(jikkyoSaves.to_at, from),
         lt(jikkyoSaves.from_at, to),
         eq(jikkyoSaves.version, JIKKYO_SAVE_VERSION),
-        isNotNull(jikkyoSaves.data),
       ),
     )
     .all();
   return rows.flatMap((row) => {
-    const comments = decodeComments(row.data!);
+    const comments = row.data === null ? [] : decodeComments(row.data);
     if (comments === null) return [];
     return [
       {
         recording_id: row.recording_id,
         from: row.from_at,
         to: row.to_at,
-        official:
-          row.official_from !== null && row.official_to !== null
-            ? [row.official_from, row.official_to]
-            : null,
         kakolog: row.kakolog,
         comments,
       },
@@ -672,18 +473,15 @@ export function completeSaved(
   saved: Saved,
   kakolog: readonly SavedComment[],
 ): void {
-  const merged = mergeComments(
-    // hub は公式のコメントを配らないので、前に保存した `nicolive` も残す
-    saved.comments.filter((c) => c.src === "official" || c.src === "nicolive"),
-    saved.official,
+  const comments = uniqueComments(
     kakolog.filter((c) => c.at >= saved.from && c.at < saved.to),
   );
   orm()
     .update(jikkyoSaves)
     .set({
       kakolog: "complete",
-      data: encodeComments(merged),
-      count: merged.length,
+      data: encodeComments(comments),
+      count: comments.length,
       saved_at: Date.now(),
     })
     .where(
@@ -760,14 +558,13 @@ export function startJikkyoSave(): void {
   schedule(startsAt);
 }
 
-/** `delay` ms 後に次を見る (積んだとき)。起動から `START_DELAY` の間は、その時刻まで待つ */
-function kickJikkyoSave(delay = 0): void {
+/** `at` に次を見る (積んだとき)。起動から `START_DELAY` の間は、その時刻まで待つ */
+function kickJikkyoSave(at: number): void {
   if (stopped) return;
-  const at = Math.max(startsAt, Date.now() + delay);
-  if (!busy) schedule(at);
+  if (!busy) schedule(Math.max(startsAt, at));
 }
 
-/** 止める (`runtime.stop`)。読んでいる公式のコメントも止める。段の途中の結果は書かない */
+/** 止める (`runtime.stop`)。途中の結果は書かない */
 export function stopJikkyoSave(): void {
   stopped = true;
   abort.abort();

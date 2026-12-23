@@ -16,10 +16,10 @@
  *   同じアカウントで開ける接続の数には上限がある (数は公開されていない) が、断られたら待つので、公式の実況がある局の数 (`MAX_SESSIONS`) まで開く。
  *   超えたら、聴かれていない (`feed` が待っていない・`HOLD` の間返していない) もののうち、いちばん長く呼ばれていないものを閉じる。
  *   全部聴かれていれば新しい局は開かない
- * - 過去のコメント (録画の保存と、`/api/jikkyo/kakolog` がその場で読むもの) は、その局の接続の view から遡って読む (`readPast`)。接続が無ければ保存のための接続を開き、読み終えたら閉じる。
- *   保存のための接続はほかを閉じず、ライブで局を開くのに空きが要るときは先に閉じる。上限の `MAX_SESSIONS` は変えない。
- *   保存のための接続が追い出された・接続が多すぎると言われたら、`LONG_RETRY` の間は保存のための接続を開かない。
- *   開いて `SAVE_OVERLAP` の間にライブの接続が切れたら記録に残す (追い出し合うかを測るため)
+ * - 過去のコメント (`/api/jikkyo/kakolog` がその場で読む。保存はしない) は、その局の接続の view から遡って読む (`readPast`)。接続が無ければ過去のコメントのための接続を開き、読み終えたら閉じる。
+ *   過去のコメントのための接続はほかを閉じず、ライブで局を開くのに空きが要るときは先に閉じる。上限の `MAX_SESSIONS` は変えない。
+ *   過去のコメントのための接続が追い出された・接続が多すぎると言われたら、`LONG_RETRY` の間は過去のコメントのための接続を開かない。
+ *   開いて `PAST_OVERLAP` の間にライブの接続が切れたら記録に残す (追い出し合うかを測るため)
  * - 書き込みは 1 件ずつ、世帯 (アカウント) で `POST_GAP` 空ける。5 秒返事が無ければ「分からない」
  * - 切れたとき: `END_PROGRAM` (4:00 の替わり目) は次に呼ばれたらすぐ繋ぎ直す。`reconnect` は言われた秒数待ってから、
  *   URL の `audience_token` を替えて繋ぎ直す。追い出された・接続が多すぎるときは `LONG_RETRY`、ほかは `RETRY_AFTER` 待つ
@@ -59,13 +59,13 @@ export const BATCH = 400;
 export const HOLD = 10_000;
 /** 局ごとに持つコメントの長さ (受けた時刻で。ms) */
 const RING = 2 * 60_000;
-/** 録画の保存のために、繋いで view を受けるまで待つ上限 (ms) */
+/** 過去のコメントを読むために、繋いで view を受けるまで待つ上限 (ms) */
 const VIEW_WAIT = 15_000;
 /**
- * 保存のための接続を開いてからこの間にライブの接続が切れたら、記録に残す (ms)。追い出し合うなら、繋いで最初の返事のころに切られるので、
+ * 過去のコメントのための接続を開いてからこの間にライブの接続が切れたら、記録に残す (ms)。追い出し合うなら、繋いで最初の返事のころに切られるので、
  * 繋いで view を受けるまで (`VIEW_WAIT`) より長く取る
  */
-const SAVE_OVERLAP = 60_000;
+const PAST_OVERLAP = 60_000;
 
 /** 過去のコメントを読んだ結果 (`readPast`) */
 export type PastResult =
@@ -257,8 +257,8 @@ class Session {
     readonly channel: string,
     private readonly deps: LiveDeps,
     private readonly events: SessionEvents,
-    /** 録画の保存のために開いた接続 (いまのコメントは受けない。ライブで局を開くのに空きが要るときは先に閉じる) */
-    public save = false,
+    /** 過去のコメントを読むために開いた接続 (いまのコメントは受けない。ライブで局を開くのに空きが要るときは先に閉じる) */
+    public past = false,
   ) {
     this.touched = deps.now();
     this.base = deps.now();
@@ -279,10 +279,10 @@ class Session {
     );
   }
 
-  /** 保存用の接続を、ライブも使う接続にする (いまのコメントも受け始める) */
+  /** 過去のコメントのための接続を、ライブも使う接続にする (いまのコメントも受け始める) */
   promote(): void {
-    if (!this.save) return;
-    this.save = false;
+    if (!this.past) return;
+    this.past = false;
     this.startReader();
   }
 
@@ -449,7 +449,7 @@ class Session {
     }
   }
 
-  /** view を受けた。保存用でなければコメントを受け始める */
+  /** view を受けた。過去のコメントのための接続でなければコメントを受け始める */
   private receive(view: unknown, hashed: unknown): void {
     if (typeof view !== "string" || !allowedHttp(view)) {
       this.events.log("messageServer の view が https: ではありません");
@@ -457,7 +457,7 @@ class Session {
     }
     this.message = { view, self: typeof hashed === "string" ? hashed : null };
     for (const wake of this.messageWaiters.splice(0)) wake();
-    if (!this.save) this.startReader();
+    if (!this.past) this.startReader();
   }
 
   /** コメントを受け始める。view が替わったときだけ読み直す */
@@ -634,10 +634,10 @@ export class NiconicoLive {
   private lastPost = Number.NEGATIVE_INFINITY;
   /** 最後に記録に残した理由。同じものは繰り返さない */
   private lastReason: string | null = null;
-  /** 保存のための接続を開かない時刻まで (追い出された・接続が多すぎると言われたあと。ライブの繋ぎ直しと同じく `LONG_RETRY` 待つ) */
-  private saveBlocked = 0;
-  /** 最後に保存のための接続を開いた局と時刻 (ライブの接続が切れたのと重なるかを記録に残すため) */
-  private lastSave: { channel: string; at: number } | null = null;
+  /** 過去のコメントのための接続を開かない時刻まで (追い出された・接続が多すぎると言われたあと。ライブの繋ぎ直しと同じく `LONG_RETRY` 待つ) */
+  private pastBlocked = 0;
+  /** 最後に過去のコメントのための接続を開いた局と時刻 (ライブの接続が切れたのと重なるかを記録に残すため) */
+  private lastPast: { channel: string; at: number } | null = null;
   /** サーバを起こすたびに変わる (`feed` の番号が続いているか) */
   readonly epoch = crypto.randomUUID();
 
@@ -714,15 +714,15 @@ export class NiconicoLive {
   }
 
   /**
-   * 繋ぎ始める。上限なら、録画の保存のための接続を先に閉じ、次に聴かれていないもののうちいちばん長く呼ばれていないものを閉じる。
-   * 閉じられなければ null。保存のための接続 (`save`) はほかを閉じない (呼ぶ側が空きを確かめる)
+   * 繋ぎ始める。上限なら、過去のコメントのための接続を先に閉じ、次に聴かれていないもののうちいちばん長く呼ばれていないものを閉じる。
+   * 閉じられなければ null。過去のコメントのための接続 (`past`) はほかを閉じない (呼ぶ側が空きを確かめる)
    */
-  private start(channel: string, save = false): Session | null {
-    while (!save && this.sessions.size >= this.max) {
+  private start(channel: string, past = false): Session | null {
+    while (!past && this.sessions.size >= this.max) {
       const free = [...this.sessions.values()]
-        .filter((s) => s.save || !this.held(s.channel))
+        .filter((s) => s.past || !this.held(s.channel))
         .sort(
-          (a, b) => Number(b.save) - Number(a.save) || a.touched - b.touched,
+          (a, b) => Number(b.past) - Number(a.past) || a.touched - b.touched,
         )[0];
       if (free === undefined) return null;
       free.close();
@@ -736,22 +736,22 @@ export class NiconicoLive {
         end: (ended) => {
           if (this.sessions.get(channel) === ended)
             this.sessions.delete(channel);
-          // 保存のための接続が繋げなくても、ライブには待たせない (保存は保存の仕事が試し直す)
-          if (ended.retryAt > 0 && !ended.save) {
+          // 過去のコメントのための接続が繋げなくても、ライブには待たせない (過去のコメントは端末が取り直す)
+          if (ended.retryAt > 0 && !ended.past) {
             this.down.set(channel, ended.retryAt);
             this.noteOverlap(channel);
           }
-          // 追い出された・接続が多すぎると言われたら、しばらく保存のための接続を開かない (すぐ開くと、ほかの接続と追い出し合う)
-          if (ended.save && ended.kicked)
-            this.saveBlocked = Math.max(this.saveBlocked, ended.retryAt);
+          // 追い出された・接続が多すぎると言われたら、しばらく過去のコメントのための接続を開かない (すぐ開くと、ほかの接続と追い出し合う)
+          if (ended.past && ended.kicked)
+            this.pastBlocked = Math.max(this.pastBlocked, ended.retryAt);
         },
         chats: (chats) => this.add(channel, chats),
         changed: () => this.wake(channel, true),
       },
-      save,
+      past,
     );
     this.sessions.set(channel, session);
-    if (save) this.lastSave = { channel, at: this.deps.now() };
+    if (past) this.lastPast = { channel, at: this.deps.now() };
     void session.open().then(() => {
       // 連携していない・切れたものは閉じる。次に呼ばれたら試し直す
       if (session.state === "unlinked") session.close();
@@ -759,12 +759,12 @@ export class NiconicoLive {
     return session;
   }
 
-  /** 保存のための接続を開いてすぐライブの接続が切れたら記録に残す (追い出し合うかを実際のアカウントで測るため。URL とトークンは書かない) */
+  /** 過去のコメントのための接続を開いてすぐライブの接続が切れたら記録に残す (追い出し合うかを実際のアカウントで測るため。URL とトークンは書かない) */
   private noteOverlap(channel: string): void {
-    const last = this.lastSave;
+    const last = this.lastPast;
     if (last === null) return;
     const after = this.deps.now() - last.at;
-    if (after > SAVE_OVERLAP) return;
+    if (after > PAST_OVERLAP) return;
     console.warn(
       `[niconico] 過去のコメントを読むために ${last.channel} の接続を開いて ${Math.round(after / 1000)} 秒後に、${channel} の接続が切れました`,
     );
@@ -873,8 +873,8 @@ export class NiconicoLive {
   }
 
   /**
-   * **`[from, to)` に書かれた公式のコメントを読む** (録画の保存 `jikkyo-save.ts` と `/api/jikkyo/kakolog`)。その局の接続が開いていれば、その view から遡って読む。
-   * 開いていなければ保存のための接続を開き、読み終えたらすぐ閉じる。保存のための接続はほかの接続を閉じず、
+   * **`[from, to)` に書かれた公式のコメントを読む** (`/api/jikkyo/kakolog`)。その局の接続が開いていれば、その view から遡って読む。
+   * 開いていなければ過去のコメントのための接続を開き、読み終えたらすぐ閉じる。過去のコメントのための接続はほかの接続を閉じず、
    * 上限まで開いていれば開かない (`busy`)。読んでいる間に、ライブで局を開くのに空きが要れば先に閉じる (読んでいるものは読み終える)
    */
   async readPast(
@@ -889,8 +889,8 @@ export class NiconicoLive {
       const retryAt = this.down.get(channel);
       if (retryAt !== undefined && this.deps.now() < retryAt)
         return { kind: "down" };
-      // 追い出された・接続が多すぎると言われたあとは、しばらく開かない (保存の仕事が試し直す)
-      if (this.deps.now() < this.saveBlocked) return { kind: "down" };
+      // 追い出された・接続が多すぎると言われたあとは、しばらく開かない (端末が取り直す)
+      if (this.deps.now() < this.pastBlocked) return { kind: "down" };
       if (this.sessions.size >= this.max) return { kind: "busy" };
       session = this.start(channel, true);
       if (session === null) return { kind: "busy" };
@@ -911,14 +911,14 @@ export class NiconicoLive {
         this.deps,
         signal,
       );
-      // 読んでいる間に連携を外したら、読んだものは保存しない
+      // 読んでいる間に連携を外したら、読んだものは返さない
       if (!session.anonymous && this.deps.user() === null)
         return { kind: "unlinked" };
       // view を読めなければ、繋げなかったのと同じく試し直してもらう
       return past === null ? { kind: "down" } : { kind: "read", ...past };
     } finally {
       session.leases--;
-      if (session.save && session.leases === 0) session.close();
+      if (session.past && session.leases === 0) session.close();
     }
   }
 

@@ -684,7 +684,7 @@ describe("切れ方", () => {
   });
 });
 
-describe("録画の保存のために過去のコメントを読む", () => {
+describe("過去のコメントを読む", () => {
   const PAST = "https://mpn.example/data/segment/v4/past";
 
   /** view の返事にセグメントを 1 つと `next` を流し、そのセグメントに `chats` を流して閉じる */
@@ -719,7 +719,7 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect(h.sockets[0]!.closed).toBe(false);
   });
 
-  test("開いていなければ保存のための接続を開き、読み終えたら閉じる。いまのコメントは受けない", async () => {
+  test("開いていなければ過去のコメントのための接続を開き、読み終えたら閉じる。いまのコメントは受けない", async () => {
     const h = harness();
     const reading = h.live.readPast("jk4", T - 30_000, T);
     await settle(h);
@@ -737,7 +737,7 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect(h.bodies.some((b) => b.url.endsWith("at=now"))).toBe(false);
   });
 
-  test(`保存のための接続はほかを閉じない。${MAX} つ開いていれば busy`, async () => {
+  test(`過去のコメントのための接続はほかを閉じない。${MAX} つ開いていれば busy`, async () => {
     const h = harness();
     const a = await connected(h, "jk1");
     const b = await connected(h, "jk4");
@@ -748,7 +748,7 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect(b.closed).toBe(false);
   });
 
-  test("ライブで局を開くのに空きが要るときは、保存のための接続を先に閉じる", async () => {
+  test("ライブで局を開くのに空きが要るときは、過去のコメントのための接続を先に閉じる", async () => {
     const h = harness();
     const live = await connected(h, "jk1");
     h.advance(1_000);
@@ -773,11 +773,11 @@ describe("録画の保存のために過去のコメントを読む", () => {
       data: { reason: "TOO_MANY_CONNECTIONS" },
     });
     expect((await reading).kind).toBe("kicked");
-    // 保存のための接続が断られても、ライブはその局をすぐ開ける
+    // 過去のコメントのための接続が断られても、ライブはその局をすぐ開ける
     expect(h.live.touch("jk4")).toBe("connecting");
   });
 
-  test(`保存のための接続が追い出されたら、${LONG_RETRY / 60_000} 分は保存のための接続を開かない`, async () => {
+  test(`過去のコメントのための接続が追い出されたら、${LONG_RETRY / 60_000} 分は過去のコメントのための接続を開かない`, async () => {
     const h = harness();
     const reading = h.live.readPast("jk4", T - 30_000, T);
     await settle(h);
@@ -799,7 +799,7 @@ describe("録画の保存のために過去のコメントを読む", () => {
     expect(h.sockets.at(-1)!.url).toBe("wss://watch.example/jk1");
   });
 
-  test("保存のための接続を開いてすぐライブの接続が切れたら、記録に残す", async () => {
+  test("過去のコメントのための接続を開いてすぐライブの接続が切れたら、記録に残す", async () => {
     const h = harness();
     const live = await connected(h, "jk1");
     const warn = spyOn(console, "warn").mockImplementation(() => {});
@@ -895,8 +895,8 @@ describe("連携していないとき (匿名)", () => {
   });
 });
 
-describe("録画の保存で view を読めないとき", () => {
-  test("view を読めなければ down (保存の仕事が試し直す)", async () => {
+describe("過去のコメントの view を読めないとき", () => {
+  test("view を読めなければ down (端末が取り直す)", async () => {
     const h = harness({ status: () => 403 });
     const reading = h.live.readPast("jk4", T - 30_000, T);
     await settle(h);
