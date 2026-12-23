@@ -379,7 +379,7 @@ jobs:
             # 画面はログインなしで開ける (install.sh が書いた TRUSTED_PROXIES と genkan のゲートウェイで)
             curl -fsS -o /dev/null --resolve denpa.localhost:80:127.0.0.1 http://denpa.localhost/
           else
-            echo "::notice::80 か 443 が使われているので、genkan 越しの確認を飛ばす: $taken"
+            echo "::notice::80 か 443 が使われているので、genkan 越しの確認を飛ばします: ${taken//$'\n'/%0A}"
             test ! -e ~/genkan
           fi
           # 直に開くときは LAN の IP で (localhost は Docker のゲートウェイから来たように見えて、既定では信頼しない)
