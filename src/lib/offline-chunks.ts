@@ -12,8 +12,8 @@ import { PART_BYTES, type PartsHeld, streamParts } from "./stream-parts";
 
 /**
  * 1 つのリクエストで受け取る大きさ。Android でアプリを終了すると、Chrome は受け取りかけのリクエスト (同時に 2 つ) を
- * ほぼ初めから受け取り直す。64 MiB だった頃は、最大で 128 MiB を失った。Chrome 133 では、16 MiB にしても
- * 掛かる時間は変わらなかった
+ * ほぼ初めから受け取り直す。64 MiB だった頃は、最大で 128 MiB を失った。小さくするほど、リクエストの数だけ
+ * 余分に時間が掛かる (Chrome 133 で 400 MB を 40 MB/s ほどで受け取ると、64 MiB の 7.5 秒が 10.2 秒になった)
  */
 const CHUNK_BYTES = 16 * 1024 * 1024;
 

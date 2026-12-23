@@ -204,7 +204,7 @@ async function heldFor(
   return held;
 }
 
-/** 失敗として残す (あとでやり直せる) */
+/** 失敗として残す (あとでやり直せる)。控えを消すと、開き直したときに何も残らず、保存しなかったように見える */
 async function markFailed(held: OfflineVideo): Promise<void> {
   held.state = "failed";
   await videos.put(held);
