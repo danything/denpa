@@ -377,16 +377,19 @@ test.describe("ニコニコと連携しているときの書き込み", () => {
       await linkNiconico(page);
       const csp = await watchViolations(page);
       const nx = await fakeComments({ quiet: true });
-      await openWriting(page, "ニコニコ実況に書きます");
-      // 公式に書くときは denpa-hub の決まりを出さない
-      await expect(page.getByTestId("jikkyo-compose-rules")).toHaveCount(0);
+      await openWriting(page, "ニコニコ実況と denpa-hub に書きます");
+      // hub にも残るので、denpa-hub の決まりも出す
+      await expect(page.getByTestId("jikkyo-compose-rules")).toBeVisible();
 
       const input = page.getByTestId("jikkyo-compose-input");
       await input.fill("公式への書き込み");
       await input.press("Enter");
       await expect(input).toHaveValue("");
-      // hub には送らず、denpa のサーバが偽の視聴の WebSocket へ送る (いつも 184)
-      expect(await nx.posts()).toHaveLength(0);
+      // hub には、録画のために保存するだけの印を付けて送る
+      await expect
+        .poll(() => nx.posts())
+        .toMatchObject([{ text: "公式への書き込み", official: true }]);
+      // denpa のサーバが偽の視聴の WebSocket へ送る (いつも 184)
       const state = (await (
         await request.get(`${stack.hubUrl}/__control/state`)
       ).json()) as { posts: OfficialPost[]; watched: string[] };
@@ -426,7 +429,7 @@ test.describe("ニコニコと連携しているときの書き込み", () => {
     try {
       await linkNiconico(page);
       await fakeComments({ quiet: true });
-      await openWriting(page, "ニコニコ実況に書きます");
+      await openWriting(page, "ニコニコ実況と denpa-hub に書きます");
       // 開いたまま、別のタブで連携を外す
       const other = await page.context().newPage();
       await unlinkNiconico(other);

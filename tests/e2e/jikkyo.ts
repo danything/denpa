@@ -41,6 +41,7 @@ export interface Posted {
   color?: string;
   position?: string;
   size?: string;
+  official?: boolean;
 }
 
 /** 公式の視聴の WebSocket に送られた書き込み (`postComment` の `data`) */

@@ -60,6 +60,8 @@ export interface SavedComment {
   /** 色・位置・大きさのコマンド。既定なら無い */
   mail?: string;
   src: string;
+  /** 書いた人が公式のニコニコ実況にも書いたもの (hub の独自コメント)。今の番組 (4:00 から) の中では公式から読むので、返さない */
+  official?: true;
 }
 
 type Row = typeof jikkyoSaves.$inferSelect;
@@ -129,6 +131,7 @@ export function readSavedComment(raw: unknown): SavedComment | null {
   const mail = c["mail"];
   if (typeof mail === "string" && Object.keys(readMail(mail)).length > 0)
     comment.mail = mail;
+  if (c["official"] === true) comment.official = true;
   return comment;
 }
 

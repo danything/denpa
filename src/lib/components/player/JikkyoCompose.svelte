@@ -31,7 +31,7 @@
    * **実況に書き込む 1 行** (ライブだけ。決まりは docs/watch.md の「実況に書き込む」)。ニコニコと連携している世帯 (`official`) では
    * 公式のニコニコ実況へ (denpa のサーバ経由。`official.ts`)、ほかは denpa-hub へ (denpa のサーバ経由。hub が NX-Jikkyo にも書く) 送る。書き先を選ぶ設定は無い
    *
-   * - 「ニコニコ実況に書きます」か「denpa-hub に書きます」・入力欄・色などを選ぶボタン・「送信」・✕ を 1 つのカプセルに並べる。書けないときと失敗したときは、
+   * - 「ニコニコ実況と denpa-hub に書きます」か「denpa-hub に書きます」・入力欄・色などを選ぶボタン・「送信」・✕ を 1 つのカプセルに並べる。書けないときと失敗したときは、
    *   先頭の字をその理由 1 行に替える (トーストは出さない)
    * - Enter で送る (変換中は送らない)。Esc か ✕ で閉じる (一覧の下では一覧ごとしまう)。送れたら欄を空にし、失敗したら残す。自動で送り直さない
    * - 色・位置・大きさは、パレットのボタンで開く選択の行で選ぶ。端末ごとに覚える (`JIKKYO_STYLE_KEY`)
@@ -68,7 +68,7 @@
     onclose,
   }: Props = $props();
 
-  /** denpa-hub に書くときの投稿の決まりと、削除の依頼の窓口 (denpa-hub の docs/rules.md)。公式に書くときはニコニコの決まりなので出さない */
+  /** denpa-hub の投稿の決まりと、削除の依頼の窓口 (denpa-hub の docs/rules.md)。公式に書いたものも録画のために hub に残るので、いつも出す */
   const RULES =
     "https://github.com/danything/denpa-hub/blob/main/docs/rules.md";
 
@@ -89,7 +89,7 @@
   const SIZE_NAMES = { big: "大", medium: "中", small: "小" } as const;
   /** 先頭の 1 行のいつもの表示と、書けない理由 (何か所かで出す) */
   const idle = $derived(
-    official ? "ニコニコ実況に書きます" : "denpa-hub に書きます",
+    official ? "ニコニコ実況と denpa-hub に書きます" : "denpa-hub に書きます",
   );
   const BEHIND = "ライブに戻ると書けます";
   const WAIT = `続けて送るには ${POST_GAP / 1000} 秒あけてください`;
@@ -343,15 +343,13 @@
       >
     {/if}
   </div>
-  {#if !official}
-    <a
-      class="rules"
-      href={RULES}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-testid="jikkyo-compose-rules">投稿の決まり・削除の依頼</a
-    >
-  {/if}
+  <a
+    class="rules"
+    href={RULES}
+    target="_blank"
+    rel="noopener noreferrer"
+    data-testid="jikkyo-compose-rules">投稿の決まり・削除の依頼</a
+  >
   <span class="visually-hidden" role="status" aria-live="polite">{told}</span>
 </div>
 
