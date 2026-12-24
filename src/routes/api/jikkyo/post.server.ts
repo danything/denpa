@@ -30,9 +30,9 @@ function authorKey(event: RequestEvent): string {
 
 /**
  * denpa-hub に書く。`official` は公式のニコニコ実況に書き終えたもので、hub は録画の過去ログのために保存するだけにする
- * (ライブにも NX-Jikkyo にも流さない)。Cookie を置くことがあるので、返事を返す前に呼ぶ
+ * (ライブにも NX-Jikkyo にも流さない)。Cookie を置くことがあるので、返事を返す前に呼ぶ。失敗はどれも Promise の失敗で返す
  */
-export function postHub(
+export async function postHub(
   event: RequestEvent,
   channel: string,
   text: string,
