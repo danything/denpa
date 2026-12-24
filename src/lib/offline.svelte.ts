@@ -31,7 +31,7 @@ import {
   storeResponse,
   videos,
 } from "./offline-db";
-import { chunkRanges, inFetchOrder } from "./offline-chunks";
+import { chunkRanges, inFetchOrder, videoBegun } from "./offline-chunks";
 import { GoneError, receiveVideo } from "./offline-receive";
 import type { PlayAxis } from "./ts/playback";
 
@@ -49,6 +49,8 @@ let entries = $state<Record<number, OfflineEntry>>({});
 let pendingDelete = $state<Record<number, boolean>>({});
 /** 保存に失敗した録画。画面が読んだら消す (`clearFailed`)。黙って消えると分からない */
 let failed = $state<number | null>(null);
+/** ブラウザが受け取りを始めず、ページで受け取ることにした録画。画面が読んだら消す (`clearTaken`) */
+let taken = $state<{ id: number; name: string } | null>(null);
 /** 控えが変わるたびに増える。`/offline` の一覧はこれを見て読み直す */
 let revision = $state(0);
 let started = false;
@@ -65,6 +67,10 @@ export const offline = {
   get failed(): number | null {
     return failed;
   },
+  /** ページで受け取ることに切り替えた録画。閉じると止まるので、画面はこれを見て通知を出す */
+  get taken(): { id: number; name: string } | null {
+    return taken;
+  },
   /** 控えの読み直しの回数。一覧の映し直しの合図に使う */
   get revision(): number {
     return revision;
@@ -77,6 +83,10 @@ export const offline = {
 
 export function clearFailed(): void {
   failed = null;
+}
+
+export function clearTaken(): void {
+  taken = null;
 }
 
 async function refresh(): Promise<void> {
@@ -154,17 +164,53 @@ function watchProgress(
   );
 }
 
-/** ブラウザが運び終えるか失敗するまで、進み具合を映す */
+/** 預けた動画がこの長さ (ms) 届き始めなければ、ページで受け取る */
+const BEGIN_MS = 30_000;
+/**
+ * 預けたもののどれかが最後に進んだ時刻。ブラウザは同じサイトのものを 1 件ずつ受け取るので、
+ * ほかの録画が進んでいる間は、始まらなくても待つ
+ */
+let lastMoved = 0;
+
+/**
+ * ブラウザが受け取りを始めないので、中止してページで受け取る。印を変えるので、中止の通知が SW に届いても
+ * 「失敗」にならない。ほかのタブが先に切り替えていたら何もしない
+ */
+async function takeOver(registration: string, id: number): Promise<void> {
+  await ownParts(id, async () => {
+    const held = await videos.row(id);
+    if (
+      held?.state !== "downloading" ||
+      held.attempt !== parseFetchId(registration)?.attempt
+    )
+      return;
+    const next = { ...held, attempt: newAttempt() };
+    await videos.put(next);
+    await abortRunning(await navigator.serviceWorker.ready, id);
+    receiveInPage(next);
+    taken = { id, name: held.name };
+  });
+}
+
+/** ブラウザが運び終えるか失敗するまで、進み具合を映す。始まらなければページで受け取る (`takeOver`) */
 async function follow(registration: string, id: number): Promise<void> {
   try {
     const sw = await navigator.serviceWorker.ready;
     // 預けたのは残りだけ。前に受け取ったぶんも割合に入れる
     const { bytes: kept } = await partsHeld(id);
+    const size = (await videos.row(id))?.videoBytes;
+    let downloaded = -1;
+    const moved = (now: number) => {
+      if (now === downloaded) return;
+      downloaded = now;
+      lastMoved = Date.now();
+    };
     while (true) {
       const running = await sw.backgroundFetch?.get(registration);
       // 終わった (成功・失敗どちらでも登録は消える)
       if (running === undefined || running.result !== "") return;
-      const show = () =>
+      const show = () => {
+        moved(running.downloaded);
         setProgress(
           id,
           running.downloadTotal > 0
@@ -174,11 +220,29 @@ async function follow(registration: string, id: number): Promise<void> {
               )
             : null,
         );
+      };
       show();
       running.addEventListener("progress", show);
       try {
         // 控えが消えた・状態が変わったなら見続ける理由が無い
         if (entries[id]?.state !== "downloading") return;
+        // 繋がっていない間は、ブラウザも待っている。裏にいる間は、切り替えてもページの受け取りが止まる
+        if (!navigator.onLine || document.visibilityState !== "visible")
+          lastMoved = Date.now();
+        else if (
+          Date.now() - lastMoved >= BEGIN_MS &&
+          size !== undefined &&
+          !videoBegun(
+            running.downloaded,
+            running.downloadTotal / TOTAL_MARGIN,
+            size - kept,
+          )
+        ) {
+          // 続けて預けたものは、これを中止すると始まることがある。もう一度待つ
+          lastMoved = Date.now();
+          await takeOver(registration, id);
+          return;
+        }
         await new Promise((resolve) => setTimeout(resolve, 2000));
       } finally {
         running.removeEventListener("progress", show);
@@ -494,12 +558,15 @@ function newAttempt(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
+/** 預ける大きさの合計に足す転送の揺れぶん。超えたら打ち切られる */
+const TOTAL_MARGIN = 1.02;
+
 /**
  * ブラウザに預ける。受け取りは SW (`service-worker/index.ts`)。動画は `kept` バイト目からを分けて預ける
  * (`offline-chunks.ts`)。大きさが分からなければ分けられないので、丸ごと預ける。
  *
  * @param extras 付属のデータの URL。小さいので動画より先に受け取る
- * @param rest 受け取る大きさの合計。分からなければ null。+2% は転送の揺れぶん (超えたら打ち切られる)
+ * @param rest 受け取る大きさの合計。分からなければ null
  */
 async function handOver(
   reg: ServiceWorkerRegistration,
@@ -520,7 +587,9 @@ async function handOver(
     inFetchOrder([...extras, ...video]),
     {
       title: `denpa: ${held.name}`,
-      ...(rest === null ? {} : { downloadTotal: Math.round(rest * 1.02) }),
+      ...(rest === null
+        ? {}
+        : { downloadTotal: Math.round(rest * TOTAL_MARGIN) }),
     },
   );
   watchProgress(running);

@@ -63,6 +63,7 @@
   import { minuteClock } from "#lib/minute-clock.svelte.js";
   import {
     clearFailed,
+    clearTaken,
     offline,
     removeLocal,
     saveOffline,
@@ -121,6 +122,18 @@
       text: "端末への保存に失敗しました。詳細から再試行できます",
     };
     clearFailed();
+  });
+
+  /** ブラウザが受け取りを始めず、ページで受け取ることにした。閉じると止まるので知らせる */
+  $effect(() => {
+    if (offline.taken === null) return;
+    const { id, name } = offline.taken;
+    offlineNote = {
+      key: `offline-taken-${id}`,
+      kind: "info",
+      text: `ブラウザが保存を始めないため、この画面で受け取ります: ${name}。別のアプリを開いている間は止まり、denpa に戻ると続きから保存します`,
+    };
+    clearTaken();
   });
 
   /** 押した結果。出す場所と消え方は Toasts が持っている */

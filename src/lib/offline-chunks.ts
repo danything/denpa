@@ -37,6 +37,29 @@ export function inFetchOrder<T>(requests: T[]): T[] {
   return placed;
 }
 
+/**
+ * 付属のデータのほかに、これだけ届いていれば動画が届き始めている。Chrome の `downloaded` には HTTP の
+ * ヘッダも入り、付属のデータだけでも中身の大きさの合計を超える
+ */
+const BEGUN_BYTES = 1024 * 1024;
+
+/**
+ * 預けた動画が届き始めたか。
+ *
+ * @param downloaded ブラウザが受け取った大きさ
+ * @param total 預けた大きさの合計 (付属のデータと動画)
+ * @param video そのうちの動画の大きさ
+ */
+export function videoBegun(
+  downloaded: number,
+  total: number,
+  video: number,
+): boolean {
+  return (
+    downloaded >= Math.max(0, total - video) + Math.min(BEGUN_BYTES, video)
+  );
+}
+
 /** 返事が動画のどこか (`end` は含まない)。位置が書いていなければ null */
 function spanOf(
   response: Response,
