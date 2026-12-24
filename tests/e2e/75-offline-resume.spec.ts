@@ -146,3 +146,59 @@ test("「端末に保存」を押すと、動画が全部揃って保存済み�
   });
   expect(await saved(page, id)).toEqual(whole);
 });
+
+test("ブラウザに預けた保存が始まらなければ、ページで受け取って保存済みになる", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(150_000);
+  await setRecording(request, {});
+  const id = Number((await recordOne(page, request)).id);
+  const url = `/api/recordings/${id}/file?source=encoded`;
+  const whole = [...(await (await request.get(url)).body())];
+  await goto(page, "/");
+  // 預けられるが、0% のまま進まないブラウザ
+  await page.evaluate(() => {
+    const running = new Map<string, object>();
+    Object.defineProperty(
+      ServiceWorkerRegistration.prototype,
+      "backgroundFetch",
+      {
+        value: {
+          fetch: async (
+            id: string,
+            _: unknown,
+            options: { downloadTotal?: number },
+          ) => {
+            const made = Object.assign(new EventTarget(), {
+              id,
+              downloaded: 0,
+              downloadTotal: options.downloadTotal ?? 0,
+              result: "",
+              abort: async () => running.delete(id),
+            });
+            running.set(id, made);
+            return made;
+          },
+          get: async (id: string) => running.get(id),
+          getIds: async () => [...running.keys()],
+        },
+      },
+    );
+  });
+  const row = page.locator(
+    `[data-testid="recording-row"][data-recording-id="${id}"]`,
+  );
+  await row.getByTestId("detail-button").click();
+  await page
+    .getByTestId("program-detail")
+    .getByRole("button", { name: "端末に保存", exact: true })
+    .click();
+  await expect(page.getByText("この画面で受け取ります")).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(row.getByText("端末に保存済み")).toBeVisible({
+    timeout: 60_000,
+  });
+  expect(await saved(page, id)).toEqual(whole);
+});

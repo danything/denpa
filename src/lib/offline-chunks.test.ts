@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { chunkRanges, inFetchOrder, stowVideo } from "./offline-chunks";
+import {
+  chunkRanges,
+  inFetchOrder,
+  stowVideo,
+  videoBegun,
+} from "./offline-chunks";
 import type { PartStore } from "./offline-receive";
 
 const MB = 1024 * 1024;
@@ -59,6 +64,23 @@ describe("預ける並び (inFetchOrder)", () => {
         .map((key) => placed[Number(key)]);
       expect(fetched).toEqual(given);
     }
+  });
+});
+
+describe("動画が届き始めたか (videoBegun)", () => {
+  const video = 600_000_000;
+  const total = video + 4_098;
+
+  test("付属のデータだけが届いたうちは、始まっていない", () => {
+    expect(videoBegun(0, total, video)).toBe(false);
+    // ヘッダも数えるので、付属のデータの合計を超える (Android の Chrome 133 で実際に止まった値)
+    expect(videoBegun(11_755, total, video)).toBe(false);
+  });
+
+  test("動画が届けば始まっている", () => {
+    expect(videoBegun(16 * 1024 * 1024, total, video)).toBe(true);
+    // 小さい動画は、全部届いたとき
+    expect(videoBegun(5_000, 5_000, 4_000)).toBe(true);
   });
 });
 
