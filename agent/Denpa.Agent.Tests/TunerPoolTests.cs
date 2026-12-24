@@ -198,12 +198,13 @@ public class TunerPoolTests
         private readonly List<FakeTuner> _opened = [];
 
         /// <param name="deaf">選局しても同期しないデバイス</param>
+        /// <param name="silent">同期しても TS がなかなか届かない (1 回の読み出しに 1 秒掛かる) デバイス</param>
         /// <param name="firstTs">最初の TS を待つ上限 (<see cref="TunerPool.FirstTsLimit"/>)。省くと本物と同じ</param>
-        public Rig(IReadOnlyList<TunerSpec> specs, TimeSpan tune, TimeSpan read, StreamFormat format = StreamFormat.Ts, byte[]? content = null, IReadOnlySet<string>? deaf = null, TimeSpan? firstTs = null, IReadOnlySet<string>? unusable = null, IReadOnlySet<string>? stalled = null)
+        public Rig(IReadOnlyList<TunerSpec> specs, TimeSpan tune, TimeSpan read, StreamFormat format = StreamFormat.Ts, byte[]? content = null, IReadOnlySet<string>? deaf = null, TimeSpan? firstTs = null, IReadOnlySet<string>? unusable = null, IReadOnlySet<string>? stalled = null, IReadOnlySet<string>? silent = null)
         {
             Pool = new TunerPool(specs, () => { }, new TuneOptions(), spec =>
             {
-                var tuner = new FakeTuner(spec.Device!, tune, read, format, content)
+                var tuner = new FakeTuner(spec.Device!, tune, silent?.Contains(spec.Device!) == true ? TimeSpan.FromSeconds(1) : read, format, content)
                 {
                     Deaf = deaf?.Contains(spec.Device!) == true,
                     Unusable = unusable?.Contains(spec.Device!) == true,
@@ -556,7 +557,7 @@ public class TunerPoolTests
     {
         var cancel = TestContext.CancellationToken;
         await Task.Yield();
-        var rig = new Rig([Spec("A", "fake:a"), Spec("B", "fake:b")], TimeSpan.Zero, TimeSpan.FromSeconds(2), firstTs: TimeSpan.FromMilliseconds(300));
+        var rig = new Rig([Spec("A", "fake:a"), Spec("B", "fake:b")], TimeSpan.Zero, TimeSpan.FromMilliseconds(1), firstTs: TimeSpan.FromMilliseconds(300), silent: new HashSet<string> { "fake:a" });
         try
         {
             var first = rig.Pool.Open("GR", "T20", 3, "scan T20");
@@ -564,13 +565,21 @@ public class TunerPoolTests
             Assert.AreEqual(1, Tunes(rig, "fake:a"));
 
             var other = rig.Pool.Open("GR", "T22", 3, "scan T22");
+            await FirstChunk(other, cancel);
             Assert.AreEqual(1, Tunes(rig, "fake:a"));
             Assert.AreEqual(1, Tunes(rig, "fake:b"));
 
+            // B が使用中なら A を使う。同期しただけで離れても、A の印は外れない
             var last = rig.Pool.Open("GR", "T23", 3, "scan T23");
             Assert.AreEqual(2, Tunes(rig, "fake:a"));
-            other.Leave();
             last.Leave();
+            other.Leave();
+
+            var next = rig.Pool.Open("GR", "T24", 3, "scan T24");
+            await FirstChunk(next, cancel);
+            Assert.AreEqual(2, Tunes(rig, "fake:a"));
+            Assert.AreEqual(2, Tunes(rig, "fake:b"));
+            next.Leave();
         }
         finally
         {

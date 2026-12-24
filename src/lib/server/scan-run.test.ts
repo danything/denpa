@@ -180,6 +180,26 @@ describe("TS を出さない受信機", () => {
   });
 });
 
+describe("TS を出さない受信機しか無いとき", () => {
+  test("並びを 1 つだけ動かして、もう一度だけ回す", async () => {
+    attempts.clear();
+    fake.tuners = [tuner(["GR"])];
+    fake.previous = [];
+    fake.open = (channel) => {
+      throw new Error(
+        channel === "T20"
+          ? "A: ロックしましたが、TS が 1 パケットも届きません (ブリッジから先で TS が止まっています)"
+          : "ロックしませんでした",
+      );
+    };
+    expect(start({ types: ["GR"] }).started).toBe(true);
+    const state = await until((state) => state.state !== "running");
+    expect(attempts.get("T20")).toBe(2);
+    expect(attempts.get("T21")).toBe(1);
+    expect(state.scanned).toBe(state.total);
+  });
+});
+
 describe("ケーブルの 4K の局 (TLV)", () => {
   test("選局できても何も来なければロックしなかったと数え、前の控えにあるチャンネルとして試し直す", async () => {
     attempts.clear();

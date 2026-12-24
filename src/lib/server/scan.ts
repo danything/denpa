@@ -1044,13 +1044,14 @@ class Scanner {
         this.onProgress({ line: `${retry.length}ch をもう一度試します` });
         const live = this.live(workers);
         const steady = live.filter((tuner) => !this.silent.has(tuner));
-        const enough = retry.every((job) =>
-          steady.some((tuner) => tuner.types.includes(job.type)),
-        );
+        // 休ませると受けられる並びが無くなる種別は、1 つだけ動かす
+        for (const { type } of retry) {
+          if (steady.some((tuner) => tuner.types.includes(type))) continue;
+          const one = live.find((tuner) => tuner.types.includes(type));
+          if (one !== undefined) steady.push(one);
+        }
         await Promise.all(
-          (enough ? steady : live).map((tuner) =>
-            this.work(tuner, retry, false),
-          ),
+          steady.map((tuner) => this.work(tuner, retry, false)),
         );
         this.dropUnusable(workers, retry, false);
       }
@@ -1208,7 +1209,7 @@ class Scanner {
         }
         const counts = first ? { scanned: 1 } : {};
         // エージェントは最初の TS が届いてから答えるので、TS を出さない受信機に当たると選局の失敗で返る (agent.md「最初の TS が 30 秒届かなければ選局を終える」)
-        if (first && String(error).includes("TS が届きませんでした")) {
+        if (first && /TS が( 1 パケットも)?届きません/.test(String(error))) {
           this.retry.push(job);
           this.silent.add(tuner);
         }
