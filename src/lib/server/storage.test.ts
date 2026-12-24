@@ -15,7 +15,8 @@ config.encodedDir = join(root, "library");
 mkdirSync(config.encodedDir);
 
 const storage = await import("./storage");
-const { libraryFile, load, markerName, reachable, readLibrary } = storage;
+const { libraryFile, load, markerName, reachable, readLibrary, readReachable } =
+  storage;
 
 const ID = "0123456789abcdef0123456789abcdef";
 const write = (value: unknown) =>
@@ -81,6 +82,32 @@ describe("繋がっているか", () => {
     writeFileSync(join(config.encodedDir, markerName(ID)), "");
     load("win32");
     expect(reachable()).toBe(false);
+  });
+
+  test("非同期で確かめても、同じ答えになる", async () => {
+    load("win32");
+    expect(await readReachable()).toBe(true);
+    write({ path: config.encodedDir, id: ID });
+    load("win32");
+    expect(await readReachable()).toBe(false);
+    writeFileSync(join(config.encodedDir, markerName(ID)), "");
+    expect(await readReachable()).toBe(true);
+    write({ path: config.encodedDir, id: ID, detach: "D:\\denpa" });
+    load("win32");
+    expect(await readReachable()).toBe(false);
+  });
+
+  test("非同期で確かめている間に保存先の切り替えが始まったら、繋がっていないとみなす", async () => {
+    write({ path: config.encodedDir, id: ID });
+    writeFileSync(join(config.encodedDir, markerName(ID)), "");
+    load("win32");
+    const answer = readReachable();
+    storage.setSwitching(true);
+    try {
+      expect(await answer).toBe(false);
+    } finally {
+      storage.setSwitching(false);
+    }
   });
 
   test("起動のときに読んだものを使い、動いている間に書き換えても次の起動まで変わらない", () => {

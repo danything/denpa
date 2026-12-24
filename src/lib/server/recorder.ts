@@ -46,7 +46,7 @@ import { duplicateAtStart } from "./rules";
 import { programs, recordings, reservations, rules, services } from "./schema";
 import { seriesParts } from "./series-heads";
 import { settings } from "./settings";
-import { reachable, StorageUnreachable } from "./storage";
+import { reachable, readReachable, StorageUnreachable } from "./storage";
 import { placeFile } from "./storage-copy";
 import { chunks } from "./stream";
 import { parseTitle } from "./title";
@@ -1295,7 +1295,6 @@ async function placeOne(recordingId: number): Promise<boolean> {
 
 /** 置くのを待っている録画を置き直す (5 分ごと。`runtime.ts`)。保存先に繋がらなければ何もしない */
 export async function placePending(): Promise<number> {
-  if (!reachable()) return 0;
   const waiting = orm()
     .select({ id: recordings.id })
     .from(recordings)
@@ -1307,6 +1306,7 @@ export async function placePending(): Promise<number> {
       ),
     )
     .all();
+  if (waiting.length === 0 || !(await readReachable())) return 0;
   let placed = 0;
   // 1 本が例外で落ちても、残りは置く
   for (const { id } of waiting) {

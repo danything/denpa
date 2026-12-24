@@ -11,7 +11,7 @@ import { userInfo } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { config } from "./config";
-import { within } from "./fsx";
+import { presence, within } from "./fsx";
 import {
   isLibraryId,
   type LibraryFile,
@@ -231,15 +231,33 @@ export function switchingResponse(pathname: string): Response | null {
  * 開けないときも、別のディスクが同じ場所に付いていて目印ファイルが無いときも偽。移さずに切り替えたあと、行を書き換え終えるまで
  * (`detach` がある間) と、起動してすぐの最後の 1 周の間 (`isSwitching`) も偽を返す。
  *
- * `library.json` が無い (選んだことが無い) denpa は真を返し、今までどおりに動く。保存先が開けるかは、使う側が今までどおり見る
+ * `library.json` が無い (選んだことが無い) denpa は真を返し、今までどおりに動く。保存先が開けるかは、使う側が今までどおり見る。
+ *
+ * **ローカルのボリュームの目印ファイルを同期で読む。** ライブを観ている間にも走る定期処理と一覧は `readReachable` を使う
  */
 export function reachable(): boolean {
+  return reachableUnread() ?? hasMarker(config.encodedDir, chosenLibrary()!.id);
+}
+
+/** `reachable` の非同期。応答が遅い保存先 (回転を止めたディスク) を待つ間、ライブを止めない (`fsx.readFileSize`) */
+export async function readReachable(): Promise<boolean> {
+  const known = reachableUnread();
+  if (known !== null) return known;
+  const found = await presence(
+    join(config.encodedDir, markerName(chosenLibrary()!.id)),
+  );
+  // 待っている間に、最後の 1 周が始まったり `library.json` が消えたりしたら、そちらに合わせる
+  return reachableUnread() ?? found === "here";
+}
+
+/** 保存先を読まずに決まるなら、繋がっているか。目印ファイルを見ないと決まらなければ null */
+function reachableUnread(): boolean | null {
   if (switching) return false;
   const library = chosenLibrary();
   if (library === null) return true;
   if (library.detach !== undefined) return false;
   if (isUnc(config.encodedDir)) return probed === true;
-  return hasMarker(config.encodedDir, library.id);
+  return null;
 }
 
 /**

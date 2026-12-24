@@ -40,7 +40,12 @@ import {
   recordings,
   reservations,
 } from "./schema";
-import { chosenLibrary, reachable, unreachableReason } from "./storage";
+import {
+  chosenLibrary,
+  reachable,
+  readReachable,
+  unreachableReason,
+} from "./storage";
 
 // nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の接尾辞をエスケープして作る
 const SIDECAR_ORPHAN = new RegExp(
@@ -244,7 +249,7 @@ function begin(): Promise<Reconciled> {
  *
  * **保存先を選んでいる (`library.json` がある) ときは、さらに 2 つを守る。**
  *
- * - 保存先に繋がらない回 (`storage.reachable` が偽) は、何もしない。行を戻すのも付属ファイルと空のフォルダを片付けるのも飛ばす。
+ * - 保存先に繋がらない回 (`storage.readReachable` が偽) は、何もしない。行を戻すのも付属ファイルと空のフォルダを片付けるのも飛ばす。
  *   別のディスクが同じ場所に付いていると、そのディスクのファイルを消してしまうため (`skipped`)
  * - 見つからない録画を `deleteRecordingFiles` に回さず、行だけを直す (`retireMissing`)。HDD を丸ごと写した古い写しが同じ場所に付いて
  *   繋がっていると判定されても、`RAW_DIR` に残した元の TS を消さないため。元の TS を残した録画は列を空にして残す (`emptied`)
@@ -252,7 +257,7 @@ function begin(): Promise<Reconciled> {
 async function reconcileOnce(): Promise<Reconciled> {
   const library = chosenLibrary();
   // 選んでいない denpa でも、最後の 1 周の間 (`storage.isSwitching`) は偽になる
-  if (!reachable()) {
+  if (!(await readReachable())) {
     console.warn(
       `[files] 保存先 (${config.encodedDir}) に繋がらないため、照合しません`,
     );
@@ -297,7 +302,8 @@ async function reconcileOnce(): Promise<Reconciled> {
     // 確かめている途中で保存先が外れると、そこから先が全部「消えた」に見える。在ったものがまだ在るかを見て分ける
     const last = found.at(-1)?.[0];
     unreachable =
-      !reachable() || (last !== undefined && (await presence(last)) !== "here");
+      !(await readReachable()) ||
+      (last !== undefined && (await presence(last)) !== "here");
     if (unreachable)
       console.warn(
         `[files] 照合の途中で保存先 (${config.encodedDir}) のファイルが見えなくなりました。この回は削除済みにしません`,

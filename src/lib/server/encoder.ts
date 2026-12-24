@@ -3347,12 +3347,14 @@ function recordMemory(): number {
  * - GPU を確かめる前は決めずに取り出す (`runJob` が確かめ終わるのを待ち、デバイスの空きを待って選ぶ)
  */
 export function pump(): void {
+  forgetUhd();
+  // 始められるジョブが無ければ、保存先を読まない。5 秒ごとに呼ばれるので、応答の遅い保存先を同期で読むとライブまで止まる
+  if (!slots.free() || nextQueuedJob() === undefined) return;
   /*
    * **保存先に繋がらない間は、どのジョブも始めない** (`storage.reachable`)。待ち行列で待たせ、繋がったら次の周期で始める。
    * 置く先が無いままエンコードしても置けず、最後の 1 周 (`storage-move.finalPass`) の間に始めると前の保存先に書くため
    */
   if (!reachable()) return;
-  forgetUhd();
   const skipped: number[] = [];
   // この回で方式を選べなかった 1080p (`false`) と 4K (`true`)。ジョブを始めても空きは増えないので、選び直さない
   const noWay = new Set<boolean>();

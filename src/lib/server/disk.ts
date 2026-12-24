@@ -8,7 +8,7 @@ import { config } from "./config";
 import { orm } from "./db";
 import { readFileSize } from "./fsx";
 import { activeEncodeJobId, recordings } from "./schema";
-import { reachable } from "./storage";
+import { readReachable } from "./storage";
 import { notify } from "./webhook";
 
 /**
@@ -47,11 +47,11 @@ async function readFreeBytes(dir: string): Promise<number | null> {
 
 /**
  * 監視する置き場。元の TS の作業領域とエンコード済みの保存先。
- * **選んだ保存先に繋がらない間は、元の TS の置き場だけを見る** (`storage.reachable`)。同じ場所に付いた別のディスクや、
+ * **選んだ保存先に繋がらない間は、元の TS の置き場だけを見る** (`storage.readReachable`)。同じ場所に付いた別のディスクや、
  * Mac で外れた HDD の名前の残った起動ディスクの空きを、保存先の空きとして出さないため
  */
-function watched(): string[] {
-  if (!reachable()) return [config.rawDir];
+async function watched(): Promise<string[]> {
+  if (!(await readReachable())) return [config.rawDir];
   // 同じパスを指していることもあるので重複はまとめる
   return [...new Set([config.rawDir, config.encodedDir])];
 }
@@ -59,7 +59,7 @@ function watched(): string[] {
 export async function checkDisk(): Promise<void> {
   if (config.diskLowThreshold <= 0) return;
 
-  for (const dir of watched()) {
+  for (const dir of await watched()) {
     const free = await readFreeBytes(dir);
     if (free === null) continue;
 
@@ -117,9 +117,9 @@ let cached: { at: number; value: Promise<Capacity | null> } | null = null;
 
 /** 量り直す (`capacity`)。テストは覚えておいた値を使わずにこちらを呼ぶ */
 export async function measure(): Promise<Capacity | null> {
-  const frees = (await Promise.all(watched().map(readFreeBytes))).filter(
-    (free) => free !== null,
-  );
+  const frees = (
+    await Promise.all((await watched()).map(readFreeBytes))
+  ).filter((free) => free !== null);
   if (frees.length === 0) return null;
   const free = Math.min(...frees);
 
