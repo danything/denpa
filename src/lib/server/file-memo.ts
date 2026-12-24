@@ -1,4 +1,4 @@
-import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 
 import { keepNewest } from "./expiring";
 
@@ -45,8 +45,8 @@ export function fileMemo<T>(limit: number): FileMemo<T> {
     async get(path, make) {
       let key: string;
       try {
-        const stat = statSync(path);
-        key = `${stat.size}:${stat.mtimeMs}`;
+        const { size, mtimeMs } = await stat(path);
+        key = `${size}:${mtimeMs}`;
       } catch {
         return make();
       }

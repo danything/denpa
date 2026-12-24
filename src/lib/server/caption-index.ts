@@ -1,5 +1,3 @@
-import { existsSync } from "node:fs";
-
 import type { CaptionPages } from "@danything/arib/caption-text";
 import {
   and,
@@ -19,6 +17,7 @@ import type { Recording } from "#lib/types.js";
 
 import { captionGrams, captionKey } from "./caption-key";
 import { now, orm } from "./db";
+import { presence } from "./fsx";
 import { tsHeadOf } from "./recording";
 import { captionSource, extractCaptions } from "./recording-captions";
 import {
@@ -427,7 +426,7 @@ export async function indexRecording(
   snapshot: Snapshot = captionSnapshot(recording),
 ): Promise<void> {
   const expected = expectedFile(recording);
-  if (expected === null || !existsSync(expected)) {
+  if (expected === null || (await presence(expected)) !== "here") {
     writeCaptionIndex(snapshot, {
       state: "waiting",
       error: "置き場にファイルがありません",

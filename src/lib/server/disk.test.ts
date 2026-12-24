@@ -29,44 +29,44 @@ const storage = await import("./storage");
 /** その時点の空きより大きい閾値 = 必ず「残りわずか」になる */
 const HUGE = Number.MAX_SAFE_INTEGER;
 
-test("下回ったら鳴らし、戻るまで鳴らし直さない", () => {
+test("下回ったら鳴らし、戻るまで鳴らし直さない", async () => {
   posted.length = 0;
 
   // 下回る → 1 回鳴る
   config.diskLowThreshold = HUGE;
-  checkDisk();
+  await checkDisk();
   expect(posted.filter((p) => p.event === "disk.low")).toHaveLength(1);
 
   // まだ下回ったまま → 鳴らし直さない
-  checkDisk();
-  checkDisk();
+  await checkDisk();
+  await checkDisk();
   expect(posted.filter((p) => p.event === "disk.low")).toHaveLength(1);
 
   // 閾値より上へ戻す → 覚えを消すだけ (復帰は鳴らさない)
   config.diskLowThreshold = 1;
-  checkDisk();
+  await checkDisk();
   expect(posted.filter((p) => p.event === "disk.low")).toHaveLength(1);
 
   // 再び下回る → もう一度鳴る
   config.diskLowThreshold = HUGE;
-  checkDisk();
+  await checkDisk();
   expect(posted.filter((p) => p.event === "disk.low")).toHaveLength(2);
 });
 
-test("選んだ保存先に繋がらない間は、元の TS の置き場だけを見る", () => {
+test("選んだ保存先に繋がらない間は、元の TS の置き場だけを見る", async () => {
   const encoded = join(dir, "library");
   mkdirSync(encoded, { recursive: true });
   config.encodedDir = encoded;
   // 前のテストで覚えた「残りわずか」を戻す
   config.diskLowThreshold = 1;
-  checkDisk();
+  await checkDisk();
   // 目印ファイルを置かずに選ぶ = 繋がらない
   storage.saveFile({ path: encoded, id: "0123456789abcdef0123456789abcdef" });
   storage.load("win32");
   try {
     posted.length = 0;
     config.diskLowThreshold = HUGE;
-    checkDisk();
+    await checkDisk();
     const low = posted.filter((p) => p.event === "disk.low");
     expect(low).toHaveLength(1);
     expect(low[0]!.text).toContain(`${dir} (`);
@@ -75,13 +75,13 @@ test("選んだ保存先に繋がらない間は、元の TS の置き場だけ�
     storage.load("win32");
     config.encodedDir = dir;
     config.diskLowThreshold = 1;
-    checkDisk();
+    await checkDisk();
   }
 });
-test("0 のときは確かめない", () => {
+test("0 のときは確かめない", async () => {
   posted.length = 0;
   config.diskLowThreshold = 0;
-  checkDisk();
+  await checkDisk();
   expect(posted).toHaveLength(0);
 });
 
@@ -110,18 +110,18 @@ describe("空きと残り時間", () => {
     ...extra,
   });
 
-  test("本数が足りなければ空きだけ", () => {
+  test("本数が足りなければ空きだけ", async () => {
     orm().delete(recordings).run();
     orm()
       .insert(recordings)
       .values([row(1), row(2)])
       .run();
-    const room = capacity();
+    const room = await capacity();
     expect(room?.free).toBeGreaterThan(0);
     expect(room?.hours).toBeNull();
   });
 
-  test("1 時間あたりの量で空きを割る。残した元の TS も数え、消したものと短いものは数えない", () => {
+  test("1 時間あたりの量で空きを割る。残した元の TS も数え、消したものと短いものは数えない", async () => {
     orm().delete(recordings).run();
     // 1 本は元の TS も残している (エンコードしたものと元の TS 3KB で、足して 1GB)
     const raw = join(dir, "kept.ts");
@@ -136,7 +136,7 @@ describe("空きと残り時間", () => {
         row(5, { duration_ms: 60_000, ts_size: 100 * GB }),
       ])
       .run();
-    const room = capacity()!;
+    const room = (await capacity())!;
     // 3 時間で 3GB (元の TS のぶんは ts_size から引いてあるので、足して 3GB ちょうど)
     expect(room.hours).toBeCloseTo(room.free / GB, 5);
   });

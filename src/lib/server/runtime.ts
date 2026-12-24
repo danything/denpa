@@ -292,7 +292,7 @@ export function start(): void {
      */
     await watchStorage();
     await storageTick();
-    reconcile();
+    await reconcile();
     await placePending();
   });
 

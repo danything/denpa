@@ -487,11 +487,11 @@ describe("エンコード", () => {
     expect(scratchBase(inside)).toBe(inside);
   });
 
-  test("落ちたジョブの作業ファイルは置き場の片付けが消す。元の TS には触らない", () => {
+  test("落ちたジョブの作業ファイルは置き場の片付けが消す。元の TS には触らない", async () => {
     const source = place(join(importDir, "a.m2ts"), tsBytes());
     const chapters = `${scratchBase(source)}.99.chapters.txt`;
     place(chapters, "");
-    reconcile();
+    await reconcile();
     expect(existsSync(chapters)).toBe(false);
     expect(existsSync(source)).toBe(true);
   });

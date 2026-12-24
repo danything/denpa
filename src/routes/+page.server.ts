@@ -38,7 +38,7 @@ import {
 import { listedServices, serviceCounts } from "#lib/server/epg.js";
 import { emit } from "#lib/server/events.js";
 import { reconcile, removeRecording } from "#lib/server/files.js";
-import { fileSize } from "#lib/server/fsx.js";
+import { mapFiles, readFileSize } from "#lib/server/fsx.js";
 import { watchProgress } from "#lib/server/playback.js";
 import { recordingFromForm } from "#lib/server/recording.js";
 import { cancelReservation, restore } from "#lib/server/reservations.js";
@@ -188,7 +188,7 @@ interface ReservationRow extends Omit<Reservation, "state"> {
  *
  * **番組名で探すのはここではない** (全体の検索 `/search?q=`)。ホームは絞り込みのボタンだけで絞る
  */
-export const load = (({ url, cookies }) => {
+export const load = (async ({ url, cookies }) => {
   const showFinished = url.searchParams.get("all") === "1";
   const showDeleted = url.searchParams.get("deleted") === "1";
 
@@ -271,7 +271,7 @@ export const load = (({ url, cookies }) => {
   // エンコードは録画の行の状態として出す。別のカードにすると、増えるたびに一覧が下へずれる
   const res = alias(reservationTable, "res");
   const j = alias(encodeJobs, "j");
-  const recordings: RecordingRow[] = orm()
+  const recorded = orm()
     .select({
       ...getTableColumns(recordingTable),
       // 失敗の理由は詳細で見せる。一覧には「失敗」とだけ出す
@@ -310,21 +310,23 @@ export const load = (({ url, cookies }) => {
      */
     .orderBy(desc(recordingTable.start_at))
     .limit(300)
-    .all()
-    .map((row) => ({
+    .all();
+  const sizeOf = async (path: string | null) =>
+    path === null ? null : readFileSize(path);
+  const recordings: RecordingRow[] = await mapFiles(recorded, async (row) => {
+    // 実ファイルを見る。外から消されていることがあるため (files.reconcile)。出すときの決まりは RecordingRow
+    const raw = await sizeOf(row.ts_path);
+    return {
       ...row,
-      // 実ファイルを見る。外から消されていることがあるため (files.reconcile)。出すときの決まりは RecordingRow
-      raw_size:
-        row.library_path === null || row.ts_path === null
-          ? null
-          : fileSize(row.ts_path),
-      ts_found: row.ts_path !== null && existsSync(row.ts_path),
-      hevc_size: row.hevc_path === null ? null : fileSize(row.hevc_path),
-      alt_size: row.alt_path === null ? null : fileSize(row.alt_path),
+      raw_size: row.library_path === null ? null : raw,
+      ts_found: raw !== null,
+      hevc_size: await sizeOf(row.hevc_path),
+      alt_size: await sizeOf(row.alt_path),
       job_canceling: row.job_id !== null && isCanceling(row.job_id),
-      progress: watchProgress(row),
+      progress: await watchProgress(row),
       ...grouping(row.name),
-    }));
+    };
+  });
 
   /*
    * 録り逃し。**録れたものに混ぜて出す** (画面側で放送日順に差し込む)。
@@ -363,7 +365,7 @@ export const load = (({ url, cookies }) => {
     // 予約はシリーズ名を持たないので、番組名から切り出す (録るときと同じ)
     .map((row) => ({ ...row, ...grouping(row.name) }));
 
-  const room = capacity();
+  const room = await capacity();
 
   return {
     /** 局が無いときに上に出す案内 (`#lib/channel-notice.ts`。出すのは `Shell.svelte`) */
@@ -492,9 +494,9 @@ export const actions = {
     return { success: true };
   },
 
-  reconcile: () => {
+  reconcile: async () => {
     // 「ファイルと照合」ボタン。外から消した分をすぐ一覧に反映したいとき用
-    const result = reconcile();
+    const result = await reconcile();
     // 何も変わらなくても知らせる。押した本人以外の画面も再読み込みさせ、同じものを見ている端末どうしで食い違わないようにする
     emit("recordings");
     return { success: true, reconcile: result };

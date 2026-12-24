@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, rmdirSync, statSync, unlinkSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import { config } from "./config";
@@ -36,6 +37,54 @@ export function fileSize(path: string): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * `fileSize` の非同期。**定期処理と一覧など、ライブを観ている間にも走る所では、保存先をこちらで読む。**
+ * 保存先が NAS や回転を止めたディスクだと応答に数秒かかることがあり、同期で読むとその間 bun のイベントループが止まって、
+ * 関係のないライブの配信と `/api/health` まで止まる
+ */
+export async function readFileSize(path: string): Promise<number | null> {
+  try {
+    const found = await stat(path);
+    return found.isFile() ? found.size : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 在るか。`gone` は無いと分かったとき、`unknown` は読めなかったとき (応答の時間切れ・権限など) */
+export type Presence = "here" | "gone" | "unknown";
+
+/** `path` が在るかを非同期で確かめる */
+export async function presence(path: string): Promise<Presence> {
+  try {
+    await stat(path);
+    return "here";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "gone" : "unknown";
+  }
+}
+
+/** 一度に確かめるファイルの数 (`mapFiles`)。応答の遅い保存先で、bun が使うスレッドを一覧だけで埋めないため */
+const AT_ONCE = 4;
+
+/** ファイルを確かめながら変換する。一度に動かすのは `AT_ONCE` 件まで。並びは元のまま */
+export async function mapFiles<T, R>(
+  items: readonly T[],
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const at = next++;
+      out[at] = await fn(items[at]!);
+    }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, lane));
+  return out;
 }
 
 /** `path` が `root` そのものか、その下か。名前の先頭が同じだけの隣のフォルダ (`/media/raw2`) は外 */

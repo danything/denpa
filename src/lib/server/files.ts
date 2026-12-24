@@ -1,11 +1,6 @@
-import {
-  type Dirent,
-  existsSync,
-  readdirSync,
-  rmdirSync,
-  statSync,
-} from "node:fs";
-import { basename, join } from "node:path";
+import { type Dirent, existsSync, rmdirSync } from "node:fs";
+import { readdir, stat } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 import {
   and,
@@ -30,7 +25,7 @@ import { dropCaptionIndex, pruneCaptionIndex } from "./caption-index";
 import { config } from "./config";
 import { affected, now, orm } from "./db";
 import { emit } from "./events";
-import { pruneEmptyDirs, removeIfExists } from "./fsx";
+import { type Presence, presence, pruneEmptyDirs, removeIfExists } from "./fsx";
 import { encodedCandidates, encodedPaths, libraryCandidates } from "./library";
 import { measureDir } from "./measure-material";
 import { removeSidecars, SIDECAR_SUFFIXES } from "./metadata";
@@ -185,8 +180,53 @@ export function usedByOther(path: string, recordingId: number): boolean {
   );
 }
 
+/** 照合の結果 (`reconcile`) */
+interface Reconciled {
+  checked: number;
+  removed: number;
+  emptied: number;
+  restored: number;
+  unreachable: boolean;
+  skipped: boolean;
+  swept: number;
+  strays: number;
+  pruned: number;
+}
+
+/** 走っている照合と、その次に待っている照合 (`reconcile`) */
+let running: Promise<Reconciled> | null = null;
+let waiting: Promise<Reconciled> | null = null;
+
+/**
+ * 保存先の実体と DB を突き合わせる (`reconcileOnce`)。**重ねて走らせない。** 走っている間に呼ばれたら、
+ * 終わってからもう 1 回走らせて、その結果を返す (押す直前に消したファイルを、走っている回はもう見終えているかもしれないため)。
+ * 待つのは 1 回だけで、待っている間の呼び出しは同じ結果を受け取る
+ */
+export function reconcile(): Promise<Reconciled> {
+  if (waiting !== null) return waiting;
+  if (running === null) return begin();
+  waiting = running
+    .catch(() => {})
+    .then(() => {
+      waiting = null;
+      return begin();
+    });
+  return waiting;
+}
+
+function begin(): Promise<Reconciled> {
+  running = reconcileOnce().finally(() => {
+    running = null;
+  });
+  return running;
+}
+
 /**
  * 保存先の実体と DB を突き合わせる。**両方向を見る。**
+ *
+ * **保存先は非同期で読む。** 5 分ごとに走るので、応答の遅い保存先 (NAS・回転を止めたディスク) を同期で読むと、
+ * そのたびにライブまで止まる (`fsx.readFileSize`)。待っている間にエンコード・削除・置き直しが進むので、
+ * **行とファイルに手を付ける直前に、ファイルが無いことと行が変わっていないことを確かめ直し、そこからは await を挟まない**
  *
  * - **行はあるが実体が無い。** ファイルマネージャなど外から録画を消すと、DB には
  *   実体の無い行だけが残る。削除済みに倒して一覧から外す
@@ -209,17 +249,7 @@ export function usedByOther(path: string, recordingId: number): boolean {
  * - 見つからない録画を `deleteRecordingFiles` に回さず、行だけを直す (`retireMissing`)。HDD を丸ごと写した古い写しが同じ場所に付いて
  *   繋がっていると判定されても、`RAW_DIR` に残した元の TS を消さないため。元の TS を残した録画は列を空にして残す (`emptied`)
  */
-export function reconcile(): {
-  checked: number;
-  removed: number;
-  emptied: number;
-  restored: number;
-  unreachable: boolean;
-  skipped: boolean;
-  swept: number;
-  strays: number;
-  pruned: number;
-} {
+async function reconcileOnce(): Promise<Reconciled> {
   const library = chosenLibrary();
   // 選んでいない denpa でも、最後の 1 周の間 (`storage.isSwitching`) は偽になる
   if (!reachable()) {
@@ -238,7 +268,7 @@ export function reconcile(): {
       pruned: 0,
     };
   }
-  const restored = restoreFound();
+  const restored = await restoreFound();
   const placed = orm()
     .select()
     .from(recordings)
@@ -246,23 +276,54 @@ export function reconcile(): {
       and(isNotNull(recordings.library_path), isNull(recordings.deleted_at)),
     )
     .all();
-  const unreachable =
+  /** 行にあるファイルが在るか。1 つずつ確かめる (応答の遅い保存先で、bun が使うスレッドを埋めないため) */
+  const seen = new Map<string, Presence>();
+  for (const path of placed.flatMap(encodedPaths))
+    seen.set(path, await presence(path));
+  const gone = (path: string) => seen.get(path) === "gone";
+  const missing = placed.filter((recording) =>
+    encodedPaths(recording).some(gone),
+  );
+  const found = [...seen].filter(([, state]) => state === "here");
+  let unreachable =
     placed.length > 0 &&
-    (!existsSync(config.encodedDir) ||
-      (placed.length > 1 &&
-        !placed.some((recording) =>
-          encodedPaths(recording).some((path) => existsSync(path)),
-        )));
+    ((await presence(config.encodedDir)) !== "here" ||
+      (placed.length > 1 && found.length === 0));
   if (unreachable)
     console.warn(
       `[files] 保存先 (${config.encodedDir}) に録画が 1 本も見つかりません。保存先に繋がっていないとみて、削除済みにしません`,
     );
+  else if (missing.length > 0) {
+    // 確かめている途中で保存先が外れると、そこから先が全部「消えた」に見える。在ったものがまだ在るかを見て分ける
+    const last = found.at(-1)?.[0];
+    unreachable =
+      !reachable() || (last !== undefined && (await presence(last)) !== "here");
+    if (unreachable)
+      console.warn(
+        `[files] 照合の途中で保存先 (${config.encodedDir}) のファイルが見えなくなりました。この回は削除済みにしません`,
+      );
+  }
 
   let removed = 0;
   let emptied = 0;
   /** 行を書き換えたか。開いている画面に知らせる (定期チェックでも、押したときでも) */
   let changed = restored > 0;
-  for (const recording of unreachable ? [] : placed) {
+  for (const before of unreachable ? [] : missing) {
+    // 確かめてからここまでの間に、同じ名前で置き直されたかもしれない
+    for (const path of encodedPaths(before).filter(gone))
+      seen.set(path, await presence(path));
+    // 行も読み直し、変わっていれば (エンコードし終えた・消した) 次の回に任せる。ここから先は await を挟まない
+    const recording = orm()
+      .select()
+      .from(recordings)
+      .where(eq(recordings.id, before.id))
+      .get();
+    if (
+      recording === undefined ||
+      recording.updated_at !== before.updated_at ||
+      recording.deleted_at !== null
+    )
+      continue;
     // 主でないもの (H.265・H.264) だけが外から消えたら、その控えだけ外す。主は無事なので録画は残る
     let hevc = recording.hevc_path;
     let alt = recording.alt_path;
@@ -270,7 +331,7 @@ export function reconcile(): {
       ["hevc_path", hevc],
       ["alt_path", alt],
     ] as const) {
-      if (path === null || existsSync(path)) continue;
+      if (path === null || !gone(path)) continue;
       orm()
         .update(recordings)
         .set({ [column]: null, updated_at: now() })
@@ -284,7 +345,7 @@ export function reconcile(): {
         `[files] 控えが保存先から消えていたので外しました: ${recording.name}`,
       );
     }
-    if (existsSync(recording.library_path!)) continue;
+    if (!gone(recording.library_path!)) continue;
     /*
      * **主が外から消えても、もう一方が残っていれば繰り上げる** (H.265 が先、無ければ H.264。小さいほうを主にする
      * 順と同じ)。いくつものコーデックでエンコードした録画で、外から AV1 のほうだけ消されたときに録画ごと
@@ -323,7 +384,7 @@ export function reconcile(): {
 
   if (changed) emit("recordings");
 
-  const left = sweepLeftovers();
+  const left = await sweepLeftovers();
   return {
     checked: placed.length,
     removed,
@@ -348,7 +409,7 @@ const MISSING = "保存先から消えていました";
  * 引き継いだ録画 (EPGStation・EDCB の名前のまま置いたもの) は名前が違うので戻らない。
  * 元の TS の置き場 (`ts_path`) と切り抜きの行き先は、削除済みにしたときに外したので戻らない
  */
-function restoreFound(): number {
+async function restoreFound(): Promise<number> {
   const rows = orm()
     .select()
     .from(recordings)
@@ -362,16 +423,24 @@ function restoreFound(): number {
     .all();
   let restored = 0;
   for (const row of rows) {
-    const find = (paths: string[]) =>
-      paths.find((path) => existsSync(path) && !usedByOther(path, row.id)) ??
-      null;
-    const encoded = HW_CODECS.map((codec) => ({
+    const names = HW_CODECS.map((codec) => ({
       codec,
-      path: find(encodedCandidates(row, codec)),
-    })).filter((found) => found.path !== null);
-    const primary =
-      encoded[0]?.path ??
-      find([".m2ts", ".mmts"].flatMap((ext) => libraryCandidates(row, ext)));
+      paths: encodedCandidates(row, codec),
+    }));
+    const plain = [".m2ts", ".mmts"].flatMap((ext) =>
+      libraryCandidates(row, ext),
+    );
+    const here = new Set<string>();
+    for (const path of [...names.flatMap(({ paths }) => paths), ...plain])
+      if ((await presence(path)) === "here") here.add(path);
+    // ほかの録画が使っているかは、ファイルを確かめ終えてから見る。ここから先は await を挟まない
+    const find = (paths: string[]) =>
+      paths.find((path) => here.has(path) && !usedByOther(path, row.id)) ??
+      null;
+    const encoded = names
+      .map(({ codec, paths }) => ({ codec, path: find(paths) }))
+      .filter((found) => found.path !== null);
+    const primary = encoded[0]?.path ?? find(plain);
     if (primary === null) continue;
     const secondary = (codec: HwCodec) =>
       encoded.find((found) => found.codec === codec && found.path !== primary)
@@ -435,9 +504,9 @@ const WORKING = new RegExp(
 const SETTLE = 60 * 60_000;
 
 /** まだ書いている最中かもしれないもの。**読めないものも触らない** */
-function settling(path: string, at: number): boolean {
+async function settling(path: string, at: number): Promise<boolean> {
   try {
-    return at - statSync(path).mtimeMs < SETTLE;
+    return at - (await stat(path)).mtimeMs < SETTLE;
   } catch {
     return true;
   }
@@ -453,7 +522,15 @@ function settling(path: string, at: number): boolean {
  *
  * 元の TS を残さない設定だと、TS が消えたあともサイドカーだけが残り、録るたびに積もる。
  */
-function sweepLeftovers(): { swept: number; strays: number; pruned: number } {
+async function sweepLeftovers(): Promise<{
+  swept: number;
+  strays: number;
+  pruned: number;
+}> {
+  const at = now();
+  const raw = await walk(config.rawDir, measureDir());
+  const library = await walk(config.encodedDir, measureDir());
+  // 行は、ファイルを集め終えてから読む (集めている間に置かれた録画を「実体だけ」に数えないため)
   const known = new Set(
     orm()
       .select({
@@ -470,32 +547,26 @@ function sweepLeftovers(): { swept: number; strays: number; pruned: number } {
       ]),
   );
 
-  /** 走っているエンコードのジョブ。その作業ファイルには触らない (`orphan`) */
-  const running = new Set(
-    orm()
-      .select({ id: encodeJobs.id })
-      .from(encodeJobs)
-      .where(eq(encodeJobs.state, "running"))
-      .all()
-      .map((row) => row.id),
-  );
-
-  const at = now();
   let swept = 0;
   let strays = 0;
-  for (const root of [config.rawDir, config.encodedDir]) {
-    // エンコーダを測る素材 (`RAW_DIR/.measure`) は録画ではない。DB に無い動画に数えず、切り出している途中のものも消さない
-    const { files } = walk(root, measureDir());
+  // エンコーダを測る素材 (`RAW_DIR/.measure`) は録画ではない。DB に無い動画に数えず、切り出している途中のものも消さない (`measureDir`)
+  for (const { files } of [raw, library]) {
     const videos = new Set(files.filter((path) => VIDEO.test(path)));
     for (const path of videos) {
       // 動画は消さない。手で置いたものかもしれないので、数えるだけ。
       // エンコードの途中で作る復号した TS (`<入力>.decoded.m2ts`) と、4K の録画を詰め替えた MP4 (`<入力>.remux.mp4`) を数に入れないよう、書きたては飛ばす
-      if (!known.has(path) && !settling(path, at)) strays++;
+      if (!known.has(path) && !(await settling(path, at))) strays++;
     }
     for (const path of files) {
       if (videos.has(path)) continue;
-      if (!orphan(path, videos, running)) continue;
-      if (settling(path, at)) continue;
+      const owner = ownerOf(path);
+      if (owner === null) continue;
+      if (Array.isArray(owner) && owner.some((video) => videos.has(video)))
+        continue;
+      if (await settling(path, at)) continue;
+      // 集めてからここまでの間に、動画が置かれたか、ジョブが走り始めたかもしれない。消す直前に確かめ直す
+      if (Array.isArray(owner) ? !(await allGone(owner)) : isRunning(owner))
+        continue;
       removeIfExists(path);
       pruneEmptyDirs(path);
       swept++;
@@ -508,19 +579,33 @@ function sweepLeftovers(): { swept: number; strays: number; pruned: number } {
    * 上の掃除は、ファイルを消したフォルダしか消さない。ファイルの無い
    * フォルダは `walk` のファイルの一覧に出ないので、**ずっと残る**。
    *
-   * 深いものから試す。親は子が消えてはじめて空になる。**空でなければ
-   * `rmdir` が失敗する**ので、中身の確認はしない。作りたては飛ばす
-   * (エンコードがこれからファイルを置くところかもしれない)。
+   * 深いものから試す。親は子が消えてはじめて空になる。ファイルか作りたてのフォルダが下にあるものは、
+   * 消せないので試さない。集めたあとにファイルが置かれていれば `rmdir` が失敗する。
+   * 作りたては飛ばす (エンコードがこれからファイルを置くところかもしれない)。
    *
    * **古さは消す前にまとめて見る。** 子を `rmdir` すると親の mtime が
    * いまになるので、消しながら見ると**自分の掃除で親が作りたてに見えて**
    * シリーズのフォルダだけ残る
    */
-  const dirs = walk(config.encodedDir)
-    .dirs.filter((dir) => !settling(dir, at))
-    .sort((a, b) => b.length - a.length);
+  const rest = await walk(config.encodedDir);
+  /** 下に残すものがあるフォルダ */
+  const occupied = new Set<string>();
+  const keep = (path: string) => {
+    let dir = dirname(path);
+    while (!occupied.has(dir) && dir !== dirname(dir)) {
+      occupied.add(dir);
+      dir = dirname(dir);
+    }
+  };
+  for (const file of rest.files) keep(file);
+  const empty: string[] = [];
+  for (const dir of rest.dirs.sort((a, b) => b.length - a.length)) {
+    if (occupied.has(dir)) continue;
+    if (await settling(dir, at)) keep(dir);
+    else empty.push(dir);
+  }
   let pruned = 0;
-  for (const dir of dirs) {
+  for (const dir of empty) {
     try {
       rmdirSync(dir);
       pruned++;
@@ -536,42 +621,54 @@ function sweepLeftovers(): { swept: number; strays: number; pruned: number } {
 }
 
 /**
- * サイドカーで、かつ元の動画が 1 つも無いか。
+ * サイドカーの持ち主。元の動画の名前の候補 (**1 つも無ければ片付ける**) か、エンコードのジョブの番号
+ * (**走っていなければ片付ける**)。サイドカーでなければ null。
  *
  * **エンコードの作業ファイルは、動画があっても、そのジョブが走っていなければ片付ける** (`WORKING`)。
  * 再エンコードやチャプターの書き直しで落ちたものは、置き換える前の動画が同じ名前で残っているので、
  * 動画の有る無しだけで見ると片付けから外れていた。走っているジョブのものは、書き終えて別のコーデックを
  * エンコードしている間 (更新時刻が古くなる) も残す
  */
-function orphan(
-  path: string,
-  videos: Set<string>,
-  running: Set<number>,
-): boolean {
+function ownerOf(path: string): string[] | number | null {
   // 引き継ぎの書きかけは次の実行で続きから取るので触らない。片付けは引き継ぎがする (`migrate.sweepTemporaries`)
-  if (MIGRATING.test(basename(path))) return false;
+  if (MIGRATING.test(basename(path))) return null;
   const working = WORKING.exec(path);
-  if (working?.[1] !== undefined) return !running.has(Number(working[1]));
+  if (working?.[1] !== undefined) return Number(working[1]);
   const trailing = TRAILING.exec(path);
-  if (trailing?.[1] !== undefined) return !videos.has(trailing[1]);
+  if (trailing?.[1] !== undefined) return [trailing[1]];
   // サムネイル・データ放送・字幕。動画の拡張子を取り替えた名前 (metadata.ts の SIDECAR_SUFFIXES)
   const base = SIDECAR_ORPHAN.exec(path);
-  if (base === null) return false;
+  if (base === null) return null;
   // どの入れ物で置いたかまでは名前から分からないので、当てはまるものを全部見る
-  return !VIDEO_EXTENSIONS.some((extension) =>
-    videos.has(`${base[1]}.${extension}`),
+  return VIDEO_EXTENSIONS.map((extension) => `${base[1]}.${extension}`);
+}
+
+/** どれも無いか。読めなかったものがあれば、在るかもしれないので偽 */
+async function allGone(paths: string[]): Promise<boolean> {
+  for (const path of paths) if ((await presence(path)) !== "gone") return false;
+  return true;
+}
+
+/** そのエンコードのジョブが走っているか */
+function isRunning(id: number): boolean {
+  return (
+    orm()
+      .select({ id: encodeJobs.id })
+      .from(encodeJobs)
+      .where(and(eq(encodeJobs.id, id), eq(encodeJobs.state, "running")))
+      .get() !== undefined
   );
 }
 
 /** 置き場の下を全部集める (ファイルとフォルダを分けて)。置き場がまだ無ければ空。`skip` のフォルダは読まない */
-function walk(
+async function walk(
   dir: string,
   skip: string | null = null,
   out = { files: [] as string[], dirs: [] as string[] },
-): { files: string[]; dirs: string[] } {
+): Promise<{ files: string[]; dirs: string[] }> {
   let entries: Dirent[];
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
+    entries = await readdir(dir, { withFileTypes: true });
   } catch {
     return out;
   }
@@ -580,7 +677,7 @@ function walk(
     if (entry.isDirectory()) {
       if (path === skip) continue;
       out.dirs.push(path);
-      walk(path, skip, out);
+      await walk(path, skip, out);
     } else out.files.push(path);
   }
   return out;
