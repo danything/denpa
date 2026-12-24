@@ -35,7 +35,7 @@ denpa は、**自分の B-CAS カードで、自分の世帯の中で、私的�
 - カードを書き換えない
 
 端末 (ブラウザ) は外のサービスに繋ぎません。実況のコメント (設定でオンにしたとき) も、denpa のサーバが Doa の denpa-hub とニコニコから受けて渡します。hub とニコニコには、どの局をいつ観ているかが届きます ([docs/architecture.md](docs/architecture.md#実況のコメント-denpa-hub))。
-ライブでは実況に書き込めます (ニコニコと連携している世帯では公式のニコニコ実況へ、ほかは denpa-hub へ。hub が NX-Jikkyo にも書きます)。書いたものは公開され、消せません ([docs/watch.md](docs/watch.md#実況に書き込む))。
+ライブでは実況に書き込めます (ニコニコと連携している世帯では公式のニコニコ実況へ、ほかは denpa-hub へ。hub が NX-Jikkyo にも書きます)。公式に書いたものは、録画で流せるように denpa-hub にも残ります。書いたものは公開され、消せません ([docs/watch.md](docs/watch.md#実況に書き込む))。
 
 考え方は [Discussion #760](https://github.com/danything/denpa/discussions/760) にまとめています (法律相談ではなく、議論のための整理です)。
 
