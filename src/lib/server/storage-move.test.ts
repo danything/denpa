@@ -380,12 +380,12 @@ describe("最後の 1 周", () => {
   test("最後の 1 周の間は、選んでいない denpa でも照合が何もせず、保存先にフォルダを作らない", async () => {
     const { reconcile } = await import("./files");
     storage.setSwitching(true);
-    expect(reconcile().skipped).toBe(true);
+    expect((await reconcile()).skipped).toBe(true);
     expect(() => storage.ensureDir(join(current, "番組"))).toThrow(
       storage.StorageUnreachable,
     );
     storage.setSwitching(false);
-    expect(reconcile().skipped).toBe(false);
+    expect((await reconcile()).skipped).toBe(false);
   });
 
   test("cleanup がある間は再試行と中断を断る", async () => {

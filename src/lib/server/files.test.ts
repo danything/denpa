@@ -6,6 +6,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -402,32 +403,32 @@ describe("実体との照合", () => {
    * 作業ファイルは `<入力>.…` に置く。元の TS を残さない設定だと TS が消えたあとも
    * サイドカーだけが残り、録るたびに積もる
    */
-  test("元の動画が消えた作業ファイルを片付ける", () => {
+  test("元の動画が消えた作業ファイルを片付ける", async () => {
     fresh();
     put(config.rawDir, "のこる.m2ts");
     put(config.rawDir, "のこる.m2ts.chapters.txt");
     put(config.rawDir, "きえた.m2ts.post");
     put(config.rawDir, "きえた.m2ts.chapters.txt");
 
-    expect(reconcile().swept).toBe(2);
+    expect((await reconcile()).swept).toBe(2);
     expect(files()).toEqual(["のこる.m2ts", "のこる.m2ts.chapters.txt"]);
   });
 
-  test("動画の残っているポスターとデータ放送は残す", () => {
+  test("動画の残っているポスターとデータ放送は残す", async () => {
     fresh();
     put(config.encodedDir, "番組/番組 - 1.mkv");
     put(config.encodedDir, "番組/番組 - 1.bml.jsonl");
     put(config.encodedDir, "番組/番組 - 1-poster.jpg");
 
-    expect(reconcile().swept).toBe(0);
+    expect((await reconcile()).swept).toBe(0);
   });
 
-  test("動画の消えたポスターとデータ放送は、シリーズごと片付ける", () => {
+  test("動画の消えたポスターとデータ放送は、シリーズごと片付ける", async () => {
     fresh();
     put(config.encodedDir, "番組/番組 - 1.bml.jsonl");
     put(config.encodedDir, "番組/番組 - 1-poster.jpg");
 
-    expect(reconcile().swept).toBe(2);
+    expect((await reconcile()).swept).toBe(2);
     expect(existsSync(join(config.encodedDir, "番組"))).toBe(false);
   });
 
@@ -437,7 +438,7 @@ describe("実体との照合", () => {
    * ずっと残っていた (実機の保存先に 7 組)。フォルダを辿るプレイヤーには
    * 中身の無いシリーズとして並び続ける
    */
-  test("すでに空のフォルダも消す", () => {
+  test("すでに空のフォルダも消す", async () => {
     fresh();
     const season = join(config.encodedDir, "消した番組/Season 2026");
     mkdirSync(season, { recursive: true });
@@ -445,7 +446,7 @@ describe("実体との照合", () => {
     utimesSync(season, old, old);
     utimesSync(dirname(season), old, old);
 
-    expect(reconcile().pruned).toBe(2);
+    expect((await reconcile()).pruned).toBe(2);
     expect(existsSync(join(config.encodedDir, "消した番組"))).toBe(false);
   });
 
@@ -453,35 +454,35 @@ describe("実体との照合", () => {
    * **作りたてのフォルダは消さない。** エンコードが `mkdir` してから
    * ファイルを置くまでの間に照合が走ると、置き場を消してしまう
    */
-  test("作りたての空フォルダは消さない", () => {
+  test("作りたての空フォルダは消さない", async () => {
     fresh();
     mkdirSync(join(config.encodedDir, "エンコードしている番組"), {
       recursive: true,
     });
 
-    expect(reconcile().pruned).toBe(0);
+    expect((await reconcile()).pruned).toBe(0);
     expect(existsSync(join(config.encodedDir, "エンコードしている番組"))).toBe(
       true,
     );
   });
 
   /** 動画の残っているフォルダは、当然そのまま */
-  test("中身のあるフォルダは消さない", () => {
+  test("中身のあるフォルダは消さない", async () => {
     fresh();
     put(config.encodedDir, "生きている番組/生きている番組 - 1.mkv");
     // フォルダ自体も古くしておく (作りたて避けに引っかからないように)
     const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
     utimesSync(join(config.encodedDir, "生きている番組"), old, old);
 
-    expect(reconcile().pruned).toBe(0);
+    expect((await reconcile()).pruned).toBe(0);
     expect(existsSync(join(config.encodedDir, "生きている番組"))).toBe(true);
   });
 
-  test("DB に無い動画は数えるだけ。手で置いたものかもしれない", () => {
+  test("DB に無い動画は数えるだけ。手で置いたものかもしれない", async () => {
     fresh();
     put(config.encodedDir, "手で置いた/手で置いた - 1.mkv");
 
-    const result = reconcile();
+    const result = await reconcile();
     expect(result.strays).toBe(1);
     expect(result.swept).toBe(0);
     expect(
@@ -497,28 +498,28 @@ describe("実体との照合", () => {
    * 実機では 5 分ごとの照合がこれを消し、ffmpeg が書き終えて置き換えるところで
    * `ENOENT ... rename` になっていた
    */
-  test("エンコードしている途中の .encoding は消さない", () => {
+  test("エンコードしている途中の .encoding は消さない", async () => {
     fresh();
     const working = put(config.encodedDir, "番組/番組 - 1.mkv.encoding", false);
 
-    expect(reconcile().swept).toBe(0);
+    expect((await reconcile()).swept).toBe(0);
     expect(existsSync(working)).toBe(true);
   });
 
-  test("EPGStation の引き継ぎの書きかけは、時間が経っても残す (次の実行で続きから取る)", () => {
+  test("EPGStation の引き継ぎの書きかけは、時間が経っても残す (次の実行で続きから取る)", async () => {
     fresh();
     const raw = put(config.rawDir, ".epgstation-12.m2ts.migrating");
     const encoded = put(config.encodedDir, "番組/.epgstation-13.mp4.migrating");
 
-    expect(reconcile().swept).toBe(0);
+    expect((await reconcile()).swept).toBe(0);
     expect([existsSync(raw), existsSync(encoded)]).toEqual([true, true]);
   });
 
-  test("落ちて取り残された .encoding は、時間が経てば片付く", () => {
+  test("落ちて取り残された .encoding は、時間が経てば片付く", async () => {
     fresh();
     const left = put(config.encodedDir, "番組/番組 - 1.mkv.encoding");
 
-    expect(reconcile().swept).toBe(1);
+    expect((await reconcile()).swept).toBe(1);
     expect(existsSync(left)).toBe(false);
   });
 
@@ -526,7 +527,7 @@ describe("実体との照合", () => {
    * 再エンコードやチャプターの書き直しで落ちると、置き換える前の動画が同じ名前で残る。
    * 動画の有る無しだけで見ていた頃は、作業ファイルがずっと片付かなかった
    */
-  test("落ちたエンコードの作業ファイルは、同じ名前の動画があっても片付ける。走っているジョブのものは残す", () => {
+  test("落ちたエンコードの作業ファイルは、同じ名前の動画があっても片付ける。走っているジョブのものは残す", async () => {
     fresh();
     orm().delete(encodeJobs).run();
     orm()
@@ -565,29 +566,29 @@ describe("実体との照合", () => {
     // 書き終えて、同じジョブがほかのコーデックをエンコードしている間 (更新時刻は古い)
     const running = put(config.encodedDir, "番組/番組 - 1.mkv.7.av1.encoding");
 
-    expect(reconcile().swept).toBe(4);
+    expect((await reconcile()).swept).toBe(4);
     for (const path of left) expect(existsSync(path)).toBe(false);
     for (const path of [video, ts, running])
       expect(existsSync(path)).toBe(true);
     orm().delete(encodeJobs).run();
   });
 
-  test("復号したばかりの TS は「実体だけ」に数えない", () => {
+  test("復号したばかりの TS は「実体だけ」に数えない", async () => {
     fresh();
     put(config.rawDir, "番組.m2ts");
     put(config.rawDir, "番組.m2ts.decoded.m2ts", false);
 
     // 元の TS のほうは DB に無いので 1 件。書きたての .decoded.m2ts は数えない
-    expect(reconcile().strays).toBe(1);
+    expect((await reconcile()).strays).toBe(1);
   });
 
-  test("エンコーダを測る素材 (RAW_DIR/.measure) は数えず、消さない", () => {
+  test("エンコーダを測る素材 (RAW_DIR/.measure) は数えず、消さない", async () => {
     fresh();
     const material = put(config.rawDir, ".measure/300.ts");
     const cutting = put(config.rawDir, ".measure/600.ts.cutting");
     const note = put(config.rawDir, ".measure/300.ts.json");
 
-    expect(reconcile().strays).toBe(0);
+    expect((await reconcile()).strays).toBe(0);
     for (const path of [material, cutting, note])
       expect(existsSync(path)).toBe(true);
   });
@@ -618,22 +619,22 @@ describe("実体との照合", () => {
    * **AV1 と H.264 でエンコードした録画の H.264 は「DB に無い動画」ではない。** known 集合に
    * `alt_path` も入れておかないと、もう一方が野良動画として数えられてしまう
    */
-  test("もう一方のコーデックは stray に数えない", () => {
+  test("もう一方のコーデックは stray に数えない", async () => {
     fresh();
     twoCodec();
-    expect(reconcile().strays).toBe(0);
+    expect((await reconcile()).strays).toBe(0);
   });
 
   /*
    * **主が外から消えても、もう一方が残っていれば繰り上げる。** 外のファイル
    * 操作で AV1 のほうだけ消されたときに録画ごと消してしまわないため
    */
-  test("主が消えたら、もう一方を主に繰り上げる", () => {
+  test("主が消えたら、もう一方を主に繰り上げる", async () => {
     fresh();
     const { av1, h264 } = twoCodec();
     rmSync(av1);
 
-    const result = reconcile();
+    const result = await reconcile();
     // 削除済みには倒さない
     expect(result.removed).toBe(0);
     const row = orm()
@@ -646,12 +647,12 @@ describe("実体との照合", () => {
   });
 
   // もう一方 (H.264) だけが消えたときは、控えを外すだけで録画は残る
-  test("もう一方が消えたら、控えだけ外す", () => {
+  test("もう一方が消えたら、控えだけ外す", async () => {
     fresh();
     const { av1, h264 } = twoCodec();
     rmSync(h264);
 
-    const result = reconcile();
+    const result = await reconcile();
     expect(result.removed).toBe(0);
     const row = orm()
       .select({ lib: recordings.library_path, alt: recordings.alt_path })
@@ -696,23 +697,23 @@ describe("実体との照合", () => {
       .where(eq(recordings.id, 10))
       .get()!;
 
-  test("3 本あるとき、H.265 も stray に数えず、主が消えたら H.265 を繰り上げる", () => {
+  test("3 本あるとき、H.265 も stray に数えず、主が消えたら H.265 を繰り上げる", async () => {
     fresh();
     const { av1, hevc, h264 } = threeCodec();
-    expect(reconcile().strays).toBe(0);
+    expect((await reconcile()).strays).toBe(0);
     rmSync(av1);
-    expect(reconcile().removed).toBe(0);
+    expect((await reconcile()).removed).toBe(0);
     expect(row10()).toEqual({ lib: hevc, hevc: null, alt: h264 });
   });
 
-  test("主と H.265 が消えたら H.264 を繰り上げる。H.265 だけ消えたら控えだけ外す", () => {
+  test("主と H.265 が消えたら H.264 を繰り上げる。H.265 だけ消えたら控えだけ外す", async () => {
     fresh();
     const { av1, hevc, h264 } = threeCodec();
     rmSync(hevc);
-    reconcile();
+    await reconcile();
     expect(row10()).toEqual({ lib: av1, hevc: null, alt: h264 });
     rmSync(av1);
-    reconcile();
+    await reconcile();
     expect(row10()).toEqual({ lib: h264, hevc: null, alt: null });
   });
 
@@ -766,11 +767,11 @@ describe("実体との照合", () => {
    * ユーザー (Windows の SYSTEM) で動かした denpa が照合すると、全部が消えたように見える。
    * 削除済みに倒すと一覧から全部消え、手元の元の TS まで消していた
    */
-  test("保存先に 1 本も見つからない回は、削除済みにせず元の TS も残す", () => {
+  test("保存先に 1 本も見つからない回は、削除済みにせず元の TS も残す", async () => {
     fresh();
     const one = placedRecording(21, []);
     placedRecording(22, []);
-    const result = reconcile();
+    const result = await reconcile();
     expect(result.unreachable).toBe(true);
     expect(result.removed).toBe(0);
     expect(rowOf(21).deleted).toBeNull();
@@ -778,11 +779,11 @@ describe("実体との照合", () => {
     expect(existsSync(one.ts)).toBe(true);
   });
 
-  test("1 本でも見つかれば、消えたものは削除済みにする", () => {
+  test("1 本でも見つかれば、消えたものは削除済みにする", async () => {
     fresh();
     placedRecording(21, ["av1"]);
     const gone = placedRecording(22, []);
-    const result = reconcile();
+    const result = await reconcile();
     expect(result.unreachable).toBe(false);
     expect(result.removed).toBe(1);
     expect(rowOf(21).deleted).toBeNull();
@@ -790,28 +791,86 @@ describe("実体との照合", () => {
     expect(existsSync(gone.ts)).toBe(false);
   });
 
-  test("録画が 1 本だけなら、外から消したものとして削除済みにする", () => {
+  test("録画が 1 本だけなら、外から消したものとして削除済みにする", async () => {
     fresh();
     placedRecording(21, []);
-    const result = reconcile();
+    const result = await reconcile();
     expect(result.unreachable).toBe(false);
     expect(result.removed).toBe(1);
   });
 
-  test("保存先そのものが開けなければ、1 本だけでも削除済みにしない", () => {
+  test("保存先そのものが開けなければ、1 本だけでも削除済みにしない", async () => {
     fresh();
     placedRecording(21, []);
     rmSync(config.encodedDir, { recursive: true });
-    const result = reconcile();
+    const result = await reconcile();
     expect(result.unreachable).toBe(true);
     expect(rowOf(21).deleted).toBeNull();
+  });
+
+  /*
+   * **照合は保存先の応答を待つ間に、ほかの処理を進める** (待つ間もライブを止めないため)。その間に置かれたファイルと
+   * 書き換わった行を、待つ前に見た結果で消さない
+   */
+  test("照合している間に同じ名前で置き直されたら、削除済みにしない", async () => {
+    fresh();
+    placedRecording(21, ["av1"]);
+    const again = placedRecording(22, []);
+    const result = reconcile();
+    put(config.encodedDir, relative(config.encodedDir, again.av1));
+    expect((await result).removed).toBe(0);
+    expect(rowOf(22).deleted).toBeNull();
+    expect(existsSync(again.av1)).toBe(true);
+    expect(existsSync(again.ts)).toBe(true);
+  });
+
+  test("照合している間に行が書き換わったら、その回は手を付けない", async () => {
+    fresh();
+    placedRecording(21, ["av1"]);
+    const moved = placedRecording(22, []);
+    const next = put(config.encodedDir, "番組22/置き直し.mkv");
+    const result = reconcile();
+    // 照合が行を読み終えて、ファイルを確かめている間に書き換える
+    await new Promise((resolve) => setImmediate(resolve));
+    orm()
+      .update(recordings)
+      .set({ library_path: next, updated_at: now })
+      .where(eq(recordings.id, 22))
+      .run();
+    expect((await result).removed).toBe(0);
+    expect(rowOf(22)).toMatchObject({ lib: next, deleted: null });
+    expect(existsSync(moved.ts)).toBe(true);
+  });
+
+  test("在るかを読めなかった録画は、削除済みにしない", async () => {
+    fresh();
+    placedRecording(21, ["av1", "h264"]);
+    const { av1, ts } = placedRecording(22, ["h264"]);
+    // 自分を指すリンクは、無い (ENOENT) のではなく読めない (ELOOP)
+    symlinkSync(av1, av1);
+    expect((await reconcile()).removed).toBe(0);
+    expect(rowOf(22)).toMatchObject({ lib: av1, deleted: null });
+    expect(existsSync(ts)).toBe(true);
+  });
+
+  test("走っている間に呼ばれたら、終わってからもう 1 回走らせる", async () => {
+    fresh();
+    placedRecording(21, ["av1"]);
+    const { av1 } = placedRecording(22, ["av1"]);
+    const first = reconcile();
+    const second = reconcile();
+    expect(reconcile()).toBe(second);
+    await first;
+    rmSync(av1);
+    expect((await second).removed).toBe(1);
+    expect(rowOf(22).deleted).not.toBeNull();
   });
 
   /*
    * **削除済みにした録画のファイルが置き場に戻れば、行を戻す。** 上の決まりより前の照合が削除済みにした録画は、
    * 行が消える (2 週間) までに保存先に繋がれば一覧に戻る
    */
-  test("削除済みにした録画のファイルが置き場で見つかれば、行を戻す", () => {
+  test("削除済みにした録画のファイルが置き場で見つかれば、行を戻す", async () => {
     fresh();
     const { av1, h264 } = placedRecording(23, ["av1", "h264"]);
     orm()
@@ -826,7 +885,7 @@ describe("実体との照合", () => {
       .where(eq(recordings.id, 23))
       .run();
 
-    const result = reconcile();
+    const result = await reconcile();
     expect(result.restored).toBe(1);
     expect(rowOf(23)).toEqual({
       lib: av1,
@@ -835,10 +894,10 @@ describe("実体との照合", () => {
       error: null,
       reason: null,
     });
-    expect(reconcile().restored).toBe(0);
+    expect((await reconcile()).restored).toBe(0);
   });
 
-  test("H.264 だけ残っていれば、それを主にして戻す", () => {
+  test("H.264 だけ残っていれば、それを主にして戻す", async () => {
     fresh();
     const { h264 } = placedRecording(24, ["h264"]);
     orm()
@@ -846,11 +905,11 @@ describe("実体との照合", () => {
       .set({ deleted_at: now, library_path: null, alt_path: null })
       .where(eq(recordings.id, 24))
       .run();
-    expect(reconcile().restored).toBe(1);
+    expect((await reconcile()).restored).toBe(1);
     expect(rowOf(24)).toMatchObject({ lib: h264, alt: null, deleted: null });
   });
 
-  test("画面から消した録画は戻さない (ファイルも消してある)", () => {
+  test("画面から消した録画は戻さない (ファイルも消してある)", async () => {
     fresh();
     placedRecording(25, ["av1", "h264"]);
     const row = orm()
@@ -859,7 +918,7 @@ describe("実体との照合", () => {
       .where(eq(recordings.id, 25))
       .get()!;
     expect(removeRecording(row, "削除")).toBeNull();
-    expect(reconcile().restored).toBe(0);
+    expect((await reconcile()).restored).toBe(0);
     expect(rowOf(25).deleted).not.toBeNull();
   });
 
@@ -867,7 +926,7 @@ describe("実体との照合", () => {
    * **失敗した録画も照合を通る。** 途中まで録れた TS を再エンコードすると保存先に置かれ、外から消されれば削除済みになる。
    * 失敗の理由は消しても戻しても残り、削除の理由だけが付いて外れる
    */
-  test("失敗した録画は、削除済みにしても戻しても失敗の理由が残る", () => {
+  test("失敗した録画は、削除済みにしても戻しても失敗の理由が残る", async () => {
     fresh();
     const { av1, h264 } = placedRecording(26, ["av1", "h264"]);
     orm()
@@ -878,7 +937,7 @@ describe("実体との照合", () => {
     const moved = join(dirname(config.encodedDir), "退けた26.mkv");
     renameSync(av1, moved);
     rmSync(h264);
-    expect(reconcile().removed).toBe(1);
+    expect((await reconcile()).removed).toBe(1);
     expect(rowOf(26)).toMatchObject({
       lib: null,
       error: "チューナーが切れました",
@@ -887,7 +946,7 @@ describe("実体との照合", () => {
     // 消したときに空のフォルダも片付けているので、作り直して戻す
     mkdirSync(dirname(av1), { recursive: true });
     renameSync(moved, av1);
-    expect(reconcile().restored).toBe(1);
+    expect((await reconcile()).restored).toBe(1);
     expect(rowOf(26)).toMatchObject({
       lib: av1,
       deleted: null,
@@ -919,18 +978,18 @@ describe("実体との照合", () => {
       loadLibrary("win32");
     });
 
-    test("元の TS を残した録画は、列を空にして残す。TS は消さない", () => {
+    test("元の TS を残した録画は、列を空にして残す。TS は消さない", async () => {
       fresh();
       placedRecording(31, ["av1"]);
       const kept = placedRecording(32, []);
       choose(true);
-      const result = reconcile();
+      const result = await reconcile();
       expect(result).toMatchObject({ removed: 0, emptied: 1, skipped: false });
       expect(rowOf(32)).toMatchObject({ lib: null, alt: null, deleted: null });
       expect(existsSync(kept.ts)).toBe(true);
     });
 
-    test("元の TS の無い録画は削除済みにし、写し戻せば戻す", () => {
+    test("元の TS の無い録画は削除済みにし、写し戻せば戻す", async () => {
       fresh();
       placedRecording(33, ["av1"]);
       const gone = placedRecording(34, ["av1", "h264"]);
@@ -940,7 +999,7 @@ describe("実体との照合", () => {
       renameSync(gone.av1, moved);
       rmSync(gone.h264);
       choose(true);
-      expect(reconcile()).toMatchObject({ removed: 1, emptied: 0 });
+      expect(await reconcile()).toMatchObject({ removed: 1, emptied: 0 });
       expect(rowOf(34)).toMatchObject({
         lib: null,
         error: null,
@@ -948,7 +1007,7 @@ describe("実体との照合", () => {
       });
       expect(rowOf(34).deleted).not.toBeNull();
       renameSync(moved, gone.av1);
-      expect(reconcile().restored).toBe(1);
+      expect((await reconcile()).restored).toBe(1);
       expect(rowOf(34)).toMatchObject({
         lib: gone.av1,
         deleted: null,
@@ -957,13 +1016,13 @@ describe("実体との照合", () => {
       });
     });
 
-    test("目印ファイルが無ければ、何もしない (戻す・片付けるも)", () => {
+    test("目印ファイルが無ければ、何もしない (戻す・片付けるも)", async () => {
       fresh();
       placedRecording(35, ["av1"]);
       const kept = placedRecording(36, []);
       const leftover = put(config.encodedDir, "きえた.m2ts.chapters.txt");
       choose(false);
-      expect(reconcile()).toMatchObject({
+      expect(await reconcile()).toMatchObject({
         checked: 0,
         skipped: true,
         unreachable: true,
@@ -974,21 +1033,21 @@ describe("実体との照合", () => {
       expect(existsSync(leftover)).toBe(true);
     });
 
-    test("移さずに切り替えたあと (`detach` がある間) は、目印ファイルがあっても何もしない", () => {
+    test("移さずに切り替えたあと (`detach` がある間) は、目印ファイルがあっても何もしない", async () => {
       fresh();
       placedRecording(37, []);
       placedRecording(38, ["av1"]);
       choose(true, { detach: "/old" });
-      expect(reconcile().skipped).toBe(true);
+      expect((await reconcile()).skipped).toBe(true);
       expect(rowOf(37).lib).not.toBeNull();
     });
 
-    test("2 本以上ある録画が 1 本も見つからない回は、今までどおり行を書き換えない", () => {
+    test("2 本以上ある録画が 1 本も見つからない回は、今までどおり行を書き換えない", async () => {
       fresh();
       placedRecording(39, []);
       placedRecording(40, []);
       choose(true);
-      expect(reconcile()).toMatchObject({
+      expect(await reconcile()).toMatchObject({
         unreachable: true,
         skipped: false,
         removed: 0,
@@ -997,7 +1056,7 @@ describe("実体との照合", () => {
       expect(rowOf(39).lib).not.toBeNull();
     });
 
-    test("Docker・Linux では library.json を読まず、今までどおり元の TS も消す", () => {
+    test("Docker・Linux では library.json を読まず、今までどおり元の TS も消す", async () => {
       fresh();
       placedRecording(41, ["av1"]);
       const gone = placedRecording(42, []);
@@ -1006,7 +1065,7 @@ describe("実体との照合", () => {
         JSON.stringify({ path: config.encodedDir, id: ID }),
       );
       loadLibrary("linux");
-      expect(reconcile()).toMatchObject({ removed: 1, emptied: 0 });
+      expect(await reconcile()).toMatchObject({ removed: 1, emptied: 0 });
       expect(existsSync(gone.ts)).toBe(false);
     });
 

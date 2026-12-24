@@ -102,7 +102,12 @@ import { CPU } from "./encode-room";
 import { aribServiceId, programSpan } from "./encoder";
 import { keepNewest } from "./expiring";
 import { lacksExtradata, type LiveHw, nvencBusy } from "./hwenc";
-import { type EncodedColumns, encodedFile, encodedFiles } from "./library";
+import {
+  type EncodedColumns,
+  encodedFile,
+  encodedFiles,
+  readEncodedFiles,
+} from "./library";
 import {
   audioArgs,
   blameLiveHw,
@@ -1971,7 +1976,7 @@ export function rulerOf(
  * 元の TS の位置のまま出来上がりの尺から引くと、捨てた先頭 (v2.37 までに CM を切ったものは切った CM も) のぶん食い違う。
  * 続きが無い・直すと先頭になる (捨てた先頭の中で止めた) ものは null
  */
-export function watchProgress(
+export async function watchProgress(
   recording: Pick<
     Recording,
     | "library_path"
@@ -1984,9 +1989,10 @@ export function watchProgress(
     | "start_at"
     | "end_at"
   >,
-): { at: number; length: number } | null {
+): Promise<{ at: number; length: number } | null> {
   if (recording.resume_ms === null) return null;
-  const ruler = rulerOf(recording, null);
+  const encoded = await readEncodedFiles(recording);
+  const ruler = rulerOf(recording, encoded[0]?.source ?? "ts");
   const at = Math.round(fromTsTime(recording.resume_ms / 1000, ruler) * 1000);
   if (at <= 0) return null;
   const length =

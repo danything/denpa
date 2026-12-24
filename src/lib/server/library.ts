@@ -7,6 +7,7 @@ import type { EncodedSource } from "#lib/ts/playback.js";
 import type { Recording } from "#lib/types.js";
 
 import { config } from "./config";
+import { presence } from "./fsx";
 import { sanitizeFileName } from "./title";
 
 export interface LibraryNameInput {
@@ -123,10 +124,26 @@ export type EncodedColumns = Pick<
  *
  * 名前だけでなく、ファイルが在るかまで見る。外から消されたもの (`files.reconcile` が行を直す前) を名前だけで
  * 在るとすると、`playbackPlan` は元の TS で流すのに、続きの位置・字幕・チャプターはエンコードしたものの物差しで出して食い違う。
- * 見るのは列ごとに stat 1 回で、控えは持たない。アプリ向けの一覧 (`GET api/recordings`) は全部の行で呼ぶ。
- * エンコード済みが 2 本ずつの録画 5000 件で stat は 1 万回、ローカルのディスクで 40 ms ほど (一覧の全体は 160 ms ほど)
+ * 見るのは列ごとに stat 1 回で、控えは持たない。一覧は `readEncodedFiles` で確かめる
  */
 export function encodedFiles(
+  recording: EncodedColumns,
+): { source: EncodedSource; path: string }[] {
+  return encodedEntries(recording).filter(({ path }) => existsSync(path));
+}
+
+/** `encodedFiles` の非同期。一覧は録画の数だけ確かめるので、保存先の応答を待つ間にライブを止めないよう、こちらを使う */
+export async function readEncodedFiles(
+  recording: EncodedColumns,
+): Promise<{ source: EncodedSource; path: string }[]> {
+  const found: { source: EncodedSource; path: string }[] = [];
+  for (const entry of encodedEntries(recording))
+    if ((await presence(entry.path)) === "here") found.push(entry);
+  return found;
+}
+
+/** 行にあるエンコード済み (Matroska)。ファイルが在るかは見ない */
+function encodedEntries(
   recording: EncodedColumns,
 ): { source: EncodedSource; path: string }[] {
   return (
@@ -136,9 +153,7 @@ export function encodedFiles(
       ["alt", recording.alt_path],
     ] as const
   ).flatMap(([source, path]) =>
-    path?.endsWith(".mkv") === true && existsSync(path)
-      ? [{ source, path }]
-      : [],
+    path?.endsWith(".mkv") === true ? [{ source, path }] : [],
   );
 }
 

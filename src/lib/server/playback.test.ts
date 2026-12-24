@@ -1270,15 +1270,15 @@ describe("一覧の残り", () => {
     ...times,
   };
 
-  test("CM を切ったものは、位置を出来上がりの時刻に直して、出来上がりの尺から引く", () => {
+  test("CM を切ったものは、位置を出来上がりの時刻に直して、出来上がりの尺から引く", async () => {
     // 元の TS の 200 秒は、出来上がりの 130 秒。残りは 100 秒 (元の TS の位置のままだと 30 秒になる)
-    expect(watchProgress({ ...cut, resume_ms: 200_000 })).toEqual({
+    expect(await watchProgress({ ...cut, resume_ms: 200_000 })).toEqual({
       at: 130_000,
       length: 230_000,
     });
   });
 
-  test("切っていないものは、捨てた先頭のぶんだけずらす", () => {
+  test("切っていないものは、捨てた先頭のぶんだけずらす", async () => {
     const plain = {
       library_path: av1,
       cm_kept: null,
@@ -1286,13 +1286,13 @@ describe("一覧の残り", () => {
       duration_ms: 297_000,
       ...times,
     };
-    expect(watchProgress({ ...plain, resume_ms: 100_000 })).toEqual({
+    expect(await watchProgress({ ...plain, resume_ms: 100_000 })).toEqual({
       at: 97_000,
       length: 297_000,
     });
   });
 
-  test("エンコードしたものが無ければ、元の TS の位置と録れた長さのまま", () => {
+  test("エンコードしたものが無ければ、元の TS の位置と録れた長さのまま", async () => {
     const ts = {
       library_path: null,
       cm_kept: null,
@@ -1300,24 +1300,24 @@ describe("一覧の残り", () => {
       duration_ms: 310_000,
       ...times,
     };
-    expect(watchProgress({ ...ts, resume_ms: 200_000 })).toEqual({
+    expect(await watchProgress({ ...ts, resume_ms: 200_000 })).toEqual({
       at: 200_000,
       length: 310_000,
     });
   });
 
-  test("録れた長さが無い古い行は、番組表の尺を直して代わりにする", () => {
+  test("録れた長さが無い古い行は、番組表の尺を直して代わりにする", async () => {
     expect(
-      watchProgress({ ...cut, duration_ms: null, resume_ms: 200_000 }),
+      await watchProgress({ ...cut, duration_ms: null, resume_ms: 200_000 }),
     ).toEqual({
       at: 130_000,
       length: 230_000,
     });
   });
 
-  test("続きが無い・直すと先頭になるものは出さない", () => {
-    expect(watchProgress({ ...cut, resume_ms: null })).toBeNull();
+  test("続きが無い・直すと先頭になるものは出さない", async () => {
+    expect(await watchProgress({ ...cut, resume_ms: null })).toBeNull();
     // 元の TS の先頭 5 秒は、残した区間 (10 秒から) の前
-    expect(watchProgress({ ...cut, resume_ms: 5_000 })).toBeNull();
+    expect(await watchProgress({ ...cut, resume_ms: 5_000 })).toBeNull();
   });
 });

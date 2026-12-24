@@ -248,7 +248,7 @@ export function reachable(): boolean {
  * SMB の応答を数十秒待ち、その間 bun のイベントループが止まるため。起動したときは、エンコードなどを始める前に 1 回確かめる (`runtime.ts`)。
  * ローカルのボリュームは、その場で目印ファイルを確かめる。
  * 確認で読めた間は、次の所が UNC を同期で読む。確認のあとに NAS が落ちると、その 1 回は SMB の応答を待つ。
- * - 残量の定期チェック (`disk.checkDisk`・`disk.measure`) と、設定の「保存先」の空き (`storage-move.storageView` の `freeAndTotal`)
+ * - 設定の「保存先」の空き (`storage-move.storageView` の `freeAndTotal`)
  * - 保存先を移す周 (`storage-move.syncPass`)。元の一覧と stat (`collect`・`statInPass`)、移す先の目印ファイルと空き
  *   (`checkTo` の `hasMarker`・`freeAndTotal(pass.to)`)。消えたと決める前と、元を読めずに止める前は、非同期で確かめ直す (`storage-watch.probe`)
  * - 移す処理の目印ファイル (`clearPartials`・`cancelMove`・`bootStorage`・`rewriteDetached` の `hasMarker`) と、

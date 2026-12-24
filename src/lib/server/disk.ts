@@ -1,11 +1,12 @@
 import { statfsSync } from "node:fs";
+import { statfs } from "node:fs/promises";
 
 import { and, desc, gte, isNotNull, isNull, or } from "drizzle-orm";
 
 import { size } from "../format";
 import { config } from "./config";
 import { orm } from "./db";
-import { fileSize } from "./fsx";
+import { readFileSize } from "./fsx";
 import { activeEncodeJobId, recordings } from "./schema";
 import { reachable } from "./storage";
 import { notify } from "./webhook";
@@ -34,6 +35,16 @@ export function freeBytes(dir: string): number | null {
   }
 }
 
+/** `freeBytes` の非同期。保存先 (`ENCODED_DIR`) はこちらで読む (応答が遅いとライブまで止まるため。`fsx.readFileSize`) */
+async function readFreeBytes(dir: string): Promise<number | null> {
+  try {
+    const stat = await statfs(dir);
+    return stat.bsize * stat.bavail;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * 監視する置き場。元の TS の作業領域とエンコード済みの保存先。
  * **選んだ保存先に繋がらない間は、元の TS の置き場だけを見る** (`storage.reachable`)。同じ場所に付いた別のディスクや、
@@ -45,11 +56,11 @@ function watched(): string[] {
   return [...new Set([config.rawDir, config.encodedDir])];
 }
 
-export function checkDisk(): void {
+export async function checkDisk(): Promise<void> {
   if (config.diskLowThreshold <= 0) return;
 
   for (const dir of watched()) {
-    const free = freeBytes(dir);
+    const free = await readFreeBytes(dir);
     if (free === null) continue;
 
     if (free < config.diskLowThreshold) {
@@ -86,23 +97,29 @@ export function checkDisk(): void {
  * **しばらく覚えておく** (`CAPACITY_TTL`)。一覧は通知 (`emit('recordings')`) のたびに
  * 読み直すので、そのたびに statfs と標本の stat を回すことになる。目安なので数十秒古くても困らない
  */
-export function capacity(): Capacity | null {
+export function capacity(): Promise<Capacity | null> {
   const at = Date.now();
-  if (cached === null || at - cached.at >= CAPACITY_TTL)
-    cached = { at, value: measure() };
+  if (cached === null || at - cached.at >= CAPACITY_TTL) {
+    const value = measure();
+    cached = { at, value };
+    // 失敗は覚えない。次に読んだときに量り直す
+    value.catch(() => {
+      if (cached?.value === value) cached = null;
+    });
+  }
   return cached.value;
 }
 
 type Capacity = { free: number; hours: number | null };
 /** 空きを覚えておく長さ (ms) */
 const CAPACITY_TTL = 30_000;
-let cached: { at: number; value: Capacity | null } | null = null;
+let cached: { at: number; value: Promise<Capacity | null> } | null = null;
 
 /** 量り直す (`capacity`)。テストは覚えておいた値を使わずにこちらを呼ぶ */
-export function measure(): Capacity | null {
-  const frees = watched()
-    .map(freeBytes)
-    .filter((free) => free !== null);
+export async function measure(): Promise<Capacity | null> {
+  const frees = (await Promise.all(watched().map(readFreeBytes))).filter(
+    (free) => free !== null,
+  );
   if (frees.length === 0) return null;
   const free = Math.min(...frees);
 
@@ -137,9 +154,10 @@ export function measure(): Capacity | null {
   for (const row of rows) {
     // `ts_size` はいま配っているもの (エンコードしていればエンコードしたもの) の大きさ。残した元の TS と控えは別に量る
     bytes += row.size;
-    if (row.library !== null && row.ts !== null) bytes += fileSize(row.ts) ?? 0;
+    if (row.library !== null && row.ts !== null)
+      bytes += (await readFileSize(row.ts)) ?? 0;
     for (const other of [row.hevc, row.alt])
-      if (other !== null) bytes += fileSize(other) ?? 0;
+      if (other !== null) bytes += (await readFileSize(other)) ?? 0;
     ms += row.duration ?? 0;
   }
   const perHour = bytes / (ms / 3_600_000);

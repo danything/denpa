@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 
 import { DRCS_REPLACE } from "@danything/arib/b24-tables";
 import { CAPTION_TEXT_VERSION } from "@danything/arib/caption-text";
@@ -65,10 +65,10 @@ function toMade(result: CaptionResult): Made {
 }
 
 /** 4K の局の隣に置いた文字の配置を、そのまま渡す (`encoder.writeCaptions`) */
-function sidecar(path: string, request: Request): Response {
-  const stat = statSync(path, { throwIfNoEntry: false });
-  if (stat === undefined) error(404, MISSING);
-  const tag = fileEtag(stat);
+async function sidecar(path: string, request: Request): Promise<Response> {
+  const found = await stat(path).catch(() => null);
+  if (found === null) error(404, MISSING);
+  const tag = fileEtag(found);
   const headers = {
     "Content-Type": "application/json",
     "Cache-Control": "private, no-cache",
@@ -104,13 +104,11 @@ export const GET: RequestHandler = async ({ params, request }) => {
    * 元の TS はエンコードが終わると物差しが変わるので控えさせない。
    * **ETag には字幕を作る側の変化も入れる** (`CAPTION_TAG`)。外字の置き換え表に足すと、同じファイルでも作り直した JSON を渡す
    */
-  const stat = source.encoded
-    ? statSync(source.path, { throwIfNoEntry: false })
-    : undefined;
+  const found = source.encoded
+    ? await stat(source.path).catch(() => null)
+    : null;
   const tag =
-    stat === undefined
-      ? null
-      : fileEtag(stat).replace(/"$/, `-${CAPTION_TAG}"`);
+    found === null ? null : fileEtag(found).replace(/"$/, `-${CAPTION_TAG}"`);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "Cache-Control": source.encoded ? "private, no-cache" : "no-store",

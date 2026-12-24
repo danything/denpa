@@ -1,7 +1,7 @@
-import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 
 import { config } from "#lib/server/config.js";
-import { encodedFile } from "#lib/server/library.js";
+import { readEncodedFiles } from "#lib/server/library.js";
 import { PROBE_TIMEOUT, tsChapters } from "#lib/server/playback.js";
 import { recordingProbeInput } from "#lib/server/recording-io.js";
 import { recordingOr404 } from "#lib/server/recording.js";
@@ -49,7 +49,7 @@ import type { RequestHandler } from "./$types";
 
 export const GET: RequestHandler = async ({ params, request }) => {
   const recording = recordingOr404(params.id);
-  const path = encodedFile(recording);
+  const path = (await readEncodedFiles(recording))[0]?.path ?? null;
   // エンコードが終われば中身が変わるので控えさせない
   if (path === null) {
     return Response.json(
@@ -58,8 +58,8 @@ export const GET: RequestHandler = async ({ params, request }) => {
     );
   }
 
-  const stat = statSync(path, { throwIfNoEntry: false });
-  const tag = stat === undefined ? null : fileEtag(stat);
+  const found = await stat(path).catch(() => null);
+  const tag = found === null ? null : fileEtag(found);
   const headers: Record<string, string> = {
     "Cache-Control": "private, no-cache",
   };
