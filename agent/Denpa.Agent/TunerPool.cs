@@ -43,7 +43,7 @@ public sealed class TunerPool(
 
     /// <summary>
     /// **選局を受けてから最初の TS が届くまでの上限。** 超えたら、その選局を失敗として終えて利用者に理由を返し、
-    /// そのチューナーはそのチャンネルで後回しにする (<see cref="Starve"/>)。前の読み出しを待つ 2 秒、デバイスを開く時間、
+    /// そのチューナーはどのチャンネルでも後回しにする (<see cref="Starve"/>)。前の読み出しを待つ 2 秒、デバイスを開く時間、
     /// 同期の待ち (機材によって 5〜15 秒) を含めた長さで、ふつうは 1 秒前後で届く。
     /// この上限が無かったときは、本番で PX-MLT8PE の受信機に入ったライブの選局が答えを返さないまま止まり、画面が「読み込み中」のままだった。
     /// 同期で止まっていると、選局したリクエストは同期が戻るまで返らない (返るのは共有に入った利用者だけ)。そのときは denpa が答えを待つ上限で打ち切る
@@ -255,12 +255,12 @@ public sealed class TunerPool(
         _unsynced.TryGetValue((index, type, channel), out var at) && Environment.TickCount64 - at < (long)UnsyncedFor.TotalMilliseconds;
 
     /// <summary>
-    /// 電源を入れ直すまで使えないと答えたチューナー (<see cref="TunerUnusableException"/>) と、その時刻 (<see cref="Environment.TickCount64"/>)。
+    /// 電源を入れ直すまで使えないと答えたチューナー (<see cref="TunerUnusableException"/>) と、最初の TS が上限までに届かなかったチューナー (<see cref="Starve"/>)、その時刻 (<see cref="Environment.TickCount64"/>)。
     /// <see cref="UnsyncedFor"/> の間、どのチャンネルでも組の後ろに回す。<see cref="_gate"/> の中で読み書きする
     /// </summary>
     private readonly Dictionary<int, long> _unusable = [];
 
-    /// <summary>このチューナーが <see cref="UnsyncedFor"/> の間に、電源を入れ直すまで使えないと答えたか</summary>
+    /// <summary>このチューナーが <see cref="UnsyncedFor"/> の間に、電源を入れ直すまで使えないと答えたか、最初の TS が届かなかったか</summary>
     private bool Unusable(int index) =>
         _unusable.TryGetValue(index, out var at) && Environment.TickCount64 - at < (long)UnsyncedFor.TotalMilliseconds;
 
@@ -538,7 +538,7 @@ public sealed class TunerPool(
 
     /// <summary>
     /// **最初の TS が <see cref="FirstTsLimit"/> までに届かなかった選局を終える。** 利用者には理由を返し、
-    /// そのチューナーはそのチャンネルで後回しにし (<see cref="UnsyncedFor"/>)、次の選局では選局し直す。
+    /// そのチューナーはどのチャンネルでも後回しにし (<see cref="UnsyncedFor"/>)、次の選局では選局し直す。
     /// 取り上げられた選局、もう TS が届いた選局、失敗で終えた選局には何もしない
     /// </summary>
     private void Starve(Lease lease)
@@ -549,6 +549,11 @@ public sealed class TunerPool(
             if (!_leases.TryGetValue(lease.Tuner, out var current) || current != lease || !lease.Starve(reason)) return;
             Forget(lease);
             _unsynced[(lease.Tuner, lease.Type, lease.Channel)] = Environment.TickCount64;
+            /*
+             * **どのチャンネルでも後ろに回す。** 受信機ごとに TS が出なくなった機材 (PX-MLT8PE で受信機 5 つのうち 4 つ。#3939) では、
+             * チャンネルを変えても届かず、選局のたびに 30 秒待たせる。ほかに選べるチューナーが無ければ使い、同期すれば印は外れる
+             */
+            _unusable[lease.Tuner] = Environment.TickCount64;
             // 合っている印は、利用者に理由を返す前に消す。返してから消すと、すぐ選局した利用者が消す前の印を見て、選局し直さずに読み始める
             lock (_deviceGate)
             {

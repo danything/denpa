@@ -546,6 +546,38 @@ public class TunerPoolTests
         }
     }
 
+    /// <summary>
+    /// **最初の TS が届かなかったチューナーは、ほかのチャンネルでも後ろに回す。** 受信機ごとに TS が出なくなった機材で、チャンネルを変えるたびに待たせない (#3939)。
+    /// ほかに空きが無ければ使う
+    /// </summary>
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 最初の_TS_が届かなかったチューナーは_ほかのチャンネルでも後ろに回す()
+    {
+        var cancel = TestContext.CancellationToken;
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a"), Spec("B", "fake:b")], TimeSpan.Zero, TimeSpan.FromSeconds(2), firstTs: TimeSpan.FromMilliseconds(300));
+        try
+        {
+            var first = rig.Pool.Open("GR", "T20", 3, "scan T20");
+            Assert.Contains("TS が届きませんでした", (await Drain(first, cancel))!);
+            Assert.AreEqual(1, Tunes(rig, "fake:a"));
+
+            var other = rig.Pool.Open("GR", "T22", 3, "scan T22");
+            Assert.AreEqual(1, Tunes(rig, "fake:a"));
+            Assert.AreEqual(1, Tunes(rig, "fake:b"));
+
+            var last = rig.Pool.Open("GR", "T23", 3, "scan T23");
+            Assert.AreEqual(2, Tunes(rig, "fake:a"));
+            other.Leave();
+            last.Leave();
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
     /// <summary>**TS が届いた選局は、上限を過ぎても終えない**</summary>
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]

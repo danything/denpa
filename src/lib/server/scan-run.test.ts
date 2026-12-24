@@ -144,6 +144,42 @@ describe("回し直しの列", () => {
   });
 });
 
+describe("TS を出さない受信機", () => {
+  test("TS が届かなかったチャンネルは、1 周したあとにほかの並びだけで回し直す", async () => {
+    attempts.clear();
+    fake.tuners = [tuner(["GR"]), tuner(["GR"])];
+    fake.previous = [];
+    let open = 0;
+    let most = 0;
+    fake.open = (channel, attempt) => {
+      if (channel !== "T20" && channel !== "T21")
+        throw new Error("ロックしませんでした");
+      if (attempt === 1 && channel === "T20")
+        throw new Error("A: 30 秒待っても TS が届きませんでした");
+      if (attempt === 1)
+        return { stream: closed(NULL_PACKET), transport: "ts" };
+      most = Math.max(most, ++open);
+      return {
+        stream: new ReadableStream<Uint8Array>({
+          async start(controller) {
+            await Bun.sleep(50);
+            open--;
+            controller.close();
+          },
+        }),
+        transport: "ts",
+      };
+    };
+    expect(start({ types: ["GR"] }).started).toBe(true);
+    const state = await until((state) => state.state !== "running");
+    expect(attempts.get("T20")).toBe(2);
+    expect(attempts.get("T21")).toBe(2);
+    expect(attempts.get("T22")).toBe(1);
+    expect(most).toBe(1);
+    expect(state.scanned).toBe(state.total);
+  });
+});
+
 describe("ケーブルの 4K の局 (TLV)", () => {
   test("選局できても何も来なければロックしなかったと数え、前の控えにあるチャンネルとして試し直す", async () => {
     attempts.clear();
