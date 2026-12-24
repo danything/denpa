@@ -226,8 +226,9 @@ async function follow(registration: string, id: number): Promise<void> {
       try {
         // 控えが消えた・状態が変わったなら見続ける理由が無い
         if (entries[id]?.state !== "downloading") return;
-        // 繋がっていない間は、ブラウザも待っている
-        if (!navigator.onLine) lastMoved = Date.now();
+        // 繋がっていない間は、ブラウザも待っている。裏にいる間は、切り替えてもページの受け取りが止まる
+        if (!navigator.onLine || document.visibilityState !== "visible")
+          lastMoved = Date.now();
         else if (
           Date.now() - lastMoved >= BEGIN_MS &&
           size !== undefined &&
