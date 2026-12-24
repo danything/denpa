@@ -141,4 +141,35 @@ test.describe("録画の実況", () => {
       await setJikkyo(page, false);
     }
   });
+
+  test("コメントが 1 件も無い録画では、一覧と ⚙ の行で知らせ、公式のコメントを表示できる期限を添える", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { id } = await recordOne(page, request);
+    await setJikkyo(page, true);
+    try {
+      await deviceOn(page);
+      await page.addInitScript(() =>
+        localStorage.setItem("player-jikkyo-list", "1"),
+      );
+      await page.route("**/api/jikkyo/kakolog?*", (route) =>
+        route.fulfill({ json: { comments: [], complete: true } }),
+      );
+      // 録り終えてすぐは、過去ログに入りきっていないので言い切らない。次の日に開いたことにする
+      await page.clock.setFixedTime(Date.now() + 24 * 60 * 60_000);
+      await goto(page, `/watch/${id}`);
+      const none = page.getByTestId("jikkyo-list-none");
+      await expect(none).toContainText("この録画にはコメントがありません");
+      await expect(none).toContainText("放送後の最初の 4:00 まで");
+      await wakeControls(page, "watch-stage");
+      await openSettings(page, "watch");
+      await expect(page.getByTestId("watch-jikkyo")).toContainText(
+        "(この録画にはありません)",
+      );
+    } finally {
+      await setJikkyo(page, false);
+    }
+  });
 });

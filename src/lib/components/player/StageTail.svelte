@@ -85,10 +85,17 @@
     subtitle?: SettingChoice | undefined;
     /**
      * 実況のコメント (3 画面で同じ。端末ごと。`#lib/jikkyo/switch.svelte.ts`)。世帯の設定 (連携の「実況」) がオンのときだけ渡す。
-     * 実況の無い局・録画は `missing` で押せなくし、読めないときは `down` で「(いまは読めません)」を添える (押せるまま)
+     * 実況の無い局・録画は `missing` で押せなくし、読めないときは `down` で「(いまは読めません)」を、
+     * コメントが 1 件も無い録画は `none` で「(この録画にはありません)」を添える (押せるまま)
      */
     jikkyo?:
-      | { on: boolean; toggle: () => void; missing: boolean; down: boolean }
+      | {
+          on: boolean;
+          toggle: () => void;
+          missing: boolean;
+          down: boolean;
+          none?: boolean;
+        }
       | undefined;
   }
   let {
@@ -206,7 +213,9 @@
               ? "この局にはありません"
               : jikkyo.on && jikkyo.down
                 ? "いまは読めません"
-                : undefined,
+                : jikkyo.on && jikkyo.none === true
+                  ? "この録画にはありません"
+                  : undefined,
           },
         ]),
     {

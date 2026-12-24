@@ -44,6 +44,8 @@ function warnShape(what: string): void {
 export class JikkyoFeed {
   /** 読めないか。読めなくなったら ⚙ の行に「(いまは読めません)」を添える (通知は出さない) */
   down = $state(false);
+  /** 録画の区間のコメントを取りきって、1 件も無かったか。一覧と ⚙ の行で知らせる (録画だけ。追っかけではこれから増える) */
+  none = $state(false);
 
   /** NG ワードを含むか (世帯の設定)。控えには残し、出すときに外す (語を変えたらすぐ効く。取り直さない) */
   private ng: (text: string) => boolean = () => false;
@@ -154,6 +156,12 @@ export class JikkyoFeed {
       }
       if (run !== this.kakologRun) return;
       this.mark("kakolog", ok);
+      // 過去ログに入りきっていないところが残っていれば、まだ言い切らない
+      this.none =
+        ok &&
+        every === undefined &&
+        end <= settled &&
+        this.cursor.store.count(from, end) === 0;
       const wait = !ok
         ? KAKOLOG_RETRY
         : (every ?? (end > settled ? KAKOLOG_REFRESH : undefined));
@@ -370,6 +378,7 @@ export class JikkyoFeed {
     this.kakologRun++;
     if (this.kakologTimer !== null) clearTimeout(this.kakologTimer);
     this.kakologTimer = null;
+    this.none = false;
   }
 
   private stopSources(): void {

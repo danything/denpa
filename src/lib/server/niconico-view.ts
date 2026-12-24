@@ -141,15 +141,6 @@ function readDelimited(
   );
 }
 
-/** 公式の実況の番組が替わる時刻 (日本時間の 4:00) の間隔と、UTC からのずれ (ms) */
-const DAY = 24 * 60 * 60_000;
-const PROGRAM_START_UTC = 19 * 60 * 60_000;
-
-/** `at` を含む公式の実況の番組の始まり (`at` 以前でいちばん近い日本時間の 4:00。unix ms) */
-export function programStart(at: number): number {
-  return Math.floor((at - PROGRAM_START_UTC) / DAY) * DAY + PROGRAM_START_UTC;
-}
-
 /**
  * 1 回に過去のコメントを読む長さの上限 (ms)。過ぎたら読めたところまでにする。1 回の読み取りは過ぎた区間の HTTP で、遡るのに足りる長さを取りつつ、
  * 接続の枠を 1 回で長く使わない
