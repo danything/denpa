@@ -612,8 +612,13 @@ class Scanner {
   private readonly found = new Map<string, AgentChannel>();
   /** 電波が来た (TS が 1 バイトでも出た) チャンネル数。種別ごと */
   private readonly tuned = new Map<ChannelType, number>();
-  /** 電波は来たのに局情報が揃わなかったチャンネル。1 周したあとで回し直す */
+  /** 電波は来たのに局情報が揃わなかったチャンネルと、エージェントが TS が届かなかったと返したチャンネル。1 周したあとで回し直す */
   private retry: Job[] = [];
+  /**
+   * TS が届かなかったと返った並び。回し直しでは休ませ、同時に使うチューナーの数を減らす。
+   * エージェントは TS が届かなかったチューナーを後ろに回すので (agent.md「最初の TS が 30 秒届かなければ選局を終える」)、減らせば TS の届くチューナーに当たる
+   */
+  private readonly silent = new Set<AgentTuner>();
   /** 放送の一覧を読めた衛星の種別。読めなかった種別は控えを書き換えない (`runScan`) */
   readonly lineups = new Set<SatelliteType>();
   /**
@@ -1029,15 +1034,24 @@ class Scanner {
        * 電波は来たのに揃わなかったチャンネルは、もう一度だけ回す。
        *
        * NIT は 10 秒に 1 回しか流れてこないので、選局が落ち着くのが遅れると
-       * 待ち時間の中に 1 回も入らないことがある。**受信できたチャンネルだけ**を
-       * 対象にするので、総当たりの時間はほとんど増えない
+       * 待ち時間の中に 1 回も入らないことがある。TS が届かなかったと返った
+       * チャンネルも、その受信機が TS を出していないだけのことがある (#3939)。
+       * **このどちらかのチャンネルだけ**を対象にするので、総当たりの時間はほとんど増えない
        */
       const retry = this.retry;
       this.retry = [];
       if (retry.length > 0 && !this.aborted) {
         this.onProgress({ line: `${retry.length}ch をもう一度試します` });
+        const live = this.live(workers);
+        const steady = live.filter((tuner) => !this.silent.has(tuner));
+        // 休ませると受けられる並びが無くなる種別は、1 つだけ動かす
+        for (const { type } of retry) {
+          if (steady.some((tuner) => tuner.types.includes(type))) continue;
+          const one = live.find((tuner) => tuner.types.includes(type));
+          if (one !== undefined) steady.push(one);
+        }
         await Promise.all(
-          this.live(workers).map((tuner) => this.work(tuner, retry, false)),
+          steady.map((tuner) => this.work(tuner, retry, false)),
         );
         this.dropUnusable(workers, retry, false);
       }
@@ -1194,6 +1208,11 @@ class Scanner {
           return;
         }
         const counts = first ? { scanned: 1 } : {};
+        // エージェントは最初の TS が届いてから答えるので、TS を出さない受信機に当たると選局の失敗で返る (agent.md「最初の TS が 30 秒届かなければ選局を終える」)
+        if (first && /TS が( 1 パケットも)?届きません/.test(String(error))) {
+          this.retry.push(job);
+          this.silent.add(tuner);
+        }
         // ロックしなかった。ケーブル局の NIT に載っていれば試し直し、前の控えにあれば残す (`retryCable`・`keepUnlocked`)
         if (type === "CATV") this.cable?.unlocked.add(channel);
         this.onProgress({ line: `${channel}: ${error}`, ...counts });

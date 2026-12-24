@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
@@ -43,7 +44,7 @@ public sealed class TunerPool(
 
     /// <summary>
     /// **選局を受けてから最初の TS が届くまでの上限。** 超えたら、その選局を失敗として終えて利用者に理由を返し、
-    /// そのチューナーはそのチャンネルで後回しにする (<see cref="Starve"/>)。前の読み出しを待つ 2 秒、デバイスを開く時間、
+    /// そのチューナーはどのチャンネルでも後回しにする (<see cref="Starve"/>)。前の読み出しを待つ 2 秒、デバイスを開く時間、
     /// 同期の待ち (機材によって 5〜15 秒) を含めた長さで、ふつうは 1 秒前後で届く。
     /// この上限が無かったときは、本番で PX-MLT8PE の受信機に入ったライブの選局が答えを返さないまま止まり、画面が「読み込み中」のままだった。
     /// 同期で止まっていると、選局したリクエストは同期が戻るまで返らない (返るのは共有に入った利用者だけ)。そのときは denpa が答えを待つ上限で打ち切る
@@ -170,6 +171,7 @@ public sealed class TunerPool(
             // 同期しなかった印はチューナーの番号で持っている。並べ替わると別のチューナーを指すので消す
             _unsynced.Clear();
             _unusable.Clear();
+            _silent.Clear();
             // 同じチューナーのまま使い続けてよいか。名前とデバイスが同じで、無効になっていない
             bool Kept(int index)
             {
@@ -260,9 +262,18 @@ public sealed class TunerPool(
     /// </summary>
     private readonly Dictionary<int, long> _unusable = [];
 
-    /// <summary>このチューナーが <see cref="UnsyncedFor"/> の間に、電源を入れ直すまで使えないと答えたか</summary>
-    private bool Unusable(int index) =>
-        _unusable.TryGetValue(index, out var at) && Environment.TickCount64 - at < (long)UnsyncedFor.TotalMilliseconds;
+    /// <summary>
+    /// 最初の TS が上限までに届かなかったチューナー (<see cref="Starve"/>) と、その時刻。<see cref="_unusable"/> と同じに後ろに回す。
+    /// 同期しても TS が出ないので、同期では外さず、TS が届いたら外す (<see cref="Lease.Arrived"/>)。読み出しのスレッドから外すので、<see cref="_gate"/> を取らずに触れるものにする
+    /// </summary>
+    private readonly ConcurrentDictionary<int, long> _silent = [];
+
+    /// <summary>このチューナーが <see cref="UnsyncedFor"/> の間に、電源を入れ直すまで使えないと答えたか、最初の TS が届かなかったか</summary>
+    private bool Unusable(int index)
+    {
+        bool Recent(long at) => Environment.TickCount64 - at < (long)UnsyncedFor.TotalMilliseconds;
+        return _unusable.TryGetValue(index, out var unusable) && Recent(unusable) || _silent.TryGetValue(index, out var silent) && Recent(silent);
+    }
 
     /// <summary>同期しなかったときの失敗か (どの方式も <see cref="ITuneDevice.SyncFailed"/> の文言で例外を送出する)</summary>
     private static bool IsUnsynced(Exception error) => error.Message.Contains(ITuneDevice.SyncFailed, StringComparison.Ordinal);
@@ -342,7 +353,7 @@ public sealed class TunerPool(
             }
 
             spec = Tuners[index];
-            lease = new Lease(index, spec.Name, type, channel) { Psi = Psi };
+            lease = new Lease(index, spec.Name, type, channel) { Psi = Psi, Arrived = () => _silent.TryRemove(index, out _) };
             _leases[index] = lease;
             _signals ??= new Timer(_ => ReadSignals(), null, TunerSignal.Every, TunerSignal.Every);
             /*
@@ -538,7 +549,7 @@ public sealed class TunerPool(
 
     /// <summary>
     /// **最初の TS が <see cref="FirstTsLimit"/> までに届かなかった選局を終える。** 利用者には理由を返し、
-    /// そのチューナーはそのチャンネルで後回しにし (<see cref="UnsyncedFor"/>)、次の選局では選局し直す。
+    /// そのチューナーはどのチャンネルでも後回しにし (<see cref="UnsyncedFor"/>)、次の選局では選局し直す。
     /// 取り上げられた選局、もう TS が届いた選局、失敗で終えた選局には何もしない
     /// </summary>
     private void Starve(Lease lease)
@@ -549,6 +560,11 @@ public sealed class TunerPool(
             if (!_leases.TryGetValue(lease.Tuner, out var current) || current != lease || !lease.Starve(reason)) return;
             Forget(lease);
             _unsynced[(lease.Tuner, lease.Type, lease.Channel)] = Environment.TickCount64;
+            /*
+             * **どのチャンネルでも後ろに回す。** 受信機ごとに TS が出なくなった機材 (PX-MLT8PE で受信機 5 つのうち 4 つ。#3939) では、
+             * チャンネルを変えても届かず、選局のたびに 30 秒待たせる。ほかに選べるチューナーが無ければ使い、TS が届けば印は外れる
+             */
+            _silent[lease.Tuner] = Environment.TickCount64;
             // 合っている印は、利用者に理由を返す前に消す。返してから消すと、すぐ選局した利用者が消す前の印を見て、選局し直さずに読み始める
             lock (_deviceGate)
             {
@@ -880,7 +896,7 @@ public sealed class TunerPool(
     /// 実測 0.6〜0.8 秒の選局し直しが 10 ms になる) → ほかの余韻 (1 人の視聴で 2 台塞がない) → 空いているもの →
     /// 取り合いでいちばん後に回る相手が使っているもの、の順 (docs/agent.md「取り合いの決まり」)。
     /// どの段でも、このチャンネルで同期しなかったチューナー (<see cref="UnsyncedFor"/> の間) は組の後ろに回す。
-    /// 電源を入れ直すまで使えないと答えたチューナー (<see cref="Unusable"/>) は、ほかに選べるチューナーが無いときだけ選ぶ
+    /// 電源を入れ直すまで使えないと答えたか、最初の TS が届かなかったチューナー (<see cref="Unusable"/>) は、ほかに選べるチューナーが無いときだけ選ぶ
     /// (組を決めるときも、使っているチューナーと同じく数えない)
     /// </para>
     ///
@@ -1334,7 +1350,18 @@ internal sealed class Lease(int tuner, string name, string type, string channel)
     /// <summary>覚えた PAT・PMT の置き場 (<see cref="TunerPool.Psi"/>)。プールの外で作った選局 (テスト) は null で、覚えも使いもしない</summary>
     public PsiMemory? Psi { get; init; }
 
+    /// <summary>最初の TS が届いたときに、読み出しのスレッドから 1 度だけ呼ぶ</summary>
+    public Action? Arrived { get; init; }
+
     private long _firstReadMs = -1;
+
+    private void MarkFirstRead()
+    {
+        if (_firstReadMs >= 0) return;
+        Volatile.Write(ref _firstReadMs, Clock.ElapsedMilliseconds);
+        // 終えた選局に遅れて届いた TS では呼ばない (上限を過ぎて終えた選局が、付けたばかりの印を外さないように)
+        if (!_stopped) Arrived?.Invoke();
+    }
 
     private volatile bool _starved;
 
@@ -1488,7 +1515,7 @@ internal sealed class Lease(int tuner, string name, string type, string channel)
                     ? tuner.Output.Read(buffer, 0, buffer.Length)
                     : ring.Read(buffer, 0, buffer.Length, giveUp);
                 if (read <= 0) break;
-                if (_firstReadMs < 0) Volatile.Write(ref _firstReadMs, Clock.ElapsedMilliseconds);
+                MarkFirstRead();
 
                 if (Interlocked.Add(ref _queued, read) > QueueLimit)
                 {
@@ -1649,7 +1676,7 @@ internal sealed class Lease(int tuner, string name, string type, string channel)
                 {
                     var read = await stream.ReadAsync(buffer);
                     if (read <= 0) break;
-                    if (_firstReadMs < 0) Volatile.Write(ref _firstReadMs, Clock.ElapsedMilliseconds);
+                    MarkFirstRead();
                     Broadcast(buffer[..read]);
                 }
             }
