@@ -2,6 +2,7 @@ import { error, json } from "@sveltejs/kit";
 
 import { commentKey } from "#lib/jikkyo/comments.js";
 import { KAKOLOG_LAG, KAKOLOG_MAX_SPAN } from "#lib/jikkyo/kakolog.js";
+import { programStart } from "#lib/jikkyo/program.js";
 import { hubFetch } from "#lib/server/jikkyo-hub.js";
 import {
   completeSaved,
@@ -15,7 +16,6 @@ import {
 import { hasOfficial } from "#lib/server/niconico-anonymous.js";
 import { warnShape } from "#lib/server/niconico.js";
 import { niconicoLive } from "#lib/server/niconico-live.js";
-import { programStart } from "#lib/server/niconico-view.js";
 import { settings } from "#lib/server/settings.js";
 
 import { CHANNEL } from "../request.server";

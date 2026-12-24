@@ -72,6 +72,7 @@
     size,
   } from "#lib/format.js";
   import { JikkyoFeed } from "#lib/jikkyo/feed.svelte.js";
+  import { programStart } from "#lib/jikkyo/program.js";
   import { jikkyoListSwitch, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
   import { read as stored, write as remind } from "#lib/keep.js";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
@@ -988,6 +989,7 @@
                     toggle: jikkyoOn.toggle,
                     missing: data.jikkyo === null,
                     down: jikkyo.down,
+                    none: jikkyo.none,
                   }
                 : undefined}
               subtitle={player.hasCaptions
@@ -1081,6 +1083,10 @@
             place={placeAir}
             seek={player.seekTo}
             edge={() => data.jikkyo?.end ?? null}
+            expired={() =>
+              data.jikkyo !== null &&
+              data.jikkyoOfficial &&
+              data.jikkyo.head < programStart(Date.now())}
           />
         {/if}
       {/snippet}

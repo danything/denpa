@@ -6,6 +6,7 @@ import { countClips, sceneTime } from "#lib/server/clips.js";
 import { config } from "#lib/server/config.js";
 import { orm } from "#lib/server/db.js";
 import { recordingJikkyo } from "#lib/server/jikkyo.js";
+import { hasOfficial } from "#lib/server/niconico-anonymous.js";
 import { encodedFile } from "#lib/server/library.js";
 import { relative } from "#lib/server/paths.js";
 import { rulerOf } from "#lib/server/playback.js";
@@ -82,6 +83,7 @@ export const load = (async ({ params, url }) => {
   // 郵便番号と都道府県は、ライブと同じく受信機の設定としてエンジンに渡す (`DataBroadcast`)
   const { postalCode, prefecture, jikkyo, jikkyoNg } = settings();
   const viewing = viewingOptions(url);
+  const comments = recordingJikkyo(recording);
   return {
     recording,
     /** 観るものがあるか。エンコード済みか、録り終えた元の TS */
@@ -97,7 +99,9 @@ export const load = (async ({ params, url }) => {
     /** 実況の NG ワード (世帯の設定)。含むコメントは流さない */
     jikkyoNg,
     /** 実況のチャンネルと先頭・終わりの放送時刻。実況の無い局・世帯の設定がオフなら null */
-    jikkyo: recordingJikkyo(recording),
+    jikkyo: comments,
+    /** 公式のニコニコ実況のある局か (コメントが無い録画の案内に、公式のコメントを読める期限を添える) */
+    jikkyoOfficial: comments !== null && hasOfficial(comments.channel),
     /** 「この場面から観る」で始める位置 (秒。観る画面の物差し)。無ければ null */
     scene,
     /** この録画の切り抜きの数 (右の列の「この録画の切り抜き」) */

@@ -50,9 +50,11 @@
     seek?: (seconds: number) => void;
     /** この先を並べる端の放送時刻 (ms。観る画面は録画の終わり、追っかけは録れているところ)。無ければ (ライブ) この先を並べない */
     edge?: () => number | null;
+    /** コメントが 1 件も無い録画で、公式のコメントを読める期限を過ぎているか (案内に添える) */
+    expired?: () => boolean;
     children?: Snippet;
   }
-  let { feed, air, place, seek, edge, children }: Props = $props();
+  let { feed, air, place, seek, edge, expired, children }: Props = $props();
 
   /** いまの再生位置までのもの */
   let rows = $state<Comment[]>([]);
@@ -193,7 +195,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       bind:this={box}
-      class="rows"
+      class={["rows", { empty: feed.none }]}
       data-testid="jikkyo-list-rows"
       {onscroll}
       onpointerenter={() => hold.set("pointer", true)}
@@ -212,6 +214,12 @@
         )}
       onfocusout={() => hold.set("focus", false)}
     >
+      {#if feed.none}
+        <p class="none" data-testid="jikkyo-list-none">
+          この録画にはコメントがありません{#if expired?.()}。公式のニコニコ実況のコメントを表示できるのは、放送後の最初の
+            4:00 までです{/if}
+        </p>
+      {/if}
       <ol bind:this={past} class="past" aria-label="実況のコメント">
         {#each rows as comment (commentKey(comment))}
           {@render row(comment, false)}
@@ -324,6 +332,15 @@
     padding: 0 var(--dp-side-pad, 0px);
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+  /* コメントの無い録画は案内だけなので、行のための高さを空けない */
+  .empty {
+    height: auto;
+  }
+  .none {
+    margin: 0;
+    font-size: var(--dp-text-sm);
+    color: var(--dp-muted);
   }
   .past,
   .future {
