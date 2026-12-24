@@ -20,7 +20,7 @@
     "svelte": "^5.63.0",
     "typescript": "^6.0.3",
     "unplugin-icons": "^24.0.1",
-    "vite": "^8.4.5"
+    "vite": "^8.4.6"
   },
   "private": true,
   "scripts": {
