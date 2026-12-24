@@ -57,6 +57,19 @@ async function officialPast(
   };
 }
 
+/**
+ * 公式にも書いたものの写しで、今の番組 (4:00 から) の中のものか。そこは公式から読む (読めなければ端末が取り直す) ので、写しは返さない。
+ * 前の番組のものは公式から読めないので、写しを返す
+ */
+function copied(raw: unknown): boolean {
+  const at = atOf(raw);
+  return (
+    (raw as { official?: unknown } | null)?.official === true &&
+    at !== null &&
+    at >= programStart(Date.now())
+  );
+}
+
 /** hub の返事の 1 件の時刻 (読めなければ null) */
 function atOf(raw: unknown): number | null {
   const at = (raw as { at?: unknown } | null)?.at;
@@ -90,7 +103,9 @@ export const GET: RequestHandler = async ({ url }) => {
     error(400, "区間が違います");
   const saved = savedFor(channel, from, to);
   const kept = uniqueComments(
-    saved.flatMap((s) => s.comments.filter((c) => c.at >= from && c.at < to)),
+    saved.flatMap((s) =>
+      s.comments.filter((c) => c.at >= from && c.at < to && !copied(c)),
+    ),
   );
   const reading = officialPast(channel, from, to);
   if (
@@ -157,7 +172,7 @@ export const GET: RequestHandler = async ({ url }) => {
   // 広げて取ったぶんは返さない
   const inRange = hubComments.filter((raw) => {
     const at = atOf(raw);
-    return at === null || (at >= from && at < to);
+    return (at === null || (at >= from && at < to)) && !copied(raw);
   });
   return json({
     comments: own.length === 0 ? inRange : merge(inRange, own),

@@ -248,7 +248,11 @@ async function jikkyo(request: Request, url: URL): Promise<Response> {
     .filter((c) => typeof c === "string")
     .join(" ");
   // 本物と同じく、購読にも流す (端末は id で自分の書き込みを 1 回だけ捨てる)
-  jikkyoBroadcast(channel, [{ at, text: body["text"], mail, src: "hub", id }]);
+  // 公式にも書いたものは保存するだけで、流さない
+  if (body["official"] !== true)
+    jikkyoBroadcast(channel, [
+      { at, text: body["text"], mail, src: "hub", id },
+    ]);
   return json({ id, at });
 }
 

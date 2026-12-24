@@ -217,6 +217,42 @@ describe("保存したコメント", () => {
 });
 
 describe("今の番組の区間の公式のコメント", () => {
+  test("公式にも書いたものの写しは、前の番組のものだけを返し、保存には残す", async () => {
+    // 前の番組 (60 秒の区間は 1970 年) では返す。印は保存しても残る
+    const old = { at: 1_000, text: "前の番組", src: "hub", official: true };
+    reply = () => Response.json({ comments: [old], complete: true });
+    const before = (await ((await call()) as Response).json()) as {
+      comments: { text: string }[];
+    };
+    expect(before.comments.map((c) => c.text)).toEqual(["前の番組"]);
+    expect((await hubKakolog("jk1", 0, 60_000)).comments).toEqual([
+      { at: 1_000, text: "前の番組", src: "hub", official: true },
+    ]);
+    expect(
+      decodeComments(
+        encodeComments([
+          { at: 1_000, text: "前の番組", src: "hub", official: true },
+        ]),
+      ),
+    ).toEqual([{ at: 1_000, text: "前の番組", src: "hub", official: true }]);
+
+    // 今の番組の中では返さない (公式から読む)。hub に直接書かれたものは返す
+    const now = Date.now();
+    const from = now - 1_000;
+    reply = () =>
+      Response.json({
+        comments: [
+          { at: now - 500, text: "今の番組", src: "hub", official: true },
+          { at: now - 400, text: "hub に書いたもの", src: "hub" },
+        ],
+        complete: true,
+      });
+    const after = (await ((await call(from, now)) as Response).json()) as {
+      comments: { text: string }[];
+    };
+    expect(after.comments.map((c) => c.text)).toEqual(["hub に書いたもの"]);
+  });
+
   test("公式から読めなければ、hub が取りきれていても complete: false で返す (端末が取り直す)", async () => {
     const to = Date.now() - 10 * 60_000;
     const read = spyOn(niconicoLive, "readPast").mockResolvedValue({
