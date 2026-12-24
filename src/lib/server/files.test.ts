@@ -6,6 +6,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -839,6 +840,17 @@ describe("実体との照合", () => {
     expect((await result).removed).toBe(0);
     expect(rowOf(22)).toMatchObject({ lib: next, deleted: null });
     expect(existsSync(moved.ts)).toBe(true);
+  });
+
+  test("在るかを読めなかった録画は、削除済みにしない", async () => {
+    fresh();
+    placedRecording(21, ["av1", "h264"]);
+    const { av1, ts } = placedRecording(22, ["h264"]);
+    // 自分を指すリンクは、無い (ENOENT) のではなく読めない (ELOOP)
+    symlinkSync(av1, av1);
+    expect((await reconcile()).removed).toBe(0);
+    expect(rowOf(22)).toMatchObject({ lib: av1, deleted: null });
+    expect(existsSync(ts)).toBe(true);
   });
 
   test("走っている間に呼ばれたら、終わってからもう 1 回走らせる", async () => {

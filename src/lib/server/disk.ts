@@ -99,8 +99,14 @@ export async function checkDisk(): Promise<void> {
  */
 export function capacity(): Promise<Capacity | null> {
   const at = Date.now();
-  if (cached === null || at - cached.at >= CAPACITY_TTL)
-    cached = { at, value: measure() };
+  if (cached === null || at - cached.at >= CAPACITY_TTL) {
+    const value = measure();
+    cached = { at, value };
+    // 失敗は覚えない。次に読んだときに量り直す
+    value.catch(() => {
+      if (cached?.value === value) cached = null;
+    });
+  }
   return cached.value;
 }
 

@@ -32,14 +32,14 @@ describe("fileMemo", () => {
     const memo = fileMemo<number>(4);
     const path = file("busy.mkv");
     let made = 0;
-    let finish: (value: number) => void = () => undefined;
+    const work = Promise.withResolvers<number>();
     const make = () => {
       made++;
-      return new Promise<number>((resolve) => (finish = resolve));
+      return work.promise;
     };
     const first = memo.get(path, make);
     const second = memo.get(path, make);
-    finish(7);
+    work.resolve(7);
     expect(await Promise.all([first, second])).toEqual([7, 7]);
     expect(made).toBe(1);
   });
