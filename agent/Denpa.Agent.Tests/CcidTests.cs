@@ -1,6 +1,5 @@
 namespace Denpa.Agent.Tests;
 
-/// <summary>リーダーが返すメッセージの種類 (CCID 1.1 の 6.2)。本体は Seq で応答を見分けるので、偽のリーダーだけが使う</summary>
 /*
  * USB の CCID リーダーを直接扱うところ。
  *

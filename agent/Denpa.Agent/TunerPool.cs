@@ -1212,8 +1212,8 @@ public sealed class Sink(string use, int priority, Action<Sink> onLeave)
     public bool WantsKeys { get; } = !KeylessUses.Contains(use.Split(' ', 2)[0]);
 
     /// <summary>
-    /// **観る局 (program_number)。** ライブのように 1 局だけを観る利用者が <c>/denpa/stream</c> の <c>service</c> で渡す。
-    /// 選局の先頭で溜めるのをやめる前に、この局の PMT と ECM の答えだけをそろえる (<see cref="Descrambler"/>)。null は TS をまるごと使う (録画)
+    /// **観る局 (program_number)。** ライブや録画のように 1 局だけを使う利用者が <c>/denpa/stream</c> の <c>service</c> で渡す。
+    /// 選局の先頭で溜めるのをやめる前に、この局の PMT と ECM の答えだけをそろえる (<see cref="Descrambler"/>)。null は TS をまるごと使う (契約の復号テストと、局を渡さない古い denpa の録画)
     /// </summary>
     public int? Service { get; init; }
 
