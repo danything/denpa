@@ -205,11 +205,14 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     await settle();
     // まだ何も足していない。入れると macOS の WebKit が止まることがある
     expect(video.currentTime).toBe(0);
+    // 画面が CM を飛ばすかを決める位置は、先頭ではなく開く位置
+    expect(player.pendingStart()).toBe(100);
     video.dispatchEvent(new Event("waiting"));
     respond();
     await settle();
     // 1 つ目のチャンク (100〜102 秒) を足したところで入れる
     expect(video.currentTime).toBe(100);
+    expect(player.pendingStart()).toBeNull();
     expect(requests).toEqual(["remux?from=100&audio=0"]);
     expect(media().buffer?.ranges).toEqual([[100, 102]]);
     expect(player.origin()).toContain("100.0");
@@ -330,6 +333,28 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     respond();
     await settle();
     expect(video.currentTime).toBe(300);
+    player.destroy();
+  });
+
+  test("開く位置を入れる前に差し替えたら、溜まるまで currentTime に触らず、そこからリクエストし直す", async () => {
+    let respond!: () => void;
+    const held = new Promise<void>((resolve) => {
+      respond = resolve;
+    });
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      await held;
+      return fakeFetch(url, init);
+    }) as typeof fetch;
+    const { video, player } = start(100);
+    await settle();
+    expect(player.moveStart(300)).toBe(true);
+    expect(video.currentTime).toBe(0);
+    expect(player.pendingStart()).toBe(300);
+    respond();
+    await settle();
+    expect(video.currentTime).toBe(300);
+    // 入れたあとは、ふつうに飛ぶ
+    expect(player.moveStart(400)).toBe(false);
     player.destroy();
   });
 

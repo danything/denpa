@@ -105,6 +105,13 @@ export interface RemuxPlayer {
   switchTo(codecs: string | null, url: StreamUrl): Promise<SwitchResult>;
   /** 最後にリクエストしたきっかけと位置、いまの再生位置 (幕に添える 1 文。`ts/playback.ts` の `streamOrigin`) */
   origin(): string;
+  /** まだ `currentTime` に入れていない、開く位置 (秒)。入れたか、その前に飛ばれたら null */
+  pendingStart(): number | null;
+  /**
+   * 開く位置をまだ `currentTime` に入れていなければ、`to` に差し替えて true。入れたあとなら何もせず false。
+   * 溜まる前に `currentTime` に入れると、macOS の WebKit が seeking のまま止まることがある
+   */
+  moveStart(to: number): boolean;
   /** 受け取りの速さ (bit/s。`ts/meter.ts`)。まだ測れていなければ null */
   throughput(): number | null;
   /** 閉じる。読んでいるストリームを切る (サーバの ffmpeg も止まる) */
@@ -507,6 +514,15 @@ export function remuxPlayer(
     },
     switchTo,
     origin,
+    pendingStart: () => startAt,
+    moveStart(to: number): boolean {
+      if (startAt === null) return false;
+      startAt = to;
+      if (!retry.waiting && !covers(buffered(), to, loadingFrom, SLACK))
+        void load(to, "seek");
+      place();
+      return true;
+    },
     throughput: () => meter.bps(),
     destroy(): void {
       closed = true;

@@ -39,6 +39,15 @@ export function fileSize(path: string): number | null {
   }
 }
 
+/** ファイルの更新時刻 (unix ms)。無ければ null */
+export function modifiedAt(path: string): number | null {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * `fileSize` の非同期。**定期処理と一覧など、ライブを観ている間にも走る所では、保存先をこちらで読む。**
  * 保存先が NAS や回転を止めたディスクだと応答に数秒かかることがあり、同期で読むとその間 bun のイベントループが止まって、

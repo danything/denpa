@@ -1,6 +1,6 @@
 import type { CardReaderState } from "./server/scramble";
 import type { TunerSignal } from "./server/tuner";
-import { origin, type VideoLoss } from "./types";
+import { origin, type Recording, type VideoLoss } from "./types";
 
 export const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
@@ -170,6 +170,42 @@ export function videoLossNote(
     label: loss.tail ? "録画が途中で切れています" : "映像が途中で欠けています",
     detail: `${durationMs(loss.span * 1000)}のうち ${durationMs((loss.span - loss.lost) * 1000)}`,
   };
+}
+
+/** 録画の行に残すドロップのか所の上限 (`recordings.drop_places`)。受信がずっと悪い録画で行を太らせない */
+export const MOST_DROP_PLACES = 100;
+
+/** 番組詳細に並べるドロップの時刻の数。残りは数だけ出す */
+export const SHOWN_DROPS = 10;
+
+/**
+ * **番組詳細に出すドロップ** (`recordings.drop_places`)。出さない録画 (数えていない・録画中・失敗した・消した) は null。
+ *
+ * 番組の外 (後ろのマージン) のか所は除く。か所が無くても、映像が欠けていると出す録画 (`videoLossNote`) では
+ * 「ドロップなし」と並べない。`places` は unix ms
+ */
+export function dropSummary(
+  rec: Pick<
+    Recording,
+    "drop_places" | "state" | "start_at" | "end_at" | "video_loss"
+  >,
+): { label: string; places: number[] } | null {
+  if (
+    rec.drop_places === null ||
+    rec.state === "recording" ||
+    rec.state === "failed" ||
+    rec.state === "deleted"
+  )
+    return null;
+  const places = rec.drop_places.filter(
+    (at) => at >= rec.start_at && at < rec.end_at,
+  );
+  if (places.length === 0)
+    return videoLossNote(rec.video_loss) === null
+      ? { label: "ドロップなし", places }
+      : null;
+  const more = rec.drop_places.length >= MOST_DROP_PLACES ? "以上" : "";
+  return { label: `ドロップ ${places.length} か所${more}`, places };
 }
 
 /**

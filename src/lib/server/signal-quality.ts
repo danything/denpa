@@ -1,8 +1,9 @@
-import { PACKET, packetPid, PacketStream } from "@danything/arib/psi";
+import { PACKET, PacketStream } from "@danything/arib/psi";
 
 import type { ChannelType } from "../types";
 import type { Place } from "./agent-order";
 import { config } from "./config";
+import { Continuity } from "./continuity";
 import { chunks } from "./stream";
 import {
   openChannelStream,
@@ -77,33 +78,14 @@ export class PacketCheck {
   errors = 0;
   drops = 0;
   private readonly stream = new PacketStream();
-  /** PID ごとの、前のパケットの連続性カウンタ */
-  private readonly last = new Map<number, number>();
+  private readonly continuity = new Continuity();
 
   feed(chunk: Uint8Array): void {
     for (const packet of this.stream.feed(chunk)) {
       this.packets++;
-      const pid = packetPid(packet);
-      // 誤りのあるパケットは PID もカウンタも当てにならない。その PID は次のパケットから数え直す
-      if ((packet[1]! & 0x80) !== 0) {
-        this.errors++;
-        this.last.delete(pid);
-        continue;
-      }
-      // NULL パケットのカウンタは意味を持たない
-      if (pid === 0x1fff) continue;
-      const control = packet[3]! >> 4;
-      // ペイロードの無いパケットはカウンタを進めない
-      if ((control & 0x1) === 0) continue;
-      const cc = packet[3]! & 0x0f;
-      // discontinuity_indicator が立っていれば、カウンタは飛んでよい
-      const reset =
-        (control & 0x2) !== 0 && packet[4]! > 0 && (packet[5]! & 0x80) !== 0;
-      const prev = reset ? undefined : this.last.get(pid);
-      // 同じ値は 2 度送り (規格で 1 回まで許されている)
-      if (prev !== undefined && cc !== prev)
-        this.drops += (cc - prev - 1) & 0x0f;
-      this.last.set(pid, cc);
+      const lost = this.continuity.push(packet);
+      if (lost === "error") this.errors++;
+      else this.drops += lost;
     }
   }
 }

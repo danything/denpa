@@ -27,7 +27,7 @@ import { aribServiceId, encodeInput, enqueue } from "./encoder";
 import { savePrograms } from "./epg";
 import { emit } from "./events";
 import { retireMissing } from "./files";
-import { fileSize, removeIfExists } from "./fsx";
+import { fileSize, modifiedAt, removeIfExists } from "./fsx";
 import { libraryCandidates, libraryPath, recordedPath } from "./library";
 import { refreshLineup } from "./lineup-follow";
 import { sidecarPaths, writeThumbnail } from "./metadata";
@@ -35,6 +35,7 @@ import { PfEvent } from "./pf-event";
 import { saveRecordedBml } from "./recorded-bml";
 import { recordedMedia } from "./recorded-broadcast";
 import { fillTsHead, recordingSummary } from "./recording";
+import { DropPlaces } from "./recording-drops";
 import { appendRecording } from "./recording-io";
 import {
   JUDGE_INTERVAL,
@@ -625,6 +626,46 @@ function addDuration(recordingId: number, ms: number): void {
 }
 
 /**
+ * 録画のドロップを数えるもの。**数えない録画なら null** (4K の局 (TLV)、数えていなかった録画の続き)。
+ * 録り始めなら、数えていることを行に書いておく
+ */
+function dropCounter(
+  recording: Recording,
+  transport: Transport,
+  path: string,
+): DropPlaces | null {
+  if (transport !== "ts") return null;
+  if ((fileSize(path) ?? 0) === 0) {
+    saveDrops(recording.id, []);
+    return new DropPlaces(recording, null);
+  }
+  if (recording.drop_places === null) return null;
+  const at = Date.now();
+  return new DropPlaces(recording, {
+    places: recording.drop_places,
+    writtenAt: Math.min(modifiedAt(path) ?? at, at),
+  });
+}
+
+/**
+ * ドロップのか所を行に書く。**書けなくても録画は続ける。** 録る処理の中で例外を出すと選局を取り直し、本物の抜けを作る。
+ * いつも配列ごと書くので、次に書けたときに追いつく
+ */
+function saveDrops(recordingId: number, places: number[] | null): void {
+  try {
+    orm()
+      .update(recordings)
+      .set({ drop_places: places })
+      .where(eq(recordings.id, recordingId))
+      .run();
+  } catch (error) {
+    console.warn(
+      `[recorder] 録画 ${recordingId}: ドロップを記録できませんでした: ${error}`,
+    );
+  }
+}
+
+/**
  * 録画中に取得した番組表を書き出す間隔。
  *
  * **ただで手に入るぶん。** 録画で開いているチャンネルには EIT[schedule] も
@@ -724,6 +765,16 @@ async function pump(
     (fileSize(path) ?? 0) === 0
       ? new TsHead()
       : null;
+  const drops = dropCounter(recording, service.transport, path);
+  /** 録画を止めた時刻。止めてから `finally` に着くまで、取り直しの待ちで遅れることがある */
+  let stoppedAt: number | null = null;
+  controller.signal.addEventListener(
+    "abort",
+    () => {
+      stoppedAt = Date.now();
+    },
+    { once: true },
+  );
   /*
    * **録り始めに、その番組の EIT[p/f] を 1 回読む** (`refreshFromPf`)。局によっては話数を放送の直前の
    * p/f にしか載せないので、番組の情報を書き直す。続きから録るとき (再起動をまたいだとき) は読まない
@@ -850,9 +901,11 @@ async function pump(
         if (written > 0) measure = null;
         // 切れる前の p/f では判定しない。新しいストリームで受け取り直す
         watch?.forgetPf();
+        drops?.opened(Date.now());
 
         try {
           for await (const chunk of chunks(stream)) {
+            const arrived = Date.now();
             /** この塊で p/f の待ちが終わったか。開始の通知は、繰り下げを判定してから送る */
             let waited = false;
             if (pf !== null) {
@@ -922,6 +975,7 @@ async function pump(
              */
             if (!filter.ready) continue;
             if (filter.copyNever) {
+              drops?.pause();
               if (!copyNever) {
                 copyNever = true;
                 console.warn(
@@ -951,7 +1005,10 @@ async function pump(
             if (!wroteProgram && Date.now() >= recording.start_at)
               wroteProgram = true;
             written += out.byteLength;
+            if (drops?.feed(out, filter.streams, arrived) === true)
+              saveDrops(recording.id, drops.places);
             if (!sink.write(out)) await once(sink, "drain");
+            drops?.drained(Date.now());
             if (measure !== null) {
               measure.feed(out);
               if (measure.head !== null) {
@@ -980,6 +1037,8 @@ async function pump(
           `[recorder] 録画 ${recording.id}: 途中で ${interrupted} 回切れました`,
         );
       }
+      if (drops !== null)
+        saveDrops(recording.id, drops.end(stoppedAt ?? Date.now()));
       addDuration(recording.id, Date.now() - from);
       await new Promise<void>((resolve, reject) => {
         sink.end((error?: Error | null) => (error ? reject(error) : resolve()));
@@ -1430,6 +1489,8 @@ interface RecordFilter {
   readonly ready: boolean;
   /** いまの番組がコピー禁止か (PMT のデジタルコピー制御記述子) */
   readonly copyNever: boolean;
+  /** 映像・音声・字幕の並び (`ServiceFilter.streams`)。ドロップを数えるのに使う。4K の局では数えないので null */
+  readonly streams: string | null;
 }
 
 /**
@@ -1446,6 +1507,7 @@ function recordFilter(transport: Transport, serviceId: number): RecordFilter {
       return mmt.ready;
     },
     copyNever: false,
+    streams: null,
   };
 }
 

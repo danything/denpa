@@ -17,6 +17,8 @@ import {
   resumePoint,
   SKIP,
   skipCmAtStart,
+  dropStretch,
+  keepFromSkip,
   skipTarget,
   tap,
   toTsTime,
@@ -525,5 +527,40 @@ describe("シークバーの CM の塗り", () => {
       { start: 30, end: 40, title: "Bパート" },
     ];
     expect(plainMarks(named)).toEqual([10]);
+  });
+});
+
+describe("ドロップを観る間の CM", () => {
+  const chapters = [
+    { start: 0, end: 60, title: "本編" },
+    { start: 60, end: 75, title: "CM" },
+    { start: 75, end: 90, title: "CM" },
+    { start: 90, end: 105, title: "CM" },
+    { start: 105, end: 300, title: "本編" },
+  ];
+
+  test("5 秒手前から 2 秒後までを観る。録画の先頭より前にはしない", () => {
+    expect(dropStretch(82)).toEqual({ from: 77, to: 84 });
+    expect(dropStretch(3)).toEqual({ from: 0, to: 5 });
+  });
+
+  test("ドロップのある CM だけ飛ばさず、前後の CM は飛ばす", () => {
+    const kept = keepFromSkip(chapters, dropStretch(82));
+    expect(skipTarget(kept, 77)).toBeNull();
+    expect(skipTarget(kept, 60)).toBe(75);
+    expect(skipTarget(kept, 90)).toBe(105);
+    // canvas は次の CM の先頭で描くのを止める
+    expect(nextCmStart(kept, 77)).toBe(90);
+  });
+
+  test("CM の境目に近ければ、両側の CM を飛ばさない", () => {
+    const kept = keepFromSkip(chapters, dropStretch(74));
+    expect(skipTarget(kept, 69)).toBeNull();
+    expect(skipTarget(kept, 75)).toBeNull();
+    expect(skipTarget(kept, 90)).toBe(105);
+  });
+
+  test("範囲が無ければ元のまま", () => {
+    expect(keepFromSkip(chapters, null)).toBe(chapters);
   });
 });

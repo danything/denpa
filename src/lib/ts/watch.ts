@@ -204,6 +204,37 @@ export function skipTarget(
   return end;
 }
 
+/** ドロップを観るときに、始める手前と、観終えるまでの余裕 (秒)。か所の時刻は放送と 1 秒ほどずれる */
+const DROP_BEFORE = 5;
+const DROP_AFTER = 2;
+
+/** 観る画面の物差しの秒で持つ範囲 */
+export interface Stretch {
+  from: number;
+  to: number;
+}
+
+/** 位置 `at` のドロップを観る範囲。`from` から再生する */
+export function dropStretch(at: number): Stretch {
+  return { from: Math.max(0, at - DROP_BEFORE), to: at + DROP_AFTER };
+}
+
+/**
+ * **`keep` に少しでもかかる CM を、飛ばさないように本編とみなす** (番組詳細から CM の中のドロップを観るとき)。
+ * 取り除くと、前後の CM がつながって一緒に飛ぶ (`skipTarget`)
+ */
+export function keepFromSkip(
+  chapters: Chapter[],
+  keep: Stretch | null,
+): Chapter[] {
+  if (keep === null) return chapters;
+  return chapters.map((chapter) =>
+    isCm(chapter.title) && chapter.start < keep.to && chapter.end > keep.from
+      ? { ...chapter, title: "本編" }
+      : chapter,
+  );
+}
+
 /**
  * CM を跨ぐ手前で飛ぶための先読みの基本 (実時間の秒。30 コマ/秒で 3 コマ)。入ってから飛ぶと必ず CM のコマが見え、
  * コンポジタに渡し済みのコマもあるので 1 コマぶんでは間に合わない。本編の末尾 0.1 秒が静止画になるが、

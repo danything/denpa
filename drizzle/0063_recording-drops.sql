@@ -1,0 +1,1 @@
+ALTER TABLE `recordings` ADD `drop_places` text;

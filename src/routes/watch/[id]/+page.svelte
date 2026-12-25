@@ -68,6 +68,7 @@
   import {
     clock,
     cmNoteWorthShowing,
+    dropSummary,
     recordedDuration,
     size,
   } from "#lib/format.js";
@@ -89,7 +90,9 @@
     chapterAt,
     cmLead,
     cmSpans,
+    dropStretch,
     isCm,
+    keepFromSkip,
     nextChapterAt,
     nextCmStart,
     plainMarks,
@@ -98,6 +101,7 @@
     type Ruler,
     skipCmAtStart,
     skipTarget,
+    type Stretch,
     toTsTime,
   } from "#lib/ts/watch.js";
 
@@ -201,6 +205,38 @@
   }
 
   let chapters = $state<Chapter[]>([]);
+  /**
+   * 押したドロップを観る範囲。**かかる CM は飛ばさない** (`keepFromSkip`)。少し戻して観直せるよう、位置を動かしても残す。
+   * 変わるのは、別のドロップを押したときと、CM 飛ばしをオンに切り替えたとき (`toggleSkipCm`)
+   */
+  // svelte-ignore state_referenced_locally
+  let keep = $state<Stretch | null>(data.keep);
+  /** CM を飛ばす判断に使うチャプター。シークバーとチャプター送りは `chapters` のまま */
+  const skipping = $derived(keepFromSkip(chapters, keep));
+
+  /** 右の列に出すドロップ (`dropSummary`)。時刻はシークバーと同じ再生位置で、どこか決まるまでは番組の始めからの時刻を字で出す */
+  const drops = $derived.by(() => {
+    const note = dropSummary(rec);
+    if (note === null) return null;
+    return {
+      label: note.label,
+      places: note.places.map((air) => {
+        const place = player.info === null ? "cut" : placeAir(air);
+        if (place === "cut")
+          return { time: clock((air - rec.start_at) / 1000) };
+        const at = place === "before" ? 0 : place;
+        return { time: clock(at), press: () => watchDrop(at) };
+      }),
+    };
+  });
+
+  /** 右の列のドロップを押した。少し手前から流し、CM の中でも飛ばさない */
+  function watchDrop(at: number): void {
+    // CM を飛んでいる途中なら、飛んだ先を待つのをやめる
+    open();
+    keep = dropStretch(at);
+    player.seekTo(keep.from);
+  }
   /** シークバーをつまんで動かしている間の位置 (`SeekBar` の `scrub`)。触っていなければ `null` */
   let scrub = $state<number | null>(null);
 
@@ -367,7 +403,10 @@
   function toggleSkipCm(): void {
     skipCm = !skipCm;
     remind(SKIP_CM_KEY, skipCm ? "1" : "0");
-    if (skipCm) hopCm();
+    if (skipCm) {
+      keep = null;
+      hopCm();
+    }
     controls.stir();
   }
 
@@ -413,7 +452,7 @@
     if (!player.hasCanvas()) return;
     player.stopAt(
       skipCm && scrub === null && !player.holding
-        ? nextCmStart(chapters, player.mediaTime())
+        ? nextCmStart(skipping, player.mediaTime())
         : null,
     );
   }
@@ -439,7 +478,7 @@
       player.hasCanvas() ? 1 : player.speed,
       callGaps.worst(performance.now()),
     );
-    const to = skipTarget(chapters, here, lead);
+    const to = skipTarget(skipping, here, lead);
     if (to === null) return;
     /*
      * canvas は覆わない。プレイヤーは CM の先頭から先を描かず (`guardCm`)、飛んだあとも飛び先より前のフレームを捨て、
@@ -464,7 +503,7 @@
     const video = player.video;
     const cover = player.cover;
     const here =
-      video === null ? null : chapterAt(chapters, at ?? video.currentTime);
+      video === null ? null : chapterAt(skipping, at ?? video.currentTime);
     const source =
       video !== null &&
       here !== null &&
@@ -1096,6 +1135,7 @@
         program={detail.current ?? facts}
         cmNote={cmNoteWorthShowing(rec.cm_note) ? rec.cm_note : null}
         fps={rec.fps}
+        {drops}
       />
 
       <div class="small muted meta num" data-testid="watch-meta">

@@ -17,7 +17,7 @@ import { settings } from "#lib/server/settings.js";
 import { reachable } from "#lib/server/storage.js";
 import { viewingOptions } from "#lib/server/viewing.js";
 import { tsPathOf } from "#lib/source.js";
-import { fromTsTime } from "#lib/ts/watch.js";
+import { dropStretch, fromTsTime } from "#lib/ts/watch.js";
 import type { Recording } from "#lib/types.js";
 
 import type { PageServerLoad } from "./$types";
@@ -31,6 +31,13 @@ import type { PageServerLoad } from "./$types";
 interface WatchRow extends Recording {
   /** 直近のエンコード失敗の理由。エンコードできていない理由として出す */
   encode_error: string | null;
+}
+
+/** 秒で渡す問い合わせ (`?at=`・`?drop=`)。無いか、0 以上の数でなければ null */
+function secondsParam(url: URL, name: string): number | null {
+  const raw = url.searchParams.get(name) ?? "";
+  const at = Number(raw);
+  return raw !== "" && Number.isFinite(at) && at >= 0 ? at : null;
 }
 
 export const load = (async ({ params, url }) => {
@@ -73,12 +80,16 @@ export const load = (async ({ params, url }) => {
    * 「この場面から観る」(`?at=` 番組の始めからの秒。切り抜きの画面から)。観る画面の物差しの秒に直して渡す。
    * 続きの位置より先に使う
    */
-  const raw = url.searchParams.get("at") ?? "";
-  const at = Number(raw);
-  const scene =
-    raw !== "" && Number.isFinite(at) && at >= 0
-      ? sceneTime(recording, at * 1000)
-      : null;
+  const at = secondsParam(url, "at");
+  const scene = at === null ? null : sceneTime(recording, at * 1000);
+
+  /*
+   * 番組詳細で押したドロップ (`?drop=` 番組の始めからの秒)。少し手前から始め、CM の中でも飛ばさずに観る範囲を渡す
+   * (`ts/watch.ts` の `keepFromSkip`)。飛ばさないほかは `?at=` と同じ
+   */
+  const drop = secondsParam(url, "drop");
+  const keep =
+    drop === null ? null : dropStretch(sceneTime(recording, drop * 1000));
 
   // 郵便番号と都道府県は、ライブと同じく受信機の設定としてエンジンに渡す (`DataBroadcast`)
   const { postalCode, prefecture, jikkyo, jikkyoNg } = settings();
@@ -103,7 +114,9 @@ export const load = (async ({ params, url }) => {
     /** 公式のニコニコ実況のある局か (コメントが無い録画の案内に、公式のコメントを読める期限を添える) */
     jikkyoOfficial: comments !== null && hasOfficial(comments.channel),
     /** 「この場面から観る」で始める位置 (秒。観る画面の物差し)。無ければ null */
-    scene,
+    scene: keep?.from ?? scene,
+    /** 押したドロップを観る範囲 (秒。観る画面の物差し)。かかる CM は飛ばさない。`?drop=` で開いていなければ null */
+    keep,
     /** この録画の切り抜きの数 (右の列の「この録画の切り抜き」) */
     clips: countClips({ recording: id }),
     /** 開いた名前が家の中か (`#lib/host.ts` の `indoorHost`)。変換するストリームの「自動」の順に効く (`ts/playback.ts` の `pickOffer`) */
