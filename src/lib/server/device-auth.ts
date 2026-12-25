@@ -18,7 +18,17 @@
 
 import { createHash } from "node:crypto";
 
-import { and, desc, eq, gt, inArray, isNull, lte, type SQL } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  like,
+  lte,
+  type SQL,
+} from "drizzle-orm";
 
 import { normalize } from "./address";
 import { affected, now, orm } from "./db";
@@ -40,6 +50,12 @@ export const POLL_INTERVAL_MS = 5 * 1000;
 export const MAX_PENDING = 20;
 /** 1 つの接続元が同時に持てるコード。ペアリングの画面を開き直す程度なら足りる */
 export const MAX_PENDING_PER_SOURCE = 3;
+/**
+ * IPv6 の 1 つの /48 が同時に持てるコード。/56 や /48 を持つ人は /64 をいくつも名乗れるので、
+ * 接続元ごとの上限だけでは 1 人で全体 (`MAX_PENDING`) を埋められる。
+ * /48 をほかの家と分け合う回線もあるので、接続元 2 つぶんまで許す
+ */
+export const MAX_PENDING_PER_SITE = 6;
 /** 名前の長さ。画面で見分けるためだけのもの */
 const NAME_MAX = 40;
 /** アクセストークンの接頭辞。ほかの Bearer (前段の SSO など) と取り違えないための印 */
@@ -92,6 +108,15 @@ export function sourceKey(address: string): string {
   return `${normalized.split(":").slice(0, 4).join(":")}::/64`;
 }
 
+/** `source` (`sourceKey`) と同じ /48 のコード。IPv6 でなければ undefined */
+function sameSite(source: string): SQL | undefined {
+  if (!source.includes(":")) return undefined;
+  return like(
+    deviceCodes.source,
+    `${source.split(":").slice(0, 3).join(":")}:%`,
+  );
+}
+
 /**
  * `where` に当たる有効なコードを `keep` 件まで減らす。**許されていないものを古いものから**切らす
  * (許したものは端末が受け取りに来る途中なので残す)。減らしきれたか
@@ -121,7 +146,7 @@ function makeRoom(where: SQL | undefined, keep: number, at: number): boolean {
 }
 
 /**
- * コードを出す。接続元ごと・全体の上限に達していたら、古いものを切らせて空ける。
+ * コードを出す。接続元ごと・IPv6 の /48 ごと・全体の上限に達していたら、古いものを切らせて空ける。
  * 空けられない (有効なコードが全部許し済み) ときだけ null (呼ぶ側が 429 で返す)
  */
 export function issueCode(
@@ -130,6 +155,7 @@ export function issueCode(
   at = now(),
 ): IssuedCode | null {
   const source = sourceKey(address);
+  const site = sameSite(source);
   const alive = and(
     gt(deviceCodes.expires_at, at),
     isNull(deviceCodes.consumed_at),
@@ -140,6 +166,8 @@ export function issueCode(
       MAX_PENDING_PER_SOURCE - 1,
       at,
     ) ||
+    (site !== undefined &&
+      !makeRoom(and(alive, site), MAX_PENDING_PER_SITE - 1, at)) ||
     !makeRoom(alive, MAX_PENDING - 1, at)
   )
     return null;
