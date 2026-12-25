@@ -41,8 +41,8 @@ describe("4K の HEVC を再生できるか", () => {
   });
 
   test("decodingInfo に渡す型は、MSE に渡す型から音声を除いたもの", () => {
-    expect(BROADCAST_HEVC_VIDEO.contentType).toBe(
-      BROADCAST_HEVC.replace(",mp4a.40.2", ""),
+    expect(BROADCAST_HEVC.replace(",mp4a.40.2", "")).toBe(
+      BROADCAST_HEVC_VIDEO.contentType,
     );
     expect(BROADCAST_HEVC_VIDEO.contentType).not.toContain(",");
   });
