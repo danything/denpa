@@ -9,9 +9,13 @@
 
 import { BROADCAST_HEVC } from "./live";
 
-/** 放送の 4K の映像 (実機のケーブルの BS4K の MPT。docs/stream.md「4K の局のライブ」) */
+/**
+ * 放送の 4K の映像 (実機のケーブルの BS4K の MPT。docs/stream.md「4K の局のライブ」)。
+ * `contentType` は `BROADCAST_HEVC` から音声を除いた型。`decodingInfo` の `video` に渡せるコーデックは 1 つだけで
+ * (Media Capabilities の仕様)、音声も入れると Chrome はデコードできる端末でも `supported: false` を返す
+ */
 export const BROADCAST_HEVC_VIDEO = {
-  contentType: BROADCAST_HEVC,
+  contentType: 'video/mp4; codecs="hvc1.2.4.L153.B0"',
   width: 3840,
   height: 2160,
   framerate: 60000 / 1001,
