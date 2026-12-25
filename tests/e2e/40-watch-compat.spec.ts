@@ -61,7 +61,7 @@ test.describe("互換モードの観る画面", () => {
     // MPEG-2 を選ぶと、元の TS をそのまま描く
     await openSettings(page, "watch");
     await page.getByTestId("watch-codec").click();
-    // H.264 と H.265 はメニューに並ばない (`#lib/live-choice.ts` の `HIDDEN_CODECS`)
+    // H.264 と H.265 はメニューに並ばない (`#lib/live-choice.ts` の `WATCH_HIDDEN_CODECS`)
     await expect(
       page.locator('[data-testid="watch-codec-option"][data-codec="h264"]'),
     ).toHaveCount(0);

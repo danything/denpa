@@ -84,6 +84,7 @@
     refresh,
     deleting,
     preview = $bindable(null),
+    counting = $bindable(true),
     open = $bindable(false),
   }: {
     draft: PageData["draft"];
@@ -96,6 +97,8 @@
     /** ルールの削除の 2 回押し (画面の `arming`) */
     deleting: Arming;
     preview?: Preview | null;
+    /** 数えている間 (開いてから最初の下見が届くまでも) */
+    counting?: boolean;
     /** スマホの形で下から出しているか */
     open?: boolean;
   } = $props();
@@ -194,7 +197,6 @@
 
   // ---- 下見 ----
   const PREVIEW_DELAY = 300;
-  let counting = $state(false);
   let shownKey: string | null = null;
   let inflight = false;
   let queued = false;

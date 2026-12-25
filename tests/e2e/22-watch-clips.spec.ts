@@ -911,7 +911,7 @@ test.describe("録画を観る", () => {
   });
 
   /*
-   * **字幕を出したまま小窓にすると、字幕を重ねた映像を小窓に出す** (`pip.svelte.ts` の `composeBaked`。Chrome・Edge)。
+   * **字幕を出したまま小窓にすると、字幕を重ねた映像を小窓に出す** (`pip.svelte.ts` の `composeEncoded`。Chrome・Edge)。
    * 重ねたものを `$state` に入れると proxy に包まれて `===` が外れ、字幕の無い元の `<video>` に落ちていた (#2367)。
    *
    * 偽 ffmpeg の録画は映像が出ない (上) ので、元の `<video>` の映像 (`captureStream`) は動く canvas から取ったものに

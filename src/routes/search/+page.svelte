@@ -287,13 +287,15 @@
   );
   /** 書く欄のいまの条件での下見 (`RuleDraft`)。行ごとの「録るか」もここ */
   let preview = $state<Preview | null>(null);
+  /** 下見を数えている間 (`RuleDraft`)。条件が空か時間帯が読めないと数えず、`preview` は null のまま */
+  let counting = $state(true);
   /** スマホの形で書く欄を下から出しているか */
   let sheetOpen = $state(false);
   /** 「録るか」を問い合わせる番組。結果の一覧に出しうる行 (「もっと見る」で広げるぶんまで) */
   const programIds = $derived(data.programs.rows.map((row) => row.id));
   /** 一覧の行のうち、いまの条件で録るもの */
   const recordingCount = $derived(
-    preview === null
+    preview === null || preview.failed !== null
       ? null
       : programIds.filter((id) => verdictOf(id)?.kind === "record").length,
   );
@@ -759,6 +761,7 @@
       refresh={data}
       deleting={ruleDeleting}
       bind:preview
+      bind:counting
       bind:open={sheetOpen}
     />
     <!-- スマホの形だけ。書く欄を下から出す (下のタブの上に貼り付ける) -->
@@ -785,14 +788,23 @@
   >
     <div class="hits-head">
       <h2 id="rule-preview-head">
-        この条件で録る番組 <span class="count">{preview?.total ?? "…"}</span>
+        この条件で録る番組 <span class="count"
+          >{preview === null || preview.failed !== null
+            ? "…"
+            : preview.total}</span
+        >
       </h2>
       {#if preview !== null && preview.skipped > 0}
         <span class="small muted">うち {preview.skipped} 件は録りません</span>
       {/if}
     </div>
     {#if preview === null}
-      <p class="none small muted">数えています…</p>
+      <p class="none small muted">
+        {counting ? "数えています…" : "条件がそろうと、録る番組が並びます"}
+      </p>
+    {:else if preview.failed !== null}
+      <!-- 理由は書く欄の下に出る (`RuleDraft`)。失敗を「1 件も一致しません」に見せない -->
+      <p class="none small muted">数えられませんでした</p>
     {:else if preview.programs.length === 0}
       <p class="none small muted">いまの番組表では 1 件も一致しません</p>
     {:else}

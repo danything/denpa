@@ -621,7 +621,7 @@ test.describe("ライブ視聴", () => {
    *
    * 指定すると ffmpeg は入口を探り終えてから終了し、字幕なしで起こし直すまで映像が 1.5 秒ほど遅れていた
    * (実機の CS で、開くたびに)。PMT には ES が全部並んでいるので、起こす前に読めば分かる
-   * (`server/captions.ts` の `peekCaptions`)。偽 ffmpeg は本物と同じく、指定されたら終了する
+   * (`server/captions.ts` の `peekPmt`)。偽 ffmpeg は本物と同じく、指定されたら終了する
    */
   test("字幕を持たない放送では、ffmpeg を起こし直さずに開く", async ({
     page,
