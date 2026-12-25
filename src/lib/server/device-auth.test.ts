@@ -18,6 +18,7 @@ const {
   issueCode,
   liveTokens,
   MAX_PENDING,
+  MAX_PENDING_PER_SITE,
   MAX_PENDING_PER_SOURCE,
   newUserCode,
   normalizeUserCode,
@@ -186,6 +187,27 @@ describe("ペアリングの流れ", () => {
     expect(sourceKey("2001:db8:1:2::a")).not.toBe(sourceKey("2001:db8:1:3::a"));
     expect(sourceKey("::ffff:192.0.2.1")).toBe("192.0.2.1");
     expect(sourceKey("")).toBe("");
+  });
+
+  test("1 つの /48 が /64 を替えながら呼び続けても、ほかの接続元のコードは切れない", () => {
+    const at = 8_300_000_000;
+    const other = issueCode("ほかの家", "198.51.100.3", at);
+    // 3 つ目のまとまりの先頭が同じだけの別の /48
+    const near = issueCode("近い番号の家", "2001:db8:12:1::a", at);
+    const flood = Array.from({ length: MAX_PENDING * 2 }, (_, i) =>
+      issueCode(`連打${i}`, `2001:db8:1:${i.toString(16)}::a`, at + 1 + i),
+    );
+    const states = flood.map(
+      (code) => viewCode(code!.userCode, at + 100)?.state,
+    );
+    expect(states.filter((state) => state === "pending")).toHaveLength(
+      MAX_PENDING_PER_SITE,
+    );
+    expect(states.slice(-MAX_PENDING_PER_SITE)).toEqual(
+      Array(MAX_PENDING_PER_SITE).fill("pending"),
+    );
+    expect(viewCode(other!.userCode, at + 100)?.state).toBe("pending");
+    expect(viewCode(near!.userCode, at + 100)?.state).toBe("pending");
   });
 
   test("全体が埋まったら、許されていないコードを古いものから切らせて出す", () => {
