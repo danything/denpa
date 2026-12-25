@@ -835,7 +835,7 @@ export const recordings = sqliteTable(
     /**
      * **録っている間に数えたドロップの、か所ごとの始まりの時刻** (unix ms。`recording-drops.ts`)。空の配列は、数えて抜けが無かった。
      * NULL は数えていない (この列を足す前の録画・取り込んだ録画・4K の局・映像も音声も無い録画)。
-     * 番組の外のか所を除くかどうかなど、何を出すかは画面が決める (`format.dropNote`)
+     * 番組の外のか所を除くかどうかなど、何を出すかは画面が決める (`format.dropSummary`)
      */
     drop_places: json("drop_places", dropPlaces),
     /**

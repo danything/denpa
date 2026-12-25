@@ -68,7 +68,7 @@
   import {
     clock,
     cmNoteWorthShowing,
-    dropNote,
+    dropSummary,
     recordedDuration,
     size,
   } from "#lib/format.js";
@@ -214,9 +214,9 @@
   /** CM を飛ばす判断に使うチャプター。シークバーとチャプター送りは `chapters` のまま */
   const skipping = $derived(keepFromSkip(chapters, keep));
 
-  /** 右の列に出すドロップ (`dropNote`)。時刻はシークバーと同じ再生位置で、どこか決まるまでは番組の始めからの時刻を字で出す */
+  /** 右の列に出すドロップ (`dropSummary`)。時刻はシークバーと同じ再生位置で、どこか決まるまでは番組の始めからの時刻を字で出す */
   const drops = $derived.by(() => {
-    const note = dropNote(rec);
+    const note = dropSummary(rec);
     if (note === null) return null;
     return {
       label: note.label,

@@ -228,6 +228,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   let busy = $state(false);
   /** その場で流しているときのプレイヤー (`remux-player.ts`) */
   let remux: RemuxPlayer | null = null;
+  /** `remux` を「この場面から観る」位置で作ったか (「続きから」を出さない) */
+  let remuxFromScene = false;
 
   /*
    * ---- 回線に合わせた画質の段 (`watch-adapt.ts`。docs/stream.md「回線に合わせて画質を下げる」) ----
@@ -723,9 +725,14 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    *
    * `<video>` と canvas のプレイヤーのどちらで観ていても、位置・飛ぶ・止める・再開はここを通す
    */
-  /** いまの位置 (秒。物差しの上) */
+  /**
+   * いまの位置 (秒。物差しの上)。その場で流すものが開く位置をまだ入れていなければ、その位置
+   * (`currentTime` は 0 なので、先頭が CM の録画で CM の終わりへ飛び、開く位置を失う)
+   */
   function mediaTime(): number {
-    return canvas?.currentTime ?? video?.currentTime ?? 0;
+    return (
+      canvas?.currentTime ?? remux?.pendingStart() ?? video?.currentTime ?? 0
+    );
   }
 
   /** 飛ぶ。canvas は持っているものを捨ててリクエストし直す */
@@ -940,6 +947,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     const source = pickMediaSource();
     if (source === null) return;
     const total = info.duration;
+    remuxFromScene = recordingClock.sceneAt !== null;
     const from = recordingClock.startFrom(total);
     const at = untrack(() => step);
     remux = remuxPlayer(video, source, {
@@ -2051,7 +2059,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
        * ここで入れ直すと、まだ先頭 (init segment) しか無いうちに飛ぶことになり、macOS の WebKit は seeking のまま止まる
        */
       if (remux === null) video.currentTime = opening.at;
-      showContinued();
+      if (remux === null || !remuxFromScene) showContinued();
     }
     hooks.settle();
   }

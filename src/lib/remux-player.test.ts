@@ -205,11 +205,14 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     await settle();
     // まだ何も足していない。入れると macOS の WebKit が止まることがある
     expect(video.currentTime).toBe(0);
+    // 画面が CM を飛ばすかを決める位置は、先頭ではなく開く位置
+    expect(player.pendingStart()).toBe(100);
     video.dispatchEvent(new Event("waiting"));
     respond();
     await settle();
     // 1 つ目のチャンク (100〜102 秒) を足したところで入れる
     expect(video.currentTime).toBe(100);
+    expect(player.pendingStart()).toBeNull();
     expect(requests).toEqual(["remux?from=100&audio=0"]);
     expect(media().buffer?.ranges).toEqual([[100, 102]]);
     expect(player.origin()).toContain("100.0");

@@ -56,7 +56,7 @@
     logoUnusable,
     nowStatus,
     videoLossNote,
-    dropNote,
+    dropSummary,
     clock as clockText,
   } from "#lib/format.js";
   import { GROUPED_COOKIE } from "#lib/grouping.js";
@@ -343,9 +343,9 @@
     detailRec = rec;
   }
 
-  /** 詳細に出すドロップ (`dropNote`)。時刻は番組の始めからで、観られる録画なら、押すとその少し手前から観る (`?drop=`) */
+  /** 詳細に出すドロップ (`dropSummary`)。時刻は番組の始めからで、観られる録画なら、押すとその少し手前から観る (`?drop=`) */
   function dropsOf(rec: Rec) {
-    const note = dropNote(rec);
+    const note = dropSummary(rec);
     if (note === null) return null;
     const watch = watchLink(rec);
     return {

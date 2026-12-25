@@ -49,7 +49,7 @@
      */
     fps?: number | null;
     /**
-     * 録っている間に数えたドロップ (`format.dropNote`)。`fps` と同じく録画の事実。
+     * 録っている間に数えたドロップ (`format.dropSummary`)。`fps` と同じく録画の事実。
      * か所があれば見出しと時刻を並べ、無ければラベルの並びに「ドロップなし」と出す
      */
     drops?: { label: string; places: DropPlace[] } | null;

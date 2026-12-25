@@ -105,6 +105,8 @@ export interface RemuxPlayer {
   switchTo(codecs: string | null, url: StreamUrl): Promise<SwitchResult>;
   /** 最後にリクエストしたきっかけと位置、いまの再生位置 (幕に添える 1 文。`ts/playback.ts` の `streamOrigin`) */
   origin(): string;
+  /** まだ `currentTime` に入れていない、開く位置 (秒)。入れたか、その前に飛ばれたら null */
+  pendingStart(): number | null;
   /** 受け取りの速さ (bit/s。`ts/meter.ts`)。まだ測れていなければ null */
   throughput(): number | null;
   /** 閉じる。読んでいるストリームを切る (サーバの ffmpeg も止まる) */
@@ -507,6 +509,7 @@ export function remuxPlayer(
     },
     switchTo,
     origin,
+    pendingStart: () => startAt,
     throughput: () => meter.bps(),
     destroy(): void {
       closed = true;

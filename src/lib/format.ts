@@ -184,7 +184,7 @@ export const SHOWN_DROPS = 10;
  * 番組の外 (後ろのマージン) のか所は除く。か所が無くても、映像が欠けていると出す録画 (`videoLossNote`) では
  * 「ドロップなし」と並べない。`places` は unix ms
  */
-export function dropNote(
+export function dropSummary(
   rec: Pick<
     Recording,
     "drop_places" | "state" | "start_at" | "end_at" | "video_loss"

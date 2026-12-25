@@ -18,7 +18,7 @@ import {
   size,
   splitReaderName,
   typeNames,
-  dropNote,
+  dropSummary,
   MOST_DROP_PLACES,
   videoLossNote,
 } from "./format";
@@ -380,19 +380,19 @@ describe("ドロップの表示", () => {
   };
 
   test("数えて抜けが無ければ「ドロップなし」、数えていなければ出さない", () => {
-    expect(dropNote(rec)).toEqual({ label: "ドロップなし", places: [] });
-    expect(dropNote({ ...rec, drop_places: null })).toBeNull();
+    expect(dropSummary(rec)).toEqual({ label: "ドロップなし", places: [] });
+    expect(dropSummary({ ...rec, drop_places: null })).toBeNull();
   });
 
   test("番組の外のか所は除く", () => {
     const drop_places = [999_999, 1_000_000, 1_999_999, 2_000_000];
-    expect(dropNote({ ...rec, drop_places })).toEqual({
+    expect(dropSummary({ ...rec, drop_places })).toEqual({
       label: "ドロップ 2 か所",
       places: [1_000_000, 1_999_999],
     });
     // 延長で終わりが動けば、延びたぶんも番組の中
     expect(
-      dropNote({ ...rec, end_at: 3_000_000, drop_places })!.places,
+      dropSummary({ ...rec, end_at: 3_000_000, drop_places })!.places,
     ).toHaveLength(3);
   });
 
@@ -401,22 +401,22 @@ describe("ドロップの表示", () => {
       { length: MOST_DROP_PLACES },
       (_, i) => 1_999_000 + i * 20,
     );
-    expect(dropNote({ ...rec, drop_places })!.label).toBe(
+    expect(dropSummary({ ...rec, drop_places })!.label).toBe(
       "ドロップ 50 か所以上",
     );
   });
 
   test("映像が欠けていると出す録画に「ドロップなし」と並べない", () => {
     const video_loss = { span: 1800, lost: 670, tail: true };
-    expect(dropNote({ ...rec, video_loss })).toBeNull();
+    expect(dropSummary({ ...rec, video_loss })).toBeNull();
     expect(
-      dropNote({ ...rec, video_loss, drop_places: [1_500_000] })!.label,
+      dropSummary({ ...rec, video_loss, drop_places: [1_500_000] })!.label,
     ).toBe("ドロップ 1 か所");
   });
 
   test("録画中・失敗した・消した録画には出さない", () => {
     for (const state of ["recording", "failed", "deleted"] as const)
-      expect(dropNote({ ...rec, state })).toBeNull();
+      expect(dropSummary({ ...rec, state })).toBeNull();
   });
 });
 
