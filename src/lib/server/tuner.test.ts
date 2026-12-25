@@ -20,6 +20,7 @@ import {
   tsmfStreams,
   TuneError,
   TunerBusyError,
+  tunerList,
 } from "./tuner";
 
 describe("局と番組の ID", () => {
@@ -475,6 +476,39 @@ describe("openChannelStream の答えを待つ上限", () => {
         expect((error as TuneError).reason).toBe(
           "PLEX PX-MLT8PE 3-1 #0 (it930x:3-1:0) は BS を受けられません",
         );
+      },
+    );
+  });
+});
+
+describe("tunerList", () => {
+  test("エージェントが省いたキーは null にし、ほかの値は変えない", async () => {
+    const sent = {
+      index: 0,
+      name: "ブリッジ",
+      types: ["GR", "BS4K"],
+      disabled: false,
+      pin: "bridge",
+      channel: { type: "GR", channel: "T20" },
+      users: [],
+    };
+    await withAgent(
+      () => Response.json({ detected: false, tuners: [sent] }),
+      async () => {
+        const { primaryAgent } = await import("./agents");
+        const agent = primaryAgent();
+        const { tuners } = await tunerList(agent);
+        expect<unknown>(tuners).toEqual([
+          {
+            ...sent,
+            agent: agent.id,
+            rank: null,
+            device: null,
+            lnb: null,
+            error: null,
+            signal: null,
+          },
+        ]);
       },
     );
   });

@@ -40,6 +40,13 @@ describe("4K の HEVC を再生できるか", () => {
     expect(await broadcastHevcPlayable(probe(true, true))).toBe(true);
   });
 
+  test("decodingInfo に渡す型は、MSE に渡す型から音声を除いたもの", () => {
+    expect(BROADCAST_HEVC.replace(",mp4a.40.2", "")).toBe(
+      BROADCAST_HEVC_VIDEO.contentType,
+    );
+    expect(BROADCAST_HEVC_VIDEO.contentType).not.toContain(",");
+  });
+
   test("decodingInfo が無ければ MSE だけで決め、例外を投げたら再生できないとみなす", async () => {
     expect(await broadcastHevcPlayable(probe(true))).toBe(true);
     expect(await broadcastHevcPlayable(probe(true, "throw"))).toBe(false);

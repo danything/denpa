@@ -316,7 +316,17 @@ export async function tunerList(
   wait?: number,
 ): Promise<TunerList> {
   const got = await get(agent, "/denpa/tuners", TUNERS, wait);
-  const tuners = got.tuners.map((tuner) => ({ ...tuner, agent: agent.id }));
+  // 形式が違う応答は、警告を出してそのまま通る (`get`)。キーを省くエージェントでも画面が `null` かどうかで分けられるよう、無いキーは null にする
+  const tuners = got.tuners.map((tuner) => ({
+    ...tuner,
+    agent: agent.id,
+    rank: tuner.rank ?? null,
+    device: tuner.device ?? null,
+    lnb: tuner.lnb ?? null,
+    channel: tuner.channel ?? null,
+    error: tuner.error ?? null,
+    signal: tuner.signal ?? null,
+  }));
   lastLists.set(agent.id, tuners);
   return { tuners, detected: got.detected };
 }
