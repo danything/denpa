@@ -122,9 +122,4 @@ export class Echoes {
     this.waiting.splice(at, 1);
     return true;
   }
-
-  /** 局を替えた。前の局で覚えたものは戻ってこない */
-  clear(): void {
-    this.waiting.length = 0;
-  }
 }

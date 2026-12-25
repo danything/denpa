@@ -16,7 +16,7 @@ import { FORCE_SPAN, LIST_SPAN } from "./list";
 import { type LiveComment, LiveReader } from "./live";
 import { compileNg } from "./ng";
 import { OfficialReader, type OfficialWriter } from "./official";
-import { ECHO_SPAN, Echoes, type PostResult } from "./post";
+import { ECHO_SPAN, type PostResult } from "./post";
 
 /** 過去ログが読めなかったとき、もう一度試すまで */
 const KAKOLOG_RETRY = 60_000;
@@ -61,8 +61,6 @@ export class JikkyoFeed {
   private posting = false;
   /** 返事を待っている hub への書き込みの本文。返事より先に購読から戻ってきたら、すぐ自分の印を付ける (印の無いまま流さない) */
   private sending: string | null = null;
-  /** 公式に書いたもの。NX-Jikkyo が取り込んで流してくる (`src: "nicolive"`) が、自分の印が付かないので本文で 1 回だけ捨てる */
-  private readonly officialEchoes = new Echoes();
   /** 書いて送れた独自コメントの `id` → 捨てる期限。購読から戻ってきたら 1 回だけ捨てる (もう流している) */
   private readonly expected = new Map<string, number>();
   /** 購読から受けた独自コメント (`id` →)。書いた返事より先に戻ってきたら、そのコメントに自分の印を付ける */
@@ -184,8 +182,8 @@ export class JikkyoFeed {
   /**
    * 書き込む (確かめるのは呼ぶ側。`post.ts`)。`official` を渡したら公式のニコニコ実況へ (denpa のサーバ経由)、無ければ denpa-hub へ
    * (denpa のサーバ経由。hub が NX-Jikkyo にも書く)。送れたら、いまの放送時刻 `w` に置いてすぐ流す。
-   * hub から戻ってきた同じものは `id` で 1 回だけ捨てる。公式に書いたものは NX-Jikkyo が取り込んで流してくる (`src: "nicolive"`) が、
-   * 自分の印が付かないので本文で見分ける。`w` は返事を受けたときに読み、読めなければ送ったときの値に置く
+   * hub から戻ってきた同じものは `id` で 1 回だけ捨てる。公式から戻ってきたものは `OfficialReader` が本文で見分けて捨てる。
+   * `w` は返事を受けたときに読み、読めなければ送ったときの値に置く
    */
   async post(
     text: string,
@@ -205,15 +203,11 @@ export class JikkyoFeed {
       if (official === undefined)
         ({ result, id } = await this.postHub(text, style));
       else {
-        // 公式から直に受けている間は、そちらから戻ってくる (NX-Jikkyo の取り込みは境より後を捨てている)
-        const reader = this.reader?.boundary != null ? this.reader : null;
-        if (reader !== null) reader.expectEcho(text);
-        else this.officialEchoes.expect(text, Date.now());
+        // 返事より先に公式から戻ってくることがあるので、送る前に覚える
+        const reader = this.reader;
+        reader?.expectEcho(text);
         result = await official.post(text, style);
-        if (result !== "sent") {
-          if (reader !== null) reader.forgetEcho(text);
-          else this.officialEchoes.forget(text);
-        }
+        if (result !== "sent") reader?.forgetEcho(text);
       }
     } finally {
       this.posting = false;
@@ -264,8 +258,8 @@ export class JikkyoFeed {
   }
 
   /**
-   * 購読から受けたものを控えに入れる。自分が書いて送れた独自コメントの戻りと、公式に書いたものを NX-Jikkyo が取り込んだ戻りは捨てる
-   * (公式のコメントを自分で受けている間の `nicolive` の扱いを足すなら、ここで分ける)
+   * 購読から受けたものを控えに入れる。自分が書いて送れた独自コメントの戻りと、
+   * 公式から直に受けている間の NX-Jikkyo の取り込み (`nicolive`) は捨てる
    */
   private receiveLive(comments: LiveComment[]): void {
     const now = Date.now();
@@ -277,10 +271,12 @@ export class JikkyoFeed {
     // 公式から直に受けている間は、境より後に書かれた NX-Jikkyo の取り込みを捨てる (`official.ts`)
     const boundary = this.reader?.boundary ?? null;
     for (const comment of comments) {
-      if (comment.src === "nicolive") {
-        if (boundary !== null && comment.at >= boundary) continue;
-        if (this.officialEchoes.take(comment.text, now)) continue;
-      }
+      if (
+        comment.src === "nicolive" &&
+        boundary !== null &&
+        comment.at >= boundary
+      )
+        continue;
       if (comment.id !== undefined) {
         if (comment.src === "hub" && comment.text === this.sending)
           comment.mine = true;
@@ -388,7 +384,6 @@ export class JikkyoFeed {
     this.reader = null;
     this.expected.clear();
     this.seen.clear();
-    this.officialEchoes.clear();
     this.stopKakolog();
     this.failing.clear();
     this.down = false;

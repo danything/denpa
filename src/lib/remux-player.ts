@@ -518,9 +518,9 @@ export function remuxPlayer(
     moveStart(to: number): boolean {
       if (startAt === null) return false;
       startAt = to;
-      if (!retry.waiting && !covers(buffered(), to, loadingFrom, SLACK))
-        void load(to, "seek");
-      place();
+      // 待てば届くなら、もう溜まっているかを見る。届かないときに見ると、`to` より先に残っている手前の映像の先頭へ飛ぶ
+      if (covers(buffered(), to, loadingFrom, SLACK)) place();
+      else if (!retry.waiting) void load(to, "seek");
       return true;
     },
     throughput: () => meter.bps(),
