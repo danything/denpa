@@ -238,7 +238,7 @@ APK に入る依存は、Kotlin で書くと付いてくる下の 2 つだけで
 | JetBrains の注釈 (`org.jetbrains:annotations`。標準ライブラリが引く) | 型の注釈 (動作には使わない) | <https://github.com/JetBrains/java-annotations> | Apache-2.0 |
 
 エージェントは `lib/<ABI>/libdenpa_agent.so` の名前で入れます。CI が `linux-bionic-arm64`・`linux-bionic-x64` の Native AOT で組み、リリースの APK には arm64 だけを入れます。
-中身は上の `denpa-agent` と同じ .NET のバイナリで、ファームウェア (IT930x と Siano) も同じく埋め込んであります。
+中身は上の `denpa-agent` と同じ .NET のバイナリで、ファームウェア (IT930x・Siano・DiB0700) も同じく埋め込んであります。
 Android には OpenSSL が無いので、土台の libssl の代わりに OpenSSL を静的に入れます。
 Siano と DiB0700 のファームウェアの許諾の文面 (`LICENCE.siano`・`LICENSE.dib0700`) と OpenSSL の `LICENSE.txt` (`LICENSE.openssl` の名前で) は、APK の `assets/licenses/` に入れています。
 

@@ -438,7 +438,7 @@ export const TFHD_BASE_OFFSET = 0x01;
 export const TFHD_DESCRIPTION = 0x02;
 export const TFHD_DURATION = 0x08;
 export const TFHD_SIZE = 0x10;
-export const TFHD_SAMPLE_FLAGS = 0x20;
+const TFHD_SAMPLE_FLAGS = 0x20;
 export const TFHD_BASE_IS_MOOF = 0x020000;
 /** trun の印 (§8.8.8.1) */
 export const TRUN_DATA_OFFSET = 0x01;

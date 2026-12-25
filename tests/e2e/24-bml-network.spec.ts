@@ -21,8 +21,7 @@ import {
  * 危ないのは繋ぎ先ではなく**繋ぐ範囲**なので、内側を向いたアドレスを断ることを
  * ここで固定します。通ってしまうと、denpa が宅内を覗く道具になります。
  *
- * 設定を切り替えるテストはこのファイルにまとめる (同じ組の 36-bml と並んで流れるので、
- * 双方向のオン/オフで答えが変わるテストを向こうに置かない)。
+ * 設定を切り替えるテストはこのファイルにまとめ、双方向のオン/オフで答えが変わるテストを 36-bml に置かない。
  */
 
 /** 設定画面の「データ放送の双方向」を切り替えて、保存し終えるまで (変えたらその場で保存する) */
@@ -243,7 +242,7 @@ test.describe("データ放送の双方向", () => {
     const appUrl = "https://hybridcast.example.jp/app.html";
     const dataUrl = "https://hybridcast.example.jp/api/data.json";
     /*
-     * denpa 自身の API。アプリは denpa の中継から読まれているので、denpa の名前の住所は
+     * denpa 自身の API。アプリは denpa の中継から読まれているので、denpa の名前の URL は
      * **アプリの配信元の同じ経路へ読み替わる** (差し込みの `toOrigin`)。denpa 自身には届かない
      */
     const denpaUrl = new URL("/api/settings", baseURL).href;
@@ -278,7 +277,7 @@ test.describe("データ放送の双方向", () => {
     out.ua = navigator.userAgent.indexOf('Hybridcast/') >= 0;
     // キーの番号は素の名前でも読める (NHK のアプリは case VK_LEFT: と書く)
     out.vk = typeof VK_LEFT === 'number' && typeof VK_DBUTTON === 'number';
-    // style の中の '/' から始まる住所も中継へ (NHK は background:url(/hc-data/...) と書く)
+    // style の中の '/' から始まる URL も中継へ (NHK は background:url(/hc-data/...) と書く)
     var tile = document.createElement('span');
     tile.setAttribute('style', 'background:url(/hc-data/a.png)');
     var styled = tile.getAttribute('style');
@@ -452,7 +451,7 @@ test.describe("データ放送の双方向", () => {
       ),
     ).not.toBeNull();
 
-    // アプリが別のページへ移る。iframe ごと移らせず、自分の元の名前で組み立てた住所を同じ手順で開き直す
+    // アプリが別のページへ移る。iframe ごと移らせず、自分の元の名前で組み立てた URL を同じ手順で開き直す
     await page
       .frameLocator("[data-testid=live-hybridcast-app] iframe")
       .locator("#go")

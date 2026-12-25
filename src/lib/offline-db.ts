@@ -275,7 +275,7 @@ function partRange(id: number): IDBKeyRange {
 }
 
 /** 動画の塊を 1 つ書く。ページで受け取るとき、溜まった順に呼ぶ */
-export async function putPart(
+async function putPart(
   id: number,
   index: number,
   blob: Blob,

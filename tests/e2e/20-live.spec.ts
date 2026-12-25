@@ -139,7 +139,7 @@ test.describe("ライブ視聴", () => {
 
   /*
    * **目に見える映像の上端と、種別のタブの上端がそろう** (広い画面・低い画面の両方)。
-   * 測るのは絵の出ている所 (エンコードしたものは video、MPEG-2 のままは canvas)
+   * 測るのは映像の出ている所 (エンコードしたものは video、MPEG-2 のままは canvas)
    */
   test("映像の上端と右の列の最初のもの (種別のタブ) の上端がそろう", async ({
     browser,
@@ -195,7 +195,7 @@ test.describe("ライブ視聴", () => {
 
     /*
      * **横に長い低い窓では、枠が映像の形に縮む** (左右に黒い帯を出さない。`PlayerStage`)。
-     * 枠は絵と同じ縦横比で、高さいっぱい・上寄せ・列の真ん中。右端の縦の列も枠の中に残る
+     * 枠は映像と同じ縦横比で、高さいっぱい・上寄せ・列の真ん中。右端の縦の列も枠の中に残る
      */
     await page.setViewportSize({ width: 1680, height: 700 });
     const told = await page.getByTestId("live-raw").getAttribute("data-aspect");

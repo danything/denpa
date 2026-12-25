@@ -45,7 +45,7 @@ const ALERT_STEP = 0.25;
 /** 警報の音の大きさ (リミッタの前の gain)。放送の音より目立ち、リミッタで割れない大きさ */
 const ALERT_LEVEL = 0.25;
 /** 鳴らし終えるのを待つのは長くてもここまで (ms)。終わりの合図 (`ended`) が来なくても切り替える */
-export const ALERT_WAIT_MS = 1500;
+const ALERT_WAIT_MS = 1500;
 
 /** いま使っている出口。作った順 (新しいものが後ろ)。警報はいちばん新しく作った鳴らせる出口で鳴らす (`playAlert`) */
 const live: Outlet[] = [];
