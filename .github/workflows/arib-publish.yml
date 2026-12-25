@@ -3,7 +3,7 @@ name: Publish @danything/arib
 # **`packages/arib` を npm に出す** (docs/development.md「`@danything/arib` を出す」)。
 # ふだんは denpa のリリースといっしょに出る。前の `arib-v*` タグから packages/arib が変わっていれば
 # packages/arib/package.json の `version` で出し、リリースのコミットにタグ `arib-v<バージョン>` を付ける。
-# 変わっていなければ何もしない。変わっているのにそのバージョンのタグがもうあれば止まる (勝手に上げない)。
+# 変わっていなければ何もしない (テスト `*.test.ts` は npm に出さないので数えない)。変わっているのにそのバージョンのタグがもうあれば止まる (勝手に上げない)。
 # タグはこの workflow の GITHUB_TOKEN で押すので、タグの方でもう一度動くことはない
 #
 # 手で出すときは、main のコミットにタグ `arib-v<バージョン>` を押す。バージョンは package.json と同じにする (違えば止まる)。
@@ -60,7 +60,7 @@ jobs:
             exit 0
           fi
           last=$(git describe --tags --match 'arib-v*' --abbrev=0 "$GITHUB_SHA")
-          if git diff --quiet "$last" "$GITHUB_SHA" -- packages/arib; then
+          if git diff --quiet "$last" "$GITHUB_SHA" -- packages/arib ':(exclude)packages/arib/**/*.test.ts'; then
             echo "packages/arib は ${last} から変わっていないので出さない"
             echo "publish=false" >> "$GITHUB_OUTPUT"
             exit 0

@@ -330,7 +330,7 @@ SignPath はこのファイルを読まないので、変えたら SignPath の�
 
 `packages/arib/` はふだん denpa のリリースといっしょに npm へ出ます。前のタグ `arib-v*` から `packages/arib/` が
 変わっていれば、`.github/workflows/arib-publish.yml` が `packages/arib/package.json` の `version` で出して、
-リリースのコミットにタグ `arib-v<バージョン>` を付けます。変わっていなければ何もしません。
+リリースのコミットにタグ `arib-v<バージョン>` を付けます。変わっていなければ何もしません (テスト `*.test.ts` だけの変更は数えません)。
 上げる `version` は、互換が壊れるなら major、機能を足したなら minor、直しだけなら patch。
 CM 検出 (`cm-decide`・`logo-detect` など) の調整も `packages/arib/` の変更なので、リリースの前に `version` を上げます。CM の区間が変わる調整は minor です (packages/arib/README.md の「バージョン」)。
 上げ忘れるとリリースのときにこの workflow が止まります (勝手には上げない)。
