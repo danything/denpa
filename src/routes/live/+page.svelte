@@ -834,7 +834,7 @@
                   途切れの報告に添えてもらう (#1210)。コマ落ちは描かれずに捨てられたコマで、映像だけ遅れるときの切り分け
                   (`player/core.svelte.ts` の `dropped`)。映像だけの遅れは開いたままにせず飛び直す (`unslip`) ので、直した回数も出す。
                   再生の速さは遅延を詰めるのに変えている。Safari は変えるたびにつまずく (`ts/pacing.ts` の `Steering`)。
-                  デコードは MPEG-2 を 1 コマデコードするのに掛かる時間。8 割を 3 秒超え続けたらエンコードしたものに戻る (`raw/budget.ts`)
+                  デコードは MPEG-2 を 1 コマデコードするのに掛かる時間。長いだけでは打ち切らない (打ち切るのは映像の遅れか捨てたコマ。`raw/budget.ts`)
                 -->
                 {#if player.fromAir !== null}<span
                     >放送から {player.fromAir.toFixed(1)} 秒</span

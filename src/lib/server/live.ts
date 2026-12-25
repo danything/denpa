@@ -905,7 +905,7 @@ export interface RungChoice {
    * 省けば `rungCodec` に渡した並び
    */
   stated?: readonly LiveCodec[] | null;
-  /** 残りに数えないもの (抜ける今のセッション・先回りしただけのセッション) */
+  /** 残りに数えないもの (先回りしただけのセッション。録画を観る画面では、抜ける今の変換も) */
   except?: readonly Held[];
   /** 同じ局・同じ段・そのコーデックのセッションがもう動いているか (共有すれば何も使わない)。録画を観る画面は省く */
   shared?: (codec: LiveCodec) => boolean;
@@ -920,7 +920,7 @@ export interface RungChoice {
  *
  * 回線が細いときの話なので、同じ画質で小さい順に採る。RK3588 なら AV1 はエンコードできないので飛ばし、端末が H.265 を
  * 再生できれば hevc_rkmpp、できなければ h264_rkmpp になる。GPU が録画とライブで埋まっていれば、AV1 と H.265 は飛ばす
- * (空きの無い GPU を選ぶと、段を下げられないか 503 になる)。CPU の残りは、段を下げるときに抜ける今のセッション (`except`) を除いて見る
+ * (空きの無い GPU を選ぶと、段を下げられないか 503 になる)。残りは `except` を除いて見る
  */
 export function rungCodec(
   playable: readonly LiveCodec[],
