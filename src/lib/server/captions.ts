@@ -399,13 +399,7 @@ const isCaptionTag = (tag: number) =>
  * 少なく数えると字幕を出せる放送で出さなくなる
  */
 export function captionStreams(section: Uint8Array): number {
-  let count = 0;
-  for (const [type, , info] of pmtStreams(section)) {
-    if (type !== STREAM_PRIVATE_DATA) continue;
-    const tag = componentTagOf(info);
-    if (tag !== null && isCaptionTag(tag)) count++;
-  }
-  return count;
+  return captionPids(section).length;
 }
 
 /**

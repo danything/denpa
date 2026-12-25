@@ -1271,7 +1271,7 @@ event: encode
 data: {"recordingId":12,"percent":0.425,"etaMs":600000,"log":"…"}
 ```
 
-- 名前: `recordings` `reservations` `services` `programs` `tuners` `encode` ほか (画面向けのもの)。許可していない名前は読み捨ててください
+- 名前: `recordings` `reservations` `services` `programs` `tuners` `encode` ほか (画面向けのもの)。知らない名前は読み捨ててください
 - `reservations` は予約が変わったとき (予約した・取り消した・チューナーの割り振りを数え直した)、`recordings` は録画が始まった・終わったときに来ます。
   どちらも [番組表](#番組表-get-apiprogramstypegrbscscatvskyfromunix-mstounix-ms) を読み直すと `reservation`・`recordingId` が追いつきます
 - `programs` は番組表を集めたときのほか、**ライブで開いている局の番組が放送で替わった・延びた**ときにも来ます

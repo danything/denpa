@@ -240,7 +240,7 @@ export const config = {
 
   /**
    * サムネイルを切り出す位置 (秒)。冒頭は提供表示や CM のことが多いので少し進める。
-   * CM 検出が効いているときは、この秒数を**本編の最初の区間の先頭からの**位置として使う
+   * CM 検出が効いているときは、この秒数を**本編のいちばん長い区間の先頭からの**位置として使う
    */
   thumbnailPosition: 120,
   thumbnailWidth: 480,
@@ -269,7 +269,7 @@ export const config = {
   ).replace(/\/+$/, ""),
   /**
    * Doa が動かす denpa-hub (danything/denpa-hub)。ニコニコの OAuth の中継 (連携の入口、トークンの更新、公式の実況の接続先の受け取り。niconico.ts・niconico-live.ts) と、
-   * 番組ランキングへの送信 (ranking.ts) に使う。
+   * 番組ランキングへの送信 (ranking.ts)、実況のコメントの中継 (jikkyo-hub.ts) に使う。
    * テストでは偽物を指す
    */
   hubUrl: str("DENPA_HUB", "https://dh.doany.io").replace(/\/+$/, ""),

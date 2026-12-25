@@ -41,6 +41,14 @@ const rerecord = sql`CASE
   ELSE ${reservations.started_at}
 END`;
 
+/**
+ * 予約し直した番組の時刻・名前・概要は、いまの番組表に合わせる。取り消した・録り逃した予約は番組表に追従しないので、古いままのことがある。
+ * 録っている最中の予約は変えない (録画が放送の時刻を追っている)
+ */
+const refreshed = (
+  column: "name" | "description" | "start_at" | "end_at",
+) => sql`CASE WHEN (${rerecord}) IS NULL THEN ${sql.raw(`excluded.${column}`)} ELSE ${reservations[column]} END`;
+
 /** 手動予約。ルール由来の予約が既にあれば手動扱いにし、優先度は 2 とルールの優先度の高いほうにする */
 export async function reserve(programId: number): Promise<Reservation> {
   const program = orm()
@@ -104,7 +112,11 @@ export async function reserve(programId: number): Promise<Reservation> {
         // ルールの優先度のほうが高ければそのまま (押して下がると、それまで勝っていた競合に黙って負ける)
         priority: sql`MAX(${reservations.priority}, excluded.priority)`,
         encode: sql`excluded.encode`,
-        state: sql`CASE WHEN ${reservations.state} = 'canceled' THEN 'scheduled' ELSE ${reservations.state} END`,
+        name: refreshed("name"),
+        description: refreshed("description"),
+        start_at: refreshed("start_at"),
+        end_at: refreshed("end_at"),
+        state: sql`CASE WHEN ${reservations.state} IN ('canceled', 'missed') THEN 'scheduled' ELSE ${reservations.state} END`,
         started_at: rerecord,
         // 取り消しを解除したので、印も消す
         canceled_by: null,
@@ -159,13 +171,25 @@ export async function restore(reservationId: number): Promise<void> {
   if (reservation === undefined) throw new Error("予約が見つかりません");
   if (reservation.state !== "canceled")
     throw new Error("取り消した予約ではありません");
-  if (reservation.end_at <= now())
+  // 取り消している間に動いた時刻・名前・概要は、番組表に合わせる (番組表にもう無ければ予約の行のまま)
+  const program = orm()
+    .select({
+      name: programs.name,
+      description: programs.description,
+      start_at: programs.start_at,
+      end_at: programs.end_at,
+    })
+    .from(programs)
+    .where(eq(programs.id, reservation.program_id))
+    .get();
+  if ((program ?? reservation).end_at <= now())
     throw new Error("この番組は放送が終わっています");
 
   orm()
     .update(reservations)
     // 録っている途中で取り消したものも、戻せば残りを録る (`rerecord` と同じ。次の録画は別の行・別のファイル)
     .set({
+      ...program,
       state: "scheduled",
       started_at: null,
       canceled_by: null,

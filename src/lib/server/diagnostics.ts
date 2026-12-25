@@ -222,7 +222,7 @@ export function gpuText(hw: HwEncode): string {
 }
 
 /** チューナーの記録に入れる、機材の異常 (`agent_faults`) の件数。新しいほうから */
-export const FAULT_LINES = 20;
+const FAULT_LINES = 20;
 
 /** 機材の異常 (`agent-faults.ts`) の新しいほうから `limit` 件を古い順に。秘密の値は消す (ホスト名は Issue に貼るときに伏せる) */
 export function recentFaults(

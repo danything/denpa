@@ -432,7 +432,7 @@ const DECLINE_WINDOW = 10 * 60 * 1000;
  * 列を足す前の行 (NULL) は人が押したものとして扱う。
  * 手動予約を人が取り消したぶんも含める。
  */
-export function canceledBroadcasts(at: number): Declined {
+function canceledBroadcasts(at: number): Declined {
   const rows = orm()
     .select({
       channel: shareKey(),
@@ -740,7 +740,7 @@ function episodeSkips<T extends Candidate>(
  * @param channelOf 放送の物理チャンネル
  * @param preferred 予約のある番組か
  */
-export function oneBroadcast<
+function oneBroadcast<
   T extends { service_id: number; start_at: number; name: string },
 >(
   list: readonly T[],
@@ -832,8 +832,10 @@ export function duplicateAtStart(recordingId: number): string | null {
     recording.program_id === null
       ? undefined
       : orm()
-          .select()
+          // 隠した局・映像の無い局の見分けも `applyRules` と同じにするため、同じ列で読む
+          .select(planProgramColumns())
           .from(programTable)
+          .innerJoin(services, eq(services.id, programTable.service_id))
           .where(eq(programTable.id, recording.program_id))
           .get();
   // 入れていないルールも当たるなら、そちらが受け持って録る (`applyRules` の keeper と同じ)

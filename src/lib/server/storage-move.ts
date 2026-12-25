@@ -343,7 +343,7 @@ let lastPass = 0;
 let restarting = false;
 
 /** 追いつく周の間隔 (ms)。切り替えを何日も待つ間、ディスクを回し続けないため */
-export const CATCH_UP_EVERY = 5 * 60_000;
+const CATCH_UP_EVERY = 5 * 60_000;
 /** 切り替える直前に追いつく周を省く、最後に周を終えてからの長さ (ms) */
 const FRESH_PASS = 30_000;
 

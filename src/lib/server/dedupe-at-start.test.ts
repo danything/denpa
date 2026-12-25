@@ -291,6 +291,18 @@ describe("録り始めに同じ回を見直す", () => {
     expect(duplicateAtStart(2)).toBeNull();
   });
 
+  test("隠した局では、局を名指ししない「同じ回は…」無しのルールは当たらないので、同じ回をやめる", () => {
+    rule(2, "ミア", false);
+    orm()
+      .update(services)
+      .set({ hidden: true })
+      .where(eq(services.id, BS))
+      .run();
+    mx6();
+    bs("第6話　魔法映像普及活動会議");
+    expect(duplicateAtStart(2)).not.toBeNull();
+  });
+
   test("BS が先なら BS は録り、書き直した概要で MX の 6 話がやめる", () => {
     // BS (id 1) が先に録り終えている。録画の行は p/f で書き直した概要を持つ
     aired({

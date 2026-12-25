@@ -332,11 +332,13 @@ export function sanitizeFileName(input: string): string {
     .join("");
   const cleaned = replaced
     .replace(/\s+/g, " ")
-    .trim()
-    // 末尾のドット・スペースは Windows が扱えない
-    .replace(/[\s.]+$/, "");
+    .trim();
   // ext4 のファイル名上限は 255 バイト。日本語 (UTF-8 で 3 バイト) でも収まる長さに切る
   // 文字 (コードポイント) で数える。`slice` だと絵文字などのサロゲートペアを割り、片割れが名前に残る
-  const limited = Array.from(cleaned).slice(0, 60).join("").trim();
+  const limited = Array.from(cleaned)
+    .slice(0, 60)
+    .join("")
+    // 末尾のドット・スペースは Windows が扱えない。切ったあとの末尾で外す
+    .replace(/[\s.]+$/, "");
   return limited === "" ? "untitled" : limited;
 }

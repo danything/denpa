@@ -39,7 +39,7 @@ import { reservations } from "./schema";
 const MIN = 60_000;
 
 /** 起こすのは、録画を始める時刻 (前のマージン込み) のこれだけ前 */
-export const WAKE_LEAD = 3 * MIN;
+const WAKE_LEAD = 3 * MIN;
 /**
  * 録画を始めるまでがこれより短ければ、もうスリープさせない。**起こしたあとに眠り直させないため。**
  * 人の操作が無いまま起きた Windows は、2 分ほどでまた眠る (無人のスリープ解除のタイムアウトの既定)。
