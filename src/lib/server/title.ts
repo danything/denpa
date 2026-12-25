@@ -330,9 +330,7 @@ export function sanitizeFileName(input: string): string {
   const replaced = Array.from(toHalfWidth(input ?? ""))
     .map((c) => (c.codePointAt(0)! < 0x20 || FORBIDDEN.includes(c) ? " " : c))
     .join("");
-  const cleaned = replaced
-    .replace(/\s+/g, " ")
-    .trim();
+  const cleaned = replaced.replace(/\s+/g, " ").trim();
   // ext4 のファイル名上限は 255 バイト。日本語 (UTF-8 で 3 バイト) でも収まる長さに切る
   // 文字 (コードポイント) で数える。`slice` だと絵文字などのサロゲートペアを割り、片割れが名前に残る
   const limited = Array.from(cleaned)

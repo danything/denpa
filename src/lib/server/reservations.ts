@@ -45,9 +45,8 @@ END`;
  * 予約し直した番組の時刻・名前・概要は、いまの番組表に合わせる。取り消した・録り逃した予約は番組表に追従しないので、古いままのことがある。
  * 録っている最中の予約は変えない (録画が放送の時刻を追っている)
  */
-const refreshed = (
-  column: "name" | "description" | "start_at" | "end_at",
-) => sql`CASE WHEN (${rerecord}) IS NULL THEN ${sql.raw(`excluded.${column}`)} ELSE ${reservations[column]} END`;
+const refreshed = (column: "name" | "description" | "start_at" | "end_at") =>
+  sql`CASE WHEN (${rerecord}) IS NULL THEN ${sql.raw(`excluded.${column}`)} ELSE ${reservations[column]} END`;
 
 /** 手動予約。ルール由来の予約が既にあれば手動扱いにし、優先度は 2 とルールの優先度の高いほうにする */
 export async function reserve(programId: number): Promise<Reservation> {
