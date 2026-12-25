@@ -20,7 +20,6 @@
 import { resolve } from "$app/paths";
 import type { ResponseMessage } from "@danything/arib/bml-protocol";
 import {
-  CAPTION_TEXT_VERSION,
   type CaptionLanguage,
   captionLanguage as languageOf,
   type CaptionPages,
@@ -2395,19 +2394,19 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   }
 
   /**
-   * 字幕を取ってくる (`askCaptions` から 1 回)。端末に保存したものがあればそちら。字幕を持たない番組は 404 (ボタンを出さないだけ)
+   * 字幕を取得する (`askCaptions` から 1 回)。端末に保存したものがあればそちら (`RecordingFeed.readCaptions`)。
+   * 字幕を持たない番組は 404 (ボタンを出さないだけ)
    */
   async function loadCaptions(): Promise<void> {
     if (captionText !== null) return;
     try {
       const copy = await localLookup;
-      const text =
-        copy !== null
-          ? (copy.captionText as CaptionPages | undefined)
-          : await fetch(recordingFeed.captionsUrl).then((res) =>
-              res.ok ? (res.json() as Promise<CaptionPages>) : undefined,
-            );
-      if (text?.v === CAPTION_TEXT_VERSION) {
+      const online = navigator.onLine;
+      const text = await recordingFeed.readCaptions(copy?.captionText, online);
+      if (text === null) {
+        // オフラインで取得していない。字幕を入れ直したときに取得する (`setCaptions`)
+        captionsFailed = !online;
+      } else {
         captionText = text;
         // 覚えている言語が載っていればそれ、無ければ第 1 言語
         captions.languages = languagesOf(text);

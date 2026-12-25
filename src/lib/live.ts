@@ -479,7 +479,7 @@ export const SOCKET_PATH = "/api/live/socket";
 
 /**
  * WebSocket に繋ぐチケットの寿命 (ms。`server/tickets.ts`)。取ってすぐ繋ぐだけなので短くてよい。
- * 画面は、ページを組むときに受け取ったチケットをこの半分までしか使わない (`player/core.svelte.ts` の `takePageTicket`)。
+ * 画面は、ページを組むときに受け取ったチケットをこの半分までしか使わない (`player/feed-live.ts` の `takePageTicket`)。
  * サーバと端末の時計は合わせていないので、端末の時計で受け取ってからの時間を数え、HTML が届くまでのぶんを半分の余裕で覆う
  */
 export const TICKET_LIFETIME = 30_000;

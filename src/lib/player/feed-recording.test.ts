@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
 
+import { CAPTION_TEXT_VERSION } from "@danything/arib/caption-text";
+
 /**
  * 観る画面の出どころ (`feed-recording.ts`)。リクエスト先の組み立てと、段 0 のビットレートを見る。
  * `$app/paths` は SvelteKit が組むときに入れるものなので、前段の接頭辞 (`/denpa/`) を付ける偽物に替える
@@ -126,6 +128,50 @@ describe("段 0 のビットレート", () => {
     await feed.readBaseKbps("0", 10);
     expect(calls).toBe(1);
     expect(feed.baseOf("0")).toBeNull();
+  });
+});
+
+describe("字幕", () => {
+  const text = { v: CAPTION_TEXT_VERSION, pages: [] };
+
+  /** `body` を返す (null なら 404) サーバ。リクエスト先を順に入れる配列を返す */
+  function serving(body: unknown): string[] {
+    const asked: string[] = [];
+    globalThis.fetch = (async (url: string) => {
+      asked.push(url);
+      return body === null
+        ? new Response(null, { status: 404 })
+        : Response.json(body);
+    }) as unknown as typeof fetch;
+    return asked;
+  }
+
+  test("端末に保存した字幕があれば、サーバにリクエストしない", async () => {
+    const asked = serving(text);
+    const feed = new RecordingFeed(() => 1);
+    expect(await feed.readCaptions(text, true)).toBe(text as never);
+    expect(asked).toEqual([]);
+  });
+
+  test("保存したものに字幕が無い・形式のバージョンが違うなら、オンラインのときだけサーバから取得する", async () => {
+    const asked = serving(text);
+    const feed = new RecordingFeed(() => 1);
+    const old = { ...text, v: -1 };
+    expect(await feed.readCaptions(undefined, false)).toBeNull();
+    expect(await feed.readCaptions(old, false)).toBeNull();
+    expect(asked).toEqual([]);
+    expect(await feed.readCaptions(undefined, true)).toEqual(text as never);
+    expect(await feed.readCaptions(old, true)).toEqual(text as never);
+    expect(asked).toEqual([
+      "/denpa/api/recordings/1/captions.json",
+      "/denpa/api/recordings/1/captions.json",
+    ]);
+  });
+
+  test("字幕を持たない番組 (404) は null", async () => {
+    serving(null);
+    const feed = new RecordingFeed(() => 1);
+    expect(await feed.readCaptions(undefined, true)).toBeNull();
   });
 });
 

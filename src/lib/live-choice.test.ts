@@ -148,9 +148,10 @@ describe("自動の形式", () => {
       autoCodec({ ...all, ...where, hevc: false, h264: false, live: n100 }),
     ).toBe("av1");
     // 互換モードは H.265 を使わないので H.264。MPEG-2 は最後のまま
-    expect(autoCodec({ ...all, indoor: false, compat: true, live: n100 })).toBe(
-      "h264",
-    );
+    for (const indoor of [true, false])
+      expect(autoCodec({ ...all, indoor, compat: true, live: n100 })).toBe(
+        "h264",
+      );
     expect(
       autoCodec({
         ...all,
