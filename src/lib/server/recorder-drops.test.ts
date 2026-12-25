@@ -161,13 +161,16 @@ async function until(check: () => boolean, ms = 10_000): Promise<void> {
 const recordingOf = (id: number) =>
   orm().select().from(recordings).where(eq(recordings.id, id)).get()!;
 
+/** 予約は番組ごとに 1 つなので、テストごとに番組を替える */
+let programs = 0;
+
 /** 録り始め、選局の直後の数えない 1 秒が過ぎるまで待つ */
 async function begin() {
   const start = now();
   const reservation = orm()
     .insert(reservations)
     .values({
-      program_id: SERVICE * 100000 + 1,
+      program_id: SERVICE * 100000 + ++programs,
       rule_id: null,
       service_id: SERVICE,
       name: "番組",
