@@ -15,7 +15,7 @@ import {
   writeSync,
 } from "node:fs";
 import { stat } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { and, asc, count, eq, gt, inArray, or } from "drizzle-orm";
 
@@ -889,9 +889,14 @@ async function prepare(): Promise<void> {
   writeFileSync(prepared(), JSON.stringify({ manifest, at: Date.now() }));
 }
 
-/** `base` からの相対パスが、`base` の中を指すか (空・`..` で始まる・絶対パスは外) */
+/** `base` からの相対パスが、`base` の中を指すか (空・`..` で上に出る・絶対パスは外。`...` で始まる名前は中) */
 function insideRelative(rel: string): boolean {
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  return (
+    rel !== "" &&
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel)
+  );
 }
 
 /**
@@ -1302,7 +1307,7 @@ function inUseRefusal(path: string, result: CheckResult): string | null {
  * プロセスを終える。compose (`restart: unless-stopped`)・Helm (Pod の再起動)・Mac (LaunchDaemon の KeepAlive)・Windows (install.ps1 が書く `denpa.cmd` の
  * ループ。Windows ではこの合図で待たずに終わる)・Android (アプリの常駐サービス) が起動し直し、
  * 起動の最初で入れ替わる。いつもの止まり方 (SIGTERM。`runtime.ts` の drain) で終わる。
- * 空の denpa なので録画を待つことはない
+ * 取り込みのときは空の denpa なので録画を待たない。保存先の切り替え (`storage-move.ts`) では、録画中なら終わるまで待つ
  */
 export function restartSoon(): void {
   setTimeout(() => process.kill(process.pid, "SIGTERM"), 500);

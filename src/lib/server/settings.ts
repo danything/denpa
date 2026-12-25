@@ -114,7 +114,7 @@ export function normalizePostalCode(value: string): string {
   return digits.length === 7 ? digits : "";
 }
 
-/** 設定の表の 1 つを読む。画面の設定でない控え (`restore-width` の済んだ所・`satellite-lineup` の消した種別・`scan` のケーブルの一覧・`eew` の秘密のハッシュと受けた時刻・`ranking` の参加を決めた印) もここ */
+/** 設定の表の 1 つを読む。画面の設定でない控え (`restore-width` の済んだ所・`satellite-lineup` の消した種別・`scan` のケーブルの一覧・`eew` の秘密のハッシュと受けた時刻・`ranking` の参加を決めた印・`season` の「denpa の 1 年」を閉じた年) もここ */
 export function stored(key: string): string | undefined {
   return orm()
     .select({ value: settingsTable.value })

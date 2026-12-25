@@ -358,6 +358,26 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     player.destroy();
   });
 
+  test("手前だけ届いているときに前へ差し替えても、残っている手前の映像へは飛ばない", async () => {
+    let next!: () => void;
+    gate = new Promise((resolve) => (next = resolve));
+    globalThis.fetch = (async (url: string, init?: RequestInit) =>
+      fakeFetch(url.replace("from=110", "from=100"), init)) as typeof fetch;
+    const { video, player, media } = start(110);
+    await settle();
+    // 開く位置 (110 秒) の手前の 2 秒だけ届いている
+    expect(media().buffer?.ranges).toEqual([[100, 102]]);
+    expect(player.pendingStart()).toBe(110);
+    expect(player.moveStart(50)).toBe(true);
+    expect(video.currentTime).toBe(0);
+    expect(player.pendingStart()).toBe(50);
+    next();
+    await settle();
+    expect(video.currentTime).toBe(50);
+    expect(requests.at(-1)).toBe("remux?from=50&audio=0");
+    player.destroy();
+  });
+
   test("止めている間に開く位置まで届かずに終わったら、届いた末尾に入れて流す", async () => {
     globalThis.fetch = (async (url: string, init?: RequestInit) =>
       fakeFetch(url.replace("from=110", "from=100"), init)) as typeof fetch;

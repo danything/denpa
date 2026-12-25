@@ -499,7 +499,7 @@ export const HEVC_COPY: {
  * **H.265 にエンコードするときのタグ。** ffmpeg には `hev1` で書かせ、サーバが `hvc1` にして配る (`mp4/hvc1.ts`。#3377)。
  * Safari は `hev1` を受け取らない (`#lib/live.ts` の `codecsFor`)
  */
-export const HEV1: readonly string[] = ["-tag:v", "hev1"];
+const HEV1: readonly string[] = ["-tag:v", "hev1"];
 
 /** ffmpeg の引数が `HEV1` を含むか (出力を `mp4/hvc1.ts` に通す) */
 export function writesHev1(argv: readonly string[]): boolean {
@@ -905,7 +905,7 @@ export interface RungChoice {
    * 省けば `rungCodec` に渡した並び
    */
   stated?: readonly LiveCodec[] | null;
-  /** 残りに数えないもの (抜ける今のセッション・先回りしただけのセッション) */
+  /** 残りに数えないもの (先回りしただけのセッション。録画を観る画面では、抜ける今の変換も) */
   except?: readonly Held[];
   /** 同じ局・同じ段・そのコーデックのセッションがもう動いているか (共有すれば何も使わない)。録画を観る画面は省く */
   shared?: (codec: LiveCodec) => boolean;
@@ -920,7 +920,7 @@ export interface RungChoice {
  *
  * 回線が細いときの話なので、同じ画質で小さい順に採る。RK3588 なら AV1 はエンコードできないので飛ばし、端末が H.265 を
  * 再生できれば hevc_rkmpp、できなければ h264_rkmpp になる。GPU が録画とライブで埋まっていれば、AV1 と H.265 は飛ばす
- * (空きの無い GPU を選ぶと、段を下げられないか 503 になる)。CPU の残りは、段を下げるときに抜ける今のセッション (`except`) を除いて見る
+ * (空きの無い GPU を選ぶと、段を下げられないか 503 になる)。残りは `except` を除いて見る
  */
 export function rungCodec(
   playable: readonly LiveCodec[],
@@ -2260,15 +2260,11 @@ class Session {
 
   /**
    * **映像も音声も無い局 (データ放送だけの局) の無音を流しているか** (`encodeArgs` の `silent`)。映像の無い局の PMT に
-   * 音声が無ければ立てる (`runEncode`)。立っている間は TS を ffmpeg に渡さず、データ放送などへ分けるだけ (`pump`)
+   * 音声が無ければ立てる (`runEncode`)。立っている間は TS を ffmpeg に渡さず、データ放送などへ分けるだけ (`pump`)。
+   * PMT に音声の ES が載っていても中身が流れていない局 (BS 朝日のデータ放送の局) は、ffmpeg が音声を見つけられずに失敗したときに立てて
+   * 起こし直す。どちらも、このセッションの間は立てたままにする
    */
   private silent = false;
-
-  /**
-   * **映像の無い局で、ffmpeg が音声を見つけられずに失敗した** (`runEncode`)。PMT に音声の ES が載っていても中身が流れていない局がある
-   * (BS 朝日のデータ放送の局)。立ったら無音を流して起こし直し、このセッションの間は立てたままにする
-   */
-  private audioAbsent = false;
 
   /**
    * **追っかけを元の TS で送る前に、録画のストリームから PMT を読むか** (`readsVideo`)。読むときは、読めた放送のコーデックを受け取るもの。
@@ -2762,9 +2758,8 @@ class Session {
            * 映像の無い局の PMT に音声も無い (データ放送だけの局)。ffmpeg に TS を渡さず、無音を流す (`encodeArgs` の `silent`)。
            * PMT が変われば作り直す (`restart`) ので、音声が付けば次のセッションで下ろす。読めなかった (`null`) なら音声があるものとして渡す
            */
-          const silent =
-            !this.video && (head.audio === false || this.audioAbsent);
-          if (silent && !this.silent)
+          const silent = !this.video && head.audio === false;
+          if (silent)
             console.log(
               `[live] ${this.id}: 映像も音声も無い局なので、無音を流します`,
             );
@@ -2781,7 +2776,7 @@ class Session {
              * **ライブの段を下げた H.265 は、4K の局として段を下げるコーデックを選び直す** (`liveRungCodec`)。4K の局の H.265 は
              * 放送の HEVC を写すもので段を下げられず、そのままだと 4K の HEVC を送ってしまう。選局の時点では MPEG-2 の局として
              * 選んでいる (画面に HEVC と分かっていない初回と、HTTP の `?codec=hevc&rung=`)。追っかけは選局の答えを出さないので替えない。
-             * 端末が再生できる形式を送っていなければ (画面の WebSocket・`?playable=` の無い HTTP)、どの端末でも再生できる H.264
+             * 端末が再生できる形式を送っていなければ (`?playable=` の無い HTTP)、どの端末でも再生できる H.264
              */
             const was = this.codec;
             /*
@@ -3031,11 +3026,10 @@ class Session {
          * **局の映像か音声を指定できずに失敗した。** 字幕を外しても、エンコード方式を替えても同じところで失敗するので、
          * 起こし直さずに理由を伝える (映像の無い局・`-probesize` のうちに見つけられなかった局)
          */
-        if (this.noMedia === "音声" && !this.video && !this.audioAbsent) {
+        if (this.noMedia === "音声" && !this.video && !this.silent) {
           console.log(
             `[live] ${label}: 映像の無い局の音声が流れていないので、無音を流して起こし直します`,
           );
-          this.audioAbsent = true;
           // PMT を読んで決めるのは最初の 1 回だけ (`peeked`) なので、ここで立てる。次の周の `encodeArgs` が無音にする
           this.silent = true;
           continue;
@@ -4020,7 +4014,7 @@ class Session {
    *
    *     エージェント → 1 局に絞る → WebSocket (`CHANNEL.rawTs`) → ブラウザが自分でデコードする
    *
-   * 映像の ffmpeg は起こさない。立ち上がりの 0.5 秒も、エンコードしているぶんの遅れも、サーバの
+   * 映像の ffmpeg は起こさない。立ち上がりの 40〜270 ms も、エンコードしているぶんの遅れも、サーバの
    * CPU (350〜470%) も消える。**起こすのは字幕を写す ffmpeg だけ** (`rawCaptionArgs`)。
    * 字幕は denpa がデコードして文字の配置にする (エンコードの経路と同じ)。
    *
@@ -4114,7 +4108,7 @@ class Session {
           }
           /*
            * 並びが変わった PMT は、`tap` が同じ `out` のパケットとして `psi` にも渡し終えている (`ServiceFilter` が通した PMT のパケットが `out` に入る)。
-           * なので決めるのはいつも新しい PMT で
+           * そのため、いつも新しい PMT で決める
            */
           const start = undecided
             ? (this.psi?.captionStart(this.track) ?? null)
@@ -4647,7 +4641,7 @@ function httpWant(
  * - `raw` … 録画中の元の TS を、`at` 秒に当たるところから**そのまま**流し、伸びるのを追い読みする
  *   (位置の当て方は `chasePlan` のバイト比例)。録り終えて末尾まで読んだら閉じる
  * - `h264` / `av1` (段を下げたときは `hevc` も) … 画面の追っかけ (`openChase`) と同じ再エンコードを、WebSocket ではなく
- *   HTTP の fMP4 で流す。読み切ったら (`ended`) 閉じる
+ *   HTTP の fMP4 で流す。4K の局の録画の段 0 の `hevc` は、放送の HEVC を写す。読み切ったら (`ended`) 閉じる
  * - `audio` … 音声だけの fMP4 (`?audio=only`。画面の追っかけの `codec: "audio"` と同じ)。変換の枠を使わない
  *
  * シークは `at` を変えてリクエストし直す (画面の追っかけと同じく、位置ごとに立て直す)。
@@ -5276,8 +5270,8 @@ interface CodecDecision {
 
 /**
  * **リクエストされた段 0 のコーデックを、出せるものに決める** (WebSocket のライブ `attend`、HTTP のライブ `liveStream`、
- * 追っかけ `openChase`・`chaseStream`、先回り `warm` が通る 1 つの決まり)。MPEG-2 の局 (と録画) の段 0 だけを決める。
- * 4K の局と段を下げたものは呼ぶ側が別に決める (`liveForm`・`rungCodec`)。
+ * 追っかけ `openChase`・`chaseStream`、先回り `warm` が通る 1 つの決まり)。段 0 だけを決める。
+ * 4K の局の `hevc` (放送の HEVC を写す) と段を下げたものは、呼ぶ側が別に決める (`liveForm`・`rungCodec`)。
  *
  * - H.264 と、GPU に載るものはそのまま
  * - 同じものがもう動いていれば (`shared`)、替えずに入る (何も新しく始めない)。ただしソフトウェアの H.265 は、
@@ -5434,7 +5428,7 @@ export function chaseForm(
  *
  * 開いてから映像が出るまでを実機で割ると ([stream.md](../../../docs/stream.md#開いてから映像が出るまでの内訳)):
  *
- *     画面が動き出してチケットを取り、WebSocket が繋がるまで   160ms
+ *     画面が動き出してから WebSocket が繋がるまで   160ms (チケットを別に取っていた頃の値)
  *     ffmpeg の立ち上がり (固定の部分)                40〜270ms
  *     放送の I フレーム待ち                          0〜501ms
  *

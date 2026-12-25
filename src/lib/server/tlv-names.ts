@@ -60,7 +60,9 @@ async function rename(
   let renamed = 0;
   for (const agent of listAgents()) {
     if (scanState().state === "running") return renamed;
-    const channels = await getChannels(agent);
+    // 1 台が答えなくても、ほかのエージェントの局名は直す
+    const channels = await getChannels(agent).catch(() => null);
+    if (channels === null) continue;
     let changed = 0;
     const next = channels.map((channel) => {
       if (

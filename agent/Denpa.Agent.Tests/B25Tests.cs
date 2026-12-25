@@ -1502,9 +1502,6 @@ public class B25Tests
         return slot;
     }
 
-    /// <summary>出力のパケットの PID を並べる</summary>
-    private static int[] Pids(byte[] ts) => [.. ts.Chunk(188).Select(packet => ((packet[1] & 0x1F) << 8) | packet[2])];
-
     /// <summary>1 つずつ渡し、最初に何か出てくるまでに渡したパケットの数</summary>
     private static int FedUntilOutput(Descrambler descrambler, byte[] wire, ArrayBufferWriter<byte> output)
     {

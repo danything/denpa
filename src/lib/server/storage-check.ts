@@ -32,7 +32,7 @@ import {
   isFat32,
   type Volume,
 } from "./storage-volumes";
-import { busy as transferBusy } from "./transfer";
+import { BUSY_MESSAGE, busy as transferBusy } from "./transfer";
 
 /**
  * 「変更」で選んだ保存先を、移し始める前に確かめる (設定の「録画」の「保存先」)。
@@ -257,8 +257,6 @@ const refuse = (to: string, message: string): StorageCheck => ({
 
 export const MOVE_MESSAGE =
   "保存先を移している途中です。ほかの場所を選ぶには、先に「中断」を押してください";
-const IMPORT_MESSAGE =
-  "別の機械からの取り込みの途中です。取り込みを終えるか「取消」を押してから選んでください";
 export const cleanupMessage = (from: string) =>
   `前の保存先 (${from}) の片付けが終わっていません。両方の保存先を繋いだまま待ってください。どちらかが外れたままなら「片付けを中断」を押してください`;
 
@@ -300,7 +298,7 @@ export async function checkPath(
     library === null || hasMarker(config.encodedDir, library.id);
   const current = config.encodedDir;
 
-  if (transferBusy()) return refuse(to, IMPORT_MESSAGE);
+  if (transferBusy()) return refuse(to, BUSY_MESSAGE);
   if (fs !== "" && isFat32(fs)) return refuse(to, fat32Message());
 
   let names: string[] | null;

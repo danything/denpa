@@ -124,7 +124,7 @@ function setWaiting(id: number, waiting: boolean): void {
 
 /** 進み具合を見ている最中の録画。同じものを二重に見ない */
 const polling = new Set<number>();
-/** ページで受け取っている最中の録画 (`downloadInPage`)。取り消されたら止める */
+/** ページで受け取っている最中の録画 (`receiveInPage`)。取り消されたら止める */
 const inPage = new Map<number, AbortController>();
 
 /**

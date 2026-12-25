@@ -192,9 +192,10 @@ export function autoFormats(o: AutoScene): LiveFormat[] {
     const at = format === "raw" ? -1 : o.live.indexOf(format);
     return at === -1 ? o.live.length + order.indexOf(format) : at;
   };
-  const first = o.indoor
-    ? listed
-    : [...listed].sort((a, b) => rank(a) - rank(b));
+  const first =
+    o.indoor && !o.compat
+      ? listed
+      : [...listed].sort((a, b) => rank(a) - rank(b));
   // `live` に使えるものが無ければ、ほかの形式も `autoOrder` の順に
   return [
     ...first,

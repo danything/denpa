@@ -949,7 +949,7 @@ export const cmMaterials = sqliteTable("cm_materials", {
 });
 
 /** 過去ログの進み具合 (`jikkyo-save.ts`) */
-export const JIKKYO_SAVE_KAKOLOG = ["pending", "complete", "partial"] as const;
+const JIKKYO_SAVE_KAKOLOG = ["pending", "complete", "partial"] as const;
 
 /**
  * **録画の実況のコメントの保存** (録画 1 本に 1 行。`jikkyo-save.ts`)。録り終えたときに積み、過去ログを取って書く。
@@ -1413,7 +1413,7 @@ export const rankingSent = sqliteTable(
 /**
  * **番組ランキングに送る、放送ごとの録った・観たの控え** (`ranking-watch.ts`)。参加している間だけ書き、放送が終わってから送る。
  *
- * - ライブで観た長さ (`live_ms`) とタイムシフトで再生した長さ (`timeshift_ms`) を足していき、決まり (合わせて 5 分。短い番組は長さの半分) を
+ * - ライブで観た長さ (`live_ms`) とタイムシフトで再生した長さ (`timeshift_ms`) を足していき、決まり (それぞれ合計 5 分。短い番組は長さの半分) を
  *   超えたかだけを hub に送る。長さそのものと観た時刻は送らない
  * - 終わった放送の予約 (`reserved`) と録画 (`recorded`) も、番組表に番組が残っている間に写す。番組表は終わって 1 日で消えるが、
  *   そのあとも送った組を保つため。番組名などもここに写して持つ

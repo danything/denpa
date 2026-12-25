@@ -390,7 +390,10 @@ async function reconcileOnce(): Promise<Reconciled> {
 
   if (changed) emit("recordings");
 
-  const left = await sweepLeftovers();
+  // 照合の間に保存先が外れたか、別のディスクに替わっていれば、片付けない
+  const left = (await readReachable())
+    ? await sweepLeftovers()
+    : { swept: 0, strays: 0, pruned: 0 };
   return {
     checked: placed.length,
     removed,
@@ -412,7 +415,7 @@ const MISSING = "保存先から消えていました";
  * 探すのは置くときと同じ名前 (`libraryCandidates`) で、エンコードしたもの (`encodedCandidates`) が先、無ければ
  * エンコードせずに置いた元の TS。主は AV1 → H.265 → H.264 の先頭 (`encoder.ts` と同じ)。
  * 画面から消した録画はファイルも消してあるので当たらない。ほかの録画が使っている名前も取らない。
- * 引き継いだ録画 (EPGStation・EDCB の名前のまま置いたもの) は名前が違うので戻らない。
+ * EPGStation から引き継いだ録画のうち、拡張子が `.mkv`・`.m2ts`・`.mmts` でないもの (`.mp4` など) は、探す名前に無いので戻らない。
  * 元の TS の置き場 (`ts_path`) と切り抜きの行き先は、削除済みにしたときに外したので戻らない
  */
 async function restoreFound(): Promise<number> {

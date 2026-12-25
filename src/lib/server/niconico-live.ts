@@ -44,7 +44,7 @@ import {
 /** 呼ばれなくなってから閉じるまで (ms)。欄は 30 秒おきに呼ぶ */
 export const IDLE = 2 * 60_000;
 /** 同時に開く接続の上限。公式の実況がある局の数 (局ごとに 1 本なので、全部の局を同時に受けられる)。ニコニコが多すぎると断ったら `LONG_RETRY` 待つ */
-export const MAX_SESSIONS = 10;
+const MAX_SESSIONS = 10;
 /** 書き込みが来たとき、繋がるのを待つ上限 (ms) */
 export const CONNECT_WAIT = 10_000;
 /** 繋げなかったあと、次に試すまで (ms)。呼ばれるたびに hub を呼ばない */

@@ -109,7 +109,7 @@ test.describe("観る画面でその場で流す", () => {
    *
    * 何で観られるかはここで決めて渡す (H.264 のエンコード済みと、AV1 への変換と、元の TS)。Playwright の
    * Chromium は H.264 を持たないので、H.264 のファイルは読めることにする。H.264 はメニューに並ばない
-   * (`#lib/live-choice.ts` の `HIDDEN_CODECS`) ので、メニューは自動・AV1・MPEG-2 になる
+   * (`#lib/live-choice.ts` の `WATCH_HIDDEN_CODECS`) ので、メニューは自動・AV1・MPEG-2 になる
    */
   test("エンコード済みと違うコーデックを選ぶと、続きの位置から変換させて流す", async ({
     page,

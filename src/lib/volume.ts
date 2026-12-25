@@ -51,7 +51,7 @@ export function stepLevel(level: number, direction: number): number {
  * - 振幅に比例させると感じる大きさは 0.6 乗で、上半分を動かしても 6 dB しか変わらず、変わるのは下の端ばかりになる
  * - dB に比例させると 0% に届かない (どこかで下限を決めて無音へ飛ばすことになり、その手前が急に小さくなる)
  *
- * **null は放送のままの大きさ (1)。** `<video>` の音量を変えられない端末の観る画面と追っかけで、canvas に描くときの音を
+ * **null は放送のままの大きさ (1)。** `<video>` の音量を変えられない端末で、canvas に描くときの音を
  * `<video>` とそろえる (`components/player/volume.svelte.ts` の `fixed`)
  */
 export function volumeGain(level: number | null): number {

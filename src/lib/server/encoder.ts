@@ -1521,7 +1521,7 @@ function paidRecording(recording: Recording): boolean {
  * 動かし直せば作り直すものなので、ジョブを実行・再実行する直前と、failed にするときに
  * 消しておく。自分の入力に紐づくものだけ触るので、ほかの動いているエンコードには当たらない。
  * エンコードしたものの隣に作る作業ファイル (`.encoding` と、チャプターを書き足すときの `.post`・`.chapters.txt`) は動画の拡張子ではなく、名前にジョブの番号を持つので、
- * 取り残されても、ジョブが走っていなければ片付けで消える (同じ名前の動画があっても。`files.orphan`)
+ * 取り残されても、ジョブが走っていなければ片付けで消える (同じ名前の動画があっても。`files.ownerOf`)
  */
 function clearScratch(input: string): void {
   removeIfExists(decodedPath(input));
@@ -1706,7 +1706,7 @@ function fail(
 
 /**
  * ジョブの途中で失敗したときに呼ぶ (`runJob`・`runCmJob`・`detectCm`)。**保存先に繋がらなければ失敗にしない。**
- * 作業ファイルを片付けてから (`cleanup`) `StorageUnreachable` を送出し、`pump` がジョブを待ち行列に戻す (`requeueForStorage`)。
+ * `StorageUnreachable` を送出し、`pump` がジョブを待ち行列に戻す (`requeueForStorage`)。
  * 保存先が外れて読めない・書けないことで落ちたジョブを、繋がったあとにやり直せるようにするため
  */
 function failOrRequeue(
@@ -1714,12 +1714,8 @@ function failOrRequeue(
   recording: Recording,
   reason: string,
   what = "エンコード",
-  cleanup?: () => void,
 ): void {
-  if (!reachable()) {
-    cleanup?.();
-    throw new StorageUnreachable();
-  }
+  if (!reachable()) throw new StorageUnreachable();
   fail(jobId, recording, reason, what);
 }
 
@@ -2361,6 +2357,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       setStep(jobId, `CM を探さずにエンコードし直します (${codec})`);
       skip = inputSkip(null, encodeOptions.videoStart);
       hardware = plain;
+      // 数えたデバイスも、エンコードし直す先へ移す
+      placed.held.move(placeOfWay(plain));
       result = await runFfmpeg(
         jobId,
         report,
@@ -2440,12 +2438,14 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   /**
    * エンコードしたものに、チャプターと途中から現れる音声 (`late`) を書き足す (再エンコードしない。中身はそのまま写すだけ)。
    * チャプターはエンコードしたものの 0 秒に合わせて書く。ファイルはコーデックごと (同時に書き足すので、1 つを取り合わない)。
-   * 書き足せたら作業ファイルと差し替える。音声を足して落ちたら、チャプターだけでもう一度書き足す
+   * 書き足せたら作業ファイルと差し替える。音声を足して落ちたら、音声を足さずにもう一度書き直す。
+   * `rewrite` は、足すものが無くても書き直しが要るか (`finish`)
    */
   const addChapters = async (
     working: string,
     skip: number,
     late: readonly ExtraAudio[],
+    rewrite: boolean,
   ): Promise<void> => {
     const file = `${working}.chapters.txt`;
     const output = `${working}.post`;
@@ -2467,7 +2467,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       console.error(
         "[encode] 途中から現れる音声を書き足せませんでした。足さずに置きます",
       );
-      done = chapters !== null && (await write([]));
+      done = (chapters !== null || rewrite) && (await write([]));
     }
     removeIfExists(file);
     if (done) {
@@ -2480,7 +2480,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       console.error(
         "[cm] チャプターを書き足せませんでした。チャプター無しで置きます",
       );
-    else if (late.length === 0)
+    else if (rewrite)
       console.error(
         "[encode] 入れ物を書き直せませんでした。CodecPrivate の無いまま置きます",
       );
@@ -2521,13 +2521,14 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     hardware: HwWay | undefined,
   ): Promise<Made | null> => {
     const late = await lateTracks(made.skip);
+    const rewrite = lacksExtradata(hardware);
     if (
       (detection === null || detection.cm.length === 0) &&
       late.length === 0 &&
-      !lacksExtradata(hardware)
+      !rewrite
     )
       return made;
-    await addChapters(made.working, made.skip, late);
+    await addChapters(made.working, made.skip, late, rewrite);
     return canceled.has(jobId) ? null : made;
   };
 
@@ -3161,7 +3162,7 @@ async function detectCm(
     if (!reachable()) throw new StorageUnreachable();
     for (const [i, file] of files.entries()) renameSync(outputs[i]!, file);
   } finally {
-    // 例外のときも書きかけ (`.post`) を残さない。片付け (`files.orphan`) も消すが、消すのは書いてから 1 時間経ったあと (`files.SETTLE`)
+    // 例外のときも書きかけ (`.post`) を残さない。片付け (`files.ownerOf`) も消すが、消すのは書いてから 1 時間経ったあと (`files.SETTLE`)
     discard();
     removeIfExists(chapters);
   }

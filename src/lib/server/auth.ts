@@ -8,7 +8,7 @@ import { pwaNames } from "./manifest";
 import { enabled as oidcEnabled } from "./oidc";
 
 /**
- * 誰を通すか。**どこでも通る方法が 3 つと、エンドポイントや操作を限った方法が 3 つ。**
+ * 誰を通すか。**どこでも通る方法が 3 つと、エンドポイントや操作を限った方法が 4 つ。**
  *
  * | 方法 | 何者か |
  * | --- | --- |
@@ -18,6 +18,7 @@ import { enabled as oidcEnabled } from "./oidc";
  * | アプリの WebView の Cookie (`denpa_app`) | アプリの WebView。読むものとデータ放送の中継だけ (`appCookieAllows`) |
  * | 使い捨てのチケット | ライブ視聴の WebSocket だけ (`tickets.ts`) |
  * | Hybridcast の中継のトークン | Hybridcast のアプリの読み込みだけ (`hc-relay.ts`。下の `OPEN_PATHS`) |
+ * | 緊急地震速報を受ける URL の秘密 | `POST /api/eew/<秘密>` だけ (`eew.ts`。下の `OPEN_PATHS`) |
  *
  * **どれも設定していなければ、全部断る** (`configured`)。全部開けたいなら `TRUSTED_NETWORKS=0.0.0.0/0`
  * (公開の注意は docs/auth.md)。

@@ -598,7 +598,7 @@ export function decline(): Promise<void> {
 // ---- 順位を見る ----
 
 /** 受け取る順位の数。画面は先頭の 5 件を出し、「もっと見る」でここまで広げる (denpa-hub の docs/ranking.md「出す件数」) */
-export const VIEW_LIMIT = 50;
+const VIEW_LIMIT = 50;
 /** 受け取った順位をためておく間。hub は順位を毎時 0 分に作り直す。手元の番組表との突き合わせは検索を開くたびにし直す */
 export const VIEW_FRESH = 10 * 60_000;
 /** 受け取れなかったあと、次に hub を呼ぶまでの間。検索を開くたびに hub を待たせない */

@@ -152,7 +152,7 @@ public class T1Tests
         var t1 = new T1Protocol(WithIfsc(0x7C), script.Exchange);
         Assert.AreEqual("9000", Convert.ToHexString(t1.Transmit([0x01])));
         // 倍率は WTX の応答を送るときに XfrBlock の bBWI に載せる
-        Assert.AreSequenceEqual([(byte)0, (byte)5], script.Wtx, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual([(byte)0, (byte)5], script.Wtx);
     }
 
     /// <summary>**待ちの延長を求め続けるカードで永久に返らない**、を塞いである</summary>

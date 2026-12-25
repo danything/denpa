@@ -347,6 +347,10 @@ describe("sanitizeFileName", () => {
     );
   });
 
+  test("切り詰めた末尾がドットになっても残さない", () => {
+    expect(sanitizeFileName(`${"あ".repeat(59)}.い`)).toBe("あ".repeat(59));
+  });
+
   test("長すぎる名前は切り詰める", () => {
     expect(sanitizeFileName("あ".repeat(200)).length).toBeLessThanOrEqual(60);
   });

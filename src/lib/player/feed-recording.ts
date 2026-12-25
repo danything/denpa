@@ -11,6 +11,11 @@
  * どれを観るか (`pickOffer`) と、いつ段を替えるかは観る画面の核 (`player/core-recording.svelte.ts`) が決める
  */
 
+import {
+  CAPTION_TEXT_VERSION,
+  type CaptionPages,
+} from "@danything/arib/caption-text";
+
 import { resolve } from "$app/paths";
 
 import type { Step } from "#lib/adapt.js";
@@ -73,6 +78,24 @@ export class RecordingFeed {
   /** 字幕 (`/captions.json`) */
   get captionsUrl(): string {
     return this.api("captions.json");
+  }
+
+  /**
+   * 字幕を読む。端末に保存したもの (`saved`) があればそれを使う。**保存したものに字幕が無ければ、
+   * オンラインのときだけサーバから取得する** (オフラインではリクエストせずに null)。字幕を持たない番組 (404) も null
+   */
+  async readCaptions(
+    saved: unknown,
+    online: boolean,
+  ): Promise<CaptionPages | null> {
+    const usable = (text: unknown): CaptionPages | null =>
+      (text as CaptionPages | null | undefined)?.v === CAPTION_TEXT_VERSION
+        ? (text as CaptionPages)
+        : null;
+    const kept = usable(saved);
+    if (kept !== null || !online) return kept;
+    const res = await fetch(this.captionsUrl);
+    return res.ok ? usable(await res.json()) : null;
   }
 
   /** ファイルの直再生 (`/file?source=`) */

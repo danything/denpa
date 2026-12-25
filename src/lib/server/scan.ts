@@ -610,8 +610,8 @@ class Scanner {
   /** 中断の合図。押されたら選局を切り、残りのチャンネルには行かない */
   private readonly aborter = new AbortController();
   private readonly found = new Map<string, AgentChannel>();
-  /** 電波が来た (TS が 1 バイトでも出た) チャンネル数。種別ごと */
-  private readonly tuned = new Map<ChannelType, number>();
+  /** 電波が来た (TS が 1 バイトでも出た) チャンネル。種別ごと。回し直して届いたものも入れる */
+  private readonly tuned = new Map<ChannelType, Set<string>>();
   /** 電波は来たのに局情報が揃わなかったチャンネルと、エージェントが TS が届かなかったと返したチャンネル。1 周したあとで回し直す */
   private retry: Job[] = [];
   /**
@@ -899,6 +899,13 @@ class Scanner {
     }
   }
 
+  /** 電波が来たチャンネルに数える (同じチャンネルを回し直しても 1 つ) */
+  private noteTuned(type: ChannelType, channel: string): void {
+    const channels = this.tuned.get(type) ?? new Set<string>();
+    channels.add(channel);
+    this.tuned.set(type, channels);
+  }
+
   /** 書く一覧の控え。ケーブル局の NIT を読めなかった回は null (前の控えを残す) */
   storedCable(): StoredCableLineup | null {
     const cable = this.cable;
@@ -1069,7 +1076,7 @@ class Scanner {
       const found = [...this.found.keys()].filter((key) =>
         key.startsWith(`${type}:`),
       ).length;
-      const tuned = this.tuned.get(type) ?? 0;
+      const tuned = this.tuned.get(type)?.size ?? 0;
       const planned =
         type === "CATV" && this.cable !== undefined
           ? this.cable.planned
@@ -1258,8 +1265,7 @@ class Scanner {
       if (network !== undefined && network !== null)
         this.adoptCable(network, channel, queue);
       const counts = first ? { scanned: 1 } : {};
-      if (first && signal)
-        this.tuned.set(type, (this.tuned.get(type) ?? 0) + 1);
+      if (signal) this.noteTuned(type, channel);
       // 電波が来たチャンネルは、局が揃わなくても分かったことを出す
       const observed = signal ? observer?.result() : undefined;
       const note = observed === undefined ? "" : `  ${describe(observed)}`;
@@ -1337,8 +1343,7 @@ class Scanner {
     // TS と同じく、選局できても何も来なければロックしなかったと数える (`retryCable`・`keepUnlocked`)
     if (!result.signal) this.cable?.unlocked.add(channel);
     const counts = first ? { scanned: 1 } : {};
-    if (first && result.signal)
-      this.tuned.set(type, (this.tuned.get(type) ?? 0) + 1);
+    if (result.signal) this.noteTuned(type, channel);
     const services = result.services ?? [];
     if (result.error !== null || services.length === 0) {
       const why = result.error === null ? "" : ` (${result.error})`;

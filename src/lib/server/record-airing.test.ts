@@ -51,8 +51,14 @@ trustFakeAgent();
 const { orm } = await import("./db");
 const { programs, recordings, reservations, services } =
   await import("./schema");
-const { cancel, recordAiring, reservationStates, reserveFromForm, restore } =
-  await import("./reservations");
+const {
+  cancel,
+  recordAiring,
+  reservationStates,
+  reserve,
+  reserveFromForm,
+  restore,
+} = await import("./reservations");
 const { resolveConflicts, tick } = await import("./scheduler");
 const { COPY_NEVER_REASON } = await import("../format");
 
@@ -253,6 +259,27 @@ describe("いま流れている番組を録る", () => {
  * 録画ボタンを押し直しても予約が「録り始めたもの」のままで録られなかった
  */
 describe("途中で止めた番組を録り直す", () => {
+  /** 番組表の時刻が動く前の、もう終わった時刻のままの予約 */
+  function staleReservation(
+    programId: number,
+    state: "canceled" | "missed",
+  ): number {
+    return orm()
+      .insert(reservations)
+      .values({
+        program_id: programId,
+        service_id: SERVICE,
+        name: "古い名前",
+        start_at: NOW - 60 * MINUTE,
+        end_at: NOW - 30 * MINUTE,
+        state,
+        created_at: 0,
+        updated_at: 0,
+      })
+      .returning({ id: reservations.id })
+      .get().id;
+  }
+
   /** 録り始めた予約と、その録画の行 (`done` なら録り終えた行、そうでなければ録画中) */
   function started(programId: number, done: boolean): number {
     program(programId, NOW - 10 * MINUTE, NOW + 20 * MINUTE);
@@ -328,6 +355,33 @@ describe("途中で止めた番組を録り直す", () => {
     started(4, true);
     await recordAiring(SERVICE, NOW);
     expect(startedAt(4)).toBeNull();
+  });
+
+  test("取り消した・録り逃したあとに時刻が動いた番組は、予約し直すと番組表の時刻と名前になる", async () => {
+    for (const state of ["canceled", "missed"] as const) {
+      reset();
+      program(6, NOW + 30 * MINUTE, NOW + 60 * MINUTE, "新しい名前");
+      staleReservation(6, state);
+      await reserve(6);
+      expect(orm().select().from(reservations).get()).toMatchObject({
+        state: "scheduled",
+        name: "新しい名前",
+        start_at: NOW + 30 * MINUTE,
+        end_at: NOW + 60 * MINUTE,
+      });
+    }
+  });
+
+  test("取り消したものを戻すときも番組表の時刻で判定する", async () => {
+    reset();
+    program(7, NOW + 30 * MINUTE, NOW + 60 * MINUTE, "新しい名前");
+    await restore(staleReservation(7, "canceled"));
+    expect(orm().select().from(reservations).get()).toMatchObject({
+      state: "scheduled",
+      name: "新しい名前",
+      start_at: NOW + 30 * MINUTE,
+      end_at: NOW + 60 * MINUTE,
+    });
   });
 
   test("録っている最中に押しても、録り始めた時刻はそのまま (二重に録らない)", async () => {

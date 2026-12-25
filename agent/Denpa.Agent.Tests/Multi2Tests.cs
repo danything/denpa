@@ -55,11 +55,11 @@ public class Multi2Tests
     }
 
     [TestMethod]
-    public async Task 偶数の鍵で_1_パケットぶん復号できる() =>
+    public void 偶数の鍵で_1_パケットぶん復号できる() =>
         Assert.AreEqual(EvenDecrypted, Decrypt(even: true, 184));
 
     [TestMethod]
-    public async Task 奇数の鍵で_1_パケットぶん復号できる() =>
+    public void 奇数の鍵で_1_パケットぶん復号できる() =>
         Assert.AreEqual(OddDecrypted, Decrypt(even: false, 184));
 
     /// <summary>

@@ -47,7 +47,7 @@
       list.push({
         key: "ranking-unreached",
         kind: "info",
-        text: "denpa-hub に届かなかったため、送った予約は放送が終わると denpa-hub から消えます",
+        text: "denpa-hub に届かなかったため、送ったものは放送が終わって 8 日たつと denpa-hub から消えます",
       });
     if (form?.migrate)
       list.push({ key: "migrate-started", kind: "info", text: form.migrate });

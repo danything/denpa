@@ -611,7 +611,7 @@ export async function openChannelStream(
 const TSMF_STREAMS = "X-Denpa-Tsmf-Streams";
 
 /**
- * `openChannelStream` と同じく開いて、**答えのヘッダから分かることも返す。** チャンネルスキャンが使う (`scan.ts`)。
+ * `openChannelStream` と同じく開いて、**答えのヘッダから分かることも返す。** チャンネルスキャン (`scan.ts`)・録画 (`recorder.ts`)・`openWhenFree` が使う。
  *
  * `tsmfStreams` は、選局した搬送波に TSMF (ARIB STD-B32。1 つの搬送波に複数の TS を束ねる) で束ねてある TS の数。
  * エージェントが `X-Denpa-Tsmf-Streams` で返す。返さなければ (TSMF でない・古いエージェント) 1

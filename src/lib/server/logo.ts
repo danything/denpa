@@ -1186,6 +1186,8 @@ async function drain(
   const open = new Map<string, number>();
   /** この取得で読み切った・外れと分かったカルーセルの TS */
   const settledTs = new Set<string>();
+  /** いまどちらかのワーカーが開いている TS。同じ TS をアンテナとケーブルの 2 台で同時には読まない */
+  const reading = new Set<string>();
   const worker = async (index: number) => {
     /** このワーカーが閉じたばかりの選局。次を開くときに引き継ぐ (`freeTuners`) */
     let left: readonly StreamUse[] = index === 0 ? leaving : [];
@@ -1195,7 +1197,9 @@ async function drain(
       // もう一方のワーカーが開いていない種別は戻す (先に終えたなら、残りはこのワーカーが取る)
       for (const type of handedOver)
         if ((open.get(type) ?? 0) === 0) handedOver.delete(type);
-      const at = queue.findIndex((target) => !handedOver.has(target.type));
+      const at = queue.findIndex(
+        (target) => !handedOver.has(target.type) && !reading.has(target.ts),
+      );
       if (at < 0 || signal.aborted) return;
       const target = queue.splice(at, 1)[0]!;
       /*
@@ -1214,7 +1218,9 @@ async function drain(
         update({ done: state.done + 1 });
         continue;
       }
+      reading.add(target.ts);
       if ((await freeTuners(target.type, left, target)) === 0) {
+        reading.delete(target.ts);
         if ((open.get(target.type) ?? 0) > 0) {
           queue.unshift(target);
           handedOver.add(target.type);
@@ -1241,6 +1247,7 @@ async function drain(
         carouselPriority(target),
       );
       const { outcome } = result;
+      reading.delete(target.ts);
       open.set(target.type, (open.get(target.type) ?? 1) - 1);
       if (
         target.source === "carousel" &&

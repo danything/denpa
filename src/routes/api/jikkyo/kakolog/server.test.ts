@@ -15,6 +15,7 @@ let hubCalls = 0;
 /** 最後に hub に渡したパス */
 let hubPath = "";
 mock.module("#lib/server/jikkyo-hub.js", () => ({
+  HUB_TIMEOUT: 25_000,
   hubFetch: async (path: string) => {
     hubCalls++;
     hubPath = path;

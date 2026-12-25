@@ -87,7 +87,7 @@ internal class AgentClient(private val tlsDir: File, private val port: Int) {
         val certificate = File(tlsDir, "agent.crt").inputStream().use {
             CertificateFactory.getInstance("X.509").generateCertificate(it) as X509Certificate
         }
-        // ECDSA P-256 の PKCS#8 の PEM (AgentTls.CreateIdentity)
+        // ECDSA P-256 の PKCS#8 の PEM (AgentTls.CreatePem)
         val pem = File(tlsDir, "agent.key").readText()
         val der = Base64.getMimeDecoder().decode(pem.lines().filterNot { it.startsWith("-----") }.joinToString(""))
         val key = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(der))
