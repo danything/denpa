@@ -135,6 +135,8 @@ describe("4K の局の録画", () => {
 
     const done = recordingOf(rec.id);
     expect(done.error).toBeNull();
+    // TLV にはドロップの数え方が無い。「ドロップなし」と出さないよう、数えていないことにする
+    expect(done.drop_places).toBeNull();
     expect(done.ts_path).toBeNull();
     expect(done.library_path!.endsWith(".mmts")).toBe(true);
     // 中身は TLV のまま (TS の同期バイトではない)。読み直すと映像の先頭と尺が分かる

@@ -231,6 +231,14 @@ export interface GuideSheet {
  * 番組の詳細に添える注記。失敗・削除の理由はサーバが返したままの字を等幅で出し、見出しは赤。
  * `warning` は録れてはいるが欠けがある録画 (映像が途中で欠けた) で、一覧の行と同じ注意の色の見出しに、文をそのまま続ける
  */
+/** 番組詳細に出すドロップのか所 (`ProgramFacts`)。`href` も `press` も無ければ字だけ */
+export interface DropPlace {
+  /** 「12:34」 */
+  time: string;
+  href?: string | undefined;
+  press?: (() => void) | undefined;
+}
+
 export interface DetailNote {
   title: string;
   text: string;

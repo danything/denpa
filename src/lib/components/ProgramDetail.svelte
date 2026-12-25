@@ -3,7 +3,7 @@
   import { onMount, type Snippet } from "svelte";
 
   import ProgramFacts from "#lib/components/ProgramFacts.svelte";
-  import type { DetailNote, ProgramDetail } from "#lib/types.js";
+  import type { DetailNote, DropPlace, ProgramDetail } from "#lib/types.js";
 
   /**
    * 番組の詳細を出すモーダル。
@@ -23,6 +23,7 @@
     notes = [],
     cmNote = null,
     fps = null,
+    drops = null,
     actions,
     status,
   }: {
@@ -32,6 +33,8 @@
     cmNote?: string | null;
     /** エンコードしたもののコマ数。録画から開いたときだけ入る (ProgramFacts へ素通し) */
     fps?: number | null;
+    /** ドロップ。録画から開いたときだけ入る (ProgramFacts へ素通し) */
+    drops?: { label: string; places: DropPlace[] } | null;
     actions?: Snippet | undefined;
     /** 時刻の行の末尾に添える状態のバッジ (予約済み・放送終了。`ProgramFacts`)。ボタンの並びには混ぜない */
     status?: Snippet | undefined;
@@ -107,7 +110,15 @@
       style:--detail-bottom={`calc(${actionsHeight}px + 2 * var(--dp-space-5))`}
       style:animation-duration|important="auto"
     >
-      <ProgramFacts {program} {notes} {cmNote} {fps} {status} {titleId} />
+      <ProgramFacts
+        {program}
+        {notes}
+        {cmNote}
+        {fps}
+        {drops}
+        {status}
+        {titleId}
+      />
     </div>
 
     <!--

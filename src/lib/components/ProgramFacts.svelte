@@ -12,9 +12,10 @@
     dateTime,
     duration,
     linkify,
+    SHOWN_DROPS,
     time,
   } from "#lib/format.js";
-  import type { DetailNote, ProgramDetail } from "#lib/types.js";
+  import type { DetailNote, DropPlace, ProgramDetail } from "#lib/types.js";
 
   /**
    * 番組の中身そのもの。**枠は持たない。**
@@ -28,6 +29,7 @@
     cmNote = null,
     titleId,
     fps = null,
+    drops = null,
     status,
   }: {
     program: ProgramDetail;
@@ -46,6 +48,11 @@
      * `program` とは別に渡す。番組詳細は EPG から引けると差し替わる (`detail.open`)
      */
     fps?: number | null;
+    /**
+     * 録っている間に数えたドロップ (`format.dropNote`)。`fps` と同じく録画の事実。
+     * か所があれば見出しと時刻を並べ、無ければラベルの並びに「ドロップなし」と出す
+     */
+    drops?: { label: string; places: DropPlace[] } | null;
     /**
      * 時刻の行の末尾に添える状態のバッジ (予約済み・放送終了)。時刻と状態を 1 か所で読める
      * (モーダルから渡すときだけ)
@@ -126,6 +133,9 @@
   {#each audios as label, i (i)}
     <span class="fact" data-testid="detail-audio">{label}</span>
   {/each}
+  {#if drops !== null && drops.places.length === 0}
+    <span class="fact" data-testid="detail-no-drops">{drops.label}</span>
+  {/if}
   {#if !program.is_free}
     <span class="tag warning">有料</span>
   {/if}
@@ -156,6 +166,40 @@
   <div class="block" data-testid="detail-cm">
     <div class="small head">CM</div>
     <div class="tiny muted" data-testid="detail-cm-note">{cmNote}</div>
+  </div>
+{/if}
+
+{#if drops !== null && drops.places.length > 0}
+  <!-- 押すとその少し手前から観られる。エンコードで起きた乱れか、録る前からの抜けかをその場で確かめられる -->
+  <div class="block" data-testid="detail-drops">
+    <div class="text-warn small head num">{drops.label}</div>
+    <div class="drops small num">
+      {#each drops.places.slice(0, SHOWN_DROPS) as place, i (i)}
+        {#if place.href !== undefined}
+          <a
+            class="drop"
+            href={place.href}
+            aria-label="{place.time} から再生"
+            data-testid="detail-drop">{place.time}</a
+          >
+        {:else if place.press !== undefined}
+          <button
+            type="button"
+            class="drop drop-button"
+            onclick={place.press}
+            aria-label="{place.time} から再生"
+            data-testid="detail-drop">{place.time}</button
+          >
+        {:else}
+          <span class="drop muted" data-testid="detail-drop">{place.time}</span>
+        {/if}
+      {/each}
+      {#if drops.places.length > SHOWN_DROPS}
+        <span class="drop muted" data-testid="detail-drops-more"
+          >ほか {drops.places.length - SHOWN_DROPS} か所</span
+        >
+      {/if}
+    </div>
   </div>
 {/if}
 
@@ -217,6 +261,33 @@
   }
   .head {
     font-weight: var(--dp-weight);
+  }
+  .drops {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--dp-space-3);
+  }
+  .drop {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.75rem;
+  }
+  .drop-button {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--pico-primary);
+    font: inherit;
+    text-decoration: underline;
+  }
+  @media (pointer: coarse) {
+    .drop {
+      justify-content: center;
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
   }
   .pre {
     white-space: pre-wrap;

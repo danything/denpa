@@ -56,6 +56,8 @@
     logoUnusable,
     nowStatus,
     videoLossNote,
+    dropNote,
+    clock as clockText,
   } from "#lib/format.js";
   import { GROUPED_COOKIE } from "#lib/grouping.js";
   import { keepPlace } from "#lib/keep-place.js";
@@ -339,6 +341,24 @@
     }
     openDetail(rec.program_id, rec, notes, rec.cm_note);
     detailRec = rec;
+  }
+
+  /** 詳細に出すドロップ (`dropNote`)。時刻は番組の始めからで、観られる録画なら、押すとその少し手前から観る (`?drop=`) */
+  function dropsOf(rec: Rec) {
+    const note = dropNote(rec);
+    if (note === null) return null;
+    const watch = watchLink(rec);
+    return {
+      label: note.label,
+      places: note.places.map((at) => {
+        const seconds = (at - rec.start_at) / 1000;
+        return {
+          time: clockText(seconds),
+          href:
+            watch === null ? undefined : `${watch}?drop=${seconds.toFixed(1)}`,
+        };
+      }),
+    };
   }
 
   /**
@@ -979,6 +999,7 @@
     cmNote={detailCmNote}
     onclose={() => detail.close()}
     fps={detailRec?.fps ?? null}
+    drops={detailRec === null ? null : dropsOf(detailRec)}
     status={detailRes !== null ? reservationState : undefined}
     actions={detailRec !== null
       ? recordingActions

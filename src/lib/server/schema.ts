@@ -114,6 +114,11 @@ const videoLoss = (value: unknown): VideoLoss | null => {
     typeof n === "number" && Number.isFinite(n) && n >= 0;
   return fine(span) && fine(lost) ? { span, lost, tail: tail === true } : null;
 };
+/** ドロップのか所 (unix ms)。数の配列でなければ「数えていない」にする (壊れた行を「ドロップなし」と読まない) */
+const dropPlaces = (value: unknown): number[] | null =>
+  Array.isArray(value) && value.every((at) => Number.isFinite(at))
+    ? (value as number[])
+    : null;
 /** {見出し: 本文}。それ以外の形式なら無し */
 const record = (value: unknown): Record<string, string> | null =>
   typeof value === "object" && value !== null && !Array.isArray(value)
@@ -827,6 +832,12 @@ export const recordings = sqliteTable(
      * 画面が決める (`format.videoLossNote`)。測った値をそのまま持つので、出す条件を変えても録ってある分に効く
      */
     video_loss: json("video_loss", videoLoss),
+    /**
+     * **録っている間に数えたドロップの、か所ごとの始まりの時刻** (unix ms。`recording-drops.ts`)。空の配列は、数えて抜けが無かった。
+     * NULL は数えていない (この列を足す前の録画・取り込んだ録画・4K の局・映像も音声も無い録画)。
+     * 番組の外のか所を除くかどうかなど、何を出すかは画面が決める (`format.dropNote`)
+     */
+    drop_places: json("drop_places", dropPlaces),
     /**
      * v2.37 までに CM を切ってエンコードした録画の**残した区間** (入れ物の先頭からの秒)。NULL は切っていない。
      * いまは CM を切らないので新しくは書かない (切らずに再エンコードしたら NULL に戻す)。
