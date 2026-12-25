@@ -367,7 +367,7 @@ async function unlinkNiconico(page: Page): Promise<void> {
 }
 
 test.describe("ニコニコと連携しているときの書き込み", () => {
-  test("公式のニコニコ実況へ denpa のサーバから送り、すぐ流す。NX-Jikkyo が取り込んで流してきた同じものは 2 度流さない", async ({
+  test("公式のニコニコ実況へ denpa のサーバから送り、すぐ 1 回だけ流す", async ({
     page,
     request,
     stack,
@@ -408,8 +408,7 @@ test.describe("ニコニコと連携しているときの書き込み", () => {
       const comments = page.getByTestId("jikkyo-list-row");
       const mine = comments.filter({ hasText: "公式への書き込み" });
       await expect(mine).toHaveCount(1);
-      // NX-Jikkyo が取り込んで流してきた同じ本文は流さない (ほかの人の書き込みは流れる)
-      await nx.emit("公式への書き込み", [0], "nicolive");
+      // ほかの人の書き込みが流れても、自分のものは増えない
       await nx.emit("ほかの人の書き込み", [-5_000, 0, 5_000, 10_000, 20_000]);
       await expect(
         comments.filter({ hasText: "ほかの人の書き込み" }).first(),

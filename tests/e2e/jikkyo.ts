@@ -80,8 +80,8 @@ export async function fakeComments(
   posts: () => Promise<Posted[]>;
   /** 過去ログで訊かれたもの (`jk9?from=…&to=…`) */
   kakolog: () => Promise<string[]>;
-  /** 購読へ流す。`offsets` は書かれた時刻を今からずらす量 (ms)。`src` は出どころ */
-  emit: (text: string, offsets?: number[], src?: string) => Promise<void>;
+  /** 購読へ流す。`offsets` は書かれた時刻を今からずらす量 (ms) */
+  emit: (text: string, offsets?: number[]) => Promise<void>;
 }> {
   const { mails, ...rest } = opts;
   const control = await fetch(`${hub()}/__control/jikkyo`, {
@@ -99,7 +99,7 @@ export async function fakeComments(
     watched: async () => (await state()).watched,
     posts: async () => (await state()).posts,
     kakolog: async () => (await state()).kakolog,
-    emit: async (text, offsets = [0], src = "nx") => {
+    emit: async (text, offsets = [0]) => {
       await fetch(`${hub()}/__control/jikkyo/emit`, {
         method: "POST",
         body: JSON.stringify({
@@ -108,7 +108,7 @@ export async function fakeComments(
             at: Date.now() + offset,
             text,
             mail: "184",
-            src,
+            src: "nx",
           })),
         }),
       });

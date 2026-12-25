@@ -275,11 +275,7 @@ function partRange(id: number): IDBKeyRange {
 }
 
 /** 動画の塊を 1 つ書く。ページで受け取るとき、溜まった順に呼ぶ */
-async function putPart(
-  id: number,
-  index: number,
-  blob: Blob,
-): Promise<void> {
+async function putPart(id: number, index: number, blob: Blob): Promise<void> {
   await tx("parts", "readwrite", (s) => s.put({ id, index, blob }));
 }
 
