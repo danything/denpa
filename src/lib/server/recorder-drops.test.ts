@@ -1,4 +1,12 @@
-import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  describe,
+  expect,
+  mock,
+  setDefaultTimeout,
+  test,
+} from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -15,12 +23,15 @@ import {
   programMap,
   stream,
 } from "@danything/arib/synth";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 /**
  * **録画が数えたドロップを行に残すところ** (`recorder.ts` の `pump`)。まとめ方の境目は `recording-drops.test.ts`。
  * チューナーを差し替えて、PAT・PMT と、連続性カウンタだけを持つ映像のパケットを流す
  */
+// 本物の時間で待つので、既定の 5 秒では足りない
+setDefaultTimeout(20_000);
+
 mock.module("./webhook", () => ({ notify: () => undefined }));
 
 const SERVICE_ID = 1024;
@@ -78,7 +89,7 @@ mock.module("./tuner", () => ({
           ]);
           controller.enqueue(
             stream(
-              packetize(0, patSection(1, [[SERVICE_ID, PMT]])),
+              packetize(0, patSection([[SERVICE_ID, PMT]])),
               packetize(PMT, programMap(SERVICE_ID, VIDEO, [[0x02, VIDEO]])),
               video,
             ),
@@ -218,7 +229,7 @@ describe("録画のドロップ", () => {
     const done = await finish(rec.id);
     expect(done.drop_places).toHaveLength(1);
     expect(Math.abs(done.drop_places![0]! - at)).toBeLessThan(1_000);
-  }, 20_000);
+  });
 
   test("つながったまま届かなくなって終わったら、止まった所に 1 か所", async () => {
     const rec = await begin();
@@ -230,35 +241,59 @@ describe("録画のドロップ", () => {
     expect(Math.abs(done.drop_places![0]! - at)).toBeLessThan(1_000);
   });
 
-  test.each([
-    ["数えていた録画は、残っているか所に続ける", [1_000], 2],
-    ["数えていなかった録画は、数えないまま", null, null],
-  ] as const)("再起動をまたいで続きから録る: %s", async (_, held, count) => {
-    const start = now() - 30_000;
-    const path = join(config.rawDir, `resume-${count}.m2ts`);
-    mkdirSync(config.rawDir, { recursive: true });
-    const packet = new Uint8Array(188).fill(0xff);
-    packet.set([0x47, 0x1f, 0xff, 0x10]);
-    writeFileSync(path, packet);
-    const { id } = orm()
-      .insert(recordings)
-      .values({
-        service_id: SERVICE,
-        service_name: "テスト",
-        name: "番組",
-        start_at: start,
-        end_at: start + 90_000,
-        ts_path: path,
-        drop_places: held === null ? null : held.map((at) => start + at),
-        created_at: start,
-        updated_at: start,
-      })
-      .returning({ id: recordings.id })
-      .get();
-    expect(recoverOrphanedRecordings().resumed).toBe(1);
-    await settle(path);
-    const done = await finish(id);
-    if (count === null) expect(done.drop_places).toBeNull();
-    else expect(done.drop_places).toHaveLength(count);
+  test("か所を行に書けなくても、録画は続けて終わる", async () => {
+    orm().run(
+      sql`CREATE TRIGGER refuse_drops BEFORE UPDATE OF drop_places ON recordings BEGIN SELECT RAISE(ABORT, '書けません'); END`,
+    );
+    try {
+      const rec = await begin();
+      const opened = feed;
+      feed!.counter += 3;
+      await Bun.sleep(300);
+      // 選局を取り直していない
+      expect(feed).toBe(opened);
+      const done = await finish(rec.id);
+      expect(done.error).toBeNull();
+      expect(done.drop_places).toBeNull();
+    } finally {
+      orm().run(sql`DROP TRIGGER refuse_drops`);
+    }
   });
+
+  test.each([
+    ["数えていた録画は、残っているか所に続ける", [1_000], 2, false],
+    ["数えていなかった録画は、数えないまま", null, null, false],
+    ["何も書かないうちに落ちた録画は、録り始めから数え直す", null, 0, true],
+  ] as const)(
+    "再起動をまたいで続きから録る: %s",
+    async (_, held, count, empty) => {
+      const start = now() - 30_000;
+      const path = join(config.rawDir, `resume-${count}-${empty}.m2ts`);
+      mkdirSync(config.rawDir, { recursive: true });
+      const packet = new Uint8Array(188).fill(0xff);
+      packet.set([0x47, 0x1f, 0xff, 0x10]);
+      // 何も書かないうちに落ちたものは、録り始めと同じに数える
+      writeFileSync(path, empty ? new Uint8Array() : packet);
+      const { id } = orm()
+        .insert(recordings)
+        .values({
+          service_id: SERVICE,
+          service_name: "テスト",
+          name: "番組",
+          start_at: start,
+          end_at: start + 90_000,
+          ts_path: path,
+          drop_places: held === null ? null : held.map((at) => start + at),
+          created_at: start,
+          updated_at: start,
+        })
+        .returning({ id: recordings.id })
+        .get();
+      expect(recoverOrphanedRecordings().resumed).toBe(1);
+      await settle(path);
+      const done = await finish(id);
+      if (count === null) expect(done.drop_places).toBeNull();
+      else expect(done.drop_places).toHaveLength(count);
+    },
+  );
 });

@@ -336,6 +336,28 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     player.destroy();
   });
 
+  test("開く位置を入れる前に差し替えたら、溜まるまで currentTime に触らず、そこからリクエストし直す", async () => {
+    let respond!: () => void;
+    const held = new Promise<void>((resolve) => {
+      respond = resolve;
+    });
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      await held;
+      return fakeFetch(url, init);
+    }) as typeof fetch;
+    const { video, player } = start(100);
+    await settle();
+    expect(player.moveStart(300)).toBe(true);
+    expect(video.currentTime).toBe(0);
+    expect(player.pendingStart()).toBe(300);
+    respond();
+    await settle();
+    expect(video.currentTime).toBe(300);
+    // 入れたあとは、ふつうに飛ぶ
+    expect(player.moveStart(400)).toBe(false);
+    player.destroy();
+  });
+
   test("止めている間に開く位置まで届かずに終わったら、届いた末尾に入れて流す", async () => {
     globalThis.fetch = (async (url: string, init?: RequestInit) =>
       fakeFetch(url.replace("from=110", "from=100"), init)) as typeof fetch;

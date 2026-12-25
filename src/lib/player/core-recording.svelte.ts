@@ -751,7 +751,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       return;
     }
     if (video !== null) {
-      video.currentTime = to;
+      if (remux?.moveStart(to) !== true) video.currentTime = to;
       // 時刻の表示も飛んだ先へ。`timeupdate` を待つと、つまみを離したあと一瞬元の時刻に戻って見える
       at = to;
       ahead = null;
@@ -2038,9 +2038,15 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     place();
     // 接続が切れて読み直したところ。観ていた位置へ戻して続ける (`recover`)
     if (retryAt > 0 && video !== null) {
-      video.currentTime = retryAt;
+      // その場で流すものが開く位置をまだ入れていなければ、溜まってから入れるのに任せる
+      if ((remux?.pendingStart() ?? null) === null) video.currentTime = retryAt;
       retryAt = 0;
       void video.play().catch(() => undefined);
+      // 尺が分かる前に形式を選び直した。観はじめの 1 回はここで済ませる
+      if (!resumed) {
+        resumed = true;
+        hooks.settle();
+      }
       return;
     }
     // 回線に合わせて段を替えるために作り直した (`moveStep`)。再生していたなら続ける
@@ -2770,7 +2776,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   function progress(): { at: number; duration: number } | null {
     if (canvas !== null) return { at: canvas.currentTime, duration: length };
     if (video === null) return null;
-    return { at: video.currentTime, duration: video.duration };
+    return { at: mediaTime(), duration: video.duration };
   }
 
   return {
