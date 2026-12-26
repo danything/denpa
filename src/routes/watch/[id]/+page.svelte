@@ -27,7 +27,6 @@
     CAPTION,
     CHECK,
     CODEC,
-    JIKKYO,
     NEXT,
     PAUSE,
     PLAY,
@@ -74,7 +73,7 @@
   } from "#lib/format.js";
   import { JikkyoFeed } from "#lib/jikkyo/feed.svelte.js";
   import { programStart } from "#lib/jikkyo/program.js";
-  import { jikkyoListSwitch, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
+  import { jikkyoList, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
   import { read as stored, write as remind } from "#lib/keep.js";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
   import { fixedMediaVolume } from "#lib/native-audio-choice.js";
@@ -184,10 +183,10 @@
   onMount(() => () => jikkyo.close());
 
   /**
-   * 右の列に出す「コメントの一覧」(`JikkyoList`)。流しているときと同じ条件で、映像の右端に縦に並ぶボタンで出す (端末ごとに覚える)。
-   * 右の列の無い形 (横にしたスマホ・全画面) では出さず、ボタンも置かない。時刻は録画の中の再生位置で出し、押すとそこへ飛ぶ
+   * 右の列に出す「コメントの一覧」(`JikkyoList`)。実況を流している間はいつも出す。
+   * 右の列の無い形 (横にしたスマホ・全画面) では出さない。時刻は録画の中の再生位置で出し、押すとそこへ飛ぶ
    */
-  const jikkyoList = jikkyoListSwitch(
+  const comments = jikkyoList(
     () => jikkyoActive && data.jikkyo !== null,
     () => fullscreen.active,
   );
@@ -853,7 +852,7 @@
         {/if}
 
         <!--
-          右端の縦の列は観る流れの外の操作 (上から閉じる・切り抜き・コメントの一覧・削除。理由は `ControlBar`)。
+          右端の縦の列は観る流れの外の操作 (上から閉じる・切り抜き・削除。理由は `ControlBar`)。
           削除はいちばん下 (指が触れても 2 回押しで確かめる)。データ放送 (d) は ⚙ の中
         -->
         <ControlBar
@@ -870,16 +869,6 @@
             testid="watch-shot"
             onclick={snapshot}
           />
-          <!-- 右の列の先頭に「コメントの一覧」を出す・しまう (`jikkyoList`) -->
-          {#if jikkyoList.can}
-            <ControlButton
-              icon={JIKKYO}
-              label="コメントの一覧"
-              on={jikkyoList.on}
-              testid="watch-jikkyo-list"
-              onclick={jikkyoList.toggle}
-            />
-          {/if}
           <!--
             観終わったその場で消せるように。2 回目も同じ大きさの丸 (`icons.ts` の `OVERLAY_DANGER`)。
             2 回目を押したらすぐ一覧へ戻り、消すのは一覧で裏で待つ (`background-delete.svelte.ts`)。
@@ -1162,8 +1151,8 @@
         {#if dataPress !== null}
           <Remote press={dataPress} />
         {/if}
-        <!-- 実況のコメントの一覧も、出している間は列の先頭 (リモコンの下) -->
-        {#if jikkyoList.shown}
+        <!-- 実況のコメントの一覧も、実況を流している間は列の先頭 (リモコンの下) -->
+        {#if comments.shown}
           <JikkyoList
             feed={jikkyo}
             air={airTime}

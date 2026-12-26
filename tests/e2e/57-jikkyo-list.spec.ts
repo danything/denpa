@@ -13,7 +13,7 @@ import { deviceOn, fakeComments, ranked, setJikkyo } from "./jikkyo";
 test.use({ liveMpeg2: true });
 
 test.describe("実況のコメントの一覧", () => {
-  test("右端の列のボタンで右の列の先頭に出し、端末に覚える。「最新へ」は上へ巻いたときだけ出す", async ({
+  test("実況を流している間は右の列の先頭に出し、⚙ でオフにすると消える。「最新へ」は上へ巻いたときだけ出す", async ({
     page,
   }) => {
     await setJikkyo(page, true);
@@ -24,17 +24,12 @@ test.describe("実況のコメントの一覧", () => {
       await expect(page.getByTestId("live-title")).toBeVisible();
       await wakeControls(page, "live-frame");
       await pickCodec(page, "live", "mpeg2");
-      await expect(page.getByTestId("jikkyo-list")).toHaveCount(0);
-      await wakeControls(page, "live-frame");
-      const button = page.getByTestId("live-jikkyo-list");
-      await button.click();
-      await expect(button).toHaveAttribute("aria-pressed", "true");
-      expect(
-        await page.evaluate(() => localStorage.getItem("player-jikkyo-list")),
-      ).toBe("1");
 
       // 局の一覧はそのまま下に残る
       const list = page.getByTestId("jikkyo-list");
+      await expect(list).toBeVisible();
+      // 書き込む 1 行は一覧の下にあるので、映像の上で開くボタンは出さない
+      await expect(page.getByTestId("live-jikkyo-write")).toHaveCount(0);
       const box = (await list.boundingBox())!;
       const channels = (await page.getByTestId("live-channels").boundingBox())!;
       expect(box.y + box.height).toBeLessThanOrEqual(channels.y);
@@ -110,6 +105,12 @@ test.describe("実況のコメントの一覧", () => {
       await latest.click();
       await expect(latest).toBeHidden();
       expect(await gap()).toBeLessThan(10);
+
+      // ⚙ の「実況」をオフにすると、一覧も消える
+      await wakeControls(page, "live-frame");
+      await page.getByTestId("live-settings").click();
+      await page.getByTestId("live-jikkyo").click();
+      await expect(list).toHaveCount(0);
     } finally {
       await setJikkyo(page, false);
     }
@@ -122,9 +123,6 @@ test.describe("実況のコメントの一覧", () => {
     try {
       await fakeComments({ quiet: true });
       await deviceOn(page);
-      await page.addInitScript(() =>
-        localStorage.setItem("player-jikkyo-list", "1"),
-      );
       await page.setViewportSize({ width: 390, height: 844 });
       await goto(page, `/live?service=${MX.id}`);
       const list = page.getByTestId("jikkyo-list");

@@ -83,7 +83,7 @@
   import { JikkyoFeed } from "#lib/jikkyo/feed.svelte.js";
   import { slides } from "#lib/jikkyo/ranking.js";
   import { JikkyoRanking } from "#lib/jikkyo/ranking.svelte.js";
-  import { jikkyoListSwitch, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
+  import { jikkyoList, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
   import { livePlayer } from "#lib/live-player.svelte.js";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
   import type { HybridcastLink } from "#lib/live.js";
@@ -209,8 +209,8 @@
 
   /**
    * 実況に書き込む 1 行 (`JikkyoCompose`)。出せるのは流しているときと同じ条件 (世帯と端末の両方がオンで、映している局に
-   * 実況のチャンネルがある) で、書き込み用の設定は無い。書き先はニコニコと連携していれば公式のニコニコ実況と denpa-hub、ほかは denpa-hub だけ (`data.niconico`)。置き場はコメントの一覧の下 (下の `canList`)。
-   * 一覧を出せない形 (横にしたスマホ・全画面) では、右端の列の同じボタンで映像の上 (操作バーのすぐ上) に開き (`writing`)、
+   * 実況のチャンネルがある) で、書き込み用の設定は無い。書き先はニコニコと連携していれば公式のニコニコ実況と denpa-hub、ほかは denpa-hub だけ (`data.niconico`)。置き場はコメントの一覧の下 (下の `comments`)。
+   * 一覧を出せない形 (横にしたスマホ・全画面) では、右端の列のボタンで映像の上 (操作バーのすぐ上) に開き (`writing`)、
    * 開いている間は操作バーを引っ込めない
    */
   const canWrite = $derived(
@@ -440,43 +440,29 @@
   const fullscreen = stageFullscreen(() => stageEl);
 
   /**
-   * 右の列に出す「コメントの一覧」(`JikkyoList`)。流しているときと同じ条件で、映像の右端の列のボタンで出す (端末ごとに覚える)。
+   * 右の列に出す「コメントの一覧」(`JikkyoList`)。実況を流している間はいつも出す。
    * 書ける間は一覧の下に書き込む 1 行を付ける (上の `canWrite`)。右の列の無い形 (横にしたスマホ・全画面) では出さず、
-   * 同じボタンで映像の上の 1 行を開く (書けなければボタンも置かない)
+   * 右端の列のボタンで映像の上の 1 行を開く
    */
-  const jikkyoList = jikkyoListSwitch(
+  const comments = jikkyoList(
     () => jikkyoActive && jikkyoChannel !== null,
     () => fullscreen.active,
   );
-  const canList = $derived(jikkyoList.can);
   /** 映像の上の 1 行を開いている (一覧を出せない形だけ) */
   let writing = $state(false);
   $effect(() => {
-    if (!canWrite || canList) writing = false;
+    if (!canWrite || comments.shown) writing = false;
   });
   $effect(() => {
     controls.writing = writing;
   });
-  /** ボタンで一覧を開いた (書き込む 1 行へフォーカスを移す。覚えていた一覧で開いたときは移さない) */
-  let opened = $state(false);
-  function pressJikkyo(): void {
-    if (canList) {
-      jikkyoList.toggle();
-      opened = jikkyoList.on;
-      // 書き込む 1 行が受け取ったら false に戻す (列を入れ替えて一覧を描き直したときに、またフォーカスを取らない)
-      void tick().then(() => (opened = false));
-    } else writing = !writing;
-  }
-  /** 閉じたら (Esc・✕) 右端の列のボタンへフォーカスを戻す。一覧の下の 1 行なら一覧ごとしまう */
+  /** 映像の上の 1 行を閉じたら (Esc・✕) 右端の列のボタンへフォーカスを戻す */
   function closeWriting(): void {
-    if (canList) {
-      if (jikkyoList.on) jikkyoList.toggle();
-    } else writing = false;
-    // 一覧の下で打っている間は操作バーが引っ込んでいることがある。出し直してから移す (消えている間は押せない)
+    writing = false;
     controls.stir();
     void tick().then(() =>
       document
-        .querySelector<HTMLElement>('[data-testid="live-jikkyo-list"]')
+        .querySelector<HTMLElement>('[data-testid="live-jikkyo-write"]')
         ?.focus(),
     );
   }
@@ -578,17 +564,15 @@
 <svelte:window onkeydown={keys} />
 
 <!-- 実況に書き込む 1 行。映像の上 (一覧を出せない形) とコメントの一覧の下で同じもの -->
-{#snippet compose(panel: boolean, focus: boolean)}
+{#snippet compose(onclose?: () => void)}
   <JikkyoCompose
     feed={jikkyo}
     air={() => player.airTime()}
     lag={player.fromAir}
     paused={player.paused}
-    {panel}
-    {focus}
     bind:text={draft}
     official={data.niconico}
-    onclose={closeWriting}
+    {onclose}
   />
 {/snippet}
 
@@ -684,7 +668,7 @@
         追っかけを観ている間も出す (局をリクエストするものだけ外す)
       -->
       {#if player.tuned !== null || player.yielded !== null}
-        <!-- 右端の縦の列。観る画面と同じ場所 (上から録画・d・切り抜き・コメントの一覧。観る画面はいちばん上が閉じるで、d は ⚙ の中) -->
+        <!-- 右端の縦の列。観る画面と同じ場所 (上から録画・d・切り抜き・実況に書く。観る画面はいちばん上が閉じるで、d は ⚙ の中) -->
         <ControlBar side shown={controls.shown || eewActive()}>
           <!-- 緊急地震速報の「元に戻す」と「警報を閉じる」(文を出している間だけ。列の先頭) -->
           <EewButtons undo={eew.undo} prefix="live" />
@@ -729,16 +713,16 @@
             onclick={snapshot}
           />
           <!--
-            右の列の先頭に「コメントの一覧」(書ける間は下に書き込む 1 行) を出す・しまう (`canList`)。
-            一覧を出せない形では、映像の上に書き込む 1 行を開く (`canWrite`。追い付いていないときも出し、1 行のほうで理由を言う)
+            コメントの一覧を出せない形で、映像の上に書き込む 1 行を開く (`canWrite`。追い付いていないときも出し、1 行のほうで理由を言う)。
+            一覧を出している間は、その下に 1 行がある
           -->
-          {#if canList || canWrite}
+          {#if canWrite && !comments.shown}
             <ControlButton
               icon={JIKKYO}
-              label={canList ? "コメントの一覧" : "実況に書く"}
-              on={canList ? jikkyoList.on : writing}
-              testid="live-jikkyo-list"
-              onclick={pressJikkyo}
+              label="実況に書く"
+              on={writing}
+              testid="live-jikkyo-write"
+              onclick={() => (writing = !writing)}
             />
           {/if}
         </ControlBar>
@@ -747,7 +731,7 @@
         <ControlBar shown={controls.shown} testid="live-controls">
           <!-- 一覧を出せない形で書き込む 1 行 (操作バーのすぐ上。`writing`) -->
           {#if writing}
-            {@render compose(false, true)}
+            {@render compose(closeWriting)}
           {/if}
           <!--
             上に位置、下にボタン (観る画面と同じ二段)。放送の今にいる間は右端に張り付かせる
@@ -1056,19 +1040,19 @@
     {#snippet commentList()}
       <JikkyoList feed={jikkyo} air={() => player.airTime()}>
         {#if canWrite}
-          {@render compose(true, opened)}
+          {@render compose()}
         {/if}
       </JikkyoList>
     {/snippet}
     <!--
       列の先頭。データ放送を開いている間はリモコン (入れ替えない。押しながら局も変えたい。自動で受信していても、開くまでは出さない)、
-      その下に実況のコメントの一覧 (出している間)
+      その下に実況のコメントの一覧 (実況を流している間)
     -->
     {#snippet asideTop()}
       {#if dataPress !== null}
         <Remote press={dataPress} />
       {/if}
-      {#if jikkyoList.shown}
+      {#if comments.shown}
         {@render commentList()}
       {/if}
     {/snippet}

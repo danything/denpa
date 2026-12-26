@@ -151,9 +151,6 @@ test.describe("録画の実況", () => {
     await setJikkyo(page, true);
     try {
       await deviceOn(page);
-      await page.addInitScript(() =>
-        localStorage.setItem("player-jikkyo-list", "1"),
-      );
       await page.route("**/api/jikkyo/kakolog?*", (route) =>
         route.fulfill({ json: { comments: [], complete: true } }),
       );

@@ -143,7 +143,7 @@ const SCENES: Record<string, Scene> = {
   /**
    * 実況のコメント (v2.64.0)。denpa のサーバが偽の denpa-hub (`tests/fake/denpa-hub.ts`) からコメントを受けて端末へ渡す。
    * 世帯はニコニコと連携しておく (偽の hub が中継する)。でんぱテレビのライブで映像の上にコメントが流れ、
-   * 右端の列の「コメントの一覧」を開いて一覧に並ぶのを見せ、書き込みの欄から 1 行送り、自分の書き込み (縦線の印) が流れるところで止める
+   * 右の列の一覧にも並ぶのを見せ、書き込みの欄から 1 行送り、自分の書き込み (縦線の印) が流れるところで止める
    */
   "jikkyo-comments": {
     start: DENPA_LIVE,
@@ -237,12 +237,10 @@ const SCENES: Record<string, Scene> = {
       await page.getByTestId("jikkyo-comment").first().waitFor();
       await page.waitForTimeout(4000);
 
-      // 右端の列の「コメントの一覧」を開く
-      await wake(page);
-      await clickAt(page, page.getByTestId("live-jikkyo-list"));
+      // 右の列に出ているコメントの一覧の下から書き込む
       await page
         .getByTestId("jikkyo-compose-line")
-        .filter({ hasText: "ニコニコ実況に書きます" })
+        .filter({ hasText: "ニコニコ実況と denpa-hub に書きます" })
         .waitFor({ timeout: 20_000 });
       await page.waitForTimeout(2500);
 
