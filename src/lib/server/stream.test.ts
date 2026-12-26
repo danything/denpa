@@ -181,6 +181,45 @@ describe("run の標準エラーを 1 行ずつ受ける (onStderrLine)", () => 
   });
 });
 
+describe("run の標準入力に別の命令の出力を渡す (input)", () => {
+  test("最後まで渡す", async () => {
+    const size = 4 * 1024 * 1024;
+    const { code, stdout } = await run(["wc", "-c"], {
+      input: ["head", "-c", String(size), "/dev/zero"],
+      stdout: true,
+    });
+    expect(code).toBe(0);
+    expect(Number(new TextDecoder().decode(stdout))).toBe(size);
+  });
+
+  test("渡す側が失敗したら、受ける側が 0 で終わっても失敗にし、理由も渡す", async () => {
+    const seen: string[] = [];
+    const { code } = await run(["sh", "-c", "cat > /dev/null"], {
+      input: ["sh", "-c", "echo a; echo 理由 >&2; exit 3"],
+      onStderrLine: (line) => seen.push(line),
+    });
+    expect(code).toBe(3);
+    expect(seen).toEqual(["理由"]);
+  });
+
+  test("受ける側が先に失敗しても、渡す側を待ち続けない", async () => {
+    const { code } = await run(["sh", "-c", "exit 4"], {
+      input: ["cat", "/dev/zero"],
+    });
+    expect(code).toBe(4);
+  });
+
+  test("止める合図は両方に効く", async () => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 100);
+    const { code } = await run(["sh", "-c", "exec cat > /dev/null"], {
+      input: ["cat", "/dev/zero"],
+      killSignal: stop.signal,
+    });
+    expect(code).not.toBe(0);
+  });
+});
+
 /**
  * 録ったあとのエンコード・CM 検出はいちばん低い優先度で走らせ、ライブに CPU を譲る
  * (`lowerPriority`。非力な機材でライブのコマが落ちていた)

@@ -287,8 +287,10 @@ export function lateOffset(
 }
 
 /**
- * **途中から現れる ES を、音声だけ Opus にする ffmpeg の引数。**
+ * **途中から現れる ES を、音声だけ Opus にする 2 つの ffmpeg の引数。** `decode` の標準出力を `encode` の標準入力に渡す。
  *
+ * - 2 つに分けるのは、音声の構成が途中で変わる録画 (2ch の番組のあとに 5.1ch) のため。ffmpeg は変わった所でフィルタを作り直し、
+ *   `first_pts=0` の無音をもう 1 度先頭から入れる。1 つ目で形式をそろえてから、2 つ目で無音を埋める
  * - 現れる手前の PAT から読む (`-skip_initial_bytes`)。先頭から開くと、途中で PMT に足された ES を ffmpeg が見つけられない
  * - ES は PID で名指しする (`0:i:<PID>`)。途中から開くと、音声の何本目かが録画の先頭と食い違う
  * - 時刻は PTS のまま読み (`-copyts`)、本編の物差しへずらす (`offset`。`lateOffset`)。ずらすのは入力の時刻 (`-itsoffset`) で、
@@ -304,15 +306,11 @@ export function lateAudioArgs(
   output: string,
   offset: number,
   channels?: number,
-): string[] {
-  return [
+): { decode: string[]; encode: string[] } {
+  const decode = [
     config.ffmpeg,
-    "-y",
     "-v",
     "error",
-    "-nostats",
-    "-progress",
-    "pipe:2",
     "-copyts",
     "-itsoffset",
     offset.toFixed(6),
@@ -322,17 +320,42 @@ export function lateAudioArgs(
     ...recordingInput(input),
     "-map",
     `0:i:${es.pid}`,
+    // Opus が受けるサンプリング周波数にそろえる。チャンネル数が分からなければ、ffmpeg が最初のコマの構成にそろえる
+    "-ar",
+    "48000",
+    ...(channels === undefined ? [] : ["-ac", String(channels)]),
+    "-c:a",
+    "pcm_s16le",
+    "-f",
+    "matroska",
+    "pipe:1",
+  ];
+  const encode = [
+    config.ffmpeg,
+    "-y",
+    "-v",
+    "error",
+    "-nostats",
+    "-progress",
+    "pipe:2",
+    "-copyts",
+    "-f",
+    "matroska",
+    "-i",
+    "pipe:0",
+    "-map",
+    "0:a:0",
     "-af",
     "aresample=async=1:first_pts=0",
     "-c:a",
     "libopus",
     "-b:a",
     "256k",
-    ...(channels === undefined ? [] : ["-ac", String(channels)]),
     "-f",
     "matroska",
     output,
   ];
+  return { decode, encode };
 }
 
 /** 足す音声 1 本 (`findLateAudio` が見つけたもの) */
@@ -398,23 +421,28 @@ export async function encodeLateAudio(
   const watch = stallWatch(() => stop.abort(), stall);
   /** 落ちた理由を読むための、進み具合でない行の末尾 */
   const tail: string[] = [];
-  const result = await run(
-    lateAudioArgs(input, late.es, output, offset, late.channels),
-    {
-      signal,
-      killSignal: stop.signal,
-      lowPriority: true,
-      onStderrLine: (line) => {
-        if (/^\w+=/.test(line)) {
-          watch.line(line);
-          return;
-        }
-        if (line === "") return;
-        tail.push(line);
-        if (tail.length > 8) tail.shift();
-      },
+  const { decode, encode } = lateAudioArgs(
+    input,
+    late.es,
+    output,
+    offset,
+    late.channels,
+  );
+  const result = await run(encode, {
+    input: decode,
+    signal,
+    killSignal: stop.signal,
+    lowPriority: true,
+    onStderrLine: (line) => {
+      if (/^\w+=/.test(line)) {
+        watch.line(line);
+        return;
+      }
+      if (line === "") return;
+      tail.push(line);
+      if (tail.length > 8) tail.shift();
     },
-  ).finally(() => watch.stop());
+  }).finally(() => watch.stop());
   if (result.code === 0 && !watch.stalled && existsSync(output)) return true;
   removeIfExists(output);
   if (!signal.aborted)

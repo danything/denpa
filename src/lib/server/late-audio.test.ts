@@ -316,15 +316,20 @@ describe("途中から現れる音声をエンコードする引数", () => {
       "/a.mka",
       -10.5,
       2,
-    ).join(" ");
-    expect(args).toContain(
+    );
+    const decode = args.decode.join(" ");
+    const encode = args.encode.join(" ");
+    expect(decode).toContain(
       "-copyts -itsoffset -10.500000 -skip_initial_bytes 7520",
     );
-    expect(args).toContain(`-map 0:i:${SUB_PID}`);
-    expect(args).toContain("-af aresample=async=1:first_pts=0");
+    expect(decode).toContain(`-map 0:i:${SUB_PID}`);
+    // 途中で構成が変わっても無音を入れ直さないよう、形式をそろえてから埋める
+    expect(decode).toContain("-ar 48000 -ac 2 -c:a pcm_s16le");
+    expect(decode).not.toContain("aresample");
+    expect(encode).toContain("-af aresample=async=1:first_pts=0");
     // イメージの ffmpeg に組んでいないフィルタは使わない (Dockerfile の --enable-filter)
-    expect(args).not.toContain("asetpts");
-    expect(args).toContain("-c:a libopus -b:a 256k -ac 2");
+    expect(`${decode} ${encode}`).not.toContain("asetpts");
+    expect(encode).toContain("-c:a libopus -b:a 256k");
   });
 });
 
