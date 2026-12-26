@@ -662,9 +662,15 @@ public sealed class AsicenEnclosure(string id, Func<AsicenEnclosure.Selection> s
 
     private void OpenLocked()
     {
-        if (_child is { Exited: false } && !_lost) return;
-        if (_child is not null)
+        while (_child is not null)
         {
+            if (!_child.Exited && !_lost) return;
+            // 使い終わるのを待つ間に、ほかの選局が先に開き直すことがある。待ったら確かめ直し、開き直したばかりの筐体を閉じない
+            if (_users > 0)
+            {
+                Monitor.Wait(_gate);
+                continue;
+            }
             Write(_child.Exited
                 ? "denpa-asicen が終了していたので、起動し直します"
                 : "機材が抜けたか USB の読み書きに失敗したので、開き直します");

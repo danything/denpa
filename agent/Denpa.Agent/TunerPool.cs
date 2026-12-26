@@ -172,13 +172,7 @@ public sealed class TunerPool(
             _unsynced.Clear();
             _unusable.Clear();
             _silent.Clear();
-            // 同じチューナーのまま使い続けてよいか。名前とデバイスが同じで、無効になっていない
-            bool Kept(int index)
-            {
-                var was = index < before.Count ? before[index] : null;
-                var now = index < next.Count ? next[index] : null;
-                return was is not null && now is not null && was.Name == now.Name && was.Device == now.Device && !now.Disabled;
-            }
+            bool Kept(int index) => index < before.Count && Same(before[index], next, index);
             foreach (var (index, lease) in _leases.ToList())
             {
                 if (Kept(index)) continue;
@@ -194,6 +188,10 @@ public sealed class TunerPool(
         closing.Wait();
         onChange();
     }
+
+    /// <summary>定義 <paramref name="specs"/> の <paramref name="index"/> 番が <paramref name="was"/> と同じチューナーのままか。名前とデバイスが同じで、無効になっていない</summary>
+    private static bool Same(TunerSpec was, IReadOnlyList<TunerSpec> specs, int index) =>
+        index < specs.Count && !specs[index].Disabled && specs[index].Name == was.Name && specs[index].Device == was.Device;
 
     public sealed class TunerBusyException(string message) : Exception(message);
 
@@ -399,6 +397,8 @@ public sealed class TunerPool(
                         PauseIdle(held);
                         return sink;
                     }
+                    // 余韻や上限で終えた前の選局の読み出しが、まだ止まりきっていないことがある。残った読み出しは、この選局の TS を先に読んで捨てる
+                    held.Reader?.Await();
                     /*
                      * **合っていても、続いていなければ選局し直す。** DVB は合ったまま
                      * だが、asicen-userland は利用者がいなくなると TS のストリームを閉じる
@@ -507,6 +507,8 @@ public sealed class TunerPool(
             lock (_gate)
             {
                 Forget(lease);
+                // 選局の間に定義が変わった。この番号は別のチューナーを指すので、印を付けず、選局し直さない。利用者には Replace が理由を伝えてある
+                if (!Same(spec, _specs, index)) return sink;
                 if (unsynced || stalled) _unsynced[(index, type, channel)] = Environment.TickCount64;
                 if (unusable) _unusable[index] = Environment.TickCount64;
                 // 選び直した先も使えないなら選局し直さない (使えないチューナーしか残っていない)

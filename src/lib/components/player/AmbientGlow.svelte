@@ -270,6 +270,7 @@
         resized ||
         next.x !== layout?.x ||
         next.y !== layout?.y ||
+        next.h !== layout?.h ||
         next.radius !== layout?.radius;
       layout = next;
 

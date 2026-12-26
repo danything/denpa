@@ -720,6 +720,21 @@ export function streamForAudio(
 }
 
 /**
+ * **選んでいる音声 (`audio` 本目) のまま `picked` を観る先。** ファイルをそのまま読むと 1 本目が鳴るので、
+ * ほかを選んでいれば同じコーデックの詰め替えにする。詰め替えが無ければ (サーバに変換させることになる) ファイルのまま
+ */
+export function withAudio(
+  info: PlaybackInfo,
+  can: MediaAbility,
+  picked: Picked,
+  audio: number,
+): Picked {
+  if (picked.way !== "file" || audio === 0) return picked;
+  const stream = streamForAudio(info, can, picked.codec);
+  return stream === null || transcodes(info, stream) ? picked : stream;
+}
+
+/**
  * **コーデックのメニューの並び。** `ENCODED_ORDER` (AV1 → H.265 → H.264) の後ろに MPEG-2。
  * ライブ・追っかけのメニュー (`components/player/settings.ts` の `liveCodecs`) と同じ並びにする。
  * 選ぶ順 (`pickOffer`・`pickCanvas`) とは別で、並べるだけに使う

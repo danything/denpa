@@ -83,7 +83,7 @@ export function speechLines(tokens: readonly SpeechToken[]): SpeechLine[] {
   return lines;
 }
 
-/** 1 枚に入らないか。文の終わりの句点は 1 字あふれても待つ (次の 1 枚が句点だけにならないよう) */
+/** 1 枚に入らないか (字数か、出しておく長さ) */
 function tooLong(cue: readonly Char[]): boolean {
   return (
     cue.length > MOST ||

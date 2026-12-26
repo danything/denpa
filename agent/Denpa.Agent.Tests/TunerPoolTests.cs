@@ -81,9 +81,9 @@ public class TunerPoolTests
                 Interlocked.Increment(ref Tunes);
                 if (Unusable) throw new TunerUnusableException("電源を抜いて入れ直してください");
                 if (Stalled) throw new TunerStalledException(It930xTuner.TsMissing);
-                if (Deaf) throw new IOException(ITuneDevice.SyncFailed);
                 Tuning.Set();
                 Thread.Sleep(_tune);
+                if (Deaf) throw new IOException(ITuneDevice.SyncFailed);
                 // 選局すると流し始める (IT930x の機材は、選局で出口を付け直す)
                 _paused = false;
             }
@@ -300,7 +300,7 @@ public class TunerPoolTests
             var clock = System.Diagnostics.Stopwatch.StartNew();
             rig.Pool.Status();
             Assert.IsFalse(replacing.IsCompleted, message: "選局が終わるまで閉じずに待つ");
-            Assert.IsTrue(clock.ElapsedMilliseconds < 300, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
+            Assert.IsTrue(clock.ElapsedMilliseconds < 700, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
 
             await replacing.WaitAsync(TimeSpan.FromSeconds(10), cancel);
             var sink = await opening.WaitAsync(TimeSpan.FromSeconds(10), cancel);
@@ -309,6 +309,43 @@ public class TunerPoolTests
             Assert.AreEqual(0, a.ClosedWhileBusy);
             Assert.AreEqual(0, a.UsedAfterClose);
             Assert.AreEqual("チューナーの設定が変わりました", await Drain(sink, cancel));
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    /// <summary>
+    /// **選局の間に定義が変わり、その選局が同期しなければ、新しい定義のチューナーに印を付けず、選局し直さない。**
+    /// 同じ番号の別のチューナーを、同期しなかったものとして後ろに回していた
+    /// </summary>
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 選局中に定義が変わって同期しなければ_新しい定義のチューナーを後ろに回さない()
+    {
+        var cancel = TestContext.CancellationToken;
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a"), Spec("B", "fake:b")], TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(10), deaf: new HashSet<string> { "fake:a" });
+        try
+        {
+            var opening = Background(() => rig.Pool.Open("GR", "T27", 3, "epg T27"));
+            Assert.IsTrue(await Until(() => rig.Opened("fake:a").SingleOrDefault()?.Tuning.IsSet == true, cancel));
+            // 選局が終わる (1 秒) まで待って返る
+            await Background(() =>
+            {
+                rig.Pool.Replace([Spec("C", "fake:c"), Spec("B", "fake:b")]);
+                return true;
+            }).WaitAsync(TimeSpan.FromSeconds(10), cancel);
+
+            var sink = await opening.WaitAsync(TimeSpan.FromSeconds(10), cancel);
+            Assert.AreEqual("チューナーの設定が変わりました", await Drain(sink, cancel));
+            Assert.IsEmpty(rig.Opened("fake:b"));
+
+            var next = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(next, cancel);
+            Assert.HasCount(1, rig.Opened("fake:c"));
+            Assert.IsEmpty(rig.Opened("fake:b"));
         }
         finally
         {

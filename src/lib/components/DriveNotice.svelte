@@ -40,11 +40,26 @@
     event.preventDefault();
     oncancel?.();
   }
+
+  /**
+   * 押さないまま閉じられた。Chrome は Esc を続けて押すと `cancel` を止めても閉じる。
+   * 取消があれば取消、無ければ開き直す (閉じたままだと、再生がいつまでも始まらない)
+   */
+  function closed(): void {
+    if (!open || dialog === null || dialog.open) return;
+    if (oncancel) {
+      oncancel();
+      return;
+    }
+    dialog.showModal();
+    box?.focus();
+  }
 </script>
 
 <dialog
   bind:this={dialog}
   oncancel={cancel}
+  onclose={closed}
   data-testid="drive-notice"
   aria-labelledby="drive-notice-title"
 >

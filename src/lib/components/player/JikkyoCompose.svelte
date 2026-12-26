@@ -222,14 +222,14 @@
   }
 
   function onkeydown(event: KeyboardEvent): void {
+    // 変換中の Enter では送らず、Esc でも閉じない (Safari は isComposing を落とすので keyCode 229 も見る)
+    if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
       onclose();
       return;
     }
     if (event.target !== input || event.key !== "Enter") return;
-    // 変換を決めた Enter では送らない (Safari は isComposing を落とすので keyCode 229 も見る)
-    if (event.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     void send();
   }

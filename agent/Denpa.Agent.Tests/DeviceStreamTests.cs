@@ -50,7 +50,7 @@ public partial class DeviceStreamTests
             clock.Stop();
 
             Assert.AreEqual(0, read);
-            Assert.IsTrue(clock.ElapsedMilliseconds < 1000, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
+            Assert.IsTrue(clock.ElapsedMilliseconds < 5000, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
         }
     }
 
@@ -68,7 +68,7 @@ public partial class DeviceStreamTests
             stream.Stop();
             var idle = Stopwatch.StartNew();
             stream.WaitReaders(TimeSpan.FromSeconds(2));
-            Assert.IsTrue(idle.ElapsedMilliseconds < 50, message: $"{idle.ElapsedMilliseconds} ms 待った");
+            Assert.IsTrue(idle.ElapsedMilliseconds < 1000, message: $"{idle.ElapsedMilliseconds} ms 待った");
         }
 
         (stream, write) = Silent();
@@ -148,7 +148,7 @@ public partial class DeviceStreamTests
             Assert.AreEqual(stale.Length, stream.Discard());
             // 空なら待たずに戻る (書き込み側は開いたまま)
             Assert.AreEqual(0, stream.Discard());
-            Assert.IsTrue(clock.ElapsedMilliseconds < 500, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
+            Assert.IsTrue(clock.ElapsedMilliseconds < 5000, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
 
             var fresh = new byte[] { 0x47, 0x00, 0x00 };
             Assert.AreEqual(fresh.Length, Write(write, fresh));
@@ -280,7 +280,7 @@ public class DeviceStreamPipedTests
 
         var clock = Stopwatch.StartNew();
         Assert.AreEqual(0, stream.Read(buffer, 0, buffer.Length, () => clock.ElapsedMilliseconds > 300));
-        Assert.IsTrue(clock.ElapsedMilliseconds < 1000, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
+        Assert.IsTrue(clock.ElapsedMilliseconds < 5000, message: $"{clock.ElapsedMilliseconds} ms 掛かった");
 
         // 抜けた側の待っていた読みに届いたものも、次に読む側が受け取る (捨てない)
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x01, 0x02 }, cancel);

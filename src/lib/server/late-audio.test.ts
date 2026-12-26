@@ -320,12 +320,14 @@ describe("途中から現れる音声をエンコードする引数", () => {
     const decode = args.decode.join(" ");
     const encode = args.encode.join(" ");
     expect(decode).toContain(
-      "-copyts -itsoffset -10.500000 -skip_initial_bytes 7520",
+      "-copyts -itsoffset 3589.500000 -skip_initial_bytes 7520",
     );
     expect(decode).toContain(`-map 0:i:${SUB_PID}`);
     // 途中で構成が変わっても無音を入れ直さないよう、形式をそろえてから埋める
     expect(decode).toContain("-ar 48000 -ac 2 -c:a pcm_s16le");
     expect(decode).not.toContain("aresample");
+    // Matroska は負の時刻を書けないので、足しておいた 1 時間をここで引く
+    expect(encode).toContain("-copyts -itsoffset -3600 -f matroska -i pipe:0");
     expect(encode).toContain("-af aresample=async=1:first_pts=0");
     // イメージの ffmpeg に組んでいないフィルタは使わない (Dockerfile の --enable-filter)
     expect(`${decode} ${encode}`).not.toContain("asetpts");
@@ -454,6 +456,21 @@ test.skipIf(ffmpeg === null || ffprobe === null)(
           new AbortController().signal,
         ),
       ).toBe(true);
+
+      // 本編の 0 秒より手前 (21 秒目が 0 秒) から始まる音声は、手前を捨てる。後ろへずれると終わりが 3 秒を過ぎる
+      const early = join(dir, "early.mka");
+      expect(
+        await encodeLateAudio(
+          source,
+          late!,
+          lateOffset(late!.es, measured.formatStart, 21),
+          early,
+          new AbortController().signal,
+        ),
+      ).toBe(true);
+      expect(
+        Math.abs(packetTimes(ffprobe!, early, "a:0").at(-1)! - 3),
+      ).toBeLessThan(0.1);
 
       const main = join(dir, "main.mkv");
       const encoded = Bun.spawnSync([

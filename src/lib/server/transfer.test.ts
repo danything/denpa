@@ -61,6 +61,7 @@ function seedOld(where: ReturnType<typeof machine>): void {
     .values([
       { key: "keepOriginal", value: "true", updated_at: now },
       { key: "rankingDecided", value: "1", updated_at: now },
+      { key: "autoCaptionsTooSlow", value: "1", updated_at: now },
     ])
     .run();
   orm()
@@ -290,6 +291,8 @@ describe("書き出す", () => {
     ).map((r) => r.key);
     expect(keys).toContain("keepOriginal");
     expect(keys).not.toContain("rankingDecided");
+    // 字幕を作るのが間に合わなかった印は前の機械の速さなので、移した先で測り直す
+    expect(keys).not.toContain("autoCaptionsTooSlow");
     // アクセストークン (ハッシュだけ) は持っていく
     expect(n("api_tokens")).toBe(1);
     expect(n("rules")).toBe(1);

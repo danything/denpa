@@ -341,6 +341,18 @@
   let list = $state<HTMLElement | null>(null);
   /** 一度送った一覧は、あとは触らない。見ている途中で勝手に動くと邪魔になる (詳細を閉じるなどで作り直した一覧は先頭からなので、また送る) */
   let scrolledList: HTMLElement | null = null;
+  /*
+   * 一覧が番組の詳細に替わったら、使っている印を下ろす。乗ったまま消えた要素には離れた合図 (`pointerleave`・
+   * `focusout`) が来ないので、残すと詳細を閉じても並べ直さないままになる
+   */
+  $effect(() => {
+    if (list === null) return;
+    return () => {
+      ranking.hold("pointer", false);
+      ranking.hold("touch", false);
+      ranking.hold("focus", false);
+    };
+  });
   $effect(() => {
     const row = current === undefined ? undefined : rows[current.id];
     if (list === scrolledList || row == null || list === null) return;

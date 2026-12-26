@@ -71,7 +71,7 @@
       case "off":
         return `対象は ${now.pending} 本`;
       case "slow":
-        return "この機械では作成が間に合わないため、止めました";
+        return "この機械では作成が間に合わないため、止めました。オフにしてからオンにすると、もう一度試します";
       case "download":
         return `モデルを取得しています (${mb(now.got)} / ${mb(now.total)} MB)`;
       case "download-failed":
@@ -458,6 +458,9 @@
   </div>
 </div>
 
+<!-- 保存先 (録画を置く場所)。選び方・移し方・外れたときは Storage.svelte -->
+<div id="storage" data-part><Storage storage={data.storage} /></div>
+
 <!--
   字幕の自動作成 (`server/generated-captions.ts`)。動かせない機械 (`denpa-asr` が無い・CPU の命令かメモリが足りない) では節ごと出さない
 -->
@@ -488,9 +491,6 @@
     </div>
   </div>
 {/if}
-
-<!-- 保存先 (録画を置く場所)。選び方・移し方・外れたときは Storage.svelte -->
-<div id="storage" data-part><Storage storage={data.storage} /></div>
 
 <!--
   視聴 (世帯の設定)。ライブの「自動」が家の中とみる名前 (`#lib/host.ts` の `indoorHost`)。

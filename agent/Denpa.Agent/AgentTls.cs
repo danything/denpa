@@ -382,28 +382,28 @@ public sealed class PairedClients
         }
     }
 
-    /// <summary>消す。無ければ何もしない (false)</summary>
+    /// <summary>消す。無ければ何もしない (false)。書けなければ消さずに例外を送出する</summary>
     public bool Remove(string fingerprint)
     {
         lock (_gate)
         {
-            if (!_known.Remove(fingerprint)) return false;
-            Save();
-            return true;
+            if (!_known.Contains(fingerprint)) return false;
+            Save(_known.Where(line => line != fingerprint));
+            return _known.Remove(fingerprint);
         }
     }
 
-    /// <summary>足す。もうあれば何もしない (false)</summary>
+    /// <summary>足す。もうあれば何もしない (false)。書けなければ足さずに例外を送出する (足したままにすると、次の登録がファイルに書かずに成功し、再起動で登録が消える)</summary>
     public bool Add(string fingerprint)
     {
         lock (_gate)
         {
-            if (!_known.Add(fingerprint)) return false;
-            Save();
-            return true;
+            if (_known.Contains(fingerprint)) return false;
+            Save(_known.Append(fingerprint));
+            return _known.Add(fingerprint);
         }
     }
 
     /// <summary>丸ごと書き直す。<see cref="_gate"/> の中で呼ぶ</summary>
-    private void Save() => AgentTls.WritePrivate(_file, string.Concat(_known.Order().Select(line => line + "\n")));
+    private void Save(IEnumerable<string> known) => AgentTls.WritePrivate(_file, string.Concat(known.Order().Select(line => line + "\n")));
 }

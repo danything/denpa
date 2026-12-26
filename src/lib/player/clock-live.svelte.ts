@@ -69,8 +69,11 @@ export class LiveClock {
   private stalled = false;
   /** 最後に `nextTarget` を回した時刻 */
   private lastSettled = 0;
-  /** 下限を最後に動かした時刻。**下げ直すのはゆっくり** (`pacing` の `FORGET`) */
-  private lastFloor = 0;
+  /**
+   * 下限を最後に動かした時刻。**下げ直すのはゆっくり** (`pacing` の `FORGET`)。開いた時から数える。
+   * 0 から数えると、開くたびに覚えた下限が 1 段下がる
+   */
+  private lastFloor = Date.now();
   /**
    * 映像の塊が届く間隔のうち、ここ数分でいちばん長いもの (`pacing` の `cover`)。
    * **止まる前から、空く間隔を覆えるだけ貯める** (#1210)。時刻は秒 (`performance.now`)

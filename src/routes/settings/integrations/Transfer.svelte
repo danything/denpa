@@ -29,6 +29,7 @@
   const exportError = $derived(page.url.searchParams.get("transfer_error"));
 
   let file = $state<File | null>(null);
+  let picker = $state<HTMLInputElement>();
   let sent = $state(0);
   let total = $state(0);
   let phase = $state<
@@ -129,6 +130,8 @@
       result = null;
       phase = "idle";
       file = null;
+      // 欄も空にする。名前が残っていると、同じファイルを選び直しても `change` が来ない
+      if (picker !== undefined) picker.value = "";
       sent = 0;
     }
   }
@@ -397,6 +400,7 @@
         <label class="field">
           <span class="field-label">書き出したファイル</span>
           <input
+            bind:this={picker}
             type="file"
             accept=".zst"
             disabled={busy}

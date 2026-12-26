@@ -301,7 +301,8 @@ internal static unsafe partial class Program
         var d = Data(0x2 | 0x4);
         d.hIcon = icon;
         Copy(tip, d.szTip, 128);
-        Shell_NotifyIconW(1 /* NIM_MODIFY */, &d);
+        // サインインの直後は、エクスプローラーが応答せずアイコンを足せないことがある。替えられなければ足し直す (10 秒ごとに呼ばれる)
+        if (Shell_NotifyIconW(1 /* NIM_MODIFY */, &d) == 0) AddIcon();
     }
 
     static void Balloon(string title, string text)

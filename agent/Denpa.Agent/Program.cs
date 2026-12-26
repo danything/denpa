@@ -678,7 +678,7 @@ app.MapGet("/denpa/card", async (HttpContext http) =>
 app.MapPut("/denpa/card/readers", async (HttpContext http) =>
 {
     var body = await Respond.Read(http);
-    if (body?["disabled"] is not JsonArray list || !list.All(node => Respond.IsText(node)))
+    if (body?["disabled"] is not JsonArray list || !list.All(node => node is not null && Respond.IsText(node)))
     {
         await Respond.Error(http, "disabled は文字列の配列で書きます", 400);
         return;
@@ -927,12 +927,13 @@ internal static class Respond
     /// <summary>無いか文字列か (<c>GetValue&lt;string&gt;</c> で読んでも例外にならない)</summary>
     public static bool IsText(JsonNode? node) => node is null || (node is JsonValue value && value.TryGetValue<string>(out _));
 
+    /// <summary>本文の JSON のオブジェクト。読めないか、オブジェクトでなければ null (配列のまま返すと、名前で引いた所で例外になり 500 になる)</summary>
     public static async Task<JsonNode?> Read(HttpContext http)
     {
         try
         {
             using var reader = new StreamReader(http.Request.Body, Encoding.UTF8);
-            return JsonNode.Parse(await reader.ReadToEndAsync());
+            return JsonNode.Parse(await reader.ReadToEndAsync()) as JsonObject;
         }
         catch
         {

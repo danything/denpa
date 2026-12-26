@@ -878,6 +878,13 @@ test.describe("録画を観る", () => {
       await cardOf(second).click();
       const viewer = page.getByTestId("clip-viewer");
       await expect(viewer).toBeVisible();
+      // 「削除」を押したまま ← → で行き来しても、「削除を確定」は残らない
+      await viewer.getByTestId("clip-delete").click();
+      await expect(viewer.getByTestId("clip-delete-confirm")).toBeVisible();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowLeft");
+      await expect(viewer.getByTestId("clip-delete")).toBeVisible();
+      await expect(viewer.getByTestId("clip-delete-confirm")).toHaveCount(0);
       await viewer.getByTestId("clip-close").click();
       await expect(viewer).toBeHidden();
 

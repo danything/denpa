@@ -471,6 +471,10 @@ internal sealed class SianoDevice : IDisposable
     {
         _failed = failed;
         _sink = sink;
+        // 渡す先を決める前に読み出しが失敗していれば、読み出しのスレッドはもう伝えないので、ここで伝える
+        string? fault;
+        lock (_sync) fault = _fault;
+        if (fault is not null) failed(fault);
     }
 
     /// <summary>TS を渡すのをやめる (届いた TS は捨てる)。機材には何も送らない (仕様書 6.4)</summary>

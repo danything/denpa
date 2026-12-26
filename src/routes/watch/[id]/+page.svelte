@@ -357,7 +357,10 @@
    * チャプターの位置 (`api/recordings/<id>/chapters`)。CM もチャプターなので、そのまま CM 飛ばしになる。
    * 無い録画もあり、取れなければ送りのボタンを出さないだけ
    */
+  let chapterLoads = 0;
   async function loadChapters(): Promise<void> {
+    // 続けて読み直したとき、遅れて届いた古い応答で新しいものを上書きしない
+    const turn = ++chapterLoads;
     try {
       // 端末に保存したものがあればそちら (オフラインでも CM 飛ばしが効く)。探し終えるのを待ってから
       const copy = await player.localLookup;
@@ -371,7 +374,8 @@
         cache: "no-cache",
       });
       if (!res.ok) return;
-      chapters = (await res.json()).chapters ?? [];
+      const read = (await res.json()).chapters ?? [];
+      if (turn === chapterLoads) chapters = read;
     } catch {
       // 出せないだけ。観るのに支障は無い
     }

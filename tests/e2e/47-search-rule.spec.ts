@@ -160,6 +160,15 @@ test.describe("検索からルールを作る", () => {
     await expect(page.getByTestId("rule-toggle")).toBeChecked();
     await expect(page.getByTestId("rule-mode").locator(".tag")).toHaveCount(0);
 
+    // 言葉を入れて Enter で探しても、直しているルールのまま
+    const field = page.getByTestId("header-search-input");
+    await field.fill("テストアニメ");
+    await field.press("Enter");
+    await page.waitForURL(
+      ({ searchParams }) => searchParams.has("rule") && searchParams.has("q"),
+    );
+    await expect(page.getByTestId("rule-mode")).toContainText("編集中");
+
     // 削除は 2 回押し。消したら `?rule=` を外して出直す
     await page.getByTestId("rule-delete").click();
     await page.getByTestId("rule-delete-confirm").click();
@@ -320,7 +329,19 @@ test.describe("検索からルールを作る", () => {
       () => document.documentElement.scrollWidth > window.innerWidth,
     );
     expect(wide).toBe(false);
-    await clearRules(page);
+
+    // 開いたまま消したら閉じる。次に探したとき、押していないのに開いていた
+    await page.getByTestId("rule-draft-open").click();
+    await page.getByTestId("rule-saved-link").click();
+    await page.waitForURL(/\/search\?rule=\d+$/);
+    await page.getByTestId("rule-delete").click();
+    await page.getByTestId("rule-delete-confirm").click();
+    await page.waitForURL((url) => !url.searchParams.has("rule"));
+    await expect(page.getByTestId("rule-deleted")).toBeVisible();
+    await page.getByTestId("search-input").fill("テストアニメ");
+    await page.getByTestId("search-input").press("Enter");
+    await expect(page.getByTestId("rule-draft-open")).toBeVisible();
+    await expect(draft).toBeHidden();
   });
 
   /**

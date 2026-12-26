@@ -444,7 +444,8 @@
   /**
    * **どこからでも `/` か Ctrl/⌘+K で検索の欄へ。** 字を打っている最中 (入力欄・テキストエリア・
    * 選ぶ欄・編集できる所) では取らない。`/` を打てなくなる。見えている欄 (ヘッダーか検索の画面) に入り、
-   * どちらも無ければ (スマホの形でヘッダーを隠しているとき) 検索の画面を開く (開くと欄に入る)
+   * どちらも無ければ (スマホの形でヘッダーを隠しているとき) 検索の画面を開く (開くと欄に入る)。
+   * ダイアログを開いている間は何もしない (後ろの欄には入れず、画面を移すと開いていたものが消える)
    */
   function searchShortcut(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.isComposing) return;
@@ -456,6 +457,7 @@
       !event.altKey &&
       !event.shiftKey;
     if (!slash && !k) return;
+    if (document.querySelector("dialog:modal") !== null) return;
     const target = event.target;
     if (
       target instanceof HTMLElement &&

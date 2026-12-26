@@ -259,6 +259,13 @@
       {@attach fromAction(autosave, () => configSave)}
     >
       <input type="hidden" name="agent" value={agent.id} />
+      {#if !adding}
+        <!--
+          欄で Enter を押すと、フォームの最初の送信ボタンが押される。「自動検出に戻す」や「削除を確定」が押されないよう、
+          押せないボタンを先頭に置いて止める (足す欄を出している間は「追加」が押される)
+        -->
+        <fieldset disabled hidden><button type="submit">保存</button></fieldset>
+      {/if}
       {#if tuners.length === 0}
         <p class="small muted">
           チューナーがありません。「追加」から足してください。
