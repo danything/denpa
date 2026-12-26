@@ -217,7 +217,7 @@
 
   /**
    * 右の列に出す「コメントの一覧」(`JikkyoList`)。実況を流している間はいつも出す。
-   * 右の列の無い形 (横にしたスマホ・全画面) では出さない (3 画面で同じ)
+   * 右の列の無い形 (横にしたスマホ・枠を広げた全画面) では出さない (3 画面で同じ)
    */
   const commentsShown = $derived(
     jikkyoActive && data.jikkyo !== null && asideVisible.current,
