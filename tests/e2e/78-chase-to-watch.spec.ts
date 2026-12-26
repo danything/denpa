@@ -38,9 +38,26 @@ async function playableFile(page: Page, id: number): Promise<void> {
     }),
   );
   const file = Buffer.from(clipFrom(clip, 0, 60));
-  await page.route(`**/api/recordings/${id}/file?**`, (route) =>
-    route.fulfill({ status: 200, contentType: "video/mp4", body: file }),
-  );
+  // 範囲のリクエストに答える (答えないと、ブラウザは位置を動かせず先頭から流す)
+  await page.route(`**/api/recordings/${id}/file?**`, (route) => {
+    const range = /bytes=(\d+)-(\d*)/.exec(
+      route.request().headers()["range"] ?? "",
+    );
+    const start = Number(range?.[1] ?? 0);
+    const end =
+      range === null || range[2] === "" ? file.length - 1 : Number(range[2]);
+    return route.fulfill({
+      status: range === null ? 200 : 206,
+      contentType: "video/mp4",
+      headers: {
+        "Accept-Ranges": "bytes",
+        ...(range === null
+          ? {}
+          : { "Content-Range": `bytes ${start}-${end}/${file.length}` }),
+      },
+      body: file.subarray(start, end + 1),
+    });
+  });
 }
 
 /** 追っかけの位置 (秒。情報の欄の「m:ss / m:ss」の左) */
@@ -68,7 +85,7 @@ async function openChase(page: Page, id: number): Promise<void> {
   });
   await expect
     .poll(() => chaseAt(page), { timeout: 30_000 })
-    .toBeGreaterThanOrEqual(4);
+    .toBeGreaterThanOrEqual(8);
 }
 
 /** 全画面の API を持たない iPhone の横持ちに見立てた画面 (20-live-player と同じ) */
@@ -155,7 +172,7 @@ test("エンコードが終わったら、位置・全画面・一時停止を�
     ),
   );
 
-  // PC は全画面のまま、先頭に戻らずに続きが流れる
+  // PC は全画面のまま、先頭に戻らずに続きが流れる (先頭から流したのでは間に合わない時間で見る)
   await expect(page.getByTestId("watch-stage")).toHaveAttribute(
     "data-filled",
     "",
@@ -164,7 +181,7 @@ test("エンコードが終わったら、位置・全画面・一時停止を�
     "HTML",
   );
   await expect
-    .poll(() => watchAt(page), { timeout: 15_000 })
+    .poll(() => watchAt(page), { timeout: 5_000 })
     .toBeGreaterThan(before);
   const first = await watchAt(page);
   await expect

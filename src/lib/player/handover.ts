@@ -2,7 +2,7 @@
  * **追っかけから観る画面へ移るときに、観ている状態を引き継ぐ** (docs/player.md「追っかけから観る画面への引き継ぎ」)。
  *
  * 追っかけが離れる直前に書き (`handOver`)、観る画面が開くときに 1 度だけ読む (`takeHandover`)。サーバに覚えさせた続きの位置は
- * 最大 15 秒古く、一時停止・消音・全画面は覚えていないので、ページの中で直に渡す。書くのはブラウザだけ (サーバでは常に null)。
+ * 最大 15 秒古く、一時停止・消音・全画面は覚えていないので、ページの中で直に渡す。`handOver` を呼ぶのはブラウザの中だけで、サーバで描くときは常に null。
  * DOM には触らない
  */
 
@@ -26,17 +26,27 @@ export interface Handover {
   auto: boolean;
 }
 
-let held: Handover | null = null;
+/**
+ * 渡してから受け取るまでの上限 (ms)。移動が取り消された・失敗したときに残ったものを、あとで同じ録画を開いたときに使わない。
+ * 観る画面のデータを読むのを待つぶんは残す
+ */
+export const HANDOVER_KEEP = 30_000;
 
-export function handOver(state: Handover): void {
-  held = state;
+let held: { state: Handover; since: number } | null = null;
+
+export function handOver(state: Handover, now = performance.now()): void {
+  held = { state, since: now };
 }
 
 /** 録画 `id` に渡されたものを受け取る。読んだら忘れる */
-export function takeHandover(id: number): Handover | null {
-  const state = held;
+export function takeHandover(
+  id: number,
+  now = performance.now(),
+): Handover | null {
+  const last = held;
   held = null;
-  return state?.id === id ? state : null;
+  if (last === null || last.state.id !== id) return null;
+  return now - last.since > HANDOVER_KEEP ? null : last.state;
 }
 
 /** 録れているところの終わりまでがこれより短ければ、自動では移らない (秒)。移ってもすぐ終わる */
@@ -51,7 +61,7 @@ export interface ChaseNow {
   left: number | null;
   /** 終わりまで観たか */
   ended: boolean;
-  /** 移ると困ることをしているか (小窓・裏に回っている・緊急地震速報の文・シークバーをつまんでいる) */
+  /** 移ると途中で切れる操作や表示があるか (小窓・裏に回っている・緊急地震速報の文・シークバーをつまんでいる) */
   busy: boolean;
   /** 移れないか (観る画面のデータを読めなかった・サーバが新しくなっていて、移るとページごと読み込む) */
   blocked: boolean;
@@ -59,7 +69,7 @@ export interface ChaseNow {
 
 /**
  * 追っかけがいますること。`stay` は何もしない、`link` は観る画面へのリンクを出す、`go` は観る画面へ移る。
- * 困ることが済めば `link` から `go` に変わる
+ * `busy` が false に戻れば `link` から `go` に変わる
  */
 export function chaseNext(now: ChaseNow): "stay" | "link" | "go" {
   if (!now.encoded) return "stay";

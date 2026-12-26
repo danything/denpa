@@ -347,16 +347,20 @@
     const url = resolve(`watch/${data.rec.id}`);
     const loaded = await preloadData(url).catch(() => null);
     if (loaded?.type !== "loaded" || loaded.status !== 200) refused = true;
-    // 読んでいる間に画面を離れた・小窓を出したなど
-    if (gone || next !== "go") {
-      moving = false;
-      return;
+    else if (player.canvas) shot = await player.grab().catch(() => null);
+    // 待っている間に画面を離れた・小窓を出したなど
+    if (!gone && next === "go") {
+      await fullscreen.unstack();
+      if (gone) return;
+      automatic = true;
+      await goto(url, { replace: true, reset: false }).catch(() => undefined);
+      // 移れなかった (取り消された・失敗した)。リンクを出す
+      if (!gone) refused = true;
     }
-    if (player.canvas) shot = await player.grab().catch(() => null);
-    await fullscreen.unstack();
-    if (gone) return;
-    automatic = true;
-    await goto(url, { replace: true, reset: false });
+    shot?.close();
+    shot = null;
+    automatic = false;
+    moving = false;
   }
   let automatic = false;
 
