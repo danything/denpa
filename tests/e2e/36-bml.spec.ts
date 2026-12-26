@@ -143,6 +143,44 @@ test.describe("データ放送のエンジン", () => {
     ).toEqual([]);
   });
 
+  test("全画面では、リモコンを映像の上の小窓がある側に重ね、操作バーと一緒に消す", async ({
+    page,
+  }) => {
+    await prepare(page);
+    await openData(page);
+    const over = page.getByTestId("stage-remote");
+    // ふだんは右の列に出し、映像には重ねない
+    await expect(page.getByTestId("live-remote")).toBeVisible();
+    await expect(over).toHaveCount(0);
+    await wakeControls(page, "live-frame");
+    await page.getByTestId("live-full").click();
+    await wakeControls(page, "live-frame");
+    // 小窓が無いうちは左上。リモコンは 1 つだけ
+    await expect(over).toHaveAttribute("data-side", "left");
+    await expect(page.getByTestId("live-remote")).toHaveCount(1);
+    // 文書の小窓は右にある
+    await feed(page, SCRIPTED);
+    const text = async () => (await dataElement(page, "span"))?.text;
+    await expect.poll(text, { timeout: 10_000 }).toBe("d1|");
+    await wakeControls(page, "live-frame");
+    await expect(over).toHaveAttribute("data-side", "right");
+    // 右端の縦の列には重ならない
+    const box = (await over.boundingBox())!;
+    const button = (await page.getByTestId("live-data-button").boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(button.x);
+    await page.getByTestId("live-remote-22").click();
+    await expect.poll(text).toBe("d1|k22,u22,");
+    // 触らなければ操作バーと一緒に消える
+    await expect(over).toHaveCSS("opacity", "0", { timeout: 10_000 });
+    await expect(page.getByTestId("live-controls")).toHaveAttribute(
+      "data-shown",
+      "false",
+    );
+    await page.evaluate(() => document.exitFullscreen());
+    await expect(over).toHaveCount(0);
+    await expect(page.getByTestId("live-remote")).toBeVisible();
+  });
+
   test("d とリモコンが文書のスクリプトに届く。keydown → click → keyup の順", async ({
     page,
   }) => {
@@ -239,6 +277,29 @@ test.describe("データ放送のエンジン", () => {
       "data-open",
       "false",
     );
+  });
+});
+
+test.describe("スマホの横のデータ放送", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 844, height: 390 },
+  });
+
+  test("リモコンを映像の上に縮めて重ね、下の操作バーのボタンに掛けない", async ({
+    page,
+  }) => {
+    await prepare(page);
+    await openData(page);
+    await wakeControls(page, "live-frame");
+    const over = page.getByTestId("stage-remote");
+    await expect(over).toBeVisible();
+    await expect(page.getByTestId("live-remote")).toHaveCount(1);
+    const box = (await over.boundingBox())!;
+    const play = (await page.getByTestId("live-play").boundingBox())!;
+    expect(box.width).toBe(160);
+    expect(box.y + box.height).toBeLessThanOrEqual(play.y);
   });
 });
 

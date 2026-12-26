@@ -7,6 +7,7 @@
   import { deleteInBackground } from "#lib/background-delete.svelte.js";
   import { captionWords } from "#lib/caption-words.js";
   import DriveNotice from "#lib/components/DriveNotice.svelte";
+  import { asideShown } from "#lib/components/player/aside-shown.svelte.js";
   import CloseLink from "#lib/components/player/CloseLink.svelte";
   import ControlBar from "#lib/components/player/ControlBar.svelte";
   import ControlButton from "#lib/components/player/ControlButton.svelte";
@@ -57,6 +58,7 @@
   import SpeedMenu from "#lib/components/player/SpeedMenu.svelte";
   import { stageTap } from "#lib/components/player/stage-tap.js";
   import StageNote from "#lib/components/player/StageNote.svelte";
+  import StageRemote from "#lib/components/player/StageRemote.svelte";
   import StageTail from "#lib/components/player/StageTail.svelte";
   import VolumeNote from "#lib/components/player/VolumeNote.svelte";
   import { playerWiring } from "#lib/components/player/wiring.svelte.js";
@@ -73,7 +75,7 @@
   } from "#lib/format.js";
   import { JikkyoFeed } from "#lib/jikkyo/feed.svelte.js";
   import { programStart } from "#lib/jikkyo/program.js";
-  import { jikkyoList, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
+  import { jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
   import { read as stored, write as remind } from "#lib/keep.js";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
   import { fixedMediaVolume } from "#lib/native-audio-choice.js";
@@ -151,6 +153,8 @@
   const fullscreen = stageFullscreen(() => stage, {
     wide: handed?.wide ?? false,
   });
+  /** 右の列が見えているか (`asideShown`) */
+  const asideVisible = asideShown(fullscreen);
 
   /** 自動で受信するかを切り替えたときの通知 */
   const dataReceive = new Note();
@@ -158,6 +162,8 @@
   let dataPress = $state<((code: number) => void) | null>(null);
   /** データ放送が映像の上に出す通知 (`DataBroadcast` の `note`。舞台の通知の列に積む) */
   let dataNote = $state("");
+  /** 映像の小窓がある側 (`StageRemote` の置き場) */
+  let windowSide = $state<"left" | "right" | null>(null);
   let dataButton = $state<(() => boolean) | null>(null);
   /** データ放送を自動で受信するかを切り替える (⚙ の「データ放送」の長押し・Shift+D)。切り替えたら通知を出す (ライブと同じ) */
   function toggleReceiveData(): void {
@@ -184,11 +190,10 @@
 
   /**
    * 右の列に出す「コメントの一覧」(`JikkyoList`)。実況を流している間はいつも出す。
-   * 右の列の無い形 (横にしたスマホ・全画面) では出さない。時刻は録画の中の再生位置で出し、押すとそこへ飛ぶ
+   * 右の列の無い形 (横にしたスマホ・枠を広げた全画面) では出さない。時刻は録画の中の再生位置で出し、押すとそこへ飛ぶ
    */
-  const comments = jikkyoList(
-    () => jikkyoActive && data.jikkyo !== null,
-    () => fullscreen.active,
+  const commentsShown = $derived(
+    jikkyoActive && data.jikkyo !== null && asideVisible.current,
   );
   /**
    * 放送時刻 `at` が、観ているもの (エンコードしたもの・元の TS) のどこか (`airTime` の逆)。
@@ -813,6 +818,7 @@
           bind:press={dataPress}
           bind:pressD={dataButton}
           bind:note={dataNote}
+          bind:windowSide
           postal={data.broadcast.postalCode}
           prefecture={data.broadcast.prefecture}
           network={false}
@@ -820,6 +826,11 @@
           shownAt={airTime}
           tune={refuseTune}
         />
+
+        <!-- 右の列の見えない形では、リモコンを映像の上に重ねる -->
+        {#if dataPress !== null && !asideVisible.current}
+          <StageRemote press={dataPress} {controls} {windowSide} />
+        {/if}
 
         <!-- 年越しのカウントダウンと紙吹雪 (季節の演出)。年越しをまたぐ録画で、再生位置の放送の時刻で数える。データ放送を出している間は出さない -->
         <NewYear
@@ -1148,11 +1159,11 @@
     <FactsAside testid="watch-facts">
       {#snippet top()}
         <!-- データ放送のリモコンは、出している間だけ右の列の先頭に出す (ライブと同じ) -->
-        {#if dataPress !== null}
+        {#if dataPress !== null && asideVisible.current}
           <Remote press={dataPress} />
         {/if}
         <!-- 実況のコメントの一覧も、実況を流している間は列の先頭 (リモコンの下) -->
-        {#if comments.shown}
+        {#if commentsShown}
           <JikkyoList
             feed={jikkyo}
             air={airTime}
