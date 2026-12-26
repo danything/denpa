@@ -1,6 +1,10 @@
-import { afterNavigate, beforeNavigate, goto } from "$app/navigation";
+import {
+  afterNavigate,
+  type BeforeNavigate,
+  beforeNavigate,
+  goto,
+} from "$app/navigation";
 import { page } from "$app/state";
-import type { BeforeNavigate } from "@sveltejs/kit";
 import { untrack } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 

@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { beforeNavigate, goto, preloadData } from "$app/navigation";
+  import {
+    type BeforeNavigate,
+    beforeNavigate,
+    goto,
+    preloadData,
+  } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { updated } from "$app/state";
-  import type { BeforeNavigate } from "@sveltejs/kit";
   import { onMount, untrack } from "svelte";
 
   import { captionWords } from "#lib/caption-words.js";
