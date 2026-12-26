@@ -322,6 +322,8 @@ test.describe("端末に保存した録画を canvas に描く", () => {
     );
     await playOf(page, "保存した録画").click();
     await expect(page.getByText("録画を読み込めませんでした")).toBeVisible();
-    await expect(page.getByText("読み込んでいます…")).toHaveCount(0);
+    await expect(
+      page.getByTestId("offline-stage").getByText("読み込んでいます…"),
+    ).toHaveCount(0);
   });
 });

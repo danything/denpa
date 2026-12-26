@@ -306,8 +306,8 @@ test.describe("検索からルールを作る", () => {
   });
 
   /**
-   * 非表示にした局は局の選択に並ばないが、その局を指すルールは残る。ほかの欄だけ直して更新したとき、
-   * 局の条件が消えて全局のルールになっていた
+   * 非表示にした局でも、直しているルールが名指ししていれば局の選択に残す。
+   * 残さないと、ほかの欄だけ直して更新したときに局の条件が消え、全局のルールになる
    */
   test("非表示にした局のルールを直して更新しても、局の条件は残る", async ({
     page,
@@ -337,7 +337,7 @@ test.describe("検索からルールを作る", () => {
       await expect(page.getByTestId("rule-mode")).toContainText("編集中");
       await expect(
         page.getByTestId("rule-services").locator(`input[value="${BS11.id}"]`),
-      ).toHaveCount(0);
+      ).toBeChecked();
       await page.getByTestId("rule-priority").selectOption("3");
       await page.getByTestId("rule-update").click();
       await expect(page.getByTestId("rule-saved")).toContainText(
