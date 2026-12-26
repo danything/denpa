@@ -52,6 +52,15 @@ export function keepPlace<T>(
 const left = new Map<string, Left<unknown>>();
 
 /**
+ * 移った先の画面が、押されずに別の画面へ替わった (追っかけからエンコード済みの観る画面へ)。
+ * 替わった先の「一覧へ戻る」でも、離れる前に見ていた所へ戻れるようにする
+ */
+export function placeMoved(from: string, to: string): void {
+  for (const [id, kept] of left)
+    if (kept.to === from) left.set(id, { ...kept, to });
+}
+
+/**
  * 読み込んでから SvelteKit の中で画面を移ったか。まだなら、`snapshot` が戻そうとしているのは読み込んだときの履歴の段。
  * **同じ URL を開き直した読み込みは、ブラウザが履歴の段を置き換えるだけなので、同じ段の `snapshot` が残っている。**
  * それを戻ってきたことにしないよう、読み込みの種類 (`reloaded`) で見分ける

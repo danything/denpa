@@ -29,6 +29,9 @@ import {
  * 観る画面へ案内されるところまでを見る
  */
 
+/** 観る画面のデータ (画面の中で移るときに読む) */
+const WATCH_DATA = /\/watch\/\d+\/__data\.json/;
+
 /** いま放送中の番組 (`/api/services` の `now.id`)。録画を止めるのに使う */
 async function airingProgram(request: APIRequestContext): Promise<number> {
   const services = (await (await request.get("/api/services")).json()) as {
@@ -78,6 +81,7 @@ test.describe("追っかけ再生の入口", () => {
       // まだ録っているので、観る画面への案内は出ていない
       await expect(page.getByTestId("chase-encoded")).toHaveCount(0);
       await checkChase(page, browser, id);
+      await page.route(WATCH_DATA, (route) => route.abort());
     } finally {
       // 地上波の偽番組は 30 分あるので、止めないと次のテストまでチューナーを塞ぐ
       await request.post("/guide?/cancel", {
@@ -85,9 +89,10 @@ test.describe("追っかけ再生の入口", () => {
       });
     }
 
-    // 録り終えてエンコードが終わると、追っかけの画面に案内が出る
+    // 録り終えてエンコードが終わっても、観る画面のデータを読めなければ追っかけに残り、案内が出る (読めれば自動で移る。78-chase-to-watch)
     const notice = page.getByTestId("chase-encoded");
     await expect(notice).toBeVisible({ timeout: 90_000 });
+    await page.unroute(WATCH_DATA);
     await notice.getByTestId("chase-to-watch").click();
     await expect(page).toHaveURL(new RegExp(`/watch/${id}$`));
 

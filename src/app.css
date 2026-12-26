@@ -109,7 +109,7 @@
   --dp-z-toast: 50; /* トースト・検索の候補。ダイアログより下 */
   --dp-z-modal: 60; /* ダイアログ・番組の詳細・下から出す一枚・ページを移る途中の線・ステータスバーの面 */
   --dp-z-skip: 70; /* 本文へ移動のリンク (どれよりも上) */
-  --dp-z-stage-full: 90; /* 広げた全画面の舞台 (iPhone) */
+  --dp-z-stage-full: 90; /* 画面いっぱいに広げた全画面の舞台 */
   --dp-z-measure: 100; /* 開発用の測り (`Measure`) */
   /* 映像の舞台の中。映像 → データ放送 → データ放送が小窓に寄せた映像 → 操作バーの影 → 実況のコメント → 字幕・幕 → ボタン (docs/design.md の「作り方」) */
   --dp-z-stage-data: 5;
@@ -636,7 +636,7 @@ html[data-status-bar="translucent"][data-theme="light"] body::before {
 }
 
 /*
- * **舞台を広げている間 (iPhone の全画面の代わり。`player/fullscreen.svelte.ts`) は
+ * **舞台を広げている間 (全画面。`player/fullscreen.svelte.ts`) は
  * 後ろのページを止めて黒く。** 枠は画面いっぱいに被さるが、指でなぞると後ろが
  * 転がる。横持ちの切り欠きの横の余白は Safari がページの地の色で塗るので、黒にしておく
  */

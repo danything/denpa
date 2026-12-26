@@ -1,8 +1,15 @@
 <script lang="ts">
-  import { goto } from "$app/navigation";
+  import {
+    type BeforeNavigate,
+    beforeNavigate,
+    goto,
+    preloadData,
+  } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { updated } from "$app/state";
   import { onMount, untrack } from "svelte";
 
+  import { plainPress } from "#lib/came-back.js";
   import { captionWords } from "#lib/caption-words.js";
   import DriveNotice from "#lib/components/DriveNotice.svelte";
   import CloseLink from "#lib/components/player/CloseLink.svelte";
@@ -46,7 +53,11 @@
     speedRow,
   } from "#lib/components/player/settings.js";
   import { snapshotter } from "#lib/components/player/shot.svelte.js";
-  import { grabbedFrame, videoFrame } from "#lib/components/player/snapshot.js";
+  import {
+    copyFrame,
+    grabbedFrame,
+    videoFrame,
+  } from "#lib/components/player/snapshot.js";
   import SoundButton from "#lib/components/player/SoundButton.svelte";
   import SpeedMenu, {
     SPEED_KEY,
@@ -66,10 +77,12 @@
   import { JikkyoFeed, KAKOLOG_REFRESH } from "#lib/jikkyo/feed.svelte.js";
   import { KAKOLOG_LAG } from "#lib/jikkyo/kakolog.js";
   import { jikkyoListSwitch, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
+  import { placeMoved } from "#lib/keep-place.js";
   import { write as remind } from "#lib/keep.js";
   import { livePlayer } from "#lib/live-player.svelte.js";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
   import { fixedMediaVolume, tapSilent } from "#lib/native-audio-choice.js";
+  import { chaseNext, handOver, TAIL } from "#lib/player/handover.js";
   import { keepResume, keepResuming } from "#lib/resume.js";
   import { stepSpeed } from "#lib/ts/pacing.js";
   import { playbackAt } from "#lib/ts/watch.js";
@@ -96,14 +109,13 @@
   /** 全画面にする枠 (`PlayerStage` が bind する)。キーの `f` から使う */
   let stageEl = $state<HTMLElement | null>(null);
   /** 全画面の出入り (3 画面共通。[fullscreen.svelte.ts](../../../lib/components/player/fullscreen.svelte.ts)) */
-  const fullscreen = stageFullscreen(() => stageEl);
+  const fullscreen = stageFullscreen(() => stageEl, { keep: toWatch });
 
   /** 右端を伸ばすための時計。1 秒刻みで十分 (バーの目盛りより細かい) */
   let clock = $state(Date.now());
 
   /**
-   * エンコードが終わったら観る画面へ案内する (CM 飛ばし・チャプター・データ放送が揃う)。録画の通知が来るたびに
-   * 状態を読む。勝手には移らない。移ると観ている最中に位置が飛ぶ。途中の位置は続き再生が覚えている
+   * エンコードが終わったか。録画の通知が来るたびに読む。終わったら観る画面へ移る (CM 飛ばし・チャプター・データ放送が揃う。下の `move`)
    */
   let encoded = $state(false);
   liveUpdates([], {
@@ -294,6 +306,113 @@
     fixed: fixedMediaVolume,
   });
 
+  /** 裏に回っているか */
+  let hidden = $state(false);
+  /** 観る画面のデータを読めなかったか。この画面ではもう試さない */
+  let refused = $state(false);
+  /** シークバーをつまんでいる間の位置 */
+  let scrub = $state<number | null>(null);
+  /** エンコードが終わったあとにすること (`player/handover.ts`) */
+  const next = $derived(
+    chaseNext({
+      encoded,
+      broken: player.state === "error",
+      left: line === null ? null : recorded - pos,
+      ended: player.chaseEnded,
+      busy: pip.active || hidden || eewActive() || scrub !== null,
+      blocked: refused || updated.current,
+    }),
+  );
+  $effect(() => {
+    if (next === "go") untrack(() => void move());
+  });
+
+  /** この録画の観る画面へ移るところか。リンク・自動・サーバの振り替え (録り終えたあとの読み直し) のどれでも */
+  function toWatch({ to, willUnload }: BeforeNavigate): boolean {
+    return (
+      !willUnload &&
+      to?.route.id === "/watch/[id]" &&
+      to.params?.["id"] === String(data.rec.id)
+    );
+  }
+
+  let moving = false;
+  let gone = false;
+  /** 移る前に写しておいたコマ (canvas のコマは worker から受け取るので、移る瞬間には取れない) */
+  let shot: ImageBitmap | null = null;
+
+  /** 観る画面へ自動で移る。データを読み終えてから移り、止まる時間を短くする */
+  async function move(): Promise<void> {
+    if (moving) return;
+    moving = true;
+    const url = resolve(`watch/${data.rec.id}`);
+    const loaded = await preloadData(url).catch(() => null);
+    if (loaded?.type !== "loaded" || loaded.status !== 200) refused = true;
+    else await leave(true);
+    moving = false;
+  }
+  let automatic = false;
+  let leaving = false;
+
+  /** 観る画面へ移る。iPhone で広げるときに積んだ履歴の段は先に外す (残すと、戻るが 1 回余分に要る) */
+  async function leave(auto: boolean): Promise<void> {
+    if (leaving) return;
+    leaving = true;
+    if (player.canvas) shot = await player.grab().catch(() => null);
+    // 自動のときは、待っている間に小窓を出したなどで移れなくなっていないかを見直す
+    if (!gone && (!auto || next === "go")) {
+      await fullscreen.unstack();
+      if (!gone) {
+        automatic = auto;
+        await goto(resolve(`watch/${data.rec.id}`), {
+          replace: true,
+          reset: false,
+        }).catch(() => undefined);
+        // 移れなかった (取り消された・失敗した)。リンクを出す
+        if (!gone) refused = true;
+      }
+    }
+    shot?.close();
+    shot = null;
+    automatic = false;
+    leaving = false;
+  }
+
+  // 観る画面へ移るときは、どの経路でも観ている状態を渡す
+  beforeNavigate((navigation) => {
+    if (!toWatch(navigation)) return;
+    const left = line === null ? null : recorded - pos;
+    const tail = player.chaseEnded || (left !== null && left < TAIL);
+    const broken = player.state === "error";
+    if (navigation.from !== null && navigation.to !== null)
+      placeMoved(navigation.from.url.pathname, navigation.to.url.pathname);
+    handOver({
+      id: data.rec.id,
+      // 終わり近くでリンクを押したときは、観る画面の決まり (観終えたものは先頭から) に任せる
+      at: broken || (line !== null && !tail) ? pos : null,
+      paused: player.paused && !broken,
+      muted: player.silenced,
+      speed: player.canvas ? 1 : want,
+      audio: {
+        index: player.audios.findIndex((track) => track.id === player.audio),
+        count: player.audios.length,
+      },
+      frame: shot ?? copyFrame(video),
+      wide: fullscreen.pseudo,
+      auto: automatic,
+    });
+  });
+
+  onMount(() => {
+    const look = () => (hidden = document.visibilityState === "hidden");
+    look();
+    document.addEventListener("visibilitychange", look);
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", look);
+    };
+  });
+
   /** キーでも動かせるようにする。割り当てはライブ・観る画面と共通 (`components/player/keys.ts`) */
   const keys = playerKeys({
     togglePlay: () => player.toggle(),
@@ -409,6 +528,7 @@
           max={total}
           step={1}
           onseek={seekTo}
+          bind:scrub
           {loaded}
           paused={player.paused}
         />
@@ -548,15 +668,20 @@
     {#snippet notes()}
       <!-- 緊急地震速報の文。列の先頭 -->
       <EewNote />
-      {#if encoded}
+      {#if next === "link"}
         <!--
-          エンコードが終わったら、この先はみな観る画面の話なのでこれだけを出す。
+          エンコードが終わったのに自動で移らないとき (`chaseNext`)。この先はみな観る画面の話なのでこれだけを出す。
           StageNote は押せないので、ここだけ押せる形で置く (見た目は同じ)
         -->
         <span class="encoded" data-testid="chase-encoded">
           <a
             class="stage-note to-watch"
             href={resolve(`watch/${data.rec.id}`)}
+            onclick={(event) => {
+              if (!plainPress(event)) return;
+              event.preventDefault();
+              void leave(false);
+            }}
             data-testid="chase-to-watch"
           >
             エンコードが終わりました。続きは観る画面で再生できます

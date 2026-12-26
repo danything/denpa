@@ -31,7 +31,7 @@
     stage: HTMLElement | null;
     /** 映像の縦横比 (`"16 / 9"`) */
     aspect: string;
-    /** 枠が全画面か (`StageFullscreen.active`。ページごとの全画面 `whole` は除く)。枠の全画面の間は下の段が見えない */
+    /** 枠を画面いっぱいに広げているか (`StageFullscreen.active`。枠を広げない `whole` は除く)。広げている間は下の段が見えない */
     fullscreen: boolean;
     testid: string;
   } = $props();

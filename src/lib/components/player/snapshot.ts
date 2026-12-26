@@ -15,6 +15,23 @@ export function videoFrame(video: HTMLVideoElement | null): Frame | null {
   return { image: video, width: video.videoWidth, height: video.videoHeight };
 }
 
+/** `<video>` のいまのコマを、その場で写した canvas。まだ映していない・写せないなら null */
+export function copyFrame(
+  video: HTMLVideoElement | null,
+): HTMLCanvasElement | null {
+  const frame = videoFrame(video);
+  if (frame === null) return null;
+  const copy = document.createElement("canvas");
+  copy.width = frame.width;
+  copy.height = frame.height;
+  try {
+    copy.getContext("2d")?.drawImage(frame.image, 0, 0);
+  } catch {
+    return null;
+  }
+  return copy;
+}
+
 /**
  * **canvas で描いているとき (MPEG-2・互換モード) は worker に 1 枚貰う。** 映像は worker の canvas にあって、
  * `<video>` は空のまま (`raw/engine.ts`)

@@ -1,6 +1,12 @@
-import { beforeNavigate, goto } from "$app/navigation";
+import {
+  afterNavigate,
+  type BeforeNavigate,
+  beforeNavigate,
+  goto,
+} from "$app/navigation";
 import { page } from "$app/state";
 import { untrack } from "svelte";
+import { MediaQuery } from "svelte/reactivity";
 
 import { TABLETOP } from "#lib/phone-form.js";
 
@@ -18,6 +24,11 @@ import {
  * 全画面への切り替え方は端末の API で決める (`fullscreen.ts`)。本物の全画面 (標準・webkit) が無い
  * iPhone の Safari では**枠を画面いっぱいに広げて代わりにする** (以下「広げる」)。
  * 押すボタン・ボタンのアイコン・`f` キーはどれでも同じ。
+ *
+ * **本物の全画面はページごと (`document.documentElement`) にかけ、枠はその中で画面いっぱいに広げる** (`filled`。広げ方は iPhone と同じ)。
+ * 枠にかけると、追っかけから観る画面へ移ったときに枠ごと消えて全画面が終わり、押さずには入り直せない。
+ * 別の画面へ移るときは終える (`beforeNavigate`)。続けるのは `keep` が真の移動だけ
+ *
  * 本物の全画面ではタッチ端末の向きを横に固定し、終了時に解除する (対応ブラウザのみ)。
  * テーブルトップのページごとの全画面では、折り目に合わせた並べ方を保つため固定しない。
  *
@@ -37,39 +48,52 @@ import {
  *
  * ## テーブルトップ
  *
- * 折り畳み端末を半分に折って机に置いたとき (`#lib/phone-form.ts` の `TABLETOP`) は、**枠ではなくページごと**全画面にする。
- * 枠だけを全画面にすると映像が折り目をまたいで画面いっぱいに広がり、上の段に映像・下の段に右の列の並べ方が崩れる。
- * ページごとなら並べ方はそのままで、ブラウザのタブと URL の欄のぶん上の段が高くなり、映像が大きくなる
+ * 折り畳み端末を半分に折って机に置いたとき (`#lib/phone-form.ts` の `TABLETOP`) は、**枠を広げずに**全画面にする。
+ * 枠を広げると映像が折り目をまたいで画面いっぱいになり、上の段に映像・下の段に右の列の並べ方が崩れるので、枠は広げない。
+ * 並べ方はそのままで、ブラウザのタブと URL の欄のぶん上の段が高くなり、映像が大きくなる
  */
 export interface StageFullscreen {
   /** 全画面か (本物でも広げたのでも) */
   readonly active: boolean;
   /** 広げているか (iPhone) */
   readonly pseudo: boolean;
-  /** 全画面にしているのがページごとか (テーブルトップ)。枠の周りもそのまま見えている */
+  /** 本物の全画面で、枠を画面いっぱいに広げているか */
+  readonly filled: boolean;
+  /** 全画面で、枠を広げていないか (テーブルトップ)。枠の周りもそのまま見えている */
   readonly whole: boolean;
   enter: () => void;
   exit: () => void;
   toggle: () => void;
+  /** 広げるときに積んだ履歴の段を、広げたまま外す。`keep` の移動で段が残らないよう、移る前に呼ぶ */
+  unstack: () => Promise<void>;
 }
+
+interface StageFullscreenOptions {
+  /** 前の画面から、広げたまま移ってきたか */
+  wide?: boolean;
+  /** 全画面を続ける移動か。省けば、別の画面へ移るときはいつも終える */
+  keep?: (navigation: BeforeNavigate) => boolean;
+}
+
+/** 段が外れるのを待つ上限 (ms)。外れなくても移る */
+const UNSTACK_GIVE_UP = 1_000;
 
 export function stageFullscreen(
   target: () => HTMLElement | null,
+  options: StageFullscreenOptions = {},
 ): StageFullscreen {
   let native = $state(false);
-  let whole = $state(false);
-  let pseudo = $state(false);
+  let pseudo = $state(options.wide ?? false);
+  const tabletop = new MediaQuery(TABLETOP);
+  const whole = $derived(native && tabletop.current);
+  const filled = $derived(native && !tabletop.current);
 
   $effect(() => {
     const orient = landscapeLock(screen.orientation);
     const update = () => {
-      const element = nativeFullscreenElement(document);
-      native = element !== null;
-      whole = element === document.documentElement;
+      native = nativeFullscreenElement(document) !== null;
       orient(
-        element !== null &&
-          element === untrack(target) &&
-          !whole &&
+        native &&
           matchMedia("(pointer: coarse)").matches &&
           !matchMedia(TABLETOP).matches,
       );
@@ -84,25 +108,28 @@ export function stageFullscreen(
     };
   });
 
+  // 枠を画面いっぱいに広げている間は、後ろを止めて黒く
+  $effect(() => {
+    if (!pseudo && !filled) return;
+    const root = document.documentElement;
+    root.setAttribute("data-stage-fullscreen", "");
+    return () => root.removeAttribute("data-stage-fullscreen");
+  });
+
   /*
-   * 広げている間: 後ろを止めて黒く、Esc で出る。**枠の中のメニューが開いていれば
+   * iPhone で広げている間は、Esc で出る (本物の全画面はブラウザが出す)。**枠の中のメニューが開いていれば
    * そちらに譲る**。メニュー (`Menu.svelte`) は document で Esc を受けて `preventDefault` するので、
    * window まで上がってきたときには印が付いている
    */
   $effect(() => {
     if (!pseudo) return;
-    const root = document.documentElement;
-    root.setAttribute("data-stage-fullscreen", "");
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       exit();
     };
     window.addEventListener("keydown", onKey);
-    return () => {
-      root.removeAttribute("data-stage-fullscreen");
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   /*
@@ -117,7 +144,8 @@ export function stageFullscreen(
   $effect(() => {
     const on = page.state.fullscreen === true;
     if (stacked && !on) {
-      if (!popping) pseudo = false;
+      if (unstacked !== null) unstacked();
+      else if (!popping) pseudo = false;
       else {
         popping = false;
         if (untrack(() => pseudo)) push();
@@ -130,6 +158,8 @@ export function stageFullscreen(
   let pushing = false;
   /** 積んだ段をこちらから戻している最中か */
   let popping = false;
+  /** 広げたまま段を外している最中なら、外れたときに呼ぶ関数 (`unstack`) */
+  let unstacked: (() => void) | null = null;
 
   function pop(): void {
     popping = true;
@@ -157,16 +187,40 @@ export function stageFullscreen(
     );
   }
 
+  function unstack(): Promise<void> {
+    if (!pseudo || page.state.fullscreen !== true || pushing || popping)
+      return Promise.resolve();
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        unstacked = null;
+        resolve();
+      };
+      const timer = setTimeout(done, UNSTACK_GIVE_UP);
+      unstacked = done;
+      history.back();
+    });
+  }
+
   beforeNavigate((navigation) => {
-    if (navigation.to?.url.pathname !== navigation.from?.url.pathname)
-      pseudo = false;
+    if (navigation.to?.url.pathname === navigation.from?.url.pathname) return;
+    if (options.keep?.(navigation) === true) return;
+    pseudo = false;
+    if (native) void exitNative(document);
+  });
+
+  // 広げたまま移ってきた。戻るで広げたのをやめられるよう、この画面でも段を積む
+  let arrived = false;
+  afterNavigate(() => {
+    if (arrived) return;
+    arrived = true;
+    if (options.wide === true && pseudo && page.state.fullscreen !== true)
+      push();
   });
 
   function enter(): void {
-    const element = matchMedia(TABLETOP).matches
-      ? document.documentElement
-      : target();
-    if (element === null) return;
+    if (native || target() === null) return;
+    const element = document.documentElement;
     const mode = fullscreenMode(element, document);
     if (mode !== "pseudo") {
       void requestNative(element, mode);
@@ -198,11 +252,15 @@ export function stageFullscreen(
     get pseudo() {
       return pseudo;
     },
+    get filled() {
+      return filled;
+    },
     get whole() {
       return whole;
     },
     enter,
     exit,
     toggle: () => (native || pseudo ? exit() : enter()),
+    unstack,
   };
 }

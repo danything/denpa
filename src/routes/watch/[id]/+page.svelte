@@ -81,6 +81,7 @@
   import { offline } from "#lib/offline.svelte.js";
   import { recordingPlayback } from "#lib/player/core-recording.svelte.js";
   import { BRIEF_NOTE, Note } from "#lib/player/notes.svelte.js";
+  import { takeHandover } from "#lib/player/handover.js";
   import { keepResume, keepResuming } from "#lib/resume.js";
   import { stepSpeed } from "#lib/ts/pacing.js";
   import type { CodecChoice, PlaybackInfo } from "#lib/ts/playback.js";
@@ -91,6 +92,7 @@
     cmLead,
     cmSpans,
     dropStretch,
+    fromTsTime,
     isCm,
     keepFromSkip,
     nextChapterAt,
@@ -110,6 +112,10 @@
   /** 観るものがあるか。エンコード済みか、録り終えた元の TS (`+page.server.ts`) */
   const ready = $derived(data.playable);
 
+  /** 追っかけから移ってきたなら、引き継ぐもの (`player/handover.ts`) */
+  // svelte-ignore state_referenced_locally
+  const handed = takeHandover(data.recording.id);
+
   /**
    * **再生の核 (`player/core-recording.svelte.ts`)。** どれで観るか・読み出し側・段の切り替え・字幕・データ放送・断り書きを持つ。
    * この画面は CM 飛ばし・チャプター・実況・どこまで観たか・削除を持ち、核がコマを映すたびに CM を跨ぐかを決める (`hooks`)
@@ -117,7 +123,11 @@
   const player = recordingPlayback({
     recording: () => rec,
     // svelte-ignore state_referenced_locally
-    scene: data.scene,
+    scene:
+      handed === null || handed.at === null
+        ? data.scene
+        : fromTsTime(handed.at, data.ruler),
+    handed,
     ready: () => ready,
     indoor: () => data.indoor,
     realtime: () => ({ live: data.liveCodecs, uhd: data.uhdCodecs }),
@@ -139,7 +149,9 @@
   /** 映像とその上の操作をまとめた箱。全画面にするのはこちら */
   let stage = $state<HTMLElement | null>(null);
   /** 全画面の出入り (3 画面共通。[fullscreen.svelte.ts](../../../lib/components/player/fullscreen.svelte.ts)) */
-  const fullscreen = stageFullscreen(() => stage);
+  const fullscreen = stageFullscreen(() => stage, {
+    wide: handed?.wide ?? false,
+  });
 
   /** 自動で受信するかを切り替えたときの通知 */
   const dataReceive = new Note();
@@ -268,6 +280,8 @@
   let skipCm = $state(false);
   /** CM を飛ばしたことを短く出す。何も出さずに飛ぶと壊れたように見える */
   const skipNote = new Note();
+  /** 追っかけから自動で移ってきたことを短く出す */
+  const switchNote = new Note();
   /** 跨いでいる間、最後の本編のコマで覆っているか (覆う面は核の `cover`) */
   let hopping = $state(false);
   /**
@@ -301,15 +315,22 @@
    */
   onMount(() => {
     skipCm = skipCmAtStart(rec.cm_note, stored(SKIP_CM_KEY));
-    // チャプターが来るまで覆っておく (始まりが CM のことが多い。`settle`)
-    if (skipCm) shut();
+    // チャプターが来るまで覆っておく (始まりが CM のことが多い。`settle`)。追っかけのコマで覆っているなら要らない
+    if (skipCm && !player.holding) shut();
+    if (handed?.auto === true)
+      switchNote.show("エンコード済みの動画に切り替えました", BRIEF_NOTE);
     void loadChapters().then(() => {
       chaptersReady = true;
       settle();
     });
     void detail.open(rec.program_id, facts);
     // 指のときは最初から全画面 (観るために置いてある画面)。画面の幅では決めない (幅で決めると狭いウィンドウの PC まで全画面になる)
-    if (ready && window.matchMedia("(pointer: coarse)").matches)
+    // 追っかけから移ってきたときは、全画面かどうかも引き継ぐ
+    if (
+      handed === null &&
+      ready &&
+      window.matchMedia("(pointer: coarse)").matches
+    )
       fullscreen.enter();
     // 15 秒おきは再生している間だけ。閉じ際はいつも送る。観るものが無い録画でも、上で始めた覆いの外し忘れ止めは下で止める
     const stopResuming = ready
@@ -321,6 +342,7 @@
       stopResuming?.();
       deleting.fire();
       skipNote.close();
+      switchNote.close();
       dataReceive.close();
       if (hopGiveUp !== null) clearTimeout(hopGiveUp);
     };
@@ -561,6 +583,20 @@
     // 飛ばなかった (CM ではなかった・切ってある)。覆いは要らない
     if (!waiting) open();
   }
+
+  /** 追っかけで選んでいた音声に合わせる。音声の一覧がそろったら 1 回だけ */
+  let audioKept = false;
+  $effect(() => {
+    const count = player.audios.length;
+    if (handed === null || audioKept) return;
+    const { index, count: had } = handed.audio;
+    // 音声は後から増えることがある (`addtrack`)。そろうまで待つ
+    if (count !== had) return;
+    audioKept = true;
+    untrack(() => {
+      if (index > 0 && player.audioIndex === 0) player.selectAudio(index);
+    });
+  });
 
   /** 映像を押されたときの読み方は追っかけと同じ (`stage-tap.ts`) */
   const press = stageTap({
@@ -1090,6 +1126,14 @@
         {/if}
         {#if player.continued}
           <StageNote testid="watch-resumed">続きから再生しています</StageNote>
+        {/if}
+        {#if switchNote.text !== ""}
+          <!-- 音を出すのをブラウザに断られ、消音で流していることがある -->
+          <StageNote testid="watch-switched"
+            >{switchNote.text}{player.muted && handed?.muted === false
+              ? "。音はボタンで出せます"
+              : ""}</StageNote
+          >
         {/if}
         {#if skipNote.text !== ""}
           <StageNote testid="watch-skipped">{skipNote.text}</StageNote>
