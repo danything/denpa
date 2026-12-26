@@ -1,14 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import { MX } from "../fake/services";
-import {
-  expect,
-  goto,
-  overlayTroubles,
-  pickCodec,
-  test,
-  wakeControls,
-} from "./helpers";
+import { expect, goto, pickCodec, test, wakeControls } from "./helpers";
 import { deviceOn, fakeComments, type OfficialPost, setJikkyo } from "./jikkyo";
 
 /**
@@ -32,7 +25,7 @@ async function watchViolations(page: Page): Promise<() => Promise<string[]>> {
     page.evaluate(() => (window as unknown as { __csp: string[] }).__csp);
 }
 
-/** ライブを MPEG-2 で観て (放送時刻が進むように)、右端の列のボタンでコメントの一覧を開く (下に書き込む 1 行が付く) */
+/** ライブを MPEG-2 で観る (放送時刻が進むように)。コメントの一覧の下に書き込む 1 行が付く */
 async function openWriting(
   page: Page,
   idle = "denpa-hub に書きます",
@@ -42,10 +35,9 @@ async function openWriting(
   await expect(page.getByTestId("live-title")).toBeVisible();
   await wakeControls(page, "live-frame");
   await pickCodec(page, "live", "mpeg2");
-  await wakeControls(page, "live-frame");
-  await page.getByTestId("live-jikkyo-list").click();
   await expect(page.getByTestId("jikkyo-list")).toBeVisible();
-  await expect(page.getByTestId("jikkyo-compose-input")).toBeFocused();
+  // 開いただけではフォーカスを取らない (スマホでキーボードが出ない)
+  await expect(page.getByTestId("jikkyo-compose-input")).not.toBeFocused();
   // 映像が出て「いま」に追い付くまで
   await expect(page.getByTestId("jikkyo-compose-line")).toHaveText(idle, {
     timeout: 20_000,
@@ -153,9 +145,8 @@ test.describe("ライブで実況に書き込む", () => {
       await page.getByTestId("live-detail-close").click();
       await expect(input).toHaveValue("断られる書き込み");
       await input.press("Escape");
-      await expect(page.getByTestId("jikkyo-list")).toHaveCount(0);
-      await expect(page.getByTestId("jikkyo-compose")).toHaveCount(0);
-      await expect(page.getByTestId("live-jikkyo-list")).toBeFocused();
+      await expect(input).not.toBeFocused();
+      await expect(input).toHaveValue("断られる書き込み");
     } finally {
       await setJikkyo(page, false);
     }
@@ -272,7 +263,7 @@ test.describe("ライブで実況に書き込む", () => {
         .poll(() => page.evaluate(() => document.fullscreenElement !== null))
         .toBe(true);
       await wakeControls(page, "live-frame");
-      const button = page.getByTestId("live-jikkyo-list");
+      const button = page.getByTestId("live-jikkyo-write");
       await expect(button).toHaveAttribute("aria-label", "実況に書く");
       await button.click();
       await expect(page.getByTestId("jikkyo-list")).toHaveCount(0);
@@ -302,46 +293,6 @@ test.describe("ライブで実況に書き込む", () => {
       await page.evaluate(
         () => document.fullscreenElement && document.exitFullscreen(),
       );
-      await setJikkyo(page, false);
-    }
-  });
-
-  /*
-   * 実況のボタンで右端の縦の列が 4 つになる。スマホの縦の低い枠では、列を下の操作バーの上で止め、
-   * 入りきらないものを左へもう 1 列に並べる (丸は縮めない。全画面のボタンに重ねない)
-   */
-  test("スマホの縦でも、右端の列は下の操作バーに重ならない", async ({
-    page,
-  }) => {
-    await setJikkyo(page, true);
-    try {
-      await fakeComments({ quiet: true });
-      await deviceOn(page);
-      await page.setViewportSize({ width: 390, height: 844 });
-      await goto(page, `/live?service=${MX.id}`);
-      // シークバーはエンコードしたもの (GPU が無いのでメニューに並ぶのは H.264) にだけある
-      await wakeControls(page, "live-frame");
-      await pickCodec(page, "live", "h264");
-      await wakeControls(page, "live-frame");
-      const write = page.getByTestId("live-jikkyo-list");
-      await expect(write).toBeVisible();
-      await expect(page.getByTestId("live-seek")).toBeVisible();
-      expect(await overlayTroubles(page, "live-frame")).toEqual([]);
-
-      const record = (await page.getByTestId("live-record").boundingBox())!;
-      const jikkyo = (await write.boundingBox())!;
-      const seek = (await page.getByTestId("live-seek").boundingBox())!;
-      // 丸は 40px のまま。右の縁の列はそのままで、実況のボタンはその左に
-      expect(jikkyo.width).toBe(40);
-      expect(jikkyo.height).toBe(40);
-      expect(jikkyo.x + jikkyo.width).toBeLessThanOrEqual(record.x);
-      for (const id of ["live-record", "live-data-button", "live-shot"]) {
-        const box = (await page.getByTestId(id).boundingBox())!;
-        expect(box.x).toBe(record.x);
-        // 再生位置のバーにも掛からない
-        expect(box.y + box.height).toBeLessThanOrEqual(seek.y);
-      }
-    } finally {
       await setJikkyo(page, false);
     }
   });

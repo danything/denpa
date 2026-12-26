@@ -33,11 +33,11 @@
    *
    * - 「ニコニコ実況と denpa-hub に書きます」か「denpa-hub に書きます」・入力欄・色などを選ぶボタン・「送信」・✕ を 1 つのカプセルに並べる。書けないときと失敗したときは、
    *   先頭の字をその理由 1 行に替える (トーストは出さない)
-   * - Enter で送る (変換中は送らない)。Esc か ✕ で閉じる (一覧の下では一覧ごとしまう)。送れたら欄を空にし、失敗したら残す。自動で送り直さない
+   * - Enter で送る (変換中は送らない)。映像の上では Esc か ✕ で閉じる。送れたら欄を空にし、失敗したら残す。自動で送り直さない
    * - 色・位置・大きさは、パレットのボタンで開く選択の行で選ぶ。端末ごとに覚える (`JIKKYO_STYLE_KEY`)
    * - 入力の 1 行の下に、いつも投稿の決まり (と削除の依頼の窓口) への 1 行のリンクを置く
    * - 置き場は画面が決める。ふだんはコメントの一覧の下 (`panel`。一覧の中なので面も影も付けず、先頭の字は入力欄の上の行に。
-   *   ✕ は置かない。しまうのは一覧のボタン)。一覧を出せない形 (横にしたスマホ・全画面) では映像の上、操作バーのすぐ上
+   *   ✕ は置かない。Esc では入力欄からフォーカスを外すだけ)。一覧を出せない形 (横にしたスマホ・全画面) では映像の上、操作バーのすぐ上
    */
   interface Props {
     feed: JikkyoFeed;
@@ -46,27 +46,24 @@
     /** 放送からの遅れ (秒)。分からなければ null */
     lag: number | null;
     paused: boolean;
-    /** コメントの一覧の下に置く (ほかは映像の上) */
-    panel: boolean;
-    /** 出たら入力欄にフォーカスを移す (押して開いたとき。覚えていた一覧を開き直したときは移さない) */
-    focus: boolean;
     /** 書きかけ。画面が持つ (列を入れ替えて描き直しても消えない) */
     text: string;
     /** 公式のニコニコ実況に書く (世帯がニコニコと連携している) */
     official: boolean;
-    onclose: () => void;
+    /** 閉じる (映像の上に開いたとき。出たら入力欄にフォーカスを移す)。省けばコメントの一覧の下に置く */
+    onclose?: (() => void) | undefined;
   }
   let {
     feed,
     air,
     lag,
     paused,
-    panel,
-    focus,
     text = $bindable(),
     official,
     onclose,
   }: Props = $props();
+
+  const panel = $derived(onclose === undefined);
 
   /** denpa-hub の投稿の決まりと、削除の依頼の窓口 (denpa-hub の docs/rules.md)。公式に書いたものも録画のために hub に残るので、いつも出す */
   const RULES =
@@ -125,7 +122,7 @@
 
   onMount(() => {
     style = readPostStyle(read(JIKKYO_STYLE_KEY));
-    if (focus) input?.focus();
+    if (!panel) input?.focus();
     if (official)
       writer = new OfficialWriter(
         {
@@ -226,7 +223,8 @@
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      onclose();
+      if (onclose === undefined) (event.target as HTMLElement).blur();
+      else onclose();
       return;
     }
     if (event.target !== input || event.key !== "Enter") return;

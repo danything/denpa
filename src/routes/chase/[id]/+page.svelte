@@ -29,7 +29,6 @@
     CAPTION,
     CHECK,
     CODEC,
-    JIKKYO,
     PAUSE,
     PLAY,
     SOUND_OFF,
@@ -76,7 +75,7 @@
   import { clock as clockLabel } from "#lib/format.js";
   import { JikkyoFeed, KAKOLOG_REFRESH } from "#lib/jikkyo/feed.svelte.js";
   import { KAKOLOG_LAG } from "#lib/jikkyo/kakolog.js";
-  import { jikkyoListSwitch, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
+  import { jikkyoList, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
   import { placeMoved } from "#lib/keep-place.js";
   import { write as remind } from "#lib/keep.js";
   import { livePlayer } from "#lib/live-player.svelte.js";
@@ -214,10 +213,10 @@
   onMount(() => () => jikkyo.close());
 
   /**
-   * 右の列に出す「コメントの一覧」(`JikkyoList`)。流しているときと同じ条件で、映像の右端に縦に並ぶボタンで出す (端末ごとに覚える)。
-   * 右の列の無い形 (横にしたスマホ・全画面) では出さず、ボタンも置かない (`jikkyoListSwitch`。3 画面で同じ)
+   * 右の列に出す「コメントの一覧」(`JikkyoList`)。実況を流している間はいつも出す。
+   * 右の列の無い形 (横にしたスマホ・全画面) では出さない (3 画面で同じ)
    */
-  const jikkyoList = jikkyoListSwitch(
+  const comments = jikkyoList(
     () => jikkyoActive && data.jikkyo !== null,
     () => fullscreen.active,
   );
@@ -498,7 +497,7 @@
         testid="chase-new-year"
       />
 
-      <!-- 右端の縦の列。**観る画面と同じ並び** (上から閉じる・切り抜き・コメントの一覧。観る画面はその下に削除) -->
+      <!-- 右端の縦の列。**観る画面と同じ並び** (上から閉じる・切り抜き。観る画面はその下に削除) -->
       <ControlBar side shown={controls.shown || eewActive()}>
         <CloseLink />
         <!-- 緊急地震速報の「元に戻す」と「警報を閉じる」(文を出している間だけ) -->
@@ -509,16 +508,6 @@
           testid="chase-shot"
           onclick={snapshot}
         />
-        <!-- 右の列の先頭に「コメントの一覧」を出す・しまう (`jikkyoList`) -->
-        {#if jikkyoList.can}
-          <ControlButton
-            icon={JIKKYO}
-            label="コメントの一覧"
-            on={jikkyoList.on}
-            testid="chase-jikkyo-list"
-            onclick={jikkyoList.toggle}
-          />
-        {/if}
       </ControlBar>
 
       <ControlBar shown={controls.shown} testid="chase-controls">
@@ -705,8 +694,8 @@
   {#snippet aside()}
     <FactsAside testid="chase-facts">
       {#snippet top()}
-        <!-- 実況のコメントの一覧は、出している間だけ列の先頭に (観る画面と同じ) -->
-        {#if jikkyoList.shown}
+        <!-- 実況のコメントの一覧は、実況を流している間だけ列の先頭に (観る画面と同じ) -->
+        {#if comments.shown}
           <JikkyoList
             feed={jikkyo}
             air={airTime}
