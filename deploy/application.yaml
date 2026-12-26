@@ -52,8 +52,8 @@ spec:
         # **入れ替えの合図。** CI が「そのイメージの中身を最後に変えたコミット」を書く。
         # 手で触らない
         imageMarks:
-          denpa: sha-45030c533110
-          agent: sha-fb9e137ebed0
+          denpa: sha-8b1892f83587
+          agent: sha-8b1892f83587
 
         denpa:
           # LAN から来たときだけ何も聞かずに通す (docs/auth.md)
