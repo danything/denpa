@@ -181,6 +181,33 @@ export function transcodeRss(): number | null {
   return live > 0 ? live : null;
 }
 
+/** 音声から字幕を作っている数 (`generated-captions.ts`。多くて 1) */
+let asrRunning = 0;
+
+/** 音声から字幕を作り始めた。返す関数を、終わったら 1 回だけ呼ぶ */
+export function reserveForAsr(): () => void {
+  asrRunning++;
+  return () => {
+    asrRunning--;
+  };
+}
+
+/** 音声から字幕を作っているか。その間は、空いている前提の測定を始めない (`encode-measure.ts`) */
+export function asrInUse(): boolean {
+  return asrRunning > 0;
+}
+
+/**
+ * **録画のエンコードの予算 (`encode-room.recordBudget`) のもと。** `memoryHalf` から、音声から字幕を作っている分を引く。
+ * その場の変換の計算には使わない (引くと、メモリの少ない機械で変換を断る)
+ */
+export function recordHalf(): number {
+  return memoryHalf() - (asrInUse() ? ASR_MEMORY : 0);
+}
+
+/** 文字起こしに見込むメモリ (バイト)。測ったピークは 0.53 GB で、ffmpeg 2 つと余裕を足した */
+export const ASR_MEMORY = 1_200_000_000;
+
 /** 使えるメモリの半分 (バイト)。残りはライブ・その場の変換とページキャッシュに残す */
 export function memoryHalf(): number {
   return usableMemory() / 2;

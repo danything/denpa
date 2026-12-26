@@ -6,6 +6,7 @@ import { CAPTION_TEXT_VERSION } from "@danything/arib/caption-text";
 import { error } from "@sveltejs/kit";
 
 import { fileMemo, sharing } from "#lib/server/file-memo.js";
+import { generatedPages } from "#lib/server/generated-captions.js";
 import {
   type CaptionResult,
   captionSource,
@@ -81,6 +82,23 @@ async function sidecar(path: string, request: Request): Promise<Response> {
 
 export const GET: RequestHandler = async ({ params, request }) => {
   const recording = recordingOr404(params.id);
+  /*
+   * **放送の字幕が無く、音声から作った字幕があれば、動画を読まずにそれを返す** (`generated-captions.ts`)。
+   * 作り直しても再エンコードしてもファイルとは別に変わるので、ETag は中身のハッシュにする
+   */
+  const generated = generatedPages(recording);
+  if (generated !== null) {
+    const json = JSON.stringify(generated);
+    const tag = `"${createHash("md5").update(json).digest("hex")}"`;
+    const headers = {
+      "Content-Type": "application/json",
+      "Cache-Control": "private, no-cache",
+      ETag: tag,
+    };
+    return etagMatches(request, tag)
+      ? new Response(null, { status: 304, headers })
+      : new Response(json, { headers });
+  }
   const source = await captionSource(recording);
   if (source.kind === "none") error(404, MISSING);
   if (source.kind === "sidecar") return sidecar(source.path, request);

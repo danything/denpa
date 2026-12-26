@@ -176,6 +176,8 @@ export const config = {
   importDirs: str("IMPORT_DIRS", ""),
 
   ffmpeg: str("FFMPEG", "/usr/local/bin/ffmpeg"),
+  /** 音声を文字にする子プロセス (`asr.ts`)。イメージにだけ入っている。無ければ、字幕の自動作成の設定を出さない */
+  asr: str("DENPA_ASR", "/usr/local/bin/denpa-asr"),
   /**
    * ブラウザで MPEG-2・AAC・Opus をデコードする WebAssembly の置き場 (変換せずに観るライブと録画・互換モードの音。docs/stream.md#放送そのままmpeg-2を送る)。
    * Dockerfile の `mpeg2wasm` 段が置き、Mac と Windows はインストーラが、Android はアプリが配布物の中を指す。**アプリの外にあるのは、開発の compose がソースを

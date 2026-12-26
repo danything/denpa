@@ -24,7 +24,7 @@
   let { data, form } = $props();
 
   /** 保存先を移す処理が進んだ・止まった・繋がらなくなったら読み直す (`server/storage-move.ts`・`server/storage-watch.ts`) */
-  liveUpdates(["storage"]);
+  liveUpdates(["storage", "captions"]);
 
   /**
    * 押した結果。**その場で保存した結果はここに出さない**。変えた欄の近く (節の見出しの横。`SaveNote`) に出す
@@ -61,6 +61,31 @@
   /** 保存の結果 (`autosave`)。節ごとに見出しの横に出す */
   const encodingSave = new SaveState();
   const viewingSave = new SaveState();
+  const captionsSave = new SaveState();
+
+  /** 字幕の自動作成の様子 (`server/generated-captions.ts`) */
+  const captionsText = $derived.by(() => {
+    const now = data.captions;
+    const mb = (bytes: number) => Math.round(bytes / 1_000_000);
+    switch (now?.state) {
+      case "off":
+        return `対象は ${now.pending} 本`;
+      case "slow":
+        return "この機械では作成が間に合わないため、止めました";
+      case "download":
+        return `モデルを取得しています (${mb(now.got)} / ${mb(now.total)} MB)`;
+      case "download-failed":
+        return "モデルを取得できませんでした。1 時間後に再試行します";
+      case "working":
+        return `作成中・残り ${now.pending} 本`;
+      case "waiting":
+        return now.pending === 0
+          ? "すべて作成しました"
+          : `残り ${now.pending} 本`;
+      default:
+        return "";
+    }
+  });
 
   /**
    * 「再確認」は今の値を見せている画面のまま送る。enhance の既定 (成功後に `form.reset()`) だと、
@@ -432,6 +457,37 @@
     </section>
   </div>
 </div>
+
+<!--
+  字幕の自動作成 (`server/generated-captions.ts`)。動かせない機械 (`denpa-asr` が無い・CPU の命令かメモリが足りない) では節ごと出さない
+-->
+{#if data.captions !== null}
+  <div id="captions" data-part>
+    <div class="sections readable">
+      <section class="section">
+        <div class="section-head">
+          <h2>字幕</h2>
+          <SaveNote status={captionsSave} />
+        </div>
+        <form
+          method="POST"
+          action="?/saveCaptions"
+          {@attach fromAction(autosave, () => captionsSave)}
+          class="fields setting-rows"
+        >
+          <CheckRow
+            name="autoCaptions"
+            testid="auto-captions"
+            checked={recording.autoCaptions}
+            title="字幕の無い録画に字幕を自動で作る"
+            hint="音声から作るので、聞き間違いがあります。最初に 361 MB を取得し、作成中は CPU とメモリ (約 1 GB) を使います"
+          />
+          <p class="hint" data-testid="auto-captions-status">{captionsText}</p>
+        </form>
+      </section>
+    </div>
+  </div>
+{/if}
 
 <!-- 保存先 (録画を置く場所)。選び方・移し方・外れたときは Storage.svelte -->
 <div id="storage" data-part><Storage storage={data.storage} /></div>

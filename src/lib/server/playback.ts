@@ -58,6 +58,7 @@ import { error } from "@sveltejs/kit";
 import {
   type AudioTrack,
   audioTracks,
+  DUAL_MONO,
   parseAudios,
   pickTrack,
 } from "#lib/arib.js";
@@ -95,13 +96,14 @@ import type { Recording } from "#lib/types.js";
 
 import { programSpec } from "./captions";
 import { cleanFrom, FAR } from "./clean-start";
-import { chapterList } from "./cm";
+import { chapterList, probeLiveAudio } from "./cm";
 import { config } from "./config";
 import { queuePressure } from "./encode-choice";
 import { CPU } from "./encode-room";
 import { aribServiceId, programSpan } from "./encoder";
 import { keepNewest } from "./expiring";
 import { lacksExtradata, type LiveHw, nvencBusy } from "./hwenc";
+import { scanAudioEs, usableAudio } from "./late-audio";
 import {
   type EncodedColumns,
   encodedFile,
@@ -142,7 +144,7 @@ import {
 import { parseRange } from "./serve";
 import { endInput, run } from "./stream";
 import { ownTranscode, transcodeRoom, yieldTranscodes } from "./transcode";
-import { tsProbe } from "./ts-probe";
+import { probeSize, tsProbe } from "./ts-probe";
 
 /** エンコード済みのファイル 1 本の中身 (ffprobe で読む。`probeMedia`) */
 interface MediaFile {
@@ -2080,6 +2082,82 @@ export async function captionArgs(recording: Recording): Promise<{
       ...out,
     ],
     path: ts.path,
+    encoded: false,
+  };
+}
+
+/**
+ * **録画の音声を、16 kHz・モノラルの PCM にして Matroska で標準出力に書く引数** (`generated-captions.ts`)。
+ *
+ * エンコード済みがあればその 1 本目の音声、無ければ引き継いだ `.mp4` か元の TS。元の TS は、エンコードと同じ探り方と選び方で、
+ * 先頭の探りに中身のある 1 本目を選び (`late-audio.usableAudio`)、時刻を TS の先頭からの秒に揃える。
+ * ずらすのは入力の時刻 (`-itsoffset`)。出力でずらすと、放送の時刻のままの先頭の遅れが長い無音になる。
+ *
+ * ファイルが置き場に無ければ `absent`、中身のある音声が 1 本も無ければ `silent`
+ */
+export async function speechInput(
+  recording: Recording,
+): Promise<{ argv: string[]; encoded: boolean } | "absent" | "silent"> {
+  const out = [
+    "-ar",
+    "16000",
+    "-ac",
+    "1",
+    "-c:a",
+    "pcm_s16le",
+    "-f",
+    "matroska",
+    "pipe:1",
+  ];
+  const encoded = encodedFile(recording);
+  // エンコードせずに置いた TS も `library_path` に入るので、名前で見分ける
+  const mp4 =
+    recording.library_path?.toLowerCase().endsWith(".mp4") === true &&
+    existsSync(recording.library_path)
+      ? recording.library_path
+      : null;
+  const file = encoded ?? mp4;
+  if (file !== null)
+    return {
+      argv: [
+        "-v",
+        "error",
+        "-copyts",
+        ...recordingInput(file),
+        "-map",
+        "0:a:0",
+        ...out,
+      ],
+      encoded: encoded !== null,
+    };
+  const path = tsPathOf(recording);
+  const ts = path === null ? null : await probeTs(path);
+  if (ts === null) return "absent";
+  const lead = programSpan(recording).programStart;
+  const live = await probeLiveAudio(ts.path, lead);
+  const usable =
+    live.length === 0
+      ? live
+      : usableAudio(
+          live,
+          await scanAudioEs(ts.path, undefined, probeSize(lead)),
+        );
+  if (live.length > 0 && usable.length === 0) return "silent";
+  return {
+    argv: [
+      "-v",
+      "error",
+      "-copyts",
+      "-itsoffset",
+      (-presented(ts.head)).toFixed(6),
+      ...tsProbe(lead),
+      ...recordingInput(ts.path),
+      "-map",
+      `0:a:${usable[0]?.index ?? 0}`,
+      // デュアルモノは左が主音声 (`encoder.buildArgs`)
+      ...(recording.audio_type === DUAL_MONO ? ["-af", "pan=mono|c0=c0"] : []),
+      ...out,
+    ],
     encoded: false,
   };
 }

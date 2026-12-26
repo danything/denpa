@@ -14,6 +14,10 @@ import { choiceView } from "#lib/server/encode-choice.js";
 import { measureStatus, requestMeasure } from "#lib/server/encode-measure.js";
 import { emit } from "#lib/server/events.js";
 import {
+  generatedStatus,
+  switchGeneratedCaptions,
+} from "#lib/server/generated-captions.js";
+import {
   describeDevice,
   type HwEncode,
   hwEncode,
@@ -98,6 +102,8 @@ export function load() {
   const hw = hwEncode();
   return {
     recording: settings(),
+    /** 音声から字幕を作る仕事の様子。動かせない機械では null (節ごと出さない) */
+    captions: generatedStatus(),
     /** 「保存先」の節 (`storage-move.storageView`)。最後の 1 周の間は `hooks.server.ts` が 503 を返すので、ここまで届かない */
     storage: storageView(choosable()),
     /**
@@ -232,6 +238,16 @@ export const actions = {
       hwChoice,
       liveHwChoice,
     });
+    return { success: true };
+  },
+
+  /** 字幕の自動作成。切り替わったときだけ、仕事を始めるか止める */
+  saveCaptions: async ({ request }) => {
+    const on = (await request.formData()).get("autoCaptions") === "on";
+    if (on !== settings().autoCaptions) {
+      saveSettings({ autoCaptions: on });
+      switchGeneratedCaptions(on);
+    }
     return { success: true };
   },
 

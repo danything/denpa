@@ -26,6 +26,8 @@ import {
   type VideoLoss,
 } from "../types";
 import type { Range } from "./cm";
+import type { SpeechLine } from "#lib/speech-lines.js";
+
 import { config } from "./config";
 import type { ContractState } from "./contract-status";
 
@@ -1031,6 +1033,24 @@ export const captionIndex = sqliteTable("caption_index", {
   /** 続けて読めなかった回数 (`failed`)。読めたら 0 */
   attempts: integer("attempts").notNull().default(0),
   /** 次に読み直す時刻 (`failed`・`waiting`)。NULL なら読み直さない (ファイルの列かバージョンが変わるまで) */
+  retry_at: integer("retry_at"),
+  updated_at: integer("updated_at").notNull(),
+});
+
+/**
+ * **音声から作った字幕** (`generated-captions.ts`)。放送の字幕が無い録画だけが持つ。`done` は作った、`empty` は言葉が無かった、`failed` は作れなかった。
+ * 録画を消したら一緒に消し (`files.markDeleted`)、放送の字幕が見つかったときも消す (`caption-index.writeCaptionIndex`)
+ */
+export const generatedCaptions = sqliteTable("generated_captions", {
+  recording_id: integer("recording_id").primaryKey(),
+  state: text("state", { enum: ["done", "empty", "failed"] }).notNull(),
+  /** 1 枚ずつの [出す時刻 (ms), 消す時刻 (ms), 文字]。**元の TS の物差し** */
+  lines: text("lines", { mode: "json" }).$type<SpeechLine[]>().notNull(),
+  /** 作れなかった理由 (`failed`) */
+  error: text("error"),
+  /** 続けて作れなかった回数 (`failed`) */
+  attempts: integer("attempts").notNull().default(0),
+  /** 次に作り直す時刻 (`failed`)。NULL なら作り直さない */
   retry_at: integer("retry_at"),
   updated_at: integer("updated_at").notNull(),
 });

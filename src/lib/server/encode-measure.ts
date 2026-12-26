@@ -50,6 +50,8 @@ import {
 import {
   largestRss,
   memoryHalf,
+  recordHalf,
+  asrInUse,
   recordRss,
   setMeasuring,
   transcodeRss,
@@ -386,7 +388,8 @@ function gateInput(kind: MeasureKind, device: string | null): GateInput {
   return {
     kind,
     gpu: device !== null,
-    encodes: encodeSlotsInUse(),
+    // 音声から字幕を作っている間も、空いている前提の測定は待つ
+    encodes: encodeSlotsInUse() + (kind === "idle" && asrInUse() ? 1 : 0),
     conversions:
       kind === "one" && device !== null
         ? conversionsInUse(device)
@@ -403,7 +406,7 @@ function gateInput(kind: MeasureKind, device: string | null): GateInput {
       estimate: largest,
       // 録画のエンコードと測る ffmpeg に使ってよい量。半分から、その場の変換の下限 2 本ぶんと、段 0 を変換しているライブのぶんを先に引く
       budget: recordBudget({
-        half: memoryHalf(),
+        half: recordHalf(),
         transcode,
         measure: 0,
         lives: liveRssInUse(),
