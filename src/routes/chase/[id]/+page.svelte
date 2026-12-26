@@ -338,7 +338,7 @@
 
   let moving = false;
   let gone = false;
-  /** 自動で移るときに、先に写しておいたコマ (canvas のコマは worker から受け取るので、移る瞬間には取れない) */
+  /** 移る前に写しておいたコマ (canvas のコマは worker から受け取るので、移る瞬間には取れない) */
   let shot: ImageBitmap | null = null;
 
   /** 観る画面へ自動で移る。データを読み終えてから移り、止まる時間を短くする */
@@ -348,29 +348,34 @@
     const url = resolve(`watch/${data.rec.id}`);
     const loaded = await preloadData(url).catch(() => null);
     if (loaded?.type !== "loaded" || loaded.status !== 200) refused = true;
-    else if (player.canvas) shot = await player.grab().catch(() => null);
-    // 待っている間に画面を離れた・小窓を出したなど
-    if (!gone && next === "go") {
-      automatic = true;
-      await leave();
-      // 移れなかった (取り消された・失敗した)。リンクを出す
-      if (!gone) refused = true;
+    else await leave(true);
+    moving = false;
+  }
+  let automatic = false;
+  let leaving = false;
+
+  /** 観る画面へ移る。iPhone で広げるときに積んだ履歴の段は先に外す (残すと、戻るが 1 回余分に要る) */
+  async function leave(auto: boolean): Promise<void> {
+    if (leaving) return;
+    leaving = true;
+    if (player.canvas) shot = await player.grab().catch(() => null);
+    // 自動のときは、待っている間に小窓を出したなどで移れなくなっていないかを見直す
+    if (!gone && (!auto || next === "go")) {
+      await fullscreen.unstack();
+      if (!gone) {
+        automatic = auto;
+        await goto(resolve(`watch/${data.rec.id}`), {
+          replace: true,
+          reset: false,
+        }).catch(() => undefined);
+        // 移れなかった (取り消された・失敗した)。リンクを出す
+        if (!gone) refused = true;
+      }
     }
     shot?.close();
     shot = null;
     automatic = false;
-    moving = false;
-  }
-  let automatic = false;
-
-  /** 観る画面へ移る。iPhone で広げるときに積んだ履歴の段は先に外す (残すと、戻るが 1 回余分に要る) */
-  async function leave(): Promise<void> {
-    await fullscreen.unstack();
-    if (gone) return;
-    await goto(resolve(`watch/${data.rec.id}`), {
-      replace: true,
-      reset: false,
-    }).catch(() => undefined);
+    leaving = false;
   }
 
   // 観る画面へ移るときは、どの経路でも観ている状態を渡す
@@ -675,7 +680,7 @@
             onclick={(event) => {
               if (!plainPress(event)) return;
               event.preventDefault();
-              void leave();
+              void leave(false);
             }}
             data-testid="chase-to-watch"
           >

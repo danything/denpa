@@ -2321,7 +2321,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     // `<video>` には渡さない (`src` を外す)。canvas のプレイヤーは `canvasCodec` が決まったら作る
     picked = null;
     localMkv = source;
-    if (position > 0) recordingClock.switchAt = position;
+    // 観はじめと同じに扱う (`switchAt` で渡すと、CM の先まで覆っている幕がすぐに外れない)
+    if (position > 0) recordingClock.sceneAt = position;
     canvasCodec = source.codec;
   }
 
@@ -2377,7 +2378,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       clearTimeout(holdGiveUp);
       holdGiveUp = null;
     }
-    // 覆っている間は出していなかった読み込んだぶんを、次のイベントを待たずに出す
+    // 覆っている間は出していなかった時刻と読み込んだぶんを、次のイベントを待たずに出す
+    if (canvas === null && video !== null) at = video.currentTime;
     measureAhead();
   }
 
