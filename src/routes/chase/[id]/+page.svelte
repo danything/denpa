@@ -9,6 +9,7 @@
   import { updated } from "$app/state";
   import { onMount, untrack } from "svelte";
 
+  import { plainPress } from "#lib/came-back.js";
   import { captionWords } from "#lib/caption-words.js";
   import DriveNotice from "#lib/components/DriveNotice.svelte";
   import CloseLink from "#lib/components/player/CloseLink.svelte";
@@ -350,10 +351,8 @@
     else if (player.canvas) shot = await player.grab().catch(() => null);
     // 待っている間に画面を離れた・小窓を出したなど
     if (!gone && next === "go") {
-      await fullscreen.unstack();
-      if (gone) return;
       automatic = true;
-      await goto(url, { replace: true, reset: false }).catch(() => undefined);
+      await leave();
       // 移れなかった (取り消された・失敗した)。リンクを出す
       if (!gone) refused = true;
     }
@@ -363,6 +362,16 @@
     moving = false;
   }
   let automatic = false;
+
+  /** 観る画面へ移る。iPhone で広げるときに積んだ履歴の段は先に外す (残すと、戻るが 1 回余分に要る) */
+  async function leave(): Promise<void> {
+    await fullscreen.unstack();
+    if (gone) return;
+    await goto(resolve(`watch/${data.rec.id}`), {
+      replace: true,
+      reset: false,
+    }).catch(() => undefined);
+  }
 
   // 観る画面へ移るときは、どの経路でも観ている状態を渡す
   beforeNavigate((navigation) => {
@@ -377,7 +386,7 @@
       // 終わり近くでリンクを押したときは、観る画面の決まり (観終えたものは先頭から) に任せる
       at: broken || (line !== null && !tail) ? pos : null,
       paused: player.paused && !broken,
-      muted: player.muted,
+      muted: player.silenced,
       speed: player.canvas ? 1 : want,
       audio: {
         index: player.audios.findIndex((track) => track.id === player.audio),
@@ -663,7 +672,11 @@
           <a
             class="stage-note to-watch"
             href={resolve(`watch/${data.rec.id}`)}
-            data-sveltekit-replacestate
+            onclick={(event) => {
+              if (!plainPress(event)) return;
+              event.preventDefault();
+              void leave();
+            }}
             data-testid="chase-to-watch"
           >
             エンコードが終わりました。続きは観る画面で再生できます

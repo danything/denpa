@@ -157,6 +157,12 @@ test("エンコードが終わったら、位置・全画面・一時停止を�
       "aria-label",
       "再生",
     );
+    // 消音も引き継ぐ
+    await wakeControls(page, "chase");
+    const sound = page.getByTestId("chase-sound");
+    if ((await sound.getAttribute("aria-label")) !== "音を出す")
+      await sound.click();
+    await expect(sound).toHaveAttribute("aria-label", "音を出す");
   } finally {
     await request.post("/guide?/cancel", {
       form: { programId: String(programId) },
@@ -183,6 +189,11 @@ test("エンコードが終わったら、位置・全画面・一時停止を�
   await expect
     .poll(() => watchAt(page), { timeout: 5_000 })
     .toBeGreaterThan(before);
+  expect(
+    await page
+      .getByTestId("watch-video")
+      .evaluate((v) => (v as HTMLVideoElement).muted),
+  ).toBe(true);
   const first = await watchAt(page);
   await expect
     .poll(() => watchAt(page), { timeout: 15_000 })
@@ -206,6 +217,13 @@ test("エンコードが終わったら、位置・全画面・一時停止を�
       .getByTestId("watch-video")
       .evaluate((v) => (v as HTMLVideoElement).paused),
   ).toBe(true);
+
+  // 時計も始めから正しい位置を出す
+  await wakeControls(small, "watch-stage");
+  const clock =
+    (await small.getByTestId("watch-clock").textContent())?.trim() ?? "";
+  const [m = 0, s = 0] = clock.split(" / ")[0]!.split(":").map(Number);
+  expect(m * 60 + s).toBeGreaterThan(paused - 1);
 
   // 戻るでは広げたのをやめるだけで、観る画面に残る
   await small.goBack();

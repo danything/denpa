@@ -543,7 +543,7 @@
   }
   /*
    * 縦に積む幅 (1000px 未満。横にしたスマホは下) では映像を画面の端から端まで (余白 `--dp-gutter` のぶんはみ出させる。
-   * スマホの 358px の枠では小さく、周りが黒く縁取られて見えた)。高さの下限も外して枠をちょうど 16:9 にする。全画面では UA が margin を消す
+   * スマホの 358px の枠では小さく、周りが黒く縁取られて見えた)。高さの下限も外して枠をちょうど 16:9 にする。全画面では下の指定が margin を消す
    */
   @media (max-width: 999.98px) and (not ((orientation: landscape) and (max-height: 500px) and (pointer: coarse))) {
     .stage {
@@ -592,11 +592,11 @@
     max-height: none;
     min-height: 0;
   }
-  /* 置き場の箱 (測る箱) は外す。中の `position: fixed` の基準がウィンドウでなくなる */
   .stage[data-pseudo] {
     inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
       env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   }
+  /* 置き場の箱 (測る箱) は外す。中の `position: fixed` の基準がウィンドウでなくなる */
   .room:has(> :is([data-pseudo], [data-filled])) {
     display: contents;
   }

@@ -206,7 +206,7 @@ export function stageFullscreen(
     if (navigation.to?.url.pathname === navigation.from?.url.pathname) return;
     if (options.keep?.(navigation) === true) return;
     pseudo = false;
-    if (filled) void exitNative(document);
+    if (native) void exitNative(document);
   });
 
   // 広げたまま移ってきた。戻るで広げたのをやめられるよう、この画面でも段を積む

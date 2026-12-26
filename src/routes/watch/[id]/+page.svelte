@@ -325,7 +325,12 @@
     });
     void detail.open(rec.program_id, facts);
     // 指のときは最初から全画面 (観るために置いてある画面)。画面の幅では決めない (幅で決めると狭いウィンドウの PC まで全画面になる)
-    if (ready && window.matchMedia("(pointer: coarse)").matches)
+    // 追っかけから移ってきたときは、全画面かどうかも引き継ぐ
+    if (
+      handed === null &&
+      ready &&
+      window.matchMedia("(pointer: coarse)").matches
+    )
       fullscreen.enter();
     // 15 秒おきは再生している間だけ。閉じ際はいつも送る。観るものが無い録画でも、上で始めた覆いの外し忘れ止めは下で止める
     const stopResuming = ready
@@ -579,14 +584,18 @@
     if (!waiting) open();
   }
 
-  /** 追っかけで選んでいた音声に合わせる。音声の一覧が届いたら 1 回だけ */
+  /** 追っかけで選んでいた音声に合わせる。音声の一覧がそろったら 1 回だけ */
   let audioKept = false;
   $effect(() => {
     const count = player.audios.length;
-    if (handed === null || audioKept || count === 0) return;
-    audioKept = true;
+    if (handed === null || audioKept) return;
     const { index, count: had } = handed.audio;
-    if (index > 0 && count === had) untrack(() => player.selectAudio(index));
+    // 音声は後から増えることがある (`addtrack`)。そろうまで待つ
+    if (count !== had) return;
+    audioKept = true;
+    untrack(() => {
+      if (index > 0 && player.audioIndex === 0) player.selectAudio(index);
+    });
   });
 
   /** 映像を押されたときの読み方は追っかけと同じ (`stage-tap.ts`) */
@@ -1119,7 +1128,12 @@
           <StageNote testid="watch-resumed">続きから再生しています</StageNote>
         {/if}
         {#if switchNote.text !== ""}
-          <StageNote testid="watch-switched">{switchNote.text}</StageNote>
+          <!-- 音を出すのをブラウザに断られ、消音で流していることがある -->
+          <StageNote testid="watch-switched"
+            >{switchNote.text}{player.muted && handed?.muted === false
+              ? "。音はボタンで出せます"
+              : ""}</StageNote
+          >
         {/if}
         {#if skipNote.text !== ""}
           <StageNote testid="watch-skipped">{skipNote.text}</StageNote>

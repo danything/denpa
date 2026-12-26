@@ -509,7 +509,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
         audio: streamAudio(audioIndex),
         background:
           options.wiring().background.on || options.wiring().pip.active,
-        muted: muted || pauseFirst,
+        muted: muted || keepPaused,
         volume: options.wiring().volume.applied,
         state: (state) => {
           // 段を替えようとして作り直したが、混んでいて断られた。替える前の段で作り直して続ける
@@ -728,10 +728,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     // 作り直したプレイヤーが流れ出した (描き始めた)
     if (canvas.flowing) release(now);
     // 止めたまま移ってきた。1 枚目を描いたところで止める (止めたままでは何も描かれない)
-    if (canvas.flowing && pauseFirst) {
-      pauseFirst = false;
-      canvas.mute(muted);
+    if (canvas.flowing && keepPaused) {
+      keepPaused = false;
       pauseMedia();
+      canvas.mute(muted);
     }
     paint();
     hooks.frame(undefined, canvas.flowing);
@@ -781,7 +781,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   }
 
   function playMedia(): void {
+    const waiting = keepPaused;
+    keepPaused = false;
     if (canvas !== null) {
+      if (waiting) canvas.mute(muted);
       canvas.play();
       playing = true;
       options.stir();
@@ -1645,7 +1648,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     retryAt = position;
     recordingClock.switchAt = position;
     picked = fresh;
-    keepPlaying = play && fresh?.way !== "raw";
+    keepPlaying = play && !keepPaused && fresh?.way !== "raw";
     if (fresh?.way !== "raw") return;
     // `<video>` で観ていたものは止める
     stopVideo();
@@ -2048,8 +2051,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   /** 作り直したプレイヤーがこの位置 (秒) のコマを出したら、覆いを外す */
   let holdAt = 0;
   let holdGiveUp: ReturnType<typeof setTimeout> | null = null;
-  /** 止めたまま追っかけから移ってきて、canvas がまだ 1 枚も描いていないか */
-  let pauseFirst = options.handed?.paused ?? false;
+  /**
+   * 止めたまま追っかけから移ってきて、まだ 1 度も再生していないか。真の間は、観かたを替えて作り直しても再生を始めない。
+   * canvas は止めたままでは何も描かないので、1 枚目を描いたところで止める (`canvasTick`)
+   */
+  let keepPaused = options.handed?.paused ?? false;
   /** 作り直す間、覆っておく上限 (ms)。変換の立ち上がりを待つので、CM の跨ぎより長い */
   const HOLD_GIVE_UP = 10_000;
   /** 作り直したプレイヤーが覆いを外す位置に着いたとみなす幅 (秒)。始まりはキーフレームに寄ることがある */
@@ -2259,7 +2265,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    */
   function fallBackFromFile(why: string): void {
     console.warn(`[watch] ファイルのままでは再生できませんでした: ${why}`);
-    const position = video?.currentTime ?? 0;
+    // 尺が分かる前に読めなかったなら、始める位置 (この場面・続きの位置) はまだ入っていない
+    const position = resumed
+      ? (video?.currentTime ?? 0)
+      : (recordingClock.startFrom(info?.duration ?? 0) ?? 0);
     const fresh =
       info === null
         ? null
@@ -2645,6 +2654,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     setSpeed(handed?.speed ?? storedSpeed(), false);
     if (handed !== null) {
       muted = handed.muted;
+      // 覆っている間は時計を動かさない (`timeupdate`)。始める位置を先に出しておく
+      at = options.scene ?? 0;
       if (video !== null) video.muted = handed.muted;
       hold(handed.frame, options.scene ?? 0);
     }
@@ -2713,6 +2724,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       const target = fromFront(event);
       if (target === null) return;
       playing = true;
+      keepPaused = false;
       follow(target);
       // 出たので、繋ぎ直しは済み。次に切れたらまた 1 秒から待つ
       fileRetry.flowing();
