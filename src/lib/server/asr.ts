@@ -9,7 +9,7 @@ import { config } from "./config";
 import { ASR_MEMORY, memoryHalf } from "./encode-memory";
 import { removeIfExists } from "./fsx";
 import { usableCores } from "./measure-store";
-import { chunks, endInput, lines, lowerPriority, run } from "./stream";
+import { chunks, lines, lowerPriority, pump, run } from "./stream";
 
 /**
  * **音声を文字にする子プロセス (`denpa-asr`。asr/main.cpp) と、そのモデル。** 使うのは `generated-captions.ts` だけ。
@@ -196,23 +196,5 @@ export async function transcribe(
   } finally {
     signal.removeEventListener("abort", kill);
     kill();
-  }
-}
-
-/** 前の子プロセスの標準出力を、次の標準入力へ。書けたことを待つので、次が詰まれば読むのも止まる */
-async function pump(
-  from: { stdout: ReadableStream<Uint8Array> },
-  to: { stdin: unknown },
-): Promise<void> {
-  const sink = to.stdin as import("bun").FileSink;
-  try {
-    for await (const chunk of chunks(from.stdout)) {
-      await sink.write(chunk);
-      await sink.flush();
-    }
-  } catch {
-    // 次が先に終わった。理由は終了コードと標準エラーで見る
-  } finally {
-    endInput(to);
   }
 }

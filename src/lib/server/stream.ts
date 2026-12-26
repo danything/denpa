@@ -289,6 +289,11 @@ export async function run(
      * 出力が増えなくなって止めるとき (`stall.stallWatch`) に使う
      */
     killSignal?: AbortSignal;
+    /**
+     * この命令も起こし、その標準出力を標準入力に渡す。止める合図と優先度は両方に効く。
+     * こちらが 0 のほかで終わったら、返る `code` はこちらのもの。標準エラーは読まない
+     */
+    input?: string[];
   } = {},
 ): Promise<RunResult> {
   /*
@@ -300,10 +305,21 @@ export async function run(
   if (options.signal?.aborted === true) {
     return { code: 143, stdout: new Uint8Array(), stderr: "中止されました" };
   }
-  let proc: Bun.Subprocess<"ignore", "pipe" | "ignore", "pipe" | "ignore">;
+  let proc: Bun.Subprocess<
+    "ignore" | "pipe",
+    "pipe" | "ignore",
+    "pipe" | "ignore"
+  >;
+  let source: Bun.Subprocess<"ignore", "pipe", "ignore"> | null = null;
   try {
+    if (options.input !== undefined)
+      source = Bun.spawn(options.input, {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "ignore",
+      });
     proc = Bun.spawn(argv, {
-      stdin: "ignore",
+      stdin: source === null ? "ignore" : "pipe",
       stdout:
         options.stdout === true || options.onStdout !== undefined
           ? "pipe"
@@ -314,18 +330,29 @@ export async function run(
           : "ignore",
     });
   } catch (error) {
+    source?.kill();
     return { code: 127, stdout: new Uint8Array(), stderr: String(error) };
   }
-  if (options.lowPriority === true) lowerPriority(proc.pid);
-  const kill = () => proc.kill();
+  if (options.lowPriority === true) {
+    lowerPriority(proc.pid);
+    if (source !== null) lowerPriority(source.pid);
+  }
+  const kill = () => {
+    source?.kill();
+    proc.kill();
+  };
   options.signal?.addEventListener("abort", kill, { once: true });
-  const forceKill = () => proc.kill("SIGKILL");
+  const forceKill = () => {
+    source?.kill("SIGKILL");
+    proc.kill("SIGKILL");
+  };
   if (options.killSignal?.aborted === true) forceKill();
   options.killSignal?.addEventListener("abort", forceKill, { once: true });
   const timer =
     options.timeoutMs === undefined
       ? null
       : setTimeout(kill, options.timeoutMs);
+  const feeding = source === null ? null : pump(source, proc);
   try {
     const { onStdout, onStderrLine } = options;
     const readStderr = async (): Promise<string> => {
@@ -381,7 +408,12 @@ export async function run(
       readStderr(),
     ]);
     const code = await proc.exited;
-    return { code, stdout, stderr };
+    if (source === null) return { code, stdout, stderr };
+    // 先に終わったほうへ書き続けないよう、残っていれば止める。止めたものの終了コードは見ない
+    const feedCode = code === 0 ? await source.exited : code;
+    source.kill();
+    await feeding;
+    return { code: feedCode, stdout, stderr };
   } finally {
     if (timer !== null) clearTimeout(timer);
     options.signal?.removeEventListener("abort", kill);
@@ -417,5 +449,23 @@ export function endInput(proc: { stdin: unknown }): void {
     void Promise.resolve(closing).catch(onError);
   } catch (error) {
     onError(error);
+  }
+}
+
+/** 前の子プロセスの標準出力を、次の標準入力へ。書けたことを待つので、次が詰まれば読むのも止まる */
+export async function pump(
+  from: { stdout: ReadableStream<Uint8Array> },
+  to: { stdin: unknown },
+): Promise<void> {
+  const sink = to.stdin as import("bun").FileSink;
+  try {
+    for await (const chunk of chunks(from.stdout)) {
+      await sink.write(chunk);
+      await sink.flush();
+    }
+  } catch {
+    // 次が先に終わった。理由は終了コードと標準エラーで見る
+  } finally {
+    endInput(to);
   }
 }
