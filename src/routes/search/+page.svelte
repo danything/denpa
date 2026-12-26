@@ -210,15 +210,18 @@
    * ほかから送ったものは右下の通知。詳細を閉じたあとも、詳細から送った理由を通知に出し直さない
    */
   let fromDetail = $state(false);
-  /** 詳細の中の予約・取消。失敗したときは開いたままにして、中に理由を出す */
+  /**
+   * 詳細の中の予約・取消。失敗したときは開いたままにして、中に理由を出す。
+   * 返事を待つ間に別の番組を開いていたら、そちらは閉じない
+   */
   const closeOnSuccess: SubmitFunction = () => {
     const sentFor = opened?.program_id ?? null;
     return async ({ result, update }) => {
       // 返事を当てる前に立てる。あとにすると、断られた理由が一瞬だけ通知にも出る
       fromDetail = true;
       await update();
-      failedFor = result.type === "success" ? null : sentFor;
-      if (result.type === "success") close();
+      if (result.type !== "success") failedFor = sentFor;
+      else if (opened?.program_id === sentFor) close();
     };
   };
 
@@ -303,8 +306,9 @@
       ? null
       : programIds.filter((id) => verdictOf(id)?.kind === "record").length,
   );
+  /** 書く欄が無い間は出さない。`preview` には前の条件の答えが残っていて、「人気の番組」の行に付いてしまう */
   function verdictOf(id: number) {
-    return preview?.verdicts[id] ?? null;
+    return drafting ? (preview?.verdicts[id] ?? null) : null;
   }
   /**
    * 録画を待っている予約か。録画中と録画しない (`skipped`。コピー禁止・同じ回を録画済み) は待っていない

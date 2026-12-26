@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { nitSection, packetize, sdtSection } from "@danything/arib/synth";
+
 import type { Agent } from "./agents";
 import type { AgentChannel, AgentTuner } from "./tuner";
 
@@ -52,38 +54,63 @@ function closed(bytes: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
+interface Opened {
+  stream: ReadableStream<Uint8Array>;
+  transport: "ts" | "tlv";
+}
+
 /** 偽のエージェントが返すもの。テストごとに入れ替える */
 const fake: {
   tuners: AgentTuner[];
   previous: AgentChannel[];
+  /** 控えを返すのを待たせる (無ければすぐ返す) */
+  hold: Promise<void> | null;
   open: (
     channel: string,
     attempt: number,
-  ) => { stream: ReadableStream<Uint8Array>; transport: "ts" | "tlv" };
+    signal: AbortSignal,
+  ) => Opened | Promise<Opened>;
 } = {
   tuners: [],
   previous: [],
+  hold: null,
   open: () => {
     throw new Error("ロックしませんでした");
   },
 };
 /** チャンネルごとの選局の回数 */
 const attempts = new Map<string, number>();
+/** 番組表の取得が呼ばれた回数 (スキャンの後始末の最後に呼ばれる) */
+let collected = 0;
+
+/** 選局の答えを返さない。リクエストが打ち切られたら失敗する */
+function unanswered(signal: AbortSignal): Promise<Opened> {
+  return new Promise((_, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    signal.addEventListener("abort", () => reject(signal.reason), {
+      once: true,
+    });
+  });
+}
 
 const actualTuner = await import("./tuner");
 mock.module("./tuner", () => ({
   ...actualTuner,
   tunerList: async () => ({ tuners: fake.tuners, detected: false }),
-  getChannels: async () => fake.previous,
+  getChannels: async () => {
+    await fake.hold;
+    return fake.previous;
+  },
   putChannels: async (found: AgentChannel[]) => found,
   openChannel: async (
     _type: string,
     places: readonly { channel: string }[],
+    signal: AbortSignal,
   ) => {
     const channel = places[0]!.channel;
     const attempt = (attempts.get(channel) ?? 0) + 1;
     attempts.set(channel, attempt);
-    const opened = fake.open(channel, attempt);
+    const opened = await fake.open(channel, attempt, signal);
     return {
       ...opened,
       tsmfStreams: 1,
@@ -95,6 +122,11 @@ const actualAgents = await import("./agents");
 mock.module("./agents", () => ({
   ...actualAgents,
   listAgents: () => [AGENT],
+}));
+const actualCollect = await import("./epg-collect");
+mock.module("./epg-collect", () => ({
+  ...actualCollect,
+  collectOnce: async () => ++collected,
 }));
 
 const { TunerUnusableError } = actualTuner;
@@ -120,6 +152,15 @@ const NULL_PACKET = Uint8Array.from({ length: 188 }, (_, i) =>
   i === 0 ? 0x47 : i === 1 ? 0x1f : i === 2 ? 0xff : i === 3 ? 0x10 : 0xff,
 );
 
+/** NIT と SDT が揃った TS。局が 1 つ見つかる */
+const FOUND = Uint8Array.from([
+  ...packetize(
+    0x0010,
+    nitSection(0x7fe0, 6, [[0x0408, 0x0004, [[1024, 0x01]]]]),
+  ),
+  ...packetize(0x0011, sdtSection(0x0408, 0x0004, [[1024, 0x01, "TOKYO MX1"]])),
+]);
+
 describe("回し直しの列", () => {
   test("回し直しで選局できるチューナーが無くなっても、進み具合を二重に数えない", async () => {
     attempts.clear();
@@ -141,6 +182,71 @@ describe("回し直しの列", () => {
     expect(state.total).toBe(50);
     expect(state.scanned).toBe(state.total);
     expect(state.agents[0]?.scanned).toBe(50);
+  });
+
+  test("回し直しで 1 つの並びが止まったら、戻したチャンネルを残りの並びで回す", async () => {
+    attempts.clear();
+    fake.tuners = [tuner(["GR"]), tuner(["GR"])];
+    fake.previous = [];
+    // 回し直しの列は T13 の 1 つだけ。もう片方の並びは、503 で列に戻る前に列が尽きて止まっている
+    fake.open = (channel, attempt) => {
+      if (channel !== "T13") throw new Error("ロックしませんでした");
+      if (attempt === 1)
+        return { stream: closed(NULL_PACKET), transport: "ts" };
+      if (attempt === 2)
+        throw new TunerUnusableError("503", "電源を入れ直してください");
+      throw new Error("ロックしませんでした");
+    };
+    expect(start({ types: ["GR"] }).started).toBe(true);
+    const state = await until((state) => state.state !== "running");
+    expect(attempts.get("T13")).toBe(3);
+    expect(state.scanned).toBe(state.total);
+  });
+});
+
+describe("中断", () => {
+  test("選局の答えを待っている間でも、すぐ中断する", async () => {
+    attempts.clear();
+    fake.tuners = [tuner(["GR"])];
+    fake.previous = [];
+    fake.open = (_channel, _attempt, signal) => unanswered(signal);
+    expect(start({ types: ["GR"] }).started).toBe(true);
+    await until(() => attempts.size > 0);
+    expect(stop().stopped).toBe(true);
+    const state = await until((state) => state.state !== "running", 2_000);
+    expect(state.state).toBe("canceled");
+    expect(attempts.size).toBe(1);
+  });
+
+  test("前のスキャンの後始末が終わっても、次のスキャンを中断できる", async () => {
+    attempts.clear();
+    collected = 0;
+    fake.tuners = [tuner(["GR"])];
+    fake.previous = [];
+    fake.open = (channel) => {
+      if (channel !== "T13") throw new Error("ロックしませんでした");
+      return { stream: closed(FOUND), transport: "ts" };
+    };
+    // 「完了しました」のあとの局の取り込みを、次のスキャンが始まるまで待たせる
+    let release = (): void => {};
+    fake.hold = new Promise((_, reject) => {
+      release = () => reject(new Error("控えを読めませんでした"));
+    });
+    expect(start({ types: ["GR"] }).started).toBe(true);
+    expect((await until((state) => state.state !== "running")).state).toBe(
+      "done",
+    );
+
+    fake.open = (_channel, _attempt, signal) => unanswered(signal);
+    expect(start({ types: ["GR"] }).started).toBe(true);
+    release();
+    await until(() => collected > 0);
+    await Bun.sleep(0);
+    fake.hold = null;
+    expect(stop().stopped).toBe(true);
+    expect((await until((state) => state.state !== "running")).state).toBe(
+      "canceled",
+    );
   });
 });
 

@@ -74,6 +74,8 @@ public enum Installer {
         #!/bin/bash
         # denpa-tray が書いた (denpa を更新するために Terminal で開く)
         rm -f "$0"
+        # install.sh を取得できなかったときも、失敗にする (sudo bash は空の入力を成功で終える)
+        set -o pipefail
         curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash -s -- --no-open || {
           echo
           read -r -p '更新できませんでした。Enter で閉じます'

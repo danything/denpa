@@ -1,6 +1,6 @@
 import { resolve } from "$app/paths";
 
-import { rememberResume } from "./offline.svelte";
+import { forgetResume, rememberResume } from "./offline.svelte";
 import type { PlayAxis } from "./ts/playback";
 
 /**
@@ -11,7 +11,7 @@ import type { PlayAxis } from "./ts/playback";
  * - 出ていく間際 (`leaving`) は `sendBeacon` で送る。画面を閉じたあとの
  *   `fetch` はブラウザに捨てられることがあり、**最後に観たところがいちばん要る**
  * - 届かなければ端末に覚えて、オンライン復帰時にまとめて送る
- *   (`offline.svelte.ts` の resume の控え)
+ *   (`offline.svelte.ts` の resume の控え)。次に届いたら、覚えたものは捨てる
  * - 位置は観ているものの物差し (`axis`) で送る。サーバが元の TS の物差しに直して覚える
  */
 export function keepResume(
@@ -33,10 +33,14 @@ export function keepResume(
     headers: { "content-type": "application/json" },
     body,
     keepalive: true,
-  }).catch(() => {
-    // オフラインで観ている。位置は端末に覚えて、復帰時にまとめて送る
-    void rememberResume(id, at, length, axis);
-  });
+  })
+    .then(
+      (res) => (res.ok ? forgetResume(id) : undefined),
+      // オフラインで観ている。位置は端末に覚えて、復帰時にまとめて送る
+      () => rememberResume(id, at, length, axis),
+    )
+    // IndexedDB を使えない。位置は次の 15 秒でまた送る
+    .catch(() => undefined);
 }
 
 /** どこまで観たかを書き送る間隔 (ms) */

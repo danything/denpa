@@ -998,10 +998,11 @@ class Engine implements DomHost, BrowserHost, RenderHost {
       return;
     }
     // 入口の文書が読めない文書へ移ろうとしたなら、入口のまま止める (出直すと同じ遷移を
-    // 繰り返して回り続ける)。そうでなければ入口から出直す
+    // 繰り返して回り続ける)。そうでなければ入口から出直す。
+    // 1 ファイルだけのモジュールの入口には、ファイルの名前が付かない (`startup`)
     if (
       this.current !== null &&
-      withoutQuery(this.current) === `${ENTRY}/startup.bml`
+      [ENTRY, `${ENTRY}/startup.bml`].includes(withoutQuery(this.current))
     )
       return;
     setTimeout(() => {
@@ -1024,6 +1025,9 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     this.focusedElement = null;
     this.setHidden(true);
     this.options.onVideoRect?.(null, this.size);
+    // 文書が替えた主音声は、文書と一緒に戻す
+    this.audioByObject = false;
+    this.chooseAudio(null);
   }
 
   /** 文書を組んで出す。スクリプト・onload を積み終えたら true */
@@ -1863,6 +1867,8 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     // 選局は画面がやり、局が変わればこのエンジンごと作り直される。それまでに前の局のモジュールが届いても
     // 入口から出直さない (入口で epgTune を呼ぶ文書だと、選局をリクエストし続ける)
     this.halted = true;
+    // 音声は画面が次の局に合わせて選び直す。選局の途中に、前の局の音声へ戻す指示を出さない
+    this.mainAudio = null;
     this.exit();
     return ABORT;
   }
@@ -1951,7 +1957,13 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     }
     if (timer.handle !== null) clearInterval(timer.handle);
     timer.handle = null;
-    if (action === "clear") this.timers.delete(id);
+    if (action === "clear") {
+      this.timers.delete(id);
+      // ほかのハンドラが動いている間に積んだ刻みも捨てる (消したタイマーの関数を動かさない)
+      this.queue = this.queue.filter(
+        (job) => job.kind === "native" || job.timer !== timer,
+      );
+    }
     return true;
   }
 

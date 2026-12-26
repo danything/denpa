@@ -98,6 +98,13 @@ test.describe("エージェントの登録", () => {
     const row = page.getByTestId("agent-row").nth(1);
     await row.getByTestId("agent-more").click();
     await page.getByTestId("agent-rename").click();
+    // 断られたら欄を開いたままにする
+    await row.getByTestId("agent-name-input").fill(" ");
+    await row.getByTestId("agent-name-save").click();
+    await expect(page.getByTestId("settings-error").first()).toContainText(
+      "名前は空にできません",
+    );
+    await expect(row.getByTestId("agent-name-input")).toBeVisible();
     await row.getByTestId("agent-name-input").fill("寝室");
     await row.getByTestId("agent-name-save").click();
     await expect(row.getByTestId("agent-name")).toHaveText("寝室");

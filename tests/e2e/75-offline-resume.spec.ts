@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+
 import type { Page } from "@playwright/test";
 
+import { mkvFromClip } from "../fake/mkv-clip";
 import { expect, goto, recordOne, setRecording, test } from "./helpers";
 
 /**
@@ -201,4 +204,124 @@ test("ブラウザに預けた保存が始まらなければ、ページで受�
     timeout: 60_000,
   });
   expect(await saved(page, id)).toEqual(whole);
+});
+
+test.describe("端末に保存した録画を canvas に描く", () => {
+  /** 録画を保存済みにする。`resume` は観ていた位置 (秒) */
+  async function keep(
+    page: Page,
+    row: { id: number; name: string; resume: number | null },
+  ): Promise<void> {
+    const mkv = mkvFromClip(
+      new Uint8Array(
+        readFileSync(new URL("../fake/live-av1.mp4", import.meta.url)),
+      ),
+      40,
+    );
+    await page.evaluate(
+      async ({ id, name, resume, base64 }) => {
+        const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const req = indexedDB.open("denpa-offline");
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(["videos", "resume"], "readwrite");
+          tx.objectStore("videos").put({
+            id,
+            name,
+            serviceName: "BS",
+            startAt: Date.now(),
+            durationMs: 40_000,
+            source: "encoded",
+            state: "ready",
+            downloadedAt: Date.now(),
+            video: new Blob([bytes], { type: "video/x-matroska" }),
+          });
+          if (resume !== null)
+            tx.objectStore("resume").put({
+              id,
+              at: resume,
+              length: 40,
+              updatedAt: Date.now(),
+            });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      },
+      { ...row, base64: Buffer.from(mkv).toString("base64") },
+    );
+  }
+
+  /** `<video>` で読めないブラウザにする。置かれた `<video>` はすぐ `error` を返す */
+  async function noMatroska(page: Page): Promise<void> {
+    await page.addInitScript(() => {
+      new MutationObserver((changes) => {
+        for (const change of changes)
+          for (const node of change.addedNodes) {
+            if (!(node instanceof HTMLElement)) continue;
+            const video = node.matches("video")
+              ? node
+              : node.querySelector("video");
+            video?.dispatchEvent(new Event("error"));
+          }
+      }).observe(document, { childList: true, subtree: true });
+    });
+  }
+
+  const playOf = (page: Page, name: string) =>
+    page
+      .locator("li")
+      .filter({ hasText: name })
+      .getByRole("button", { name: "再生", exact: true });
+
+  test("続きの位置を読み終わる前に `<video>` が読めないと答えても、その録画の続きから始まる", async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    // 続きの位置はサーバへ送り終えると消えるので、送れないことにする
+    await context.route("**/api/recordings/*/resume", (route) => route.abort());
+    await noMatroska(page);
+    await goto(page, "/offline");
+    await keep(page, { id: 970_001, name: "途中まで観た録画", resume: 30 });
+    await keep(page, { id: 970_002, name: "まだ観ていない録画", resume: null });
+    await goto(page, "/offline");
+
+    const at = page.getByRole("slider", { name: "再生位置" });
+    const seconds = async () => Number(await at.inputValue());
+    await playOf(page, "途中まで観た録画").click();
+    await expect(at).toBeVisible({ timeout: 30_000 });
+    await expect.poll(seconds).toBeGreaterThanOrEqual(29);
+    // 続けて別の録画を観ても、前の録画の位置を引き継がない
+    await playOf(page, "まだ観ていない録画").click();
+    await expect(
+      page.locator(".player-bar").getByText("まだ観ていない録画"),
+    ).toBeVisible();
+    await expect(at).toBeVisible({ timeout: 30_000 });
+    expect(await seconds()).toBeLessThan(20);
+  });
+
+  test("描く側のファイルを読めなければ、「読み込んでいます…」のまま止めずに理由を出す", async ({
+    page,
+    context,
+  }) => {
+    await noMatroska(page);
+    await goto(page, "/offline");
+    await keep(page, { id: 970_003, name: "保存した録画", resume: null });
+    await goto(page, "/offline");
+    // 開いたままサーバが新しくなったことにする。古いファイルはキャッシュにもサーバにも無い
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+      for (const key of await caches.keys()) await caches.delete(key);
+    });
+    await context.route("**/_app/immutable/**", (route) =>
+      route.fulfill({ status: 404 }),
+    );
+    await playOf(page, "保存した録画").click();
+    await expect(page.getByText("録画を読み込めませんでした")).toBeVisible();
+    await expect(page.getByText("読み込んでいます…")).toHaveCount(0);
+  });
 });

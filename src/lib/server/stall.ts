@@ -38,7 +38,7 @@ function written(block: Record<string, string>): number {
   return Number.isFinite(frame) ? frame : Number.NaN;
 }
 
-export interface StallWatch {
+interface StallWatch {
   /** `-progress` の 1 区切り (`progress=` までの key=value) */
   block(block: Record<string, string>): void;
   /** `-progress` の 1 行。`progress=` の行で 1 区切りとして読む */

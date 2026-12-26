@@ -338,6 +338,16 @@
       services: draft.services.filter((s) => s.type === type),
     })).filter((g) => g.services.length > 0),
   );
+  /**
+   * 選んでいるのにチェックの出ない局と種別 (非表示にした局・いまの一覧に無い局)。隠し欄で送る。
+   * 送らないと、優先度だけ変えて「更新」を押しても局の条件が消え、全局のルールになる
+   */
+  const absentIds = $derived(
+    serviceIds.filter((id) => !draft.services.some((s) => s.id === id)),
+  );
+  const absentTypes = $derived(
+    serviceTypes.filter((type) => !grouped.some((g) => g.type === type)),
+  );
   const serviceSummary = $derived.by(() => {
     if (serviceTypes.length + serviceIds.length === 0) return "全局";
     const names = [
@@ -409,6 +419,12 @@
     {#if draft.editing !== null}
       <input type="hidden" name="id" value={draft.editing.id} />
     {/if}
+    {#each absentIds as id, i (i)}
+      <input type="hidden" name="serviceIds" value={id} />
+    {/each}
+    {#each absentTypes as type, i (i)}
+      <input type="hidden" name="serviceTypes" value={type} />
+    {/each}
     <label class="field">
       <span class="field-label">キーワード</span>
       <input

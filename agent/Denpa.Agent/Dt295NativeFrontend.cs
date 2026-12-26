@@ -251,7 +251,7 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
 
     /// <summary>
     /// 最後に選局した側。選局の先頭の手順が、前の選局で決まる (仕様書 7.2.2: 0B=01 は前に地上波を選んでいないときだけ。衛星を選んでいたあとは先に S 側を待機させる。
-    /// 7.3.2: 衛星の先頭の T 側を待機させる表は、T が動いているときだけ要る)。選局が途中で失敗したら <see cref="Last.None"/> に戻して、次は全部入れる
+    /// 7.3.2: 衛星の先頭の T 側を待機させる表は、T が動いているときだけ要る)。選局が途中で失敗したら <see cref="Last.None"/> に戻し、次は 0B=01 と T 側の待機を省かない (S 側の待機は、衛星の選局を終えていたときだけ入れる)
     /// </summary>
     private Last _last = Last.None;
 

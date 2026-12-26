@@ -198,6 +198,7 @@
    * 始めたら返ってくる (ページで受け取るときも終わりは待たない) ので、押したら詳細は閉じる
    */
   async function saveToDevice(rec: Rec): Promise<void> {
+    const close = closer();
     try {
       const how = await saveOffline(rec);
       offlineNote = {
@@ -217,7 +218,7 @@
           error instanceof Error ? error.message : "端末に保存できませんでした",
       };
     }
-    detail.close();
+    close();
   }
 
   /** 行から開いた番組詳細。番組表と同じ見せ方をする (detail.svelte.ts) */
@@ -243,6 +244,18 @@
       ? null
       : (data.reservations.find((res) => res.id === detailResId) ?? null),
   );
+
+  /**
+   * いま開いている詳細を閉じる関数を返す。操作を送るときに作り、終わったら呼ぶ。
+   * 返事を待つ間に別の行の詳細を開いていたら閉じない
+   */
+  function closer(): () => void {
+    const recId = detailRec?.id;
+    const resId = detailResId;
+    return () => {
+      if (detailRec?.id === recId && detailResId === resId) detail.close();
+    };
+  }
 
   /**
    * 行を押したら番組詳細を出す。中身の出し方は `detail` が持っている。
@@ -879,7 +892,7 @@
 <svelte:window onclick={deleting.stand} onscroll={trackPinned} />
 
 <!--
-  「その他…」の中の、送るだけの項目。**閉じるのは送り終わってから** (`done`)。先に閉じると、
+  「その他…」の中の、送るだけの項目。**閉じるのは送り終わってから**。先に閉じると、
   断られたときの通知 (Toasts) が出る前に画面が変わってしまう
 -->
 {#snippet menuSubmit(
@@ -887,15 +900,17 @@
   label: string,
   testid: string,
   fields: Record<string, string | number>,
-  done: () => void,
 )}
   <form
     method="POST"
     {action}
     class="menu-form"
-    {@attach fromAction(submitting, () => () => async (options) => {
-      await options.update();
-      done();
+    {@attach fromAction(submitting, () => () => {
+      const close = closer();
+      return async (options) => {
+        await options.update();
+        close();
+      };
     })}
   >
     {#each Object.entries(fields) as [name, value] (name)}
@@ -1040,11 +1055,13 @@
       cancel={{ id: detailRes.id }}
       watchable={false}
       clock={minute.now}
-      onsubmit={() =>
-        async ({ result, update }) => {
+      onsubmit={() => {
+        const close = closer();
+        return async ({ result, update }) => {
           await update();
-          if (result.type === "success") detail.close();
-        }}
+          if (result.type === "success") close();
+        };
+      }}
     />
   {/if}
 {/snippet}
@@ -1086,8 +1103,9 @@
             type="button"
             class="secondary outline"
             onclick={async () => {
+              const close = closer();
               await removeLocal(rec.id);
-              detail.close();
+              close();
             }}
           >
             {held.state === "downloading"
@@ -1147,7 +1165,6 @@
           rec.watched_at === null ? "視聴済みにする" : "未視聴に戻す",
           "watched-button",
           { id: rec.id, watched: rec.watched_at === null ? "1" : "0" },
-          detail.close,
         )}
         {#if rec.job_id === null && reencodeState(rec).state !== "hidden"}
           {const reencode = $derived(reencodeState(rec))}
@@ -1176,7 +1193,6 @@
               "再エンコード",
               "reencode-button",
               { id: rec.id },
-              detail.close,
             )}
           {/if}
         {/if}
@@ -1206,7 +1222,6 @@
               "CM の再検出",
               "cm-redo-button",
               { id: rec.id },
-              detail.close,
             )}
           {/if}
         {/if}

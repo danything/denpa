@@ -192,6 +192,28 @@ describe("browser.*", () => {
     ]);
   });
 
+  test("epgGetEventDuration・epgGetEventStartTime は、event_id が同じでも別の局の番組には答えない", async () => {
+    const s = setup();
+    const result = await s.run(`
+            var result = [
+                browser.epgGetEventDuration("arib://7fe1.7fe1.0400.1234"),
+                browser.epgGetEventDuration("arib://-1.-1.-1.1234"),
+                browser.epgGetEventDuration("arib://7fe1.7fe1.0400.1235"),
+                browser.epgGetEventDuration("arib://7fe1.7fe1.0401.1234"),
+                browser.epgGetEventDuration("arib://7fe2.7fe2.0400.1234"),
+                browser.epgGetEventStartTime("arib://7fe1.7fe1.0401.1234")
+            ];
+        `);
+    expect(items(result)).toEqual([
+      3600,
+      3600,
+      Number.NaN,
+      Number.NaN,
+      Number.NaN,
+      null,
+    ]);
+  });
+
   test("getBrowserSupport の APIGroup は、動く関数の組だけ「ある」と答える", async () => {
     const s = setup();
     const groups = [

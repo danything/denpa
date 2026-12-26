@@ -303,6 +303,21 @@ public class EmmTests
     }
 
     [TestMethod]
+    public void 前のカード宛ての_EMM_が流れなくても_替えたカード宛てを_10_秒のうちに選び始める()
+    {
+        var card = new Card();
+        var (emm, clock) = Ready(card);
+
+        card.Ids = [0x0000_7777_6666];
+        clock.Now += TimeSpan.FromSeconds(10);
+        emm.Step();
+        emm.Section(Section(Payload(Mine, 1), Payload(0x0000_7777_6666, 2)));
+        Tick(emm, clock, 3);
+
+        Assert.AreSequenceEqual(new byte[] { 2 }, card.Sent.Select(p => p[10]).ToArray(), SequenceOrder.InAnyOrder);
+    }
+
+    [TestMethod]
     public void 受け入れたときだけ知らせる()
     {
         var accepted = 0;

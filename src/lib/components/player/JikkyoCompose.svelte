@@ -106,7 +106,7 @@
   let input = $state<HTMLInputElement | null>(null);
   /** 連携が切れている (公式に書くとき) */
   let unlinked = $state(false);
-  /** 公式に書くときのリクエスト先。欄が開いている間だけ接続を保つ */
+  /** 公式に書くときのリクエスト先。欄が開いている間だけ接続を保つ。開いたまま連携した・解除したら作り直す */
   let writer: OfficialWriter | null = null;
 
   /** 書けるか。公式なら公式の実況への接続、denpa-hub なら hub への接続 (どちらも denpa のサーバが張る) */
@@ -120,23 +120,29 @@
     unlinked = writer?.state === "unlinked";
   }
 
+  $effect(() => {
+    if (!official) return;
+    const made = new OfficialWriter(
+      {
+        session: resolve("api/jikkyo/niconico/session"),
+        comments: resolve("api/jikkyo/niconico/comments"),
+      },
+      () => feed.current,
+    );
+    writer = made;
+    ready = false;
+    return () => {
+      made.stop();
+      writer = null;
+    };
+  });
+
   onMount(() => {
     style = readPostStyle(read(JIKKYO_STYLE_KEY));
     if (!panel) input?.focus();
-    if (official)
-      writer = new OfficialWriter(
-        {
-          session: resolve("api/jikkyo/niconico/session"),
-          comments: resolve("api/jikkyo/niconico/comments"),
-        },
-        () => feed.current,
-      );
     const timer = setInterval(poll, 250);
     poll();
-    return () => {
-      clearInterval(timer);
-      writer?.stop();
-    };
+    return () => clearInterval(timer);
   });
 
   const caught = $derived(caughtUp(lag, paused));
@@ -192,7 +198,8 @@
     busy = false;
     switch (result) {
       case "sent":
-        text = "";
+        // 待つ間に打ち直した字は残す
+        if (text.trim() === body) text = "";
         note = "";
         told = `書き込みました: ${body}`;
         break;

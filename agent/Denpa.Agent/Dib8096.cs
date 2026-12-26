@@ -537,12 +537,19 @@ public sealed class Dib8096
     private Band _band;
 
     /// <summary>
+    /// 選局が途中で例外になった。溜めた書き込みがどこまで届いたか分からず、キャパシタや温度の較正の途中かもしれないので、
+    /// 使い回さずに初期化からやり直す (<see cref="Zd1jBoard.Demod"/>)
+    /// </summary>
+    public bool Broken { get; private set; }
+
+    /// <summary>
     /// チャンネルの中心周波数 (Hz) に合わせる (7.1)。ロックしなかったのは失敗ではなく結果
     /// (<see cref="DibLock.Failed"/>)。範囲外と、探索が 5 秒で終わらないとき (探索し直すとそこからもう 5 秒) は例外を送出する
     /// </summary>
     public DibLock Tune(uint hz)
     {
         if (hz is < 45_000_000 or > 860_000_000) throw new IOException($"{hz} Hz は受けられません (45〜860 MHz)");
+        Broken = true;
         _khz = hz / 1000;
         _band = BandOf(_khz);
         _breakdown.Clear();
@@ -591,6 +598,7 @@ public sealed class Dib8096
                 $"{part.Name} {part.Ms:F0}ms (待ち {part.SleptMs:F0}ms{(part.Steps > 1 ? $"、{part.Steps} 歩" : "")})"));
             _trace($"選局 {hz} Hz → {result} ({LastPath}){(_notes.Count > 0 ? $" [{string.Join("。", _notes)}]" : "")}: 合計 {_time.NowMs - started:F0}ms (待ち {_slept - slept:F0}ms) | {parts}");
         }
+        Broken = false;
         return result;
     }
 

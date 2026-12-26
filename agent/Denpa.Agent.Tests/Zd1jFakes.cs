@@ -27,6 +27,9 @@ internal sealed class DibModel
     /// <summary>D[568] の TMCC の同期 (ビット 1〜4) を立てるか。実機ではロックしたあとも揃わないことがあった</summary>
     public bool Tmcc { get; set; } = true;
 
+    /// <summary>0 でなければ、DiB0090 のこのレジスタへの書き込みを 1 回だけ届けずに、データに ACK が無い失敗にする (<see cref="FakeBridgeUsb"/> だけ)</summary>
+    public int FailTunerWrite { get; set; }
+
     /// <summary>ロックさせるか (D[568] と探索の割り込み)</summary>
     public bool Signal { get; set; } = true;
 
@@ -218,6 +221,12 @@ internal sealed class FakeBridgeUsb : IUsbDevice
                 var write = (int)((command >> 8) & 0xFF);
                 var read = (int)(command & 0xFF);
                 var bytes = chunk.AsSpan(at + 4, write).ToArray();
+                if (read == 0 && address == Dib8096.TunerAddress && Dib.FailTunerWrite != 0 && bytes[0] == Dib.FailTunerWrite)
+                {
+                    Dib.FailTunerWrite = 0;
+                    error = 3;
+                    break;
+                }
                 if (read == 0) Apply(address, bytes);
                 else
                 {

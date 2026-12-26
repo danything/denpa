@@ -548,4 +548,54 @@ test.describe("互換モードの追っかけ", () => {
     expect(after).toBeLessThan(before);
     await expect.poll(where, { timeout: 15_000 }).toBeGreaterThan(after);
   });
+
+  /*
+   * **サーバに繋がらない間も、再生位置は再生したぶんしか進まない** (`player/clock-chase.svelte.ts` の `waitingAt`)。
+   * canvas は手元に残ったぶんを描き続ける。前のストリームの位置を足し直すと、リクエストし直すたびに先へ進み、
+   * 繋がったときにそこから再生する
+   */
+  test("追っかけの接続が切れても、リクエストし直すたびに位置が先へ飛ばない", async ({
+    page,
+    request,
+    stack,
+  }) => {
+    test.setTimeout(180_000);
+    const id = await recordNow(page, request, stack.failFile);
+    await captureSockets(page);
+    await goto(page, `/chase/${id}`);
+    await expectDrawn(page, "chase");
+    const status = page
+      .getByTestId("chase-controls")
+      .getByText(/^\d+:\d\d \/ \d+:\d\d$/);
+    const where = async () => {
+      const text = (await status.textContent()) ?? "";
+      const [m = 0, s = 0] = text.split(" / ")[0]!.split(":").map(Number);
+      return m * 60 + s;
+    };
+    await expect.poll(where, { timeout: 30_000 }).toBeGreaterThanOrEqual(8);
+
+    // サーバの入れ替えと同じく、接続が切れて、しばらくチケットも取れない
+    let refused = 0;
+    await page.route("**/api/live/ticket", (route) => {
+      refused++;
+      return route.abort();
+    });
+    const before = await where();
+    const cutAt = Date.now();
+    await page.evaluate(() =>
+      (window as unknown as { __sockets: WebSocket[] }).__sockets
+        .at(-1)
+        ?.close(),
+    );
+    // 1 秒後と、その 2 秒後にリクエストし直す
+    await expect.poll(() => refused, { timeout: 20_000 }).toBeGreaterThan(1);
+    await page.waitForTimeout(500);
+    const passed = (Date.now() - cutAt) / 1000;
+    expect(await where()).toBeLessThanOrEqual(before + passed + 2);
+
+    // 繋がったら、続きから進む
+    await page.unroute("**/api/live/ticket");
+    const resumed = await where();
+    await expect.poll(where, { timeout: 30_000 }).toBeGreaterThan(resumed);
+  });
 });

@@ -720,6 +720,39 @@ test.describe("録画を観る", () => {
     }
   });
 
+  test("切り抜きの絞り込みを続けて押すと、読み直しを待つ間に押したぶんも効く", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const id = await watchable(page, request);
+    await goto(page, "/clips");
+    const clip = await putClip(page, request, id, 9);
+    try {
+      await goto(page, "/clips");
+      const side = page.getByTestId("clip-side");
+      const station = side
+        .locator('[data-testid="clip-service"][data-service]')
+        .first();
+      await expect(station).toBeVisible();
+      await page.route("**/clips/__data.json*", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await route.continue();
+      });
+      await side
+        .locator('[data-testid="clip-kind"][data-kind="recorded"]')
+        .click();
+      await station.click();
+      await page.waitForURL(
+        ({ searchParams }) =>
+          searchParams.has("service") &&
+          searchParams.get("kind") === "recorded",
+      );
+    } finally {
+      await request.delete(`/api/clips?ids=${clip}`);
+    }
+  });
+
   /**
    * **スマホの幅では、絞り込みを下のタブのすぐ上に浮かせ**、開いた 1 枚の右端の列は 48px の丸
    * (車のタブレットでも指が届く大きさ。観る画面の右の列と同じ)。

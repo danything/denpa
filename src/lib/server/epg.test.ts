@@ -308,7 +308,7 @@ describe("消えた局の片付け", () => {
       .sort((a, b) => a - b);
   }
 
-  /** その局を「しばらく見かけていない」ことにする。時計を進める代わり */
+  /** その局を「しばらく見かけていない」「外してからしばらく経った」ことにする。時計を進める代わり */
   function unseenFor(serviceId: number, ms: number): void {
     orm()
       .update(services)
@@ -393,6 +393,26 @@ describe("消えた局の片付け", () => {
     ).toEqual({
       state: "scheduled",
     });
+  });
+
+  // 最後に見かけた時刻から数えると、止まっていた時間まで「見かけなかった時間」に入る
+  test("エージェントが長く止まったあと、最初の一覧に入っていなくてもすぐには片付けない", async () => {
+    offered = [channel(23608, "ＴＯＫＹＯ　ＭＸ"), channel(23609, "別の局")];
+    syncServicesOnly(await readChannels());
+    seed(3239123608);
+    unseenFor(3239123608, SERVICE_FORGET_AFTER + 1);
+
+    offered = [channel(23609, "別の局")];
+    syncServicesOnly(await readChannels());
+
+    expect(orm().select({ n: count() }).from(programs).get()).toEqual({ n: 1 });
+    expect(
+      orm()
+        .select({ state: reservations.state })
+        .from(reservations)
+        .where(eq(reservations.id, 1))
+        .get(),
+    ).toEqual({ state: "scheduled" });
   });
 
   test("見かけなかった局は、すぐに一覧から外す (片付けるのは待つ)", async () => {

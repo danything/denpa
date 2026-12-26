@@ -750,9 +750,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    * (`currentTime` は 0 なので、先頭が CM の録画で CM の終わりへ飛び、開く位置を失う)
    */
   function mediaTime(): number {
-    return (
-      canvas?.currentTime ?? remux?.pendingStart() ?? video?.currentTime ?? 0
-    );
+    const at = canvas?.currentTime ?? remux?.pendingStart() ?? null;
+    if (at !== null) return at;
+    // 読み直している間 `<video>` は 0 を返す。戻る先 (`retryAt`) がいまの位置
+    return retryAt > 0 ? retryAt : (video?.currentTime ?? 0);
   }
 
   /** 飛ぶ。canvas は持っているものを捨ててリクエストし直す */
@@ -771,6 +772,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       return;
     }
     if (video !== null) {
+      // 読み直している最中なら、読み直したあとも飛んだ先から (`resume`)
+      if (retryAt > 0) retryAt = to;
       if (remux?.moveStart(to) !== true) video.currentTime = to;
       // 時刻の表示も飛んだ先へ。`timeupdate` を待つと、つまみを離したあと一瞬元の時刻に戻って見える
       at = to;
@@ -1252,6 +1255,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     broken = false;
     brokenWhy = "";
     retryAt = 0;
+    dropFileRetry();
     recordingClock.switchAt = null;
     keepPlaying = false;
     fileZero = zero;
@@ -1650,6 +1654,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     busy = false;
     broken = false;
     brokenWhy = "";
+    dropFileRetry();
     // ファイルなら尺が分かったところで戻す (`resume`)。その場で流すならプレイヤーの開始位置
     retryAt = position;
     recordingClock.switchAt = position;
@@ -1995,6 +2000,13 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   /** 繋ぎ直したあとに戻る位置 (秒)。0 は「戻る先は無い」 */
   let retryAt = 0;
 
+  /** 観るものを替えた。待っているファイルの読み直しをやめる (残すと、替えたあとの `<video>` を読み直して止める) */
+  function dropFileRetry(): void {
+    fileRetry.cancel();
+    fileRetry.flowing();
+    resuming = false;
+  }
+
   /**
    * 配線 (`wiring.svelte.ts`) に渡す包み。canvas のプレイヤー (互換モード・MPEG-2) と `<video>` を、ライブと同じ形にそろえる。
    * `paused` で `playing` を読むのは、操作バーで止めた・再開したときに小窓とアンビエントモードを合わせ直させるため
@@ -2255,7 +2267,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       resuming = false;
       return;
     }
-    retryAt = video.currentTime;
+    retryAt = mediaTime();
     // 読み直す (`load`) と止まった扱いになる。再生していたか (前の読み直しを待っていたか) をここで覚える
     keepPlaying = keepPlaying || !video.paused;
     fileRetry.cancel();
@@ -2274,7 +2286,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     console.warn(`[watch] ファイルのままでは再生できませんでした: ${why}`);
     // 尺が分かる前に読めなかったなら、始める位置 (この場面・続きの位置) はまだ入っていない
     const position = resumed
-      ? (video?.currentTime ?? 0)
+      ? mediaTime()
       : (recordingClock.startFrom(info?.duration ?? 0) ?? 0);
     const fresh =
       info === null

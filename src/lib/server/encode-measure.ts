@@ -67,6 +67,7 @@ import {
   squareSize,
   videoArgs as recordVideoArgs,
 } from "./encoder";
+import { emit } from "./events";
 import { removeIfExists } from "./fsx";
 import { hwChain, type HwDevice, hwReady, liveHw, nvencBusy } from "./hwenc";
 import { videoArgs as liveVideoArgs } from "./live";
@@ -1015,9 +1016,14 @@ async function step(): Promise<void> {
     waiting = null;
     waitingSoftware = false;
     waitingGpu = false;
-    if (!(await runTask(task, kind))) setTimeout(kick, 0);
+    const running = runTask(task, kind);
+    emit("measure");
+    const stopped = await running;
+    emit("measure");
+    if (!stopped) setTimeout(kick, 0);
     return;
   }
+  if (waiting !== reason) emit("measure");
   waiting = reason;
   waitingSoftware = reasonSoftware;
   waitingGpu = reasonGpu;

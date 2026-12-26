@@ -335,13 +335,16 @@
    * (`form` は次に送るまで残るので、閉じて別のマスを開くと前の番組の理由が出ていた)
    */
   let failedFor = $state<number | null>(null);
-  /** 予約・取消を送ったあと。失敗したときは開いたままにして、中に理由を出す */
+  /**
+   * 予約・取消を送ったあと。失敗したときは開いたままにして、中に理由を出す。
+   * 返事を待つ間に別の番組を開いていたら、そちらは閉じない
+   */
   const closeOnSuccess: SubmitFunction = () => {
     const sentFor = selected?.id ?? null;
     return async ({ result, update }) => {
       await update();
-      failedFor = result.type === "success" ? null : sentFor;
-      if (result.type === "success") close();
+      if (result.type !== "success") failedFor = sentFor;
+      else if (selected?.id === sentFor) close();
     };
   };
 

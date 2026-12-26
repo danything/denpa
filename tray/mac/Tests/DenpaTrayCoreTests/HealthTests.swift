@@ -73,6 +73,8 @@ final class HealthTests: XCTestCase {
         XCTAssertTrue(Installer.command.contains(
             "curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash -s -- --no-open"
         ))
+        // install.sh を取得できなければ sudo bash は空の入力で成功するので、curl の失敗を全体の失敗にする
+        XCTAssertTrue(Installer.command.contains("\nset -o pipefail\ncurl "))
     }
 
     func testエージェントだけのときは応答するかを出す() {

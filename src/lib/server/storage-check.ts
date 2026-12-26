@@ -108,6 +108,13 @@ export function overlaps(a: string, b: string): boolean {
   return within(x, y) || within(y, x);
 }
 
+/** 保存先の下にあっても録画の置き場ではないフォルダ (RAW_DIR と DB の置き場) か。移す処理と片付けは触らない */
+export function ownDir(path: string): boolean {
+  return (
+    samePath(path, config.rawDir) || samePath(path, dirname(config.dbPath))
+  );
+}
+
 /**
  * `dir` の祖先に、この denpa の目印ファイル (今の保存先か移す先) があるか。
  * UNC の名前の付け方 (名前とアドレス) が違っても、今の保存先の中を見分けるため
@@ -183,7 +190,7 @@ export function marked(dir: string): Marked {
 
 /**
  * 保存先の下を 1 回たどり、ファイルの大きさの合計と、シンボリックリンク・ジャンクションの数を出す。
- * リンクはたどらない (リンクの先の録画は移せない)。読めないフォルダは数えない。非同期でたどる
+ * リンクはたどらない (リンクの先の録画は移せない)。読めないフォルダと、移さないフォルダ (`ownDir`) は数えない。非同期でたどる
  */
 async function survey(dir: string): Promise<{ bytes: number; links: number }> {
   let bytes = 0;
@@ -206,7 +213,7 @@ async function survey(dir: string): Promise<{ bytes: number; links: number }> {
         // 読めないものは数えない
       }
       if (link) links++;
-      else {
+      else if (!ownDir(path)) {
         const below = await survey(path);
         bytes += below.bytes;
         links += below.links;

@@ -82,6 +82,22 @@ describe("選んだ場所を確かめる", async () => {
     expect(result.message).toContain("に移します");
   });
 
+  test("今の保存先の下にある RAW_DIR は、移す量に数えない", async () => {
+    recording(1, "番組/1.mkv");
+    const raw = config.rawDir;
+    config.rawDir = join(config.encodedDir, "raw");
+    mkdirSync(config.rawDir);
+    writeFileSync(join(config.rawDir, "a.m2ts"), "x".repeat(100));
+    try {
+      expect(await checkPath(target("new"), options)).toMatchObject({
+        kind: "move",
+        bytes: 1,
+      });
+    } finally {
+      config.rawDir = raw;
+    }
+  });
+
   test("今の保存先と同じ場所・重なる場所・RAW_DIR と DB の置き場と重なる場所を断る", async () => {
     expect((await checkPath(config.encodedDir, options)).message).toBe(
       "今の保存先です",

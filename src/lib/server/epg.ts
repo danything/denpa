@@ -435,10 +435,10 @@ export function syncServices(read: readonly AgentChannels[]): number {
     }
     // この回で見かけなかった局を一覧から外し、長く見かけない局の持ち物を片付ける
     if (count > 0) {
-      // 1 局も取れなかった回は外さない (不調で空の一覧が返ることがある)
+      // 1 局も取れなかった回は外さない (不調で空の一覧が返ることがある)。外した時刻から `forgetMissing` が数える
       tx.update(services)
-        .set({ listed: false })
-        .where(notInArray(services.id, [...seen]))
+        .set({ listed: false, updated_at: at })
+        .where(and(currentServices(), notInArray(services.id, [...seen])))
         .run();
       canceled = forgetMissing(at, seen);
     }
@@ -604,7 +604,7 @@ function clearBelongings(
   return { programs: removed, reservations: canceled };
 }
 
-/** 局を見かけなくなってから番組表と予約を片付けるまで (ms)。1 回の欠けでは片付けない */
+/** 局を一覧から外してから番組表と予約を片付けるまで (ms)。1 回の欠けでは片付けない */
 export const SERVICE_FORGET_AFTER = 30 * 60_000;
 
 /**
@@ -625,9 +625,8 @@ export const SERVICE_FORGET_AFTER = 30 * 60_000;
  * あり、そちらは `count > 0` の条件に掛からない。すぐ片付けると、一覧が欠けた取り込みが
  * 1 回あっただけで、まだ現役の局の予約が**まとめて取り消される** (実機で 44 件)。
  *
- * 見かけた局には毎回 `updated_at` を入れているので、**そこから見かけていない
- * 時間が測れる**。それが `SERVICE_FORGET_AFTER` を超えた局だけ片付ける。
- * エージェントが一時的に止まっただけなら、戻ってきた時点で数え直しになる。
+ * **一覧から外した時刻 (`updated_at`) から `SERVICE_FORGET_AFTER` を過ぎた局だけ片付ける。** 最後に見かけた時刻から数えると、
+ * エージェントや denpa が 30 分以上止まったあと、最初の一覧に入っていない局をその回で片付けてしまう。
  */
 function forgetMissing(at: number, seen: Set<number>): number {
   const stale = orm()

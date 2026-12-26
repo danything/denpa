@@ -79,6 +79,7 @@ const DAY_MINUTES = 24 * 60;
  * - **次の日にまたぐ** (月 23:00〜火 01:00) → 23:00〜01:01。denpa は日をまたぐ時間帯も**始まる日の暦の曜日**で
  *   見るので、そのままだと火曜の 0〜1 時が外れる。**次の日の曜日も足す** (月・火)。当たる番組は増える
  *   (月曜の 0〜1 時と火曜の 23 時台) ので、記録に残す。曜日が 7 日そろえば EDCB と同じになる
+ *   次の日の 1 分前まで (月 20:00〜火 19:59) は始まりと終わりが同じ値になるので、時刻では絞らない
  * - 2 日以上にわたるもの (日 0:00〜土 23:59 のような「期間で指定」) → 0:00 に始まり 23:59 に終わるなら、
  *   その曜日を全部の日として写す。途中から始まる・途中で終わるものは写せない
  *
@@ -88,8 +89,8 @@ const DAY_MINUTES = 24 * 60;
 export function parseDateList(dates: readonly EdcbDate[]): DateListResult {
   const windows = new SlotWindows();
   const add = windows.add.bind(windows);
-  const starts = new Set<number>();
-  let crossing = false;
+  // 日をまたぐ時間帯の始まる曜日
+  const crossing = new Set<number>();
   for (const date of dates) {
     const startDay = date.startDay % 7;
     const endDay = date.endDay % 7;
@@ -98,13 +99,14 @@ export function parseDateList(dates: readonly EdcbDate[]): DateListResult {
     const from = clock(date.startHour, date.startMinute);
     const until = clock(date.endHour, date.endMinute);
     const span = (endDay - startDay + 7) % 7;
-    starts.add(startDay);
     if (span === 0 && from <= until) {
       if (from === 0 && until === DAY_MINUTES - 1) add(null, null, [startDay]);
       else add(from, (until + 1) % DAY_MINUTES, [startDay]);
     } else if (span === 1 && until < from) {
-      crossing = true;
-      add(from, until + 1, [startDay, (startDay + 1) % 7]);
+      crossing.add(startDay);
+      const days = [startDay, (startDay + 1) % 7];
+      if (until + 1 === from) add(null, null, days);
+      else add(from, until + 1, days);
     } else if (from === 0 && until === DAY_MINUTES - 1 && span > 0) {
       add(
         null,
@@ -118,7 +120,7 @@ export function parseDateList(dates: readonly EdcbDate[]): DateListResult {
   const slot = windows.slot();
   if (slot === null)
     return { skip: "時刻の違う時間帯が 2 つ以上あるので取り込めません" };
-  return { slot, widened: crossing && starts.size < 7 };
+  return { slot, widened: crossing.size > 0 && crossing.size < 7 };
 }
 
 /** andKey の先頭の印を外す。印は `^!{999}` (無効)・`C!{999}` (大小を区別)・`D!{1MMMMNNNN}` (番組の長さ) の順に付く */

@@ -23,8 +23,8 @@
 
   let { data, form } = $props();
 
-  /** 保存先を移す処理が進んだ・止まった・繋がらなくなったら読み直す (`server/storage-move.ts`・`server/storage-watch.ts`) */
-  liveUpdates(["storage", "captions"]);
+  /** 保存先を移す処理、音声から作る字幕、速さの測定の様子が変わったら読み直す (`server/events.ts`) */
+  liveUpdates(["storage", "captions", "measure"]);
 
   /**
    * 押した結果。**その場で保存した結果はここに出さない**。変えた欄の近く (節の見出しの横。`SaveNote`) に出す

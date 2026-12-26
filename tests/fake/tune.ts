@@ -10,12 +10,9 @@
  * 受信できないチャンネルでは 1 で終わる。総当たりのスキャンは、この落ち方で
  * 「いない」を判断する。
  *
- * つまみ (延長・スクランブル) は `FAKE_CONTROL` の JSON から都度読む。
- * 選局は別プロセスなので、テストからは書き換えるしかない。
+ * つまみ (`Knobs`) は既定のまま。テストから切り替えるのは偽エージェント (`agent.ts`) だけ。
  */
-import { readFileSync } from "node:fs";
-
-import { broadcast, DEFAULT_KNOBS, type Knobs, on } from "./broadcast";
+import { broadcast, DEFAULT_KNOBS, on } from "./broadcast";
 
 const [type, channel] = process.argv.slice(2);
 if (type === undefined || channel === undefined) {
@@ -30,24 +27,10 @@ if (services.length === 0) {
   process.exit(1);
 }
 
-const CONTROL = process.env["FAKE_CONTROL"];
-
-function knobs(): Knobs {
-  if (CONTROL === undefined) return DEFAULT_KNOBS;
-  try {
-    return {
-      ...DEFAULT_KNOBS,
-      ...(JSON.parse(readFileSync(CONTROL, "utf8")) as Partial<Knobs>),
-    };
-  } catch {
-    // まだ誰も書いていない
-    return DEFAULT_KNOBS;
-  }
-}
-
 const out = Bun.stdout.writer({ highWaterMark: 1 << 20 });
 let closed = false;
 
+const knobs = () => DEFAULT_KNOBS;
 const stop = broadcast(services, knobs, (data) => {
   if (closed || data.length === 0) return;
   try {

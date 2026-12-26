@@ -109,7 +109,7 @@ export function rigKey(parts: RigParts): string {
 }
 
 /**
- * **デバイスの作り手とドライバの名前。** 測った結果を使うのは、これまで一致したエンコーダだけ (同じパスに挿し替えた別の GPU を測る前として扱う)。
+ * **デバイスの作り手とドライバの名前。** 測った結果を使うのは、この名前まで一致したエンコーダだけ (同じパスに挿し替えた別の GPU を測る前として扱う)。
  *
  * - `/dev/dri/renderD*` は sysfs の PCI の作り手と型番 (`vendor`・`device`) と、カーネルのドライバの名前 (`driver` のリンク先)
  * - NVIDIA の GPU (`/dev/nvidia*`) はドライバのバージョンの 1 行目 (`/proc/driver/nvidia/version`)

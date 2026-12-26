@@ -26,7 +26,7 @@ import { AHEAD } from "./fmp4";
 /** デコードを始めてよいか。先にデコードしたものがあるときだけ聞く */
 export type Gate = (state: GateState) => boolean;
 
-export interface GateState {
+interface GateState {
   /** いまの時刻 (ms) */
   wall: number;
   vsync: Vsync;
@@ -58,7 +58,7 @@ export const GATES = {
     mayDecode(vsync, wall, at, shown, frame, recent, decoded),
 } satisfies Record<string, Gate>;
 
-export interface SimOptions {
+interface SimOptions {
   /** 画面の切り替わり (回/秒) */
   rate: number;
   /** 1 枚をデコードする時間の目安 (ms) */

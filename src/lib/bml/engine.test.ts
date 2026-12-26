@@ -397,6 +397,23 @@ describe("setInterval", () => {
     expect(inside(bml).ureg[1]).toBe("3");
   });
 
+  test("ほかのハンドラが動いている間に刻みが来ていても、clearTimer のあとは動かさない", async () => {
+    const { bml } = open();
+    // sleep の間に tick の刻みが 1 つ積まれる。done は clearTimer のあとに積まれるので、tick が残っていれば先に動く
+    const script = `function start() {
+              var id = browser.setInterval("tick();", 5, 0);
+              browser.sleep(100);
+              browser.clearTimer(id);
+              browser.setInterval("done();", 5, 1);
+            }
+            function tick() { browser.Ureg[1] = "tick"; }
+            function done() { browser.Ureg[2] = "done"; }`;
+    feedAll(bml, carousel([startup("", script)]));
+    const { done } = await watch(() => inside(bml).ureg[2] === "done");
+    expect(done).toBe(true);
+    expect(inside(bml).ureg[1]).toBe("");
+  });
+
   test("読めない式は NaN を返して知らせる", async () => {
     const { bml, logs } = open();
     feedAll(
@@ -528,6 +545,51 @@ describe("移れない文書へ移ろうとしても閉じない", () => {
     const { done } = await watch(() => inside(bml).ureg[1] !== "");
     expect(done).toBe(true);
     expect(inside(bml).ureg[1]).toBe("/40/0001/next.bml");
+  });
+
+  test("1 ファイルだけのモジュール (名前が無い) の入口が読めない文書へ移ろうとしても、出直しを繰り返さない", async () => {
+    const { bml, logs } = open();
+    type Downloaded = Extract<ResponseMessage, { type: "moduleDownloaded" }>;
+    const [pmt, , entry] = carousel([
+      startup(
+        "",
+        `function start() {
+          browser.Ureg[1] += "s";
+          browser.launchDocument("/40/0001/none.bml", "cut");
+        }`,
+      ),
+    ]);
+    const [, , other] = carousel([["a.txt", "text/plain", "x"]]);
+    const unnamed = entry as Downloaded;
+    feedAll(bml, [
+      PROGRAM,
+      pmt!,
+      {
+        type: "moduleListUpdated",
+        componentId: 0x40,
+        modules: [
+          { id: 0, version: 1, size: 1 },
+          { id: 1, version: 1, size: 1 },
+        ],
+        dataEventId: 1,
+      },
+      { ...(other as Downloaded), moduleId: 1 },
+      {
+        ...unnamed,
+        files: unnamed.files.map((file) => ({
+          ...file,
+          contentLocation: null,
+        })),
+      },
+    ]);
+    const { done } = await watch(() =>
+      logs.some((line) => line.includes("文書が読めません")),
+    );
+    expect(done).toBe(true);
+    await watch(() => false, 100);
+    // 入口は 1 回だけ動き、入口のまま止まる
+    expect(inside(bml).ureg[1]).toBe("s");
+    expect(bml.path).toBe("/40/0000");
   });
 
   /**
@@ -1776,6 +1838,27 @@ describe("主音声の切り替え (setMainAudioStream)", () => {
     expect(host.setMainAudio("/70")).toBe(true);
     expect(host.setMainAudio("/10")).toBe(true);
     expect(chosen).toEqual([2, 1]);
+  });
+
+  test("データ放送を閉じたら (reset) ふだんの音声に戻す。別の局へ移るときは戻す指示を出さない", () => {
+    for (const leave of ["reset", "tune"] as const) {
+      const chosen: (number | null)[] = [];
+      const { bml } = open({
+        onMainAudio: (index) => chosen.push(index),
+        onTune: () => true,
+      });
+      const host = bml as unknown as {
+        setMainAudio(ref: string): boolean;
+        mainAudioRef(): string;
+        tune(ref: string): unknown;
+      };
+      feedAll(bml, [PROGRAM, pmt([0x10, 0x70, 0x71])]);
+      expect(host.setMainAudio("/71")).toBe(true);
+      if (leave === "reset") bml.reset();
+      else host.tune("arib://7fe7.7fe7.0428");
+      expect(chosen).toEqual(leave === "reset" ? [2, null] : [2]);
+      expect(host.mainAudioRef()).toBe("/10");
+    }
   });
 
   test("引数を読めないときは、読めないと記録に出す (PMT の音声に無いとは出さない)", () => {

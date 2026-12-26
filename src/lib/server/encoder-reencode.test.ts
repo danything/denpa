@@ -42,6 +42,7 @@ const { orm } = await import("./db");
 const { encodeJobs, recordings } = await import("./schema");
 const { enqueue, pump } = await import("./encoder");
 const { encodedPath } = await import("./library");
+const { sidecarPaths } = await import("./metadata");
 const { saveSettings } = await import("./settings");
 
 const now = Date.now();
@@ -139,6 +140,24 @@ test("出来上がったら同じ名前の前のものを置き換える", async
   // 作業ファイルは残らない
   expect(existsSync(`${av1}.${job.id}.av1.encoding`)).toBe(false);
   expect(existsSync(bml)).toBe(false);
+}, 60_000);
+
+test("もう一方の隣にサムネイルを複製できなくても、置いた動画を行に書いて終える", async () => {
+  seed();
+  saveSettings({ codecs: ["av1", "h264"], keepOriginal: true });
+  // 複製先の名前がフォルダなので、書き込みが例外になる
+  const blocked = sidecarPaths(h264).thumbnail;
+  mkdirSync(blocked, { recursive: true });
+  try {
+    const job = await reencode();
+    expect(job.error).toBeNull();
+    expect(job.state).toBe("done");
+    expect(existsSync(sidecarPaths(av1).thumbnail)).toBe(true);
+    expect(row().library_path).toBe(av1);
+    expect(row().alt_path).toBe(h264);
+  } finally {
+    rmSync(blocked, { recursive: true, force: true });
+  }
 }, 60_000);
 
 test("エンコードが失敗したら、前のものと行をそのまま残す", async () => {

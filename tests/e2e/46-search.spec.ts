@@ -107,6 +107,31 @@ test.describe("検索", () => {
     await expect(page.getByTestId("program-detail")).toBeHidden();
     await expect(picked.getByTestId("search-program-state")).toHaveCount(0);
 
+    // 予約の返事を待つ間に別の番組の詳細を開いたら、返事が来てもそちらは閉じない
+    await page.route(
+      (url) => url.search.startsWith("?/reserve"),
+      async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        await route.continue();
+      },
+    );
+    await picked.getByTestId("search-open").click();
+    await page.getByTestId("detail-reserve").click();
+    await page.getByTestId("detail-close").click();
+    await expect(page.getByTestId("program-detail")).toBeHidden();
+    await page
+      .locator(
+        `[data-testid="search-program"]:not([data-program-id="${programId}"])`,
+      )
+      .first()
+      .getByTestId("search-open")
+      .click();
+    await expect(page.getByTestId("program-detail")).toBeVisible();
+    await expect(picked.getByTestId("search-program-state")).toHaveText(
+      "予約済み",
+    );
+    await expect(page.getByTestId("program-detail")).toBeVisible();
+
     await cancelAllReservations(page);
   });
 

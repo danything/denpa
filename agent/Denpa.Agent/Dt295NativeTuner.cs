@@ -500,6 +500,9 @@ public sealed class Dt295NativeTuner : ITuneDevice
     /// <summary><see cref="LockWait"/>。テストだけが短くする</summary>
     internal TimeSpan LockTimeout { get; set; } = LockWait;
 
+    /// <summary><see cref="FirstTs"/>。テストだけが短くする</summary>
+    internal TimeSpan FirstTsTimeout { get; set; } = FirstTs;
+
     /// <summary><see cref="Dt295NativeStream.PostConfirmTeiDrop"/>。テストだけが変える</summary>
     internal TimeSpan TeiDropAfterConfirm { get; set; } = Dt295NativeStream.PostConfirmTeiDrop;
 
@@ -511,7 +514,7 @@ public sealed class Dt295NativeTuner : ITuneDevice
     private Dt295NativeStream? _stream;
     private bool _satellite;
 
-    /// <summary>最後に合わせて取り込みを始めたもの (どの機材で、どのチャンネルか)。選局が途中で失敗したら null。理由を残して終わったストリームのあとは、次の <see cref="Tune"/> で null にする。取り込みを始めたあとで受信の確認が通らなかったときも同じ</summary>
+    /// <summary>最後に合わせて取り込みを始めたもの (どの機材で、どのチャンネルか)。選局が途中で失敗したか、最初の TS が来なければ null。理由を残して終わったストリームのあとは、次の <see cref="Tune"/> で null にする。取り込みを始めたあとで受信の確認が通らなかったときも同じ</summary>
     private (Dt295NativeDevice Device, ChannelTable.Tuning Tuning, uint StreamId)? _last;
 
     /// <summary>同じチャンネルのまま受信が続いているかを確かめる時間の上限 (受かっていれば地上波は 1 周、衛星は数周で済む)</summary>
@@ -656,7 +659,7 @@ public sealed class Dt295NativeTuner : ITuneDevice
             }
             // TEI=1 を捨てている間は、受信の確認の期限まで待つ (確認が通るまで、全部のパケットに TEI=1 が付いていることがある)。
             // 期限の間際に B 階層がロックしても FirstTs は待つ (確認が通らなければ、期限で受信の確認のスレッドが止める)
-            var firstWait = deadline is { } end ? TimeSpan.FromMilliseconds(Math.Max(FirstTs.TotalMilliseconds, end - Environment.TickCount64)) : FirstTs;
+            var firstWait = deadline is { } end ? TimeSpan.FromMilliseconds(Math.Max(FirstTsTimeout.TotalMilliseconds, end - Environment.TickCount64)) : FirstTsTimeout;
             bool arrived;
             using (timeline.Step("最初の TS を待つ", "取り込みを始めてから、読み取り側が最初のパケットを詰めるまで")) arrived = _stream.WaitFirst(firstWait);
             if (!arrived)
@@ -664,6 +667,8 @@ public sealed class Dt295NativeTuner : ITuneDevice
                 // 受信の確認が通ったのに TS が来ないのは、電波ではなく取り込みが止まっている
                 var reason = _stream.Reason ?? (deadline is null || _stream.Confirmed.IsCompleted ? $"選局から {firstWait.TotalSeconds:0} 秒、TS が来ません" : ITuneDevice.SyncFailed);
                 Stop(release: false);
+                // 次に同じチャンネルを選局するとき、選局を省かずにやり直す
+                _last = null;
                 throw new IOException(reason);
             }
         }

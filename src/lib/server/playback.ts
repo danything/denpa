@@ -1039,7 +1039,7 @@ const IDLE_LIMIT = 5 * 60_000;
 const IDLE_CHECK = 30_000;
 
 /** ffmpeg を 1 回起こすぶん */
-export interface Attempt {
+interface Attempt {
   argv: string[];
   /** 標準入力へ流し込むもの (元の TS か、4K の局の録画を詰め替えた fMP4)。起こすたびに読み直す */
   input?: () => ReadableStream<Uint8Array>;

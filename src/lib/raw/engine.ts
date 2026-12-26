@@ -109,6 +109,7 @@ export class RawEngine {
   private shownCount = 0;
   /**
    * 描いたコマ数が最後に増えた時刻 (ms。`stats` は 1 秒ごと)。まだ描いていなければ 0。選局し直したら 0 に戻す。
+   * 再開したとき・裏から戻ったときも 0 に戻す (描いていなかった間を、映像だけ止まっていたと数えない)。
    * 画面が「音は進むのに映像だけ止まっている」を詰まりに数えるのに使う (`player/core.svelte.ts` の `stuckNow`)
    */
   frameAt = 0;
@@ -177,6 +178,7 @@ export class RawEngine {
     // 途中で失敗したら (呼ぶ側がエンコードしたものに戻す) 作ったものを残さない
     let context: AudioContext | null = null;
     let worker: Worker | null = null;
+    let outlet: Outlet | null = null;
     try {
       /*
        * **「再生する音」だと言うのはバックグラウンド再生をオンにしているときと、押して小窓を開いている間だけ**
@@ -186,7 +188,7 @@ export class RawEngine {
       this.context = context = audioContext("playback");
       this.seam = new Seam(context.sampleRate);
       this.gain = context.createGain();
-      this.outlet = new Outlet(
+      this.outlet = outlet = new Outlet(
         context,
         (audio) => this.canvas.after(audio),
         (paused) => {
@@ -225,6 +227,7 @@ export class RawEngine {
       );
     } catch (error) {
       worker?.terminate();
+      outlet?.destroy();
       void context?.close().catch(() => undefined);
       playbackSession(false, this);
       this.canvas.remove();
@@ -249,7 +252,9 @@ export class RawEngine {
 
   /** 見えているかを worker へ (`visible`)。見えていない間は映像をデコードしない (放送のままの MPEG-2 のとき) */
   private readonly onVisibility = (): void => {
-    this.send({ type: "visible", on: document.visibilityState === "visible" });
+    const on = document.visibilityState === "visible";
+    if (on) this.frameAt = 0;
+    this.send({ type: "visible", on });
   };
 
   /** どれだけ貯めるか (秒)。**決めるのはエンコードする経路と同じ `pacing.nextTarget`** (`player/clock-live.svelte.ts`) */
@@ -354,6 +359,7 @@ export class RawEngine {
 
   resume(): void {
     this.playout.resume();
+    this.frameAt = 0;
     this.send({ type: "resume" });
     if (!this.gone) this.outlet.hold(false);
   }
@@ -624,7 +630,6 @@ export class RawEngine {
     const position = this.playout.position(this.now());
     this.wall = wall;
     if (wall) this.stopAll();
-    if (position === null) return;
     for (const scheduled of this.playout.rebase(position, this.now()))
       this.play(scheduled);
   }

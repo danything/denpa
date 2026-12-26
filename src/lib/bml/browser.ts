@@ -429,16 +429,20 @@ export function defineBrowser(host: BrowserHost): HostObject {
     }
     return null;
   });
+  /** いまの局の今の番組か。`-1` は今の局と同じ値、こちらが分からない番号は比べない */
   const isCurrentEvent = (ref: string): boolean => {
     const p = host.program();
     const match =
-      /^arib:\/\/(?:[0-9a-f]+|-1)\.(?:[0-9a-f]+|-1)\.(?:[0-9a-f]+|-1)\.([0-9a-f]+)$/i.exec(
+      /^arib:\/\/([0-9a-f]+|-1)\.([0-9a-f]+|-1)\.([0-9a-f]+|-1)\.([0-9a-f]+)$/i.exec(
         ref,
       );
+    if (p === null || match === null) return false;
+    const here = [p.originalNetworkId, p.transportStreamId, p.serviceId];
     return (
-      p !== null &&
-      match !== null &&
-      Number.parseInt(match[1]!, 16) === p.eventId
+      here.every((id, i) => {
+        const text = match[i + 1]!;
+        return text === "-1" || id == null || Number.parseInt(text, 16) === id;
+      }) && Number.parseInt(match[4]!, 16) === p.eventId
     );
   };
   fn("epgGetEventStartTime", (args) => {
