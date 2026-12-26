@@ -49,7 +49,7 @@ denpa 本体は AGPL-3.0-or-later で、GPLv3 のものと一緒に配れます�
 
 ### 音声を文字にする子プロセス (denpa-asr)
 
-[asr/main.cpp](../asr/main.cpp) と下の 2 つを、[Dockerfile](../Dockerfile) の `asr` 段で 1 つの実行ファイル `/usr/local/bin/denpa-asr` にする。
+[asr/main.cpp](../asr/main.cpp) と下の 2 つを、[Dockerfile](../Dockerfile) の `asr` 段で 1 つの実行ファイル `/usr/local/bin/denpa-asr` に組む。
 静的にリンクするので、glibc (LGPL-2.1-or-later) と libstdc++・libgcc (GPL-3.0-or-later と GCC の例外) も入る。
 Haas-ASR と ggml のライセンスの文は `/usr/share/doc/haas-asr/`・`/usr/share/doc/ggml/` に置いている。モデルはイメージに入れていない。
 

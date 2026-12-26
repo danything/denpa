@@ -135,7 +135,10 @@ int main(int argc, char **argv) {
         if (a == "--check") return supported() ? 0 : 1;
         if (a == "-m" && i + 1 < argc) path = argv[++i];
         else if (a == "-t" && i + 1 < argc) threads = std::max(1, std::atoi(argv[++i]));
-        else path.clear(), i = argc;
+        else {
+            path.clear();
+            break;
+        }
     }
     if (path.empty()) {
         std::fputs("usage: denpa-asr -m model.gguf [-t threads] < audio.s16le\n       denpa-asr --check\n", stderr);

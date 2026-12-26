@@ -449,7 +449,8 @@ RUN mkdir -p /out/dri /out/lib /out/doc && \
 #
 # Haas-ASR の公式の C++ 実装 (Apache-2.0) と ggml (MIT) を、denpa の短い main と 1 つの実行ファイルにする。
 # モデルはイメージに入れない。Haas-ASR にはリリースもタグも無いので、コミットで固定する (Renovate は上げない)。
-# amd64 は AVX2 などを使うので、無い CPU では動かない。動くかは `denpa-asr --check` が答える。
+# amd64 は AVX2 などを使うので、無い CPU では動かない。動くかどうかは `denpa-asr --check` の終了コードで分かる
+# (命令が無ければ 1。main に入る前に不正な命令で止まれば 132)。
 # 命令は ggml と denpa-asr の両方に許す (GGML_* は ggml のソースにしか効かない)
 # ---------------------------------------------------------------------------
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS asr
@@ -474,7 +475,7 @@ RUN isa=() flags="" && \
     mkdir -p /out/bin && strip -o /out/bin/denpa-asr /tmp/build/denpa-asr && \
     install -D -m 644 /tmp/haas/LICENSE /out/doc/haas-asr/LICENSE && \
     install -D -m 644 /tmp/build/_deps/ggml-src/LICENSE /out/doc/ggml/LICENSE && \
-    { /out/bin/denpa-asr --check || [ $? = 1 ]; } && \
+    { /out/bin/denpa-asr --check || [[ $? =~ ^(1|132)$ ]]; } && \
     rm -rf /tmp/*
 
 # ---------------------------------------------------------------------------
