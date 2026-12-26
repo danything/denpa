@@ -49,6 +49,9 @@
     });
   });
 
+  /** 直しているルール (`?rule=`)。結果の画面で言葉を探し直しても付けたままにし、右の書く欄をそのルールのままにする */
+  const rule = $derived(live ? page.url.searchParams.get("rule") : null);
+
   const listId = $derived(`${testid}-list`);
   let groups = $state<SuggestGroup[]>([]);
   /** 候補を出しているときの言葉。結果の画面へのリンクと「当てはまるものはありません」に使う */
@@ -110,9 +113,7 @@
     if (live) {
       timer = setTimeout(() => {
         sent = q;
-        // 直しているルール (`?rule=`) は付けたまま。言葉を探し直しても、右の書く欄はそのルールのまま
         const next = new URLSearchParams(q === "" ? {} : { q });
-        const rule = page.url.searchParams.get("rule");
         if (rule !== null) next.set("rule", rule);
         void goto(
           next.size === 0 ? resolve("search") : resolve(`search?${next}`),
@@ -242,6 +243,9 @@
       data-search-field
       data-testid="{testid}-input"
     />
+    {#if rule !== null}
+      <input type="hidden" name="rule" value={rule} />
+    {/if}
     <kbd class="key" aria-hidden="true">/</kbd>
   </form>
 

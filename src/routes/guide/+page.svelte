@@ -677,7 +677,8 @@
   });
 
   /*
-   * 前日・翌日を先に取り寄せておく。`data-sveltekit-preload-data="hover"` は指を乗せてからなので、狙って押すと間に合わない。
+   * 翌日を先に取り寄せておく。`data-sveltekit-preload-data="hover"` は指を乗せてからなので、狙って押すと間に合わない。
+   * SvelteKit が持っておく先読みは 1 つだけで、前日も続けて取得すると片方が捨てられる
    *
    * **マスを描き終わってから** (`drawing` が false になってから) 取得する。表が届いた時点で取得していた頃は、BS で 1 件 1 MB 超の
    * 応答のパースが描画と取り合っていた。描き終わった直後もレイアウトが走っているので、少し置いて (`PREFETCH_DELAY`)
@@ -687,23 +688,21 @@
   const PREFETCH_DELAY = 1000;
   let prefetchedFor = "";
   $effect(() => {
-    const soon = prevHref;
-    const later = nextHref;
+    const next = nextHref;
     if (!showCells || drawing) return;
     const key = `${data.type}:${data.start}`;
     if (prefetchedFor === key) return;
-    const fetchBoth = () => {
+    const prefetch = () => {
       prefetchedFor = key;
-      void preloadData(soon);
-      void preloadData(later);
+      void preloadData(next);
     };
     if (typeof requestIdleCallback !== "function") {
-      const timer = setTimeout(fetchBoth, PREFETCH_DELAY);
+      const timer = setTimeout(prefetch, PREFETCH_DELAY);
       return () => clearTimeout(timer);
     }
     let handle = 0;
     const timer = setTimeout(() => {
-      handle = requestIdleCallback(fetchBoth, { timeout: 3000 });
+      handle = requestIdleCallback(prefetch, { timeout: 3000 });
     }, PREFETCH_DELAY);
     return () => {
       clearTimeout(timer);

@@ -8,6 +8,7 @@ import type { SpeechToken } from "#lib/speech-lines.js";
 import { config } from "./config";
 import { ASR_MEMORY, memoryHalf } from "./encode-memory";
 import { removeIfExists } from "./fsx";
+import { PIPE_SHIFT } from "./late-audio";
 import { usableCores } from "./measure-store";
 import { chunks, lines, lowerPriority, pump, run } from "./stream";
 
@@ -119,6 +120,8 @@ const FILL = [
   "-v",
   "error",
   "-copyts",
+  "-itsoffset",
+  String(-PIPE_SHIFT),
   "-f",
   "matroska",
   "-i",
@@ -175,11 +178,11 @@ export async function transcribe(
       tokens.push(...(JSON.parse(line) as { tokens: SpeechToken[] }).tokens);
     }
     await Promise.all(pumps);
-    // 手前から見る。1 つ目が失敗すると、後ろの 2 つも空の入力で失敗するため
+    // denpa-asr が先に落ちると、手前の ffmpeg も書き込めずに失敗する。空の入力では失敗しないので、先に見る
     for (const [name, { proc, log }] of [
+      ["denpa-asr", asr],
       ["ffmpeg", decode],
       ["ffmpeg", fill],
-      ["denpa-asr", asr],
     ] as const) {
       const code = await proc.exited;
       if (code === 0) continue;

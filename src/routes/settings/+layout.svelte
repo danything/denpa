@@ -24,9 +24,19 @@
 
   /** いま開いているグループ (`/settings/reception` なら `reception`)。`/settings` そのものなら null */
   const current = $derived(page.route.id?.split("/")[2] ?? null);
-  const group = $derived(
-    SETTINGS_GROUPS.find((g) => g.slug === current) ?? null,
+  /** 一覧に出すグループと節。この機械で出さない節 (`+layout.server.ts`) は、押しても行き先が無いので外す */
+  const groups = $derived(
+    SETTINGS_GROUPS.map((g) => {
+      const all: readonly { slug: string; label: string }[] = g.sections;
+      return {
+        ...g,
+        sections: all.filter(
+          (s) => s.slug !== "captions" || data.captionsSection,
+        ),
+      };
+    }),
   );
+  const group = $derived(groups.find((g) => g.slug === current) ?? null);
 
   /** 見えている節 (左の一覧と、狭い画面の節へ飛ぶ行で印を付ける) */
   let active = $state<string | null>(null);
@@ -186,7 +196,7 @@
     data-testid="settings-nav"
   >
     <ul class="groups">
-      {#each SETTINGS_GROUPS as g (g.slug)}
+      {#each groups as g (g.slug)}
         {const here = $derived(current === g.slug)}
         {const href = $derived(resolve(`settings/${g.slug}`))}
         <li>

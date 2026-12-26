@@ -362,7 +362,8 @@ function busyRecordings(): number {
  * トークンを開く鍵は DB の隣のファイルで写しに入らないうえ、移した先では連携し直す)・番組ランキングへの参加 (`ranking_link`・`ranking_sent`・`ranking_watched`。
  * 前の機械が動き続けると、同じトークンで 2 台が送り合って票を取り消し合う。移した先ではオンにし直す。参加していたら決めた印 (設定の `rankingDecided`) も消し、移した先の検索に参加の案内を出す。観た控えは移した先では送らず、前の機械が送る)・実況のコメントの中継のトークン (`jikkyo_link`。2 台が同じトークンと書いた人の ID を使わないように。移した先で取り直す)・
  * つないだエージェント (`agents`。組んだ相手は `tls/denpa.key` に結び付いていて、移した先では組み直す) と、エージェントごとのチャンネルの写し (`agent_channels`)・
- * 受信の記録 (`channel_reception`)・機材の異常 (`agent_faults`。どちらも移した先ではエージェントの行の ID が変わる) を消し、`secure_delete` と
+ * 受信の記録 (`channel_reception`)・機材の異常 (`agent_faults`。どちらも移した先ではエージェントの行の ID が変わる)・
+ * 音声から字幕を作るのが間に合わなかった印 (設定の `autoCaptionsTooSlow`。前の機械の速さなので、移した先で測り直す) を消し、`secure_delete` と
  * `VACUUM` で消した行の中身もファイルに残さない。
  *
  * **別のスレッド (Worker) で回す。** 数百 MB の DB だと数秒かかり、その間このスレッドが止まると
@@ -391,6 +392,8 @@ copy.exec("DELETE FROM ranking_link");
 copy.exec("DELETE FROM ranking_sent");
 copy.exec("DELETE FROM ranking_watched");
 copy.exec("DELETE FROM jikkyo_link");
+// 音声から字幕を作るのが間に合わなかった印 (generated-captions.ts の TOO_SLOW)。前の機械で測った結果なので、移した先で測り直す
+copy.exec("DELETE FROM settings WHERE key = 'autoCaptionsTooSlow'");
 copy.exec("DELETE FROM agents");
 copy.exec("DELETE FROM agent_channels");
 copy.exec("DELETE FROM channel_reception");

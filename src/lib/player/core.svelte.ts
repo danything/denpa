@@ -1682,6 +1682,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
       return;
     }
     if (tuned === null) return;
+    // 裏で用意している段は、前の字幕でリクエストしてある
+    dropSpare();
     // 一覧は同じ局のものなので残す (`forget`)
     forget(true);
     captionTrack = index;
@@ -1993,6 +1995,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (next !== "auto") asked = 0;
     if (element === null) return;
     if (tuned !== null) remember(tuned, choice);
+    // 裏で用意している段は、選ぶ前に決めたもの。リクエストし直さないときに残すと、あとで入れ替わる
+    dropSpare();
     reselect(before);
   }
 
@@ -3547,11 +3551,20 @@ export function playbackCore(options: PlaybackCoreOptions) {
    */
   function tickSpare(made: Staging): void {
     if (staging !== made) return;
+    /*
+     * 用意している間に止めた・戻した。リクエストし直すと、止めた所を離れて放送の今から再生してしまう。
+     * 用意をやめていまの段のまま続け、足りなければまた決める
+     */
+    if (paused || chasing) {
+      dropSpare();
+      asked = served;
+      upAsk = null;
+      adapter.refused(Date.now());
+      return;
+    }
     const front = element;
     if (
       front === null ||
-      paused ||
-      chasing ||
       document.visibilityState === "hidden" ||
       inPictureInPicture() ||
       Date.now() - made.since > LIVE_HANDOFF_GIVE_UP

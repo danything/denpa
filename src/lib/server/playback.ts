@@ -103,7 +103,7 @@ import { CPU } from "./encode-room";
 import { aribServiceId, programSpan } from "./encoder";
 import { keepNewest } from "./expiring";
 import { lacksExtradata, type LiveHw, nvencBusy } from "./hwenc";
-import { scanAudioEs, usableAudio } from "./late-audio";
+import { PIPE_SHIFT, scanAudioEs, usableAudio } from "./late-audio";
 import {
   type EncodedColumns,
   encodedFile,
@@ -2092,6 +2092,7 @@ export async function captionArgs(recording: Recording): Promise<{
  * エンコード済みがあればその 1 本目の音声、無ければ引き継いだ `.mp4` か元の TS。元の TS は、エンコードと同じ探り方と選び方で、
  * 先頭の探りに中身のある 1 本目を選び (`late-audio.usableAudio`)、時刻を TS の先頭からの秒に揃える。
  * ずらすのは入力の時刻 (`-itsoffset`)。出力でずらすと、放送の時刻のままの先頭の遅れが長い無音になる。
+ * どちらも、受ける側 (`asr.ts`) が引く `PIPE_SHIFT` を足しておく (音声は映像より先に多重化され、先頭が負になる)。
  *
  * ファイルが置き場に無ければ `absent`、中身のある音声が 1 本も無ければ `silent`
  */
@@ -2123,6 +2124,8 @@ export async function speechInput(
         "-v",
         "error",
         "-copyts",
+        "-itsoffset",
+        String(PIPE_SHIFT),
         ...recordingInput(file),
         "-map",
         "0:a:0",
@@ -2149,7 +2152,7 @@ export async function speechInput(
       "error",
       "-copyts",
       "-itsoffset",
-      (-presented(ts.head)).toFixed(6),
+      (PIPE_SHIFT - presented(ts.head)).toFixed(6),
       ...tsProbe(lead),
       ...recordingInput(ts.path),
       "-map",

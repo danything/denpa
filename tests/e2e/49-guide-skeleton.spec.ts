@@ -12,7 +12,7 @@ import { expect, goto, stopGuideClock, syncEpg, test } from "./helpers";
 test.use({ serviceWorkers: "block" });
 
 /*
- * **終わったら、走りかけの `page.route` を待たずに外す。** 番組表はマスを描き終えて 1 秒ほど後に前日・翌日を
+ * **終わったら、走りかけの `page.route` を待たずに外す。** 番組表はマスを描き終えて 1 秒ほど後に翌日を
  * 先読みする (`guide/+page.svelte` の `PREFETCH_DELAY`) ので、見終えた後にも `/api/guide` が来る。その取得を
  * `route.fetch()` している途中でページが閉じると、届いた応答を読む前に捨てられ (`Response has been disposed`)、
  * 通っていたテストが CI で時々落ちていた。先読みはこのテストの見るものではない
@@ -257,7 +257,7 @@ test("日を変えると、押してすぐマスが骨組みになり、局名�
   await expect(page.getByTestId("guide-grid")).not.toHaveAttribute(
     "data-drawing",
   );
-  // 前日・翌日の先読み (描き終えて少し置いてから) より先に、また止める
+  // 翌日の先読み (描き終えて少し置いてから) より先に、また止める
   sheets.rearm();
   const shown = await layout(page);
 

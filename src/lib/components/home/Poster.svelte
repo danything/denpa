@@ -27,10 +27,13 @@
   let { id }: { id: number } = $props();
 </script>
 
-<img
-  src={resolve(`api/recordings/${id}/poster`)}
-  alt=""
-  loading="lazy"
-  class="poster-img"
-  {@attach poster}
-/>
+<!-- 録画が替わったら作り直す。読めずに隠した `<img>` を使い回すと、次の録画のポスターも隠れたままになる -->
+{#key id}
+  <img
+    src={resolve(`api/recordings/${id}/poster`)}
+    alt=""
+    loading="lazy"
+    class="poster-img"
+    {@attach poster}
+  />
+{/key}

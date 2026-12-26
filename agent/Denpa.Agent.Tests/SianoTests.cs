@@ -537,7 +537,9 @@ public class SianoTests
         using var device = SianoFake.Started(usb, timings: SianoFake.Silent);
         // 前の要求の遅れた応答 (777) が先に届いている。次の選局は、自分の応答が届かなければ時間切れになる
         usb.Deliver(SianoMessage.TuneDone);
-        await Task.Delay(50, TestContext.CancellationToken);
+        // 届いた順に読むので、あとに送った TS が数えられれば、前の応答も読み終えている
+        usb.Deliver(SianoMessage.Ts, SianoFake.Packets(1));
+        await WaitFor(() => device.DroppedTs > 0);
         usb.Mute.Add(SianoMessage.Tune);
         var error = Assert.Throws<SianoSilentException>(() => device.Tune(473_142_857));
         Assert.Contains("選局", error.Message);
@@ -766,6 +768,18 @@ public class SianoTests
         var error = await Assert.ThrowsAsync<IOException>(async () => await tuning);
         Assert.Contains("抜かれました", error!.Message);
         await WaitFor(() => device.Faulted && reason is not null);
+        Assert.AreEqual("usb 1-2 が抜かれました。挿し直してください", reason);
+    }
+
+    [TestMethod]
+    public async Task 渡す先を決める前に読み出しが失敗していれば_決めたときに理由を渡す()
+    {
+        var usb = new FakeSianoUsb { Mode = 6 };
+        using var device = SianoFake.Started(usb);
+        usb.Unplug();
+        await WaitFor(() => device.Faulted);
+        string? reason = null;
+        device.Attach(_ => { }, why => reason = why);
         Assert.AreEqual("usb 1-2 が抜かれました。挿し直してください", reason);
     }
 

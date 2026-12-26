@@ -26,6 +26,7 @@ import {
   switchPoint,
   transcodes,
   typeOfCodec,
+  withAudio,
 } from "./playback";
 
 /** 切れたときのリクエストし直し (`StreamRetry`)。待つ時間は偽のタイマーで飛ばす */
@@ -571,6 +572,30 @@ describe("音声を選ぶために流すほうへ移る (streamForAudio)", () =>
 
   test("MSE が何も受け取れなければ null", () => {
     expect(streamForAudio(av1Only, browser([], []), "av1")).toBeNull();
+  });
+});
+
+describe("選んでいる音声のままファイルへ戻す (withAudio)", () => {
+  const file = { way: "file", codec: "av1", source: "encoded" } as const;
+
+  test("1 本目ならファイルのまま、ほかなら同じコーデックの詰め替え", () => {
+    expect(withAudio(av1Only, chrome, file, 0)).toEqual(file);
+    expect(withAudio(av1Only, chrome, file, 1)).toEqual({
+      way: "stream",
+      codec: "av1",
+      type: AV1_MP4,
+    });
+  });
+
+  test("詰め替えを受け取れなければ、変換はさせずにファイルのまま", () => {
+    const h264 = browser([], [H264_LIVE]);
+    expect(withAudio(av1Only, h264, file, 1)).toEqual(file);
+    expect(withAudio(av1Only, browser([], []), file, 1)).toEqual(file);
+  });
+
+  test("流しているものは選んだ 1 本を流すので替えない", () => {
+    const stream = streamForAudio(av1Only, chrome, "av1")!;
+    expect(withAudio(av1Only, chrome, stream, 1)).toBe(stream);
   });
 });
 

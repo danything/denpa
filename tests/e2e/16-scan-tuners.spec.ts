@@ -104,6 +104,16 @@ test.describe("チューナーの設定", () => {
     );
     await expect(name).toHaveValue(before);
 
+    // 何も変えずに Enter を押しても送らない (「自動検出に戻す」が押されて、手で決めた定義が消えていた)
+    const sent: string[] = [];
+    page.on("request", (r) => {
+      const { search } = new URL(r.url());
+      if (r.method() === "POST" && search.startsWith("?/")) sent.push(search);
+    });
+    await name.press("Enter");
+    await page.waitForTimeout(300);
+    expect(sent).toEqual([]);
+
     // 消すのは「⋯」の中の「削除」。ほかの削除と同じく 2 回押しで確かめる
     await detail.getByTestId("tuner-delete").click();
     await detail.getByTestId("tuner-delete-confirm").click();

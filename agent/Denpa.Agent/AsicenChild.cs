@@ -338,12 +338,16 @@ public sealed class AsicenChild
         }
         AsicenChannel? channel;
         lock (_gate) _channels.TryGetValue(id, out channel);
+        if (kind == 'T')
+        {
+            var code = BinaryPrimitives.ReadInt32LittleEndian(body);
+            // 待つのをやめたあとで選局できたと届いたら、使う側がいないので止めて受信機を返させる
+            if (channel?.Tuned(code) is not true && code == 0) Send($"stop {id}");
+            return;
+        }
         if (channel is null) return;
         switch (kind)
         {
-            case 'T':
-                channel.Tuned(BinaryPrimitives.ReadInt32LittleEndian(body));
-                break;
             case 'D':
                 channel.Push(body);
                 break;
@@ -491,10 +495,14 @@ public sealed class AsicenChannel(AsicenChild child, int id)
 
     public int Id { get; } = id;
 
-    internal void Tuned(int code) => _tuned.TrySetResult(code);
+    /// <summary>選局の結果を渡す。もう待つのをやめていれば false</summary>
+    internal bool Tuned(int code) => _tuned.TrySetResult(code);
 
-    internal int WaitTuned(TimeSpan limit) =>
-        _tuned.Task.Wait(limit) ? _tuned.Task.Result : AsicenChild.Timeout;
+    internal int WaitTuned(TimeSpan limit)
+    {
+        if (!_tuned.Task.Wait(limit)) _tuned.TrySetResult(AsicenChild.Timeout);
+        return _tuned.Task.Result;
+    }
 
     internal void WaitStopped() => _stopped.Wait(TimeSpan.FromSeconds(5));
 

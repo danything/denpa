@@ -291,6 +291,10 @@
   let counting = $state(true);
   /** スマホの形で書く欄を下から出しているか */
   let sheetOpen = $state(false);
+  // 書く欄ごと消えたら閉じておく。残すと、次に探したとき押していないのに開く
+  $effect(() => {
+    if (!drafting) sheetOpen = false;
+  });
   /** 「録るか」を問い合わせる番組。結果の一覧に出しうる行 (「もっと見る」で広げるぶんまで) */
   const programIds = $derived(data.programs.rows.map((row) => row.id));
   /** 一覧の行のうち、いまの条件で録るもの */

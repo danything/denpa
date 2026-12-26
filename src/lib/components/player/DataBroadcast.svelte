@@ -601,13 +601,12 @@
         return;
       }
       media.style.opacity = "";
-      if (running !== null) {
-        /*
-         * **アプリの上に出す。** テレビは映像を放送の object の場所に描く。アプリは枠の周りを塗る
-         * (NHK は枠を黒、画面を灰色) ので、下に敷いたままだと隠れる。操作バーの影よりは下 (`--dp-z-stage-window`)
-         */
-        media.style.zIndex = "var(--dp-z-stage-window)";
-      }
+      /*
+       * **アプリの上に出す。** テレビは映像を放送の object の場所に描く。アプリは枠の周りを塗る
+       * (NHK は枠を黒、画面を灰色) ので、下に敷いたままだと隠れる。操作バーの影よりは下 (`--dp-z-stage-window`)。
+       * アプリを閉じたら戻す (残すと、データ放送が映像に重ねる字と図が隠れる)
+       */
+      media.style.zIndex = running === null ? "" : "var(--dp-z-stage-window)";
       media.style.inset = "auto";
       media.style.left = share(where.left);
       media.style.top = share(where.top);

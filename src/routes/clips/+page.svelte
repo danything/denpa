@@ -199,11 +199,10 @@
     if (viewing === null) return;
     const index = clips.findIndex((clip) => clip.id === viewing?.id);
     const to = clips[index + by];
-    if (to !== undefined) viewing = to;
-  }
-  function onviewerkey(event: KeyboardEvent): void {
-    if (event.key === "ArrowLeft") step(-1);
-    else if (event.key === "ArrowRight") step(1);
+    if (to === undefined) return;
+    viewing = to;
+    // 「削除を確定」は押した 1 枚のもの。戻ってきたときに、1 回押すだけで消えないように
+    deleting.fire();
   }
   /** 「この場面から観る」の行き先。録画が無い (ライブで録っていなかった・消した)・番組を引けなかったものは無し */
   function sceneHref(clip: Clip): string | null {
@@ -334,8 +333,8 @@
     deleting.fire();
     const res = await fetch(`${resolve("api/clips")}?ids=${ids.join(",")}`, {
       method: "DELETE",
-    });
-    if (!res.ok) {
+    }).catch(() => null);
+    if (res?.ok !== true) {
       notice = {
         key: `clip-delete-${Date.now()}`,
         kind: "error",
@@ -401,9 +400,17 @@
     if (selecting) pick(clip, event);
     else open(clip);
   }
-  /** Esc で選ぶ形を抜ける (1 枚を開いている間はダイアログが閉じるほう) */
+  /**
+   * 1 枚を開いている間は ← → で前後へ (Esc はダイアログが閉じる)。選ぶ形の間は Esc で抜ける。
+   * ダイアログではなくウィンドウで受ける (「削除」は押すと「削除を確定」に入れ替わり、焦点がダイアログの外に落ちる)
+   */
   function onkey(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || !selecting || dialog?.open === true) return;
+    if (dialog?.open === true) {
+      if (event.key === "ArrowLeft") step(-1);
+      else if (event.key === "ArrowRight") step(1);
+      return;
+    }
+    if (event.key !== "Escape" || !selecting) return;
     event.preventDefault();
     endSelecting();
   }
@@ -764,7 +771,6 @@
     // `viewing` は空にしない。閉じて引っ込む間 (`.viewer:not([open]) .v-stage`) も中身を残し、次に開くときに替える
     deleting.fire();
   }}
-  onkeydown={onviewerkey}
   onclick={(event) => {
     // 箱の外 (幕) を押したら閉じる。箱の中の押しは箱の要素に当たるので、ここに来るのは幕だけ
     if (event.target === dialog) close();

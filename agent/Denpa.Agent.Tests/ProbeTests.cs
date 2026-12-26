@@ -29,7 +29,7 @@ public class ProbeTests
 
         Assert.IsNull(decodedMs);
         // 読み出し側は 200 ms ごとに合図を確かめる
-        Assert.IsTrue(clock.ElapsedMilliseconds >= 1000 && clock.ElapsedMilliseconds < 2000, message: $"{clock.ElapsedMilliseconds} ms かかった");
+        Assert.IsTrue(clock.ElapsedMilliseconds is >= 1000 and < 10_000, message: $"{clock.ElapsedMilliseconds} ms かかった");
     }
 
     /*

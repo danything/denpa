@@ -68,7 +68,6 @@ export function screenAwake(): Awake {
         .finally(() => (asking = false));
     };
 
-    // 操作の直後と見なされる出来事 (`GESTURES`。押し始めは Safari では数えないことがあるので、押し終わりで見る)
     grab();
     document.addEventListener("visibilitychange", grab);
     for (const type of GESTURES)

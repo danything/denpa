@@ -23,8 +23,10 @@ export function hold(onHold: () => void): Attachment<HTMLElement> {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let startX = 0;
     let startY = 0;
-    /** タッチの長押しを済ませた時刻。直後の click と contextmenu を捨てる */
+    /** タッチの長押しを済ませた時刻 (離したら離した時刻)。直後の click と contextmenu を捨てる */
     let heldAt = 0;
+    /** いま押している指で、長押しを済ませたか */
+    let held = false;
     const SLOP = 10;
     const QUIET = 800;
 
@@ -38,10 +40,12 @@ export function hold(onHold: () => void): Attachment<HTMLElement> {
     const down = (event: PointerEvent) => {
       if (event.pointerType === "mouse") return;
       cancel();
+      held = false;
       startX = event.clientX;
       startY = event.clientY;
       timer = setTimeout(() => {
         timer = null;
+        held = true;
         heldAt = Date.now();
         onHold();
       }, HOLD_MS);
@@ -53,6 +57,12 @@ export function hold(onHold: () => void): Attachment<HTMLElement> {
         Math.abs(event.clientY - startY) > SLOP
       )
         cancel();
+    };
+    // 長押しのあとも押し続けると、click は離したときに来る。捨てる間は離した時刻から数え直す
+    const up = () => {
+      cancel();
+      if (held) heldAt = Date.now();
+      held = false;
     };
     const recent = () => Date.now() - heldAt < QUIET;
     const click = (event: MouseEvent) => {
@@ -68,6 +78,7 @@ export function hold(onHold: () => void): Attachment<HTMLElement> {
       if (recent()) return;
       if (timer !== null) {
         cancel();
+        held = true;
         heldAt = Date.now();
       }
       onHold();
@@ -82,7 +93,7 @@ export function hold(onHold: () => void): Attachment<HTMLElement> {
 
     node.addEventListener("pointerdown", down);
     node.addEventListener("pointermove", move);
-    node.addEventListener("pointerup", cancel);
+    node.addEventListener("pointerup", up);
     node.addEventListener("pointercancel", cancel);
     node.addEventListener("pointerleave", cancel);
     node.addEventListener("click", click, true);
@@ -92,7 +103,7 @@ export function hold(onHold: () => void): Attachment<HTMLElement> {
       cancel();
       node.removeEventListener("pointerdown", down);
       node.removeEventListener("pointermove", move);
-      node.removeEventListener("pointerup", cancel);
+      node.removeEventListener("pointerup", up);
       node.removeEventListener("pointercancel", cancel);
       node.removeEventListener("pointerleave", cancel);
       node.removeEventListener("click", click, true);

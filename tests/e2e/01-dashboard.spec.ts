@@ -187,6 +187,23 @@ test.describe("ホームと画面遷移", () => {
     ).toHaveAttribute("aria-current", "page");
   });
 
+  test("設定の一覧の節は、画面の節と同じ並び", async ({ page }) => {
+    for (const group of ["recording", "reception", "integrations", "general"]) {
+      await goto(page, `/settings/${group}`);
+      const listed = await page
+        .getByTestId("settings-nav")
+        .locator(`a[href*="settings/${group}#"]`)
+        .evaluateAll((links) =>
+          links.map((link) => (link as HTMLAnchorElement).hash.slice(1)),
+        );
+      const shown = await page
+        .locator("[data-part]")
+        .evaluateAll((parts) => parts.map((part) => part.id));
+      expect(listed.length, group).toBeGreaterThan(0);
+      expect(listed, group).toEqual(shown);
+    }
+  });
+
   test("地上波の局があれば、局が無いときの案内は出さない", async ({
     page,
     request,
@@ -838,7 +855,7 @@ test.describe("ホームと画面遷移", () => {
 
       let loads = 0;
       await page.route("**/guide/__data.json*", async (route) => {
-        // 前日・翌日の先読みは数に入れない (`type` が付く)。数えたいのは
+        // 翌日の先読みは数に入れない (`type` が付く)。数えたいのは
         // 「いま出している番組表そのもの」の読み込み
         if (!route.request().url().includes("type=")) loads++;
         // 1 回目だけ遅らせて、通知が遷移に重なる窓を作る

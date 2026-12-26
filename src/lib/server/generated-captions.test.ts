@@ -277,7 +277,8 @@ describe("子プロセス", () => {
       'case "$*" in *pipe:0*) cat;; *) echo "Stream map matches no streams." >&2; exit 1;; esac',
     );
     expect(await transcribe(["-i", "x"], signal())).toEqual({ kind: "silent" });
-    config.ffmpeg = script("ffmpeg", "cat > /dev/null; exit 0");
+    // denpa-asr が先に落ちると ffmpeg も書き込めずに失敗する。理由は denpa-asr のものを出す
+    config.ffmpeg = script("ffmpeg", "head -c 1000000 /dev/zero || exit 1");
     config.asr = script("asr", "echo 壊れたモデル >&2; exit 1");
     expect(await transcribe(["-i", "x"], signal())).toMatchObject({
       kind: "failed",

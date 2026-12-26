@@ -316,12 +316,14 @@
     };
   /**
    * 直しているルールを消したら、`?rule=` を外して出直す。残すと、無くなったルールの画面が
-   * 新しいルールの欄に見える。戻る先の履歴にも残さない。「削除しました」は移ったあとに当てる
+   * 新しいルールの欄に見える。戻る先の履歴にも残さない。「削除しました」は移ったあとに当てる。
+   * スマホの形では書く欄も閉じる (開いたままだと、消したルールの代わりに新しいルールの欄が結果を隠す)
    */
   const leaveDeleted: SubmitFunction =
     () =>
     async ({ result, update }) => {
       if (result.type !== "success") return update();
+      open = false;
       const url = new URL(page.url.href);
       url.searchParams.delete("rule");
       await goto(url, { replace: true });

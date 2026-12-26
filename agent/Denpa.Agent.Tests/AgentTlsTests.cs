@@ -76,6 +76,36 @@ public class AgentTlsTests
     }
 
     [TestMethod]
+    public void 組んだ相手をファイルに書けなければ_足しも消しもしない()
+    {
+        var file = Path.Combine(Fresh(), "clients");
+        var clients = new PairedClients(file);
+        clients.Add(D);
+        // 書きかけの名前にディレクトリを置き、書けなくする
+        Directory.CreateDirectory($"{file}.writing");
+        void Fails(Action change)
+        {
+            try
+            {
+                change();
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return;
+            }
+            Assert.Fail("書けないのに成功した");
+        }
+        Fails(() => clients.Add(A));
+        Assert.IsFalse(clients.Contains(A));
+        Fails(() => clients.Remove(D));
+        Assert.IsTrue(clients.Contains(D));
+
+        Directory.Delete($"{file}.writing");
+        Assert.IsTrue(clients.Add(A));
+        Assert.AreEqual(2, new PairedClients(file).Count);
+    }
+
+    [TestMethod]
     public void 鍵と証明書は一度作ったら作り直さない()
     {
         var dir = Fresh();

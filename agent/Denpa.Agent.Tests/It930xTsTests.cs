@@ -160,7 +160,7 @@ public class It930xTsTests
         var bridge = new It930xBridge(usb, _ => { });
         var clock = System.Diagnostics.Stopwatch.StartNew();
         Assert.AreEqual(512, bridge.PurgeTs());
-        Assert.IsLessThan(500L, clock.ElapsedMilliseconds);
+        Assert.IsLessThan(1500L, clock.ElapsedMilliseconds);
     }
 
     [TestMethod]

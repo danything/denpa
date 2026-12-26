@@ -106,6 +106,7 @@ import {
   StreamRetry,
   type StreamState,
   transcodes,
+  withAudio,
 } from "#lib/ts/playback.js";
 import {
   ADAPT_TICK,
@@ -263,7 +264,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   let suspendAt = Number.NEGATIVE_INFINITY;
   /** 段の断り書き (`player/notes.svelte.ts`)。`ADAPT_NOTE` で引っ込める */
   const adaptText = new Note();
-  /** 段を替えるために作り直したとき、作り直す前に再生していたか。尺が分かったら続ける (`resume`) */
+  /** 作り直したあと、尺が分かったら再生するか (`resume`)。止めている間の作り直しでは、止めたままにする */
   let keepPlaying = false;
 
   /*
@@ -380,7 +381,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     step: Step;
     zero: Picked | null;
   } {
-    const plain = { picked: fresh, step: 0 as Step, zero: null };
+    const plain = {
+      picked: fresh === null ? null : heardAs(fresh),
+      step: 0 as Step,
+      zero: null,
+    };
     if (fresh === null || info === null || !capped()) return plain;
     if (fresh.way === "stream")
       return { picked: fresh, step: LOWEST_RUNG, zero: { ...fresh } };
@@ -391,6 +396,11 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     );
     if (stream === null) return plain;
     return { picked: stream, step: LOWEST_RUNG, zero: fresh };
+  }
+
+  /** 選んでいる音声のまま段 0 で観る先 (`ts/playback.ts` の `withAudio`) */
+  function heardAs(plan: Picked): Picked {
+    return info === null ? plan : withAudio(info, ability(), plan, audioIndex);
   }
 
   /** `startPlan` で決めたものを観る */
@@ -808,6 +818,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   }
 
   onMount(() => {
+    let left = false;
     localLookup = loadOffline(rec.id).catch(() => null);
     const asked = stored(CODEC_KEY);
     // メニューに並べない H.264・H.265 (`WATCH_HIDDEN_CODECS`) を前に選んでいた端末は、自動として扱う
@@ -853,6 +864,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
               localCopy?.video !== undefined
             ? { way: "file", codec: "av1", source: "encoded" }
             : null;
+      // 調べている間に画面を離れた。ここで Blob の URL を作っても、もう解放する所が無い
+      if (left) return;
       /*
        * 端末のコピーはエンコード済みの主。そのまま読むときだけ使う (選んだコーデックがあれば選んだほう)。
        * 観方をサーバから受け取れなかった (オフライン) ときは、コーデックを選んでいても端末のコピーしか読めない
@@ -879,6 +892,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       localChecked = true;
     })();
     return () => {
+      left = true;
       if (localSrc !== null) URL.revokeObjectURL(localSrc);
       remux?.destroy();
       canvas?.destroy();
@@ -1016,7 +1030,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     keepPlaying = keepPlaying || (video !== null && !video.paused);
     // 作り直したプレイヤーが映すまで、最後のコマで覆っておく (黒い一瞬を出さない)
     hold();
-    replay(fresh);
+    replay(fresh, undefined, keepPlaying);
   }
 
   /*
@@ -1256,9 +1270,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     stepCodec = null;
     paceId = null;
     adaptQuietUntil = Date.now() + HOLD;
-    swap(back);
-    // MPEG-2 は canvas のプレイヤーが止めずに始める。`<video>` を続けるための印は残さない
-    if (back.way === "raw") keepPlaying = false;
+    swap(heardAs(back));
     if (note !== null) noteAdapt(note);
   }
 
@@ -1338,7 +1350,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
      */
     if (next === 0) {
       const back = fileZero;
-      const fresh = back ?? { ...now };
+      const fresh = back === null ? { ...now } : heardAs(back);
       const moved = await prepareStep(fresh, 0, null, () => {
         if (back !== null) {
           backToFile(null);
@@ -1598,9 +1610,14 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
 
   /**
    * 観るものを `fresh` に替えて、いまの位置 (`position`。省けばいま再生している位置) から観直す。
-   * 元の TS (`raw`) は canvas に描き、それ以外は `<video>` で観る。描いていた canvas は破棄する
+   * 元の TS (`raw`) は canvas に描き、それ以外は `<video>` で観る。描いていた canvas は破棄する。
+   * `play` が false なら、`<video>` は止めたままにする (canvas のプレイヤーは止めずに始める)
    */
-  function replay(fresh: Picked | null, position = mediaTime()): void {
+  function replay(
+    fresh: Picked | null,
+    position = mediaTime(),
+    play = true,
+  ): void {
     // 段を替えるために裏で用意していたものは捨てる (選び直したほうを観る)
     dropStep();
     if (canvas !== null || canvasCodec !== null) stopCanvas();
@@ -1619,6 +1636,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     retryAt = position;
     recordingClock.switchAt = position;
     picked = fresh;
+    keepPlaying = play && fresh?.way !== "raw";
     if (fresh?.way !== "raw") return;
     // `<video>` で観ていたものは止める
     stopVideo();
@@ -1819,7 +1837,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       broadcastData.timeline = copy.databroadcast as PlacedMessage[];
     } else {
       const response = await fetch(recordingFeed.timelineUrl).catch(() => null);
-      broadcastData.timeline = response?.ok ? await response.json() : [];
+      broadcastData.timeline = response?.ok
+        ? await response.json().catch(() => [])
+        : [];
     }
     if (broadcastData.timeline.length === 0) dataLoading = null;
   }
@@ -2035,12 +2055,14 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   function resume(): void {
     length = video?.duration ?? 0;
     place();
-    // 接続が切れて読み直したところ。観ていた位置へ戻して続ける (`recover`)
+    const play = keepPlaying;
+    keepPlaying = false;
+    // 作り直したか、接続が切れて読み直した (`recover`) ところ。観ていた位置へ戻す
     if (retryAt > 0 && video !== null) {
       // その場で流すものが開く位置をまだ入れていなければ、溜まってから入れるのに任せる
       if ((remux?.pendingStart() ?? null) === null) video.currentTime = retryAt;
       retryAt = 0;
-      void video.play().catch(() => undefined);
+      if (play) void video.play().catch(() => undefined);
       // 尺が分かる前に形式を選び直した。観はじめの 1 回はここで済ませる
       if (!resumed) {
         resumed = true;
@@ -2048,11 +2070,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       }
       return;
     }
-    // 回線に合わせて段を替えるために作り直した (`moveStep`)。再生していたなら続ける
-    if (keepPlaying && video !== null) {
-      keepPlaying = false;
-      void video.play().catch(() => undefined);
-    }
+    // 先頭にいるときに作り直した・読み直した
+    if (play) void video?.play().catch(() => undefined);
     if (resumed || video === null) return;
     resumed = true;
     // この場面から観るときも `settle` を通す (通らないと覆いが待つ上限の時間まで残る)
@@ -2118,9 +2137,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     if (tracks === null) {
       /*
        * **ブラウザが入れ物の音声を出さない** (Chrome・Firefox の既定)。流すほうへ移れるなら
-       * `playback` の名前で並べ、選んだら移る (`selectAudio`)。移れなければ出さない
+       * `playback` の名前で並べ、選んだら移る (`selectAudio`)。移れなければ出さない。鳴っているのは 1 本目
        */
       audios = audioFallback() === null ? [] : offeredAudios();
+      audioIndex = 0;
       return;
     }
     const list: string[] = [];
@@ -2139,6 +2159,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   function selectAudio(index: number): void {
     const player = remux ?? canvas;
     if (player !== null) {
+      // 裏で用意しているものは前の音声でリクエストしてある。捨てて、段は次の刻みで決め直す
+      dropStep();
       player.setAudio(streamAudio(index));
       audioIndex = index;
       return;
@@ -2210,6 +2232,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       return;
     }
     retryAt = video.currentTime;
+    // 読み直す (`load`) と止まった扱いになる。再生していたか (前の読み直しを待っていたか) をここで覚える
+    keepPlaying = keepPlaying || !video.paused;
     fileRetry.cancel();
     fileRetry.schedule(() => {
       // 同じ src を読み直す。位置を戻すのは尺が分かってから (`resume`)

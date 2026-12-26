@@ -158,10 +158,10 @@ denpa)
     ff -i h264.mkv -i chapters.txt -map 0 -map_chapters 1 -c copy -f matroska chapters.mkv
     # 途中から現れる音声 (late-audio.ts の lateAudioArgs) を音声だけにし、チャプターと一緒に足す (chapterArgs の extra)。
     # in.ts の音声の PID は mpegts の muxer の既定の 0x101 (257)、先頭の時刻は 1.4 秒。h264.mkv の音声は左右に割った 2 本なので、足す音声は a:2
-    # 本物は 1 つ目の出力をパイプで渡す
-    ff -copyts -itsoffset -1.400000 -skip_initial_bytes 0 -i in.ts -map 0:i:257 \
+    # 本物は 1 つ目の出力をパイプで渡す。渡す間は 1 時間 (PIPE_SHIFT) を足しておく
+    ff -copyts -itsoffset 3598.600000 -skip_initial_bytes 0 -i in.ts -map 0:i:257 \
         -ar 48000 -ac 2 -c:a pcm_s16le -f matroska late-pcm.mka
-    ff -copyts -f matroska -i late-pcm.mka -map 0:a:0 \
+    ff -copyts -itsoffset -3600 -f matroska -i late-pcm.mka -map 0:a:0 \
         -af aresample=async=1:first_pts=0 -c:a libopus -b:a 256k -f matroska late.mka
     ff -copyts -i h264.mkv -i chapters.txt -i late.mka -map "0:v?" -map "0:a?" -map 2:a -map "0:s?" \
         -map_chapters 1 -metadata:s:a:2 title=副音声 -c copy -f matroska late.mkv

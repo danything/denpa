@@ -287,6 +287,14 @@ export function lateOffset(
 }
 
 /**
+ * **1 つ目の ffmpeg から 2 つ目へ Matroska で渡す間、時刻に足しておく秒数。** 2 つ目の `-itsoffset` で引いて戻す。
+ *
+ * Matroska の muxer は負の時刻を書かず、先頭が負なら全部を後ろへずらす。本編の 0 秒より手前から始まる音声では、手前のぶんだけ
+ * 後ろの音声が遅れた (イメージと同じ ffmpeg 9.1 で、1.6 秒手前から始まる音声が 1.6 秒遅れた)
+ */
+export const PIPE_SHIFT = 3600;
+
+/**
  * **途中から現れる ES を、音声だけ Opus にする 2 つの ffmpeg の引数。** `decode` の標準出力を `encode` の標準入力に渡す。
  *
  * - 2 つに分けるのは、音声の構成が途中で変わる録画 (2ch の番組のあとに 5.1ch) のため。ffmpeg は変わった所でフィルタを作り直し、
@@ -294,7 +302,7 @@ export function lateOffset(
  * - 現れる手前の PAT から読む (`-skip_initial_bytes`)。先頭から開くと、途中で PMT に足された ES を ffmpeg が見つけられない
  * - ES は PID で名指しする (`0:i:<PID>`)。途中から開くと、音声の何本目かが録画の先頭と食い違う
  * - 時刻は PTS のまま読み (`-copyts`)、本編の物差しへずらす (`offset`。`lateOffset`)。ずらすのは入力の時刻 (`-itsoffset`) で、
- *   フィルタ (`asetpts`) は使わない。イメージの ffmpeg は使う部品だけで組んであり、`asetpts` は入っていない (Dockerfile の `--enable-filter`)
+ *   パイプを通す間は `PIPE_SHIFT` を足しておく。フィルタ (`asetpts`) は使わない。イメージの ffmpeg は使う部品だけで組んであり、`asetpts` は入っていない (Dockerfile の `--enable-filter`)
  * - **本編の 0 秒から ES が現れるまでは無音で埋める** (`aresample` の `first_pts=0`)。途中で途切れた所も埋める (`async`)。
  *   埋めないと、その音声へ切り替えたときに、現れるまでの間は音声が無く再生が進まない
  * - ビットレートは本編の音声と同じ (`encoder.buildArgs`)。チャンネル数は番組表の構成にそろえる
@@ -313,7 +321,7 @@ export function lateAudioArgs(
     "error",
     "-copyts",
     "-itsoffset",
-    offset.toFixed(6),
+    (offset + PIPE_SHIFT).toFixed(6),
     "-skip_initial_bytes",
     String(es.resume),
     ...TS_PROBE,
@@ -339,6 +347,8 @@ export function lateAudioArgs(
     "-progress",
     "pipe:2",
     "-copyts",
+    "-itsoffset",
+    String(-PIPE_SHIFT),
     "-f",
     "matroska",
     "-i",
