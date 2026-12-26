@@ -68,6 +68,7 @@ import { CaptionLayer } from "#lib/player/captions.svelte.js";
 import { RecordingClock } from "#lib/player/clock-recording.js";
 import { DataLayer } from "#lib/player/data.svelte.js";
 import { playable, RecordingFeed } from "#lib/player/feed-recording.js";
+import type { Handover } from "#lib/player/handover.js";
 import { type MediaWaitEvent, waitingAfter } from "#lib/player/media-wait.js";
 import { emptyVideo, rangesOf } from "#lib/player/mse-sink.js";
 import { Note } from "#lib/player/notes.svelte.js";
@@ -156,6 +157,8 @@ export interface RecordingPlaybackOptions {
   };
   /** 「この場面から観る」で始める位置 (秒。切り抜きの画面から `?at=`)。無ければ null */
   scene: number | null;
+  /** 追っかけから移ってきたときに引き継ぐもの (`player/handover.ts`)。始める位置は `scene` で渡す。無ければ null */
+  handed: Handover | null;
   /** 観るものがあるか。エンコード済みか、録り終えた元の TS */
   ready: () => boolean;
   /** 開いた名前が家の中か (サーバが決める)。「自動」の形式を決めるのに使う */
@@ -506,7 +509,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
         audio: streamAudio(audioIndex),
         background:
           options.wiring().background.on || options.wiring().pip.active,
-        muted,
+        muted: muted || pauseFirst,
         volume: options.wiring().volume.applied,
         state: (state) => {
           // 段を替えようとして作り直したが、混んでいて断られた。替える前の段で作り直して続ける
@@ -724,6 +727,12 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     if (canvas.flowing && !hooks.covering()) askCaptions();
     // 作り直したプレイヤーが流れ出した (描き始めた)
     if (canvas.flowing) release(now);
+    // 止めたまま移ってきた。1 枚目を描いたところで止める (止めたままでは何も描かれない)
+    if (canvas.flowing && pauseFirst) {
+      pauseFirst = false;
+      canvas.mute(muted);
+      pauseMedia();
+    }
     paint();
     hooks.frame(undefined, canvas.flowing);
     feedData();
@@ -2039,6 +2048,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   /** 作り直したプレイヤーがこの位置 (秒) のコマを出したら、覆いを外す */
   let holdAt = 0;
   let holdGiveUp: ReturnType<typeof setTimeout> | null = null;
+  /** 止めたまま追っかけから移ってきて、canvas がまだ 1 枚も描いていないか */
+  let pauseFirst = options.handed?.paused ?? false;
   /** 作り直す間、覆っておく上限 (ms)。変換の立ち上がりを待つので、CM の跨ぎより長い */
   const HOLD_GIVE_UP = 10_000;
   /** 作り直したプレイヤーが覆いを外す位置に着いたとみなす幅 (秒)。始まりはキーフレームに寄ることがある */
@@ -2316,9 +2327,12 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   /**
    * **作り直す前に、いま映っているコマで覆う** (段を替えるときの作り直し。`swap`・`compatStep`)。作り直したプレイヤーが
    * 元の位置のコマを出すまで覆い (`release`)、その間は CM を飛ばない。canvas のコマは `frame` で受け取る (`grab`)。
-   * 写せないときは覆わない (これまでどおり)
+   * 写せないときは覆わない (これまでどおり)。`position` は覆いを外す位置 (追っかけから移ってきたときは、始める位置)
    */
-  function hold(frame: ImageBitmap | null = null): void {
+  function hold(
+    frame: ImageBitmap | HTMLCanvasElement | null = null,
+    position = mediaTime(),
+  ): void {
     const source =
       frame ??
       (!drawing && video !== null && video.videoWidth > 0 ? video : null);
@@ -2335,7 +2349,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     }
     blanked = false;
     holding = true;
-    holdAt = mediaTime();
+    holdAt = position;
     clearCaptions();
     place();
     if (holdGiveUp !== null) clearTimeout(holdGiveUp);
@@ -2609,11 +2623,31 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   }
 
   /**
+   * 追っかけの続きを鳴らす。追っかけを canvas で観ていると `<video>` はまだ鳴らしたことが無く、音を出すと断られることがある。
+   * そのときは消音で流す (止まったままにしない)
+   */
+  function playHanded(): void {
+    const target = video;
+    target?.play().catch((error: unknown) => {
+      if (!(error instanceof DOMException) || error.name !== "NotAllowedError")
+        return;
+      target.muted = true;
+      void target.play().catch(() => undefined);
+    });
+  }
+
+  /**
    * 開いたら、そのまま観はじめる。一覧の行を押したことで得た許可 (user activation) がまだ効いているので
    * `play()` が通る。読み込み直したときだけ通らないので、失敗しても無視する
    */
   onMount(() => {
-    setSpeed(storedSpeed(), false);
+    const handed = options.handed;
+    setSpeed(handed?.speed ?? storedSpeed(), false);
+    if (handed !== null) {
+      muted = handed.muted;
+      if (video !== null) video.muted = handed.muted;
+      hold(handed.frame, options.scene ?? 0);
+    }
     // 字幕は消していても取ってくる (持っているかどうかで ⚙ の字幕の行と字幕ボタンを出す)。観はじめてから (`askCaptions`)
     captions.restore();
     if (video !== null) follow(video);
@@ -2626,7 +2660,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     void localLookup.then((copy) => {
       if (copy !== null) askCaptions();
     });
-    video?.play().catch(() => undefined);
+    if (handed === null) video?.play().catch(() => undefined);
+    else if (!handed.paused) playHanded();
     const onResize = () => place();
     window.addEventListener("resize", onResize);
     return () => {

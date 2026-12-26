@@ -113,6 +113,8 @@ export const load = (async ({ params, url }) => {
     jikkyo: comments,
     /** 公式のニコニコ実況のある局か (コメントが無い録画の案内に、公式のコメントを読める期限を添える) */
     jikkyoOfficial: comments !== null && hasOfficial(comments.channel),
+    /** この画面の物差し。追っかけから引き継いだ位置 (元の TS の秒) を直すのに使う。元の TS を観るなら null */
+    ruler: rulerOf(recording, null),
     /** 「この場面から観る」で始める位置 (秒。観る画面の物差し)。無ければ null */
     scene: keep?.from ?? scene,
     /** 押したドロップを観る範囲 (秒。観る画面の物差し)。かかる CM は飛ばさない。`?drop=` で開いていなければ null */

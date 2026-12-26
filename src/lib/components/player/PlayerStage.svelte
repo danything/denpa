@@ -18,7 +18,7 @@
 
   /**
    * 映像を出す領域。3 画面 (ライブ・追っかけ・観る画面) で同じ配線を 1 か所にまとめる。操作バーの出し入れとカーソル (`controls`)・キーボードで触っている
-   * 間は残す・全画面は枠ごと (iPhone は広げる。`data-pseudo`。テーブルトップはページごと)・枠の大きさから操作バーの詰め方を決める (`compact`)。
+   * 間は残す・全画面では枠を画面いっぱいに広げる (本物の全画面は `data-filled`、iPhone は `data-pseudo`。テーブルトップは広げない)・枠の大きさから操作バーの詰め方を決める (`compact`)。
    * 中身は画面ごとに違うので snippet で受ける
    */
   interface Props {
@@ -396,6 +396,7 @@
     data-fold={fold ? "" : undefined}
     data-narrow={slim ? "" : undefined}
     data-pseudo={fullscreen.pseudo ? "" : undefined}
+    data-filled={fullscreen.filled ? "" : undefined}
     data-pip={pip ? "" : undefined}
     onpointermove={controls.wake}
     onpointerdown={controls.wake}
@@ -569,7 +570,7 @@
    */
   @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
     /* 二段組の置き場 (上) は使わない (箱を持たないまま)。枠は `PlayerLayout` の `.main` (画面の高さ) に直に置く */
-    .stage:not([data-pseudo]) {
+    .stage:not([data-pseudo], [data-filled]) {
       align-self: center;
       aspect-ratio: 16 / 9;
       width: auto;
@@ -578,15 +579,12 @@
     }
   }
   /*
-   * 広げた全画面 (iPhone。`fullscreen.svelte.ts`)。画面いっぱいに被せ、縦横比・高さの上下限・余白は外す。
-   * 端は安全域の内側で止める (操作バーを指の届く所に置く)。外側は `html[data-stage-fullscreen]` の黒 (`app.css`)
+   * 広げた全画面 (`fullscreen.svelte.ts`)。画面いっぱいに被せ、縦横比・高さの上下限・余白は外す。
+   * iPhone (`data-pseudo`) の端は安全域の内側で止める (操作バーを指の届く所に置く)。外側は `html[data-stage-fullscreen]` の黒 (`app.css`)
    */
-  .stage[data-pseudo] {
+  .stage:is([data-pseudo], [data-filled]) {
     position: fixed;
-    top: env(safe-area-inset-top, 0px);
-    right: env(safe-area-inset-right, 0px);
-    bottom: env(safe-area-inset-bottom, 0px);
-    left: env(safe-area-inset-left, 0px);
+    inset: 0;
     z-index: var(--dp-z-stage-full);
     width: auto;
     margin: 0;
@@ -595,7 +593,11 @@
     min-height: 0;
   }
   /* 置き場の箱 (測る箱) は外す。中の `position: fixed` の基準がウィンドウでなくなる */
-  .room:has(> [data-pseudo]) {
+  .stage[data-pseudo] {
+    inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  .room:has(> :is([data-pseudo], [data-filled])) {
     display: contents;
   }
 </style>

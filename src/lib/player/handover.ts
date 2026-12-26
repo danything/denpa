@@ -1,0 +1,70 @@
+/**
+ * **追っかけから観る画面へ移るときに、観ている状態を引き継ぐ** (docs/player.md「追っかけから観る画面への引き継ぎ」)。
+ *
+ * 追っかけが離れる直前に書き (`handOver`)、観る画面が開くときに 1 度だけ読む (`takeHandover`)。サーバに覚えさせた続きの位置は
+ * 最大 15 秒古く、一時停止・消音・全画面は覚えていないので、ページの中で直に渡す。書くのはブラウザだけ (サーバでは常に null)。
+ * DOM には触らない
+ */
+
+/** 引き継ぐもの */
+export interface Handover {
+  /** 録画の ID */
+  id: number;
+  /** 観ていた位置 (元の TS の秒)。null なら観る画面の決まり (続きの位置か先頭) に任せる */
+  at: number | null;
+  paused: boolean;
+  muted: boolean;
+  /** 実際に出ていた速さ。canvas に描いていた間は 1 */
+  speed: number;
+  /** 選んでいた音声が何番目かと、音声の数。数が違えば引き継がない */
+  audio: { index: number; count: number };
+  /** 映っていたコマ。観る画面が最初のコマを出すまで覆う。取れなければ null */
+  frame: ImageBitmap | HTMLCanvasElement | null;
+  /** 枠を広げた全画面 (iPhone) にしていたか。本物の全画面はページごとなので、移っても続く */
+  wide: boolean;
+  /** エンコードが終わったので自動で移ったか (移ったことを短く知らせる) */
+  auto: boolean;
+}
+
+let held: Handover | null = null;
+
+export function handOver(state: Handover): void {
+  held = state;
+}
+
+/** 録画 `id` に渡されたものを受け取る。読んだら忘れる */
+export function takeHandover(id: number): Handover | null {
+  const state = held;
+  held = null;
+  return state?.id === id ? state : null;
+}
+
+/** 録れているところの終わりまでがこれより短ければ、自動では移らない (秒)。移ってもすぐ終わる */
+export const TAIL = 10;
+
+export interface ChaseNow {
+  /** エンコードしたものがあるか */
+  encoded: boolean;
+  /** 追っかけが止まって続けられないか (元の TS が消えたあとのシークなど) */
+  broken: boolean;
+  /** 録れているところの終わりまで (秒)。分からなければ null */
+  left: number | null;
+  /** 終わりまで観たか */
+  ended: boolean;
+  /** 移ると困ることをしているか (小窓・裏に回っている・緊急地震速報の文・シークバーをつまんでいる) */
+  busy: boolean;
+  /** 移れないか (観る画面のデータを読めなかった・サーバが新しくなっていて、移るとページごと読み込む) */
+  blocked: boolean;
+}
+
+/**
+ * 追っかけがいますること。`stay` は何もしない、`link` は観る画面へのリンクを出す、`go` は観る画面へ移る。
+ * 困ることが済めば `link` から `go` に変わる
+ */
+export function chaseNext(now: ChaseNow): "stay" | "link" | "go" {
+  if (!now.encoded) return "stay";
+  if (now.blocked || now.busy) return "link";
+  // 止まったままにするより、その位置からエンコードしたものを観られるようにする
+  if (now.broken) return "go";
+  return now.ended || (now.left !== null && now.left < TAIL) ? "link" : "go";
+}
