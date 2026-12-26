@@ -769,8 +769,8 @@ public class It930xDeviceTests
         {
             if (line == "CLEAR_HALT 84") Interlocked.Increment(ref resets);
         };
-        // 受信機 0 の出口ができてから 50 個目のパケットで 1 回飛び (前の選局とのつなぎ目)、300 個目でほかの受信機の代わりに受信をやり直し、やり直したあとの最初のパケットでもう 1 回飛ぶ TS。
-        // 遅い機械で 50 個目が数え始める前に来ても、テストは落ちずに確かめが弱まるだけ。300 個目は数える 2 秒 (TsLossMs) のうちに来る (偽物は 1 ms ごとに 1 個)
+        // 受信機 0 の出口ができてから 50 個目のパケットで 1 回飛び (前の選局とのつなぎ目)、80 個目でほかの受信機の代わりに受信をやり直し、やり直したあとの最初のパケットでもう 1 回飛ぶ TS。
+        // 遅い機械で 50 個目が数え始める前に来ても、テストは落ちずに確かめが弱まるだけ。80 個目は数える 2 秒 (TsLossMs) のうちに来る (偽物は 1 ms ごとに 1 個。CI の Windows では 2 秒で 157 個のことがあった)
         It930xTuner? tuner = null;
         var sent = 0;
         var counter = 0;
@@ -789,7 +789,7 @@ public class It930xDeviceTests
             }
             var index = attached ? Interlocked.Increment(ref sent) : 0;
             var step = index == 50 ? 5 : 1;
-            if (index == 300) restart.Set();
+            if (index == 80) restart.Set();
             if (Volatile.Read(ref resets) >= 2 && !Volatile.Read(ref jumped))
             {
                 Volatile.Write(ref jumped, true);
