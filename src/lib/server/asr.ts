@@ -63,8 +63,8 @@ export async function downloadModel(
   mkdirSync(dirname(path), { recursive: true });
   const stalled = new AbortController();
   const stop = AbortSignal.any([signal, stalled.signal]);
-  let timer = setTimeout(() => stalled.abort(), STALL);
   const file = await open(part, "w");
+  let timer = setTimeout(() => stalled.abort(), STALL);
   try {
     const response = await fetch(model.url, { signal: stop });
     if (!response.ok || response.body === null)

@@ -104,6 +104,8 @@ function wanted(at: number) {
       and(
         sql`${recordings.library_path} LIKE '%.mp4'`,
         isNull(recordings.ts_path),
+        // 放送の字幕を読めた録画には書かない (`writeGenerated`) ので、選ばない
+        sql`${captionIndex.state} IS NOT 'done'`,
       ),
     ),
   );

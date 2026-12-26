@@ -120,6 +120,9 @@ describe("字幕を作る録画", () => {
     add(3);
     add(4, { library_path: join(config.encodedDir, "4.mp4") });
     add(5, { deleted_at: START });
+    // 放送の字幕を読めた .mp4 は、書かないので選ばない
+    add(7, { library_path: join(config.encodedDir, "7.mp4") });
+    read(7, ["放送の字幕"]);
     add(6);
     read(6);
     orm()
