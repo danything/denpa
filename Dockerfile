@@ -324,7 +324,7 @@ RUN case "${TARGETARCH}" in \
       --enable-encoder=libsvtav1,libx264,libx265,libopus,aac,h264_vaapi,av1_vaapi,hevc_vaapi,h264_nvenc,av1_nvenc,hevc_nvenc,h264_rkmpp,hevc_rkmpp,h264_v4l2m2m,hevc_v4l2m2m,mpeg2video,mjpeg,rawvideo,wrapped_avframe,pcm_s16le \
       --enable-hwaccel=mpeg2_vaapi,h264_vaapi \
       --enable-demuxer=mpegts,matroska,mov,ffmetadata,image2,png_pipe,jpeg_pipe,webp_pipe \
-      --enable-muxer=matroska,mp4,adts,avif,rawvideo,null,image2,mpegts \
+      --enable-muxer=matroska,mp4,adts,avif,rawvideo,pcm_s16le,null,image2,mpegts \
       --enable-parser=mpegvideo,h264,aac,av1,opus,png,mjpeg,webp,hevc,ac3,mpegaudio,aac_latm \
       --enable-bsf=aac_adtstoasc,extract_extradata \
       --enable-filter=buffer,buffersink,abuffer,abuffersink,null,anull,format,aformat,scale,aresample,trim,atrim,fps,transpose,hflip,vflip,rotate,bwdif,setsar,scdet,metadata,ametadata,silencedetect,channelsplit,pan,hwupload,deinterlace_vaapi,scale_vaapi,crop,split,vstack,field,separatefields,signalstats,thumbnail,nullsrc,testsrc2,sine,telecine,tinterlace,noise,overlay,setparams,zscale,tonemap,xpsnr \
@@ -443,6 +443,39 @@ RUN mkdir -p /out/dri /out/lib /out/doc && \
       install -D -m 644 /tmp/gmmlib/LICENSE.md /out/doc/gmmlib/LICENSE.md && \
       rm -rf /var/lib/apt/lists/* /tmp/*; \
     fi
+
+# ---------------------------------------------------------------------------
+# 音声を文字にする子プロセス `denpa-asr` (asr/main.cpp)
+#
+# Haas-ASR の公式の C++ 実装 (Apache-2.0) と ggml (MIT) を、denpa の短い main と 1 つの実行ファイルにする。
+# モデルはイメージに入れない。Haas-ASR にはリリースもタグも無いので、コミットで固定する (Renovate は上げない)。
+# amd64 は AVX2 などを使うので、無い CPU では動かない。動くかは `denpa-asr --check` が答える。
+# 命令は ggml と denpa-asr の両方に許す (GGML_* は ggml のソースにしか効かない)
+# ---------------------------------------------------------------------------
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS asr
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+ARG TARGETARCH
+ARG HAAS_ASR_COMMIT=e8764a8b01a3db66b1260eb43b424c3a3536828a
+RUN apt-get update && \
+    apt-get -y --no-install-recommends install curl ca-certificates g++ cmake ninja-build && \
+    rm -rf /var/lib/apt/lists/* && \
+    mkdir /tmp/haas && \
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors --connect-timeout 20 \
+      "https://github.com/third-intelligence/Haas-ASR/archive/${HAAS_ASR_COMMIT}.tar.gz" | tar -xz -C /tmp/haas --strip-components=1
+COPY asr/ /src/asr/
+RUN isa=() flags="" && \
+    if [ "${TARGETARCH}" = amd64 ]; then \
+      isa=(-DGGML_SSE42=ON -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON); \
+      flags="-mavx2 -mfma -mf16c -mbmi2"; \
+    fi && \
+    cmake -S /src/asr -B /tmp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DHAAS_DIR=/tmp/haas/ondevice/gguf \
+      -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF "${isa[@]}" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS=-static && \
+    ninja -C /tmp/build denpa-asr && \
+    mkdir -p /out/bin && strip -o /out/bin/denpa-asr /tmp/build/denpa-asr && \
+    install -D -m 644 /tmp/haas/LICENSE /out/doc/haas-asr/LICENSE && \
+    install -D -m 644 /tmp/build/_deps/ggml-src/LICENSE /out/doc/ggml/LICENSE && \
+    { /out/bin/denpa-asr --check || [ $? = 1 ]; } && \
+    rm -rf /tmp/*
 
 # ---------------------------------------------------------------------------
 # 本番ビルド
@@ -611,7 +644,7 @@ RUN --mount=type=bind,from=distroless,target=/distroless \
 # 本番イメージ
 #
 # **土台は distroless** (上の `distroless` 段)。シェルも apt も coreutils も無い。
-# denpa が子プロセスとして起こすのは ffmpeg / ffprobe だけで、どれもシェルを通さずに起こす
+# denpa が子プロセスとして起こすのは ffmpeg / ffprobe / denpa-asr だけで、どれもシェルを通さずに起こす
 # (Bun.spawn に引数の配列を渡す)。時刻 (TZ) と証明書は土台の tzdata と ca-certificates を使う。
 # **`latest` (root で動く) を使う。`nonroot` にはしない。** 今までどおり root で動かす
 # (/data や録画の置き場の持ち主と、/dev/dri を開く権限を変えないため)。
@@ -638,6 +671,10 @@ COPY --from=runtime-libs /rootfs/ /
 # 写したライブラリだけで ffmpeg / ffprobe が起きるかを、本番の中身でも見る (シェルが無いので exec の形で)
 RUN ["/usr/local/bin/ffmpeg", "-hide_banner", "-loglevel", "error", "-version"]
 RUN ["/usr/local/bin/ffprobe", "-hide_banner", "-loglevel", "error", "-version"]
+
+# 音声を文字にする子プロセス (`asr` 段)。静的にリンクしてあるので、足すライブラリは無い
+COPY --from=asr /out/bin/denpa-asr /usr/local/bin/denpa-asr
+COPY --from=asr /out/doc/ /usr/share/doc/
 
 # データ放送と字幕を描くブラウザに渡すフォント (Denpa Font。上の `denpa-font` 段)
 COPY --from=denpa-font /usr/share/denpa-font /usr/share/denpa-font

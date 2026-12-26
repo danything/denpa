@@ -17,6 +17,7 @@ on:
       - "server.js"
       - "patches/**"
       - "wasm/**"
+      - "asr/**"
       - "drizzle/**"
       - ".github/workflows/build-and-deploy.yml"
       - ".github/image-tags.sh"
