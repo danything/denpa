@@ -320,7 +320,7 @@ export function lateAudioArgs(
     ...recordingInput(input),
     "-map",
     `0:i:${es.pid}`,
-    // Opus が受けるサンプリング周波数にそろえる
+    // Opus が受けるサンプリング周波数にそろえる。チャンネル数が分からなければ、ffmpeg が最初のコマの構成にそろえる
     "-ar",
     "48000",
     ...(channels === undefined ? [] : ["-ac", String(channels)]),

@@ -291,7 +291,7 @@ export async function run(
     killSignal?: AbortSignal;
     /**
      * この命令も起こし、その標準出力を標準入力に渡す。止める合図と優先度は両方に効く。
-     * こちらが 0 のほかで終わったら、返る `code` はこちらのもの。標準エラーは読まない
+     * こちらだけが失敗したら、返る `code` はこちらのもの。標準エラーは `onStderrLine` にだけ一緒に渡す
      */
     input?: string[];
   } = {},
@@ -310,13 +310,13 @@ export async function run(
     "pipe" | "ignore",
     "pipe" | "ignore"
   >;
-  let source: Bun.Subprocess<"ignore", "pipe", "ignore"> | null = null;
+  let source: Bun.Subprocess<"ignore", "pipe", "pipe" | "ignore"> | null = null;
   try {
     if (options.input !== undefined)
       source = Bun.spawn(options.input, {
         stdin: "ignore",
         stdout: "pipe",
-        stderr: "ignore",
+        stderr: options.onStderrLine === undefined ? "ignore" : "pipe",
       });
     proc = Bun.spawn(argv, {
       stdin: source === null ? "ignore" : "pipe",
@@ -376,6 +376,14 @@ export async function run(
       }
       return tail.join("\n");
     };
+    const readSourceStderr = async (): Promise<void> => {
+      if (source === null || onStderrLine === undefined) return;
+      for await (const line of lines(
+        source.stderr as ReadableStream<Uint8Array>,
+      ))
+        onStderrLine(line);
+    };
+    const sourceLog = readSourceStderr();
     const [stdout, stderr] = await Promise.all([
       onStdout !== undefined
         ? (async () => {
@@ -412,7 +420,7 @@ export async function run(
     // 先に終わったほうへ書き続けないよう、残っていれば止める。止めたものの終了コードは見ない
     const feedCode = code === 0 ? await source.exited : code;
     source.kill();
-    await feeding;
+    await Promise.all([feeding, sourceLog]);
     return { code: feedCode, stdout, stderr };
   } finally {
     if (timer !== null) clearTimeout(timer);
