@@ -182,7 +182,7 @@ export class RawEngine {
        * **「再生する音」だと言うのはバックグラウンド再生をオンにしているときと、押して小窓を開いている間だけ**
        * (`background`)。切っているのに言うと、裏で鳴らす音として扱われる
        */
-      playbackSession(background);
+      playbackSession(background, this);
       this.context = context = audioContext("playback");
       this.seam = new Seam(context.sampleRate);
       this.gain = context.createGain();
@@ -226,7 +226,7 @@ export class RawEngine {
     } catch (error) {
       worker?.terminate();
       void context?.close().catch(() => undefined);
-      playbackSession(false);
+      playbackSession(false, this);
       this.canvas.remove();
       throw error;
     }
@@ -263,7 +263,7 @@ export class RawEngine {
    */
   set background(on: boolean) {
     if (this.gone) return;
-    playbackSession(on);
+    playbackSession(on, this);
     this.outlet.want(on);
   }
 
@@ -464,7 +464,7 @@ export class RawEngine {
     this.worker.terminate();
     this.outlet.destroy();
     void this.context.close().catch(() => undefined);
-    playbackSession(false);
+    playbackSession(false, this);
     this.canvas.remove();
   }
 

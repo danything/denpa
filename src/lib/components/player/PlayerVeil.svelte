@@ -54,7 +54,8 @@
   data-veiled={!holding}
 >
   {#if error !== ""}
-    <div class="error">
+    <!-- 失敗は後から出るので、読み上げにも伝える -->
+    <div class="error" role="alert">
       <div class="message">{error}</div>
       {#if detail !== ""}<div class="detail" data-testid="{testid}-detail">
           {detail}

@@ -102,6 +102,7 @@ import { queuePressure } from "./encode-choice";
 import { CPU } from "./encode-room";
 import { aribServiceId, programSpan } from "./encoder";
 import { keepNewest } from "./expiring";
+import { fileSize } from "./fsx";
 import { lacksExtradata, type LiveHw, nvencBusy } from "./hwenc";
 import { PIPE_SHIFT, scanAudioEs, usableAudio } from "./late-audio";
 import {
@@ -2094,11 +2095,13 @@ export async function captionArgs(recording: Recording): Promise<{
  * ずらすのは入力の時刻 (`-itsoffset`)。出力でずらすと、放送の時刻のままの先頭の遅れが長い無音になる。
  * どちらも、受ける側 (`asr.ts`) が引く `PIPE_SHIFT` を足しておく (音声は映像より先に多重化され、先頭が負になる)。
  *
- * ファイルが置き場に無ければ `absent`、中身のある音声が 1 本も無ければ `silent`
+ * ファイルが置き場に無ければ `absent`、あるのに TS として読めなければ `unreadable`、中身のある音声が 1 本も無ければ `silent`
  */
 export async function speechInput(
   recording: Recording,
-): Promise<{ argv: string[]; encoded: boolean } | "absent" | "silent"> {
+): Promise<
+  { argv: string[]; encoded: boolean } | "absent" | "silent" | "unreadable"
+> {
   const out = [
     "-ar",
     "16000",
@@ -2135,7 +2138,8 @@ export async function speechInput(
     };
   const path = tsPathOf(recording);
   const ts = path === null ? null : await probeTs(path);
-  if (ts === null) return "absent";
+  if (ts === null)
+    return path === null || fileSize(path) === null ? "absent" : "unreadable";
   const lead = programSpan(recording).programStart;
   const live = await probeLiveAudio(ts.path, lead);
   const usable =

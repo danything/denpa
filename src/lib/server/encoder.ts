@@ -1544,7 +1544,7 @@ function scratchPath(input: string, suffix: string): string {
  * **保存先に繋がらないので、ジョブを失敗にせず待ち行列に戻す** (`storage.StorageUnreachable`)。取り出した回数 (`attempts`) も戻す。
  * 待ち行列のジョブは、繋がるまで `pump` が始めない
  */
-function requeueForStorage(jobId: number): void {
+function requeueForStorage(jobId: number, error: unknown): void {
   orm()
     .update(encodeJobs)
     .set({
@@ -1558,7 +1558,7 @@ function requeueForStorage(jobId: number): void {
     .where(eq(encodeJobs.id, jobId))
     .run();
   console.warn(
-    `[encode] 保存先 (${config.encodedDir}) に繋がらないため、ジョブ ${jobId} を待ち行列に戻しました`,
+    `[encode] 保存先 (${config.encodedDir}) に繋がらないため、ジョブ ${jobId} を待ち行列に戻しました: ${error}`,
   );
 }
 
@@ -2918,9 +2918,18 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   };
   // 落ちたコーデックがあれば元の TS は消さない (再エンコードすれば全部作り直せるように)。
   // 取り込んだ TS はユーザーのファイルなので、設定に関係なく消さない (`source.ownsTs`)
-  const keep =
-    settings().keepOriginal || failure !== null || !ownsTs(recording);
-  if (!keep) removeIfExists(recording.ts_path);
+  let keep = settings().keepOriginal || failure !== null || !ownsTs(recording);
+  if (!keep) {
+    // 消せなくても (Windows でほかの処理が開いている)、エンコードしたものは行に書く。元の TS は行ごと残す
+    try {
+      removeIfExists(recording.ts_path);
+    } catch (error) {
+      keep = true;
+      console.warn(
+        `[encode] 録画 ${recording.id}: 元の TS を消せないので残します: ${error}`,
+      );
+    }
+  }
   orm()
     .update(recordings)
     .set(keep ? finished : { ...finished, ts_path: null })
@@ -2935,9 +2944,15 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   for (const path of previous) {
     if (path === output || path === hevc || path === alt) continue;
     if (usedByOther(path, recording.id)) continue;
-    removeIfExists(path);
-    removeSidecars(path);
-    pruneEmptyDirs(path);
+    try {
+      removeIfExists(path);
+      removeSidecars(path);
+      pruneEmptyDirs(path);
+    } catch (error) {
+      console.warn(
+        `[encode] 録画 ${recording.id}: 前のファイルを消せませんでした: ${error}`,
+      );
+    }
   }
   /*
    * **字幕のインデックスは作り直す** (`caption-index.ts`)。同じ名前に再エンコードするとファイルの列が変わらず、
@@ -3299,6 +3314,18 @@ function jobRecording(jobId: number): Recording | undefined {
     .get();
 }
 
+/** 失敗の通知に出すジョブの呼び名 */
+const jobName = (kind: string): string =>
+  kind === "cm" ? "CM 検出" : "エンコード";
+
+/** 録画の行を持っていないところでジョブを失敗にする (`pump`)。録画が残っていれば `fail` と同じく通知する */
+function failJob(jobId: number, reason: string, what: string): void {
+  const recording = jobRecording(jobId);
+  if (recording !== undefined) return fail(jobId, recording, reason, what);
+  markFailed(jobId, reason);
+  emit("recordings");
+}
+
 /** ジョブの 1 本目のコーデック (`runJob` と同じ決め方)。どのジョブも同じ。選んでいなければ undefined */
 function leadCodec(): HwCodec | undefined {
   return encodeOrder(settings().codecs, hwChain("hevc").length > 0)[0];
@@ -3382,17 +3409,15 @@ export function pump(): void {
     // 同じジョブを取り直すことはない
     if (next.attempts >= ENCODE_MAX_ATTEMPTS) {
       const recording = jobRecording(next.id);
-      const what = next.kind === "cm" ? "CM 検出" : "エンコード";
-      const reason = `${what}を ${next.attempts} 回試しましたが、完了しませんでした`;
-      if (recording === undefined) {
-        markFailed(next.id, reason);
-        emit("recordings");
-      } else {
-        // もう動かさないので、この元の TS の中間ファイルもここで片付ける
-        const input = encodeSource(recording);
-        if (input !== null) clearScratch(input);
-        fail(next.id, recording, reason, what);
-      }
+      // もう動かさないので、この元の TS の中間ファイルもここで片付ける
+      const input = recording === undefined ? null : encodeSource(recording);
+      if (input !== null) clearScratch(input);
+      const what = jobName(next.kind);
+      failJob(
+        next.id,
+        `${what}を ${next.attempts} 回試しましたが、完了しませんでした`,
+        what,
+      );
       continue;
     }
 
@@ -3470,9 +3495,9 @@ export function pump(): void {
       .catch((error) =>
         canceled.has(jobId)
           ? finishCanceled(jobId, null)
-          : error instanceof StorageUnreachable
-            ? requeueForStorage(jobId)
-            : markFailed(jobId, String(error)),
+          : error instanceof StorageUnreachable || !reachable()
+            ? requeueForStorage(jobId, error)
+            : failJob(jobId, String(error), jobName(next.kind)),
       )
       .finally(() => {
         start?.held.release();

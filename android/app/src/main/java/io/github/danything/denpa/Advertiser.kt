@@ -16,7 +16,10 @@ internal class Advertiser(private val nsd: NsdManager) {
     private var listener: NsdManager.RegistrationListener? = null
     private var advertised: String? = null
 
-    /** 知らせる。同じ指紋で知らせていれば何もしない */
+    /** 続けて失敗しているか。やり直すたびに同じ警告を出さないために持つ */
+    private var failing = false
+
+    /** 知らせる。同じ指紋で知らせていれば何もしない。登録に失敗していれば、次に呼ばれたときにやり直す */
     @Synchronized
     fun update(fingerprint: String, name: String, port: Int) {
         val id = fingerprint.take(16)
@@ -30,11 +33,18 @@ internal class Advertiser(private val nsd: NsdManager) {
         }
         val next = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {
+                synchronized(this@Advertiser) { failing = false }
                 Log.i(DenpaService.TAG, "LAN に知らせました (mDNS: ${info.serviceName})")
             }
 
             override fun onRegistrationFailed(info: NsdServiceInfo, code: Int) {
-                Log.w(DenpaService.TAG, "LAN に知らせられませんでした (NsdManager: $code)。denpa には登録用の URL で登録できます")
+                synchronized(this@Advertiser) {
+                    // 取り下げたか、別の指紋で知らせ直したあとに届いた失敗では、今の登録を消さない
+                    if (listener !== this) return
+                    listener = null
+                    advertised = null
+                    warn("NsdManager: $code", null)
+                }
             }
 
             override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
@@ -44,11 +54,18 @@ internal class Advertiser(private val nsd: NsdManager) {
         try {
             nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, next)
         } catch (error: RuntimeException) {
-            Log.w(DenpaService.TAG, "LAN に知らせられませんでした (NsdManager)", error)
+            warn("NsdManager", error)
             return
         }
         listener = next
         advertised = id
+    }
+
+    /** 失敗を記録に出す。続けて失敗しているあいだは最初の 1 回だけ */
+    private fun warn(reason: String, error: Throwable?) {
+        if (failing) return
+        failing = true
+        Log.w(DenpaService.TAG, "LAN に知らせられませんでした ($reason)。やり直します。denpa には登録用の URL でも登録できます", error)
     }
 
     /** 取り下げる (終了のとき) */

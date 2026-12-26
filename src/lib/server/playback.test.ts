@@ -89,6 +89,7 @@ const {
   presented,
   rawOffset,
   rulerOf,
+  speechInput,
   streamResponse,
   transcodeBody,
   tsOffset,
@@ -1319,5 +1320,15 @@ describe("一覧の残り", () => {
     expect(await watchProgress({ ...cut, resume_ms: null })).toBeNull();
     // 元の TS の先頭 5 秒は、残した区間 (10 秒から) の前
     expect(await watchProgress({ ...cut, resume_ms: 5_000 })).toBeNull();
+  });
+});
+
+describe("音声から字幕を作るときの入力 (speechInput)", () => {
+  test("置き場に無い TS と、あるのに読めない TS を見分ける", async () => {
+    const missing = join(media, "missing.m2ts");
+    expect(await speechInput(seed({ ts_path: missing }))).toBe("absent");
+    const broken = join(media, "broken.m2ts");
+    writeFileSync(broken, "ts ではない");
+    expect(await speechInput(seed({ ts_path: broken }))).toBe("unreadable");
   });
 });

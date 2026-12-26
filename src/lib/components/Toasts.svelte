@@ -156,6 +156,8 @@
     gap: var(--dp-space-3);
     /* 操作の層に浮かぶので、面はメニューと同じ (`--dp-pop`)。縁は付けず影だけ。種類は先頭のアイコン (app.css の .notice) */
     background: var(--dp-pop);
+    /* 切り抜きの 1 枚 (映像の上の白い字) の中に置いても読めるよう、字の色も決める */
+    color: var(--pico-color);
     box-shadow: var(--dp-shadow-pop);
   }
   .text {

@@ -269,6 +269,28 @@ function table<T>(store: Store) {
   };
 }
 
+/**
+ * サーバへ送るまで控えておく置き場。`sent` は送り終えた行を消す。**送っている間に書き直された行は残す**
+ * (`at` が変わる)。読むのと消すのを 1 つのトランザクションで済ませ、間に書き直されないようにする
+ */
+function queue<T extends { id: number }>(
+  store: "outbox" | "resume",
+  at: (item: T) => number,
+) {
+  return {
+    ...table<T>(store),
+    sent: (item: T) =>
+      tx<T | undefined>(store, "readwrite", (s) => {
+        const req: IDBRequest<T | undefined> = s.get(item.id);
+        req.addEventListener("success", () => {
+          if (req.result !== undefined && at(req.result) === at(item))
+            s.delete(item.id);
+        });
+        return req;
+      }),
+  };
+}
+
 /** その録画の塊ぜんぶ (`[id, 0]` から `[id, 最大]` まで) */
 function partRange(id: number): IDBKeyRange {
   return IDBKeyRange.bound([id, 0], [id, Number.MAX_SAFE_INTEGER]);
@@ -404,5 +426,8 @@ export const videos = {
     await clearParts(id);
   },
 };
-export const outbox = table<OutboxItem>("outbox");
-export const resumeQueue = table<ResumeItem>("resume");
+export const outbox = queue<OutboxItem>("outbox", (item) => item.queuedAt);
+export const resumeQueue = queue<ResumeItem>(
+  "resume",
+  (item) => item.updatedAt,
+);

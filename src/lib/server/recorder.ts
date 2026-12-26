@@ -94,6 +94,7 @@ function fail(recordingId: number, reason: string): void {
     })
     .where(eq(recordings.id, recordingId))
     .run();
+  emit("recordings");
   const rec = recordingById(recordingId);
   if (rec !== undefined) {
     notify({
@@ -793,10 +794,21 @@ async function pump(
   let duplicate: string | null = null;
   // 何を使っているのかが設定の「チューナー」に出る。番組名は載せず、ID だけ渡して表示する側で引く
   const use = recordingUse(recording.id);
+  /** ファイルに書けなくなった理由 (容量不足など) */
+  let unwritable: Error | null = null;
 
   try {
     // 追記で開く (再起動をまたいで再開したときに、それまでの分を消さない。`appendRecording`)
     const sink = appendRecording(path);
+    /*
+     * **書けなくなったら録画を失敗で終える。** エラーになったストリームには二度と書けないので、選局を取り直しても続きは録れない。
+     * 受け取る関数を付けないと、Node の決まりで `error` がプロセスごと落とす
+     */
+    sink.on("error", (error: Error) => {
+      if (controller.signal.aborted) return;
+      unwritable = error;
+      controller.abort();
+    });
     // 実際に受け取っていた時間を測る。番組表の尺は予定でしかなく、
     // 途中で止めたときやチューナーを取るのに手間取ったときは実物と合わない。
     // 再開したときは足していく (ファイルも追記なので合計が実物になる)
@@ -1007,7 +1019,9 @@ async function pump(
             written += out.byteLength;
             if (drops?.feed(out, filter.streams, arrived) === true)
               saveDrops(recording.id, drops.places);
-            if (!sink.write(out)) await once(sink, "drain");
+            // 書けなくなったあとは `drain` も `error` も来ないので、終えるとき (abort) は待つのをやめる
+            if (!sink.write(out))
+              await once(sink, "drain", { signal: controller.signal });
             drops?.drained(Date.now());
             if (measure !== null) {
               measure.feed(out);
@@ -1048,9 +1062,9 @@ async function pump(
     }
   } catch (error) {
     // 終了時刻に達して自分で abort した場合は正常終了。それ以外だけ失敗にする
-    if (!controller.signal.aborted) {
+    if (unwritable !== null || !controller.signal.aborted) {
       announceOnce();
-      fail(recording.id, String(error));
+      fail(recording.id, String(unwritable ?? error));
       return;
     }
   } finally {

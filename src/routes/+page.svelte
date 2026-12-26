@@ -1012,7 +1012,10 @@
 <!-- 予約の状態。番組表・検索の詳細と同じ (`ProgramState`) -->
 {#snippet reservationState()}
   {#if detailRes !== null}
-    <ProgramState state={detailRes.state} ended={detailRes.end_at <= clock} />
+    <ProgramState
+      state={detailRes.state}
+      ended={detailRes.end_at <= minute.now}
+    />
   {/if}
 {/snippet}
 

@@ -344,6 +344,14 @@ async function generate(
     absent.set(recording.id, Date.now() + ABSENT_RETRY);
     return;
   }
+  // 置き場にあるのに読めない録画は、待っても直らないので `absent` のように見直し続けない
+  if (input === "unreadable") {
+    writeGenerated(recording.id, {
+      state: "failed",
+      error: "元の TS を読めません",
+    });
+    return;
+  }
   if (input === "silent") {
     writeGenerated(recording.id, { state: "empty" });
     return;

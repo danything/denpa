@@ -300,3 +300,28 @@ describe("録画のドロップ", () => {
     },
   );
 });
+
+// `/dev/full` は書くと必ず容量不足 (ENOSPC) になる。Linux にしか無い
+test.skipIf(process.platform !== "linux")(
+  "ファイルに書けなくなったら、終了時刻を待たずに録画を失敗にする",
+  async () => {
+    const start = now() - 30_000;
+    const { id } = orm()
+      .insert(recordings)
+      .values({
+        service_id: SERVICE,
+        service_name: "テスト",
+        name: "番組",
+        start_at: start,
+        end_at: start + 90_000,
+        ts_path: "/dev/full",
+        created_at: start,
+        updated_at: start,
+      })
+      .returning({ id: recordings.id })
+      .get();
+    expect(recoverOrphanedRecordings().resumed).toBe(1);
+    await until(() => recordingOf(id).finished_at !== null);
+    expect(recordingOf(id).error).toContain("ENOSPC");
+  },
+);
