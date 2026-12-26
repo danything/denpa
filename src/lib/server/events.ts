@@ -42,6 +42,8 @@ export type DenpaEvent =
   | "clips"
   /** 保存先を移す処理が進んだ・止まった・切り替えを待ち始めた (`server/storage-move.ts`)。設定の「録画」の「保存先」が読み直す */
   | "storage"
+  /** 音声から字幕を作る仕事の様子が変わった (`server/generated-captions.ts`)。設定の「録画」が読み直す */
+  | "captions"
   /**
    * **sonae から緊急地震速報 (警報) を受けた・取り消された** (`server/eew.ts`)。中身は `EewNotice`。
    * 映像を出している画面 (ライブ・追っかけ・観る画面) とテレビのアプリが、文を出して音を鳴らし、`tune` なら NHK総合に切り替える。

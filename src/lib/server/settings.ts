@@ -97,6 +97,11 @@ interface Settings {
    */
   recordLogo: boolean;
   /**
+   * **放送の字幕が無い録画に、音声から字幕を作るか。既定はオフ。** オンにするとモデルを取得し、すでにある録画も新しい順に作る。
+   * オフの間は、作ってある字幕も出さない (`generated-captions.ts`)
+   */
+  autoCaptions: boolean;
+  /**
    * **季節の演出を出すか。既定はオン。** 年越しのカウントダウンと紙吹雪、正月のロゴの飾り、「denpa の 1 年」の通知
    * (`server/season.ts`。docs/screens.md「季節の演出」)。世帯で 1 つ
    */
@@ -168,6 +173,7 @@ const SETTING_KEYS = [
   "jikkyoNg",
   "indoorHosts",
   "recordLogo",
+  "autoCaptions",
   "seasonal",
 ] as const;
 
@@ -203,6 +209,7 @@ export function settings(): Settings {
     jikkyoNg: readNg(stored("jikkyoNg")),
     indoorHosts: readIndoorHosts(stored("indoorHosts")),
     recordLogo: flag("recordLogo", false),
+    autoCaptions: flag("autoCaptions", false),
     seasonal: flag("seasonal", true),
   };
 }

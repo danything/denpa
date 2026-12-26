@@ -34,6 +34,7 @@ import {
   cmMaterials,
   deletedRecordings,
   encodeJobs,
+  generatedCaptions,
   jikkyoSaves,
   recordedLength,
   recordedRecording,
@@ -96,6 +97,11 @@ function markDeleted(id: number, reason: string): void {
     .run();
   // 字幕のインデックスも消す (消した録画は検索に出さない。`caption-index.ts`)
   dropCaptionIndex(id);
+  // 音声から作った字幕も (`generated-captions.ts`)
+  orm()
+    .delete(generatedCaptions)
+    .where(eq(generatedCaptions.recording_id, id))
+    .run();
   // 保存した実況のコメントも消す (`jikkyo-save.ts`。観る画面の過去ログに出さない)
   orm().delete(jikkyoSaves).where(eq(jikkyoSaves.recording_id, id)).run();
   // 切り抜きは残す (撮ったときの番組名を持っている)。録画への行き先だけ外す
@@ -827,6 +833,15 @@ export function pruneHistory(): {
     .run();
   // 字幕のインデックスも (消すときに消しているはずのものの念のため。FTS5 の行を先に消す。`caption-index.pruneCaptionIndex`)
   pruneCaptionIndex();
+  orm()
+    .delete(generatedCaptions)
+    .where(
+      notInArray(
+        generatedCaptions.recording_id,
+        orm().select({ id: recordings.id }).from(recordings),
+      ),
+    )
+    .run();
 
   /*
    * 終わったエンコードの記録も期限を切る (録画の行が残っていても)。

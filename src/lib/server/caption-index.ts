@@ -26,6 +26,7 @@ import {
   captionIndex,
   captionLines,
   encodeJobs,
+  generatedCaptions,
   recordings,
 } from "./schema";
 
@@ -157,6 +158,53 @@ function removeLines(db: Db, recordingId: number): void {
   db.delete(captionLines)
     .where(eq(captionLines.recording_id, recordingId))
     .run();
+}
+
+/** その録画の行を、渡した行に入れ替える */
+function replaceLines(
+  db: Db,
+  recordingId: number,
+  lines: readonly CaptionLine[],
+): void {
+  removeLines(db, recordingId);
+  lines.forEach((line, seq) => {
+    const id = captionLineId(recordingId, seq);
+    db.insert(captionLines)
+      .values({ id, recording_id: recordingId, ...line })
+      .run();
+    db.run(
+      sql`INSERT INTO ${sql.raw(CAPTION_FTS)}(rowid, grams) VALUES (${id}, ${captionGrams(captionKey(line.text).key)})`,
+    );
+  });
+}
+
+/**
+ * **音声から作った字幕 (`generated-captions.ts`) をインデックスに入れる。** 放送の字幕を読んだ結果が `missing` か `failed` の録画だけ。
+ * まだ読んでいなければ、読み終えたとき (`writeCaptionIndex`) に入れる
+ */
+export function indexGenerated(db: Db, recordingId: number): void {
+  const row = db
+    .select({ index: captionIndex.state, lines: generatedCaptions.lines })
+    .from(generatedCaptions)
+    .innerJoin(
+      captionIndex,
+      eq(captionIndex.recording_id, generatedCaptions.recording_id),
+    )
+    .where(
+      and(
+        eq(generatedCaptions.recording_id, recordingId),
+        eq(generatedCaptions.state, "done"),
+      ),
+    )
+    .get();
+  if (row === undefined || !["missing", "failed"].includes(row.index)) return;
+  replaceLines(
+    db,
+    recordingId,
+    row.lines.flatMap(([at_ms, , text]) =>
+      captionKey(text).key === "" ? [] : [{ at_ms, language: 1, text }],
+    ),
+  );
 }
 
 /** 録画の字幕のインデックスを消す (録画を消したとき・再エンコードし終えたとき)。次に読むまで、その録画は字幕で当たらない */
@@ -293,16 +341,12 @@ export function writeCaptionIndex(
     };
     let values: typeof captionIndex.$inferInsert;
     if (result.state === "done") {
-      removeLines(tx, snapshot.id);
-      result.lines.forEach((line, seq) => {
-        const id = captionLineId(snapshot.id, seq);
-        tx.insert(captionLines)
-          .values({ id, recording_id: snapshot.id, ...line })
+      replaceLines(tx, snapshot.id, result.lines);
+      // 放送の字幕が見つかったら、音声から作った字幕は要らない
+      if (result.lines.length > 0)
+        tx.delete(generatedCaptions)
+          .where(eq(generatedCaptions.recording_id, snapshot.id))
           .run();
-        tx.run(
-          sql`INSERT INTO ${sql.raw(CAPTION_FTS)}(rowid, grams) VALUES (${id}, ${captionGrams(captionKey(line.text).key)})`,
-        );
-      });
       values = {
         ...row,
         state: result.lines.length === 0 ? "missing" : "done",
@@ -343,6 +387,7 @@ export function writeCaptionIndex(
     tx.run(
       sql`UPDATE ${captionIndex} SET library_path = (SELECT library_path FROM ${recordings} WHERE id = ${snapshot.id}), ts_path = (SELECT ts_path FROM ${recordings} WHERE id = ${snapshot.id}) WHERE recording_id = ${snapshot.id}`,
     );
+    indexGenerated(tx, snapshot.id);
     return true;
   });
 }

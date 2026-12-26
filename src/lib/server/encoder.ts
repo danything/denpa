@@ -78,7 +78,7 @@ import {
 import { queuePressure, recordLimitNow, recordSteps } from "./encode-choice";
 import {
   measuringRss,
-  memoryHalf,
+  recordHalf,
   noteJobDone,
   noteJobPeak,
   recordEstimate,
@@ -3327,7 +3327,7 @@ function planStart(
 /** 録画のエンコードに使ってよいメモリ (`encode-room.recordBudget`)。その場の変換の 1 本が分からなければ、その場の変換のぶんは引かない */
 function recordMemory(): number {
   return recordBudget({
-    half: memoryHalf(),
+    half: recordHalf(),
     transcode: transcodeRss() ?? 0,
     measure: measuringRss(),
     lives: liveRssInUse(),

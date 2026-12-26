@@ -49,7 +49,7 @@ import {
   jobPeak,
   jobsKnown,
   largestRss,
-  memoryHalf,
+  recordHalf,
   transcodeRss,
 } from "./encode-memory";
 import { CPU, type Limit, recordBudget } from "./encode-room";
@@ -361,7 +361,7 @@ function limitsNow(): RecordInput["limits"] {
   const peak = jobPeak();
   return {
     budget: recordBudget({
-      half: memoryHalf(),
+      half: recordHalf(),
       transcode: transcodeRss(),
       measure: largestRss(),
       lives: liveRssInUse(),

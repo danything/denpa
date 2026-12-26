@@ -51,7 +51,8 @@ denpa 本体は AGPL-3.0-or-later で、GPLv3 のものと一緒に配れます�
 
 [asr/main.cpp](../asr/main.cpp) と下の 2 つを、[Dockerfile](../Dockerfile) の `asr` 段で 1 つの実行ファイル `/usr/local/bin/denpa-asr` に組む。
 静的にリンクするので、glibc (LGPL-2.1-or-later) と libstdc++・libgcc (GPL-3.0-or-later と GCC の例外) も入る。
-Haas-ASR と ggml のライセンスの文は `/usr/share/doc/haas-asr/`・`/usr/share/doc/ggml/` に置いている。モデルはイメージに入れていない。
+Haas-ASR と ggml のライセンスの文は `/usr/share/doc/haas-asr/`・`/usr/share/doc/ggml/` に置いている。モデル (haas-ja-v1.5。Apache-2.0) はイメージに入れず、利用者が設定をオンにしたときに
+<https://huggingface.co/third-intelligence/Haas-ja-v1.5-GGUF> から取得する。
 
 | 名前                        | 何に                                                                                               | 出どころ                                         | ライセンス |
 | --------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ---------- |

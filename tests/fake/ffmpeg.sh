@@ -35,6 +35,12 @@ for arg in "$@"; do
     prev="$arg"
 done
 
+# 音声から字幕を作るときの 2 つ (`server/asr.ts`・`playback.speechInput`)。PCM の中身は見ないので、少しだけ出す
+if printf '%s\n' "$@" | grep -qx -- 'pcm_s16le'; then
+    if [ "$input" = "pipe:0" ]; then cat; else head -c 3200 /dev/zero; fi
+    exit 0
+fi
+
 # 切り抜きの画像が読めるかの確かめ (`server/clips.ts` の `readableArgs`)。本物はデコードして捨てるだけなので、何もせずに通す
 if printf '%s\n' "$@" | grep -qx -- '-xerror'; then
     exit 0

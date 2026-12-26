@@ -22,6 +22,10 @@ import { readChannels, sync, syncPending, syncServicesOnly } from "./epg";
 import { collectOnce } from "./epg-collect";
 import { emit } from "./events";
 import { pruneHistory, reconcile } from "./files";
+import {
+  startGeneratedCaptions,
+  stopGeneratedCaptions,
+} from "./generated-captions";
 import { probe } from "./hwenc";
 import { announceRestart, attend } from "./live";
 import { reconcile as logoReconcile, ride, sweep } from "./logo";
@@ -315,6 +319,8 @@ export function start(): void {
    * 起動から 1 分待ってから始め、1 本読むたびに同じだけ待つ
    */
   startCaptionIndex();
+  // 放送の字幕が無い録画に、音声から字幕を作る (generated-captions.ts。設定がオンのときだけ)
+  startGeneratedCaptions();
   // 録り終えた録画の実況のコメントを保存する (jikkyo-save.ts)。積んだ行は DB にあるので、止めても次の起動で続きから
   startJikkyoSave();
 
@@ -548,6 +554,8 @@ function stop(): void {
   forgetWake();
   // 字幕のインデックスを後から埋める仕事も止める (読んでいる ffmpeg も止める。caption-index.ts)
   stopCaptionIndex();
+  // 音声から字幕を作る仕事も止める (generated-captions.ts)
+  stopGeneratedCaptions();
   // 実況のコメントの保存も止める (jikkyo-save.ts)
   stopJikkyoSave();
   started = false;

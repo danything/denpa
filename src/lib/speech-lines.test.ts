@@ -1,0 +1,100 @@
+import { describe, expect, test } from "bun:test";
+
+import {
+  speechLines,
+  speechPage,
+  speechRows,
+  type SpeechToken,
+} from "./speech-lines";
+
+/** 1 字ずつ `step` 秒おきに出た文字 */
+function spoken(text: string, from: number, step = 0.15): SpeechToken[] {
+  return [...text].map((char, i) => [from + i * step, char]);
+}
+
+describe("文字の並びを 1 枚ずつに分ける", () => {
+  test("文の終わりで切り、少し前に出して少し後に消す", () => {
+    const lines = speechLines([
+      ...spoken("今日は晴れです。", 10),
+      ...spoken("明日は雨でしょう。", 14),
+    ]);
+    expect(lines.map((line) => line[2])).toEqual([
+      "今日は晴れです。",
+      "明日は雨でしょう。",
+    ]);
+    // 最後の「す」は 10.9 秒。句点の時刻では延ばさない
+    expect(lines[0]).toEqual([9_800, 11_400, "今日は晴れです。"]);
+  });
+
+  test("声が 0.8 秒空いたら切る。遅れて出た句点は前の 1 枚に付ける", () => {
+    const lines = speechLines([
+      ...spoken("そうですね", 1),
+      [3.5, "。"],
+      ...spoken("では", 5),
+      ...spoken("次です", 6.5),
+    ]);
+    expect(lines.map((line) => line[2])).toEqual([
+      "そうですね。",
+      "では",
+      "次です",
+    ]);
+  });
+
+  test("短い 1 枚も 1 秒は出し、次の 1 枚とは重ねない", () => {
+    const lines = speechLines([
+      [1, "はい。"],
+      [1.5, "どうぞ。"],
+    ]);
+    expect(lines).toEqual([
+      [800, 1_300, "はい。"],
+      [1_300, 2_300, "どうぞ。"],
+    ]);
+  });
+
+  test("40 字と 7 秒を超えない。切るなら「、」の後", () => {
+    const long = `${"あ".repeat(30)}、${"い".repeat(30)}。`;
+    const lines = speechLines(spoken(long, 0, 0.1));
+    expect(lines.map((line) => line[2]).join("")).toBe(long);
+    expect(lines[0]![2]).toBe(`${"あ".repeat(30)}、`);
+    const slow = speechLines(spoken("ゆ".repeat(30), 0, 0.5));
+    for (const [start, end, text] of [...lines, ...slow]) {
+      expect([...text].length).toBeLessThanOrEqual(40);
+      expect(end - start).toBeLessThanOrEqual(7_000);
+      expect(end).toBeGreaterThan(start);
+    }
+    expect(slow.map((line) => line[2]).join("").length).toBe(30);
+  });
+
+  test("声の無い字だけなら何も出さない", () => {
+    expect(speechLines([[1, "。"]])).toEqual([]);
+    expect(speechLines([])).toEqual([]);
+  });
+});
+
+describe("1 枚を行に分けて置く", () => {
+  test("20 字までは 1 行。超えたら「、」の後か真ん中で 2 行にする", () => {
+    expect(speechRows("あ".repeat(20))).toEqual(["あ".repeat(20)]);
+    expect(speechRows(`${"あ".repeat(12)}、${"い".repeat(12)}`)).toEqual([
+      `${"あ".repeat(12)}、`,
+      "い".repeat(12),
+    ]);
+    expect(speechRows("あ".repeat(40)).map((row) => row.length)).toEqual([
+      20, 20,
+    ]);
+    // 行の先頭に小さい字を置かない
+    const rows = speechRows(`${"あ".repeat(11)}ゃ${"い".repeat(10)}`);
+    expect(rows[1]!.startsWith("ゃ")).toBe(false);
+  });
+
+  test("下の中央に置き、半角の英数字は全角にする", () => {
+    const page = speechPage("NHKは10時です", 2_000);
+    expect(page.duration).toBe(2_000);
+    expect(page.runs).toHaveLength(1);
+    const run = page.runs[0]!;
+    expect(run.text).toBe("ＮＨＫは１０時です");
+    expect(run.x * 2 + [...run.text].length * run.w).toBe(960);
+    expect(run.y + run.h).toBe(510);
+    const two = speechPage("あ".repeat(30), 2_000);
+    expect(two.runs.map((r) => r.y)).toEqual([390, 450]);
+  });
+});

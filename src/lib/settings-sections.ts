@@ -18,6 +18,7 @@ export const SETTINGS_GROUPS = [
     sections: [
       { slug: "encoding", label: "エンコード" },
       { slug: "storage", label: "保存先" },
+      { slug: "captions", label: "字幕" },
       { slug: "viewing", label: "視聴" },
     ],
   },

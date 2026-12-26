@@ -296,6 +296,7 @@ export async function boot(
       ENCODED_DIR: stack.encodedDir,
       IMPORT_DIRS: stack.importDir,
       FFMPEG: "./tests/fake/ffmpeg.sh",
+      DENPA_ASR: "./tests/fake/asr.sh",
       // 選局もスクランブルの復号もスキャンも、窓口はここ 1 つ
       TUNER_AGENT_URL: stack.tunerAgentUrl,
       /*

@@ -6,6 +6,7 @@ import {
   gt,
   inArray,
   isNull,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -24,6 +25,7 @@ import {
   activeEncodeJobId,
   CAPTION_FTS,
   captionLines,
+  generatedCaptions,
   HELD_STATES,
   latestReservationRecordingId,
   programs,
@@ -34,6 +36,7 @@ import {
   services,
   TO_RECORD_STATES,
 } from "./schema";
+import { settings } from "./settings";
 import { searchable } from "./title";
 
 /**
@@ -516,6 +519,7 @@ export function searchCaptions(q: string, options: { limit: number }) {
       marks: [number, number][];
     }[]
   >();
+  const generated = settings().autoCaptions;
   let before = Number.MAX_SAFE_INTEGER;
   let read = 0;
   let exhausted = false;
@@ -549,7 +553,21 @@ export function searchCaptions(q: string, options: { limit: number }) {
       })
       .from(captionLines)
       .innerJoin(recordings, eq(recordings.id, captionLines.recording_id))
-      .where(and(inArray(captionLines.id, ids), isNull(recordings.deleted_at)))
+      .where(
+        and(
+          inArray(captionLines.id, ids),
+          isNull(recordings.deleted_at),
+          // 音声から作った字幕 (`generated-captions.ts`) は、設定がオンの間だけ出す
+          generated
+            ? undefined
+            : notInArray(
+                captionLines.recording_id,
+                orm()
+                  .select({ id: generatedCaptions.recording_id })
+                  .from(generatedCaptions),
+              ),
+        ),
+      )
       .orderBy(desc(captionLines.id))
       .all();
     for (const line of lines) {

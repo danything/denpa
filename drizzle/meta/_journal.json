@@ -449,6 +449,13 @@
       "when": 1798199743130,
       "tag": "0063_recording-drops",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1798259339739,
+      "tag": "0064_generated-captions",
+      "breakpoints": true
     }
   ]
 }
