@@ -47,6 +47,17 @@ denpa 本体は AGPL-3.0-or-later で、GPLv3 のものと一緒に配れます�
 | zlib                                                                            | ffmpeg の依存                                                                                          | <https://zlib.net>                              | zlib                                                                            |
 | [patches/](../patches)                                                          | ffmpeg に当てる直しの置き場 (いまは空。denpa が書いたもの。上流へ送る前提)                             | —                                               | 当てる先と同じ (ffmpeg は LGPL/GPL)                                             |
 
+### 音声を文字にする子プロセス (denpa-asr)
+
+[asr/main.cpp](../asr/main.cpp) と下の 2 つを、[Dockerfile](../Dockerfile) の `asr` 段で 1 つの実行ファイル `/usr/local/bin/denpa-asr` に組む。
+静的にリンクするので、glibc (LGPL-2.1-or-later) と libstdc++・libgcc (GPL-3.0-or-later と GCC の例外) も入る。
+Haas-ASR と ggml のライセンスの文は `/usr/share/doc/haas-asr/`・`/usr/share/doc/ggml/` に置いている。モデルはイメージに入れていない。
+
+| 名前                        | 何に                                                                                               | 出どころ                                         | ライセンス |
+| --------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ---------- |
+| Haas-ASR の `ondevice/gguf` | 音声の特徴量・エンコーダ・デコーダ・トークナイザ。静かな所で切る計算は `asr/main.cpp` に書き写した | <https://github.com/third-intelligence/Haas-ASR> | Apache-2.0 |
+| ggml                        | 行列の計算                                                                                         | <https://github.com/ggml-org/ggml>               | MIT        |
+
 ### フォント
 
 | 名前       | 何に                                                                                                                                                                                                                                     | 出どころ                                                                                                                                                                                                                                                                        | ライセンス                                                           |

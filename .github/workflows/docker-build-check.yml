@@ -29,6 +29,7 @@ on:
       - "agent/**"
       - "patches/**"
       - "wasm/**"
+      - "asr/**"
       - "package.json"
       - "packages/*/package.json"
       - "bun.lock"
@@ -95,7 +96,7 @@ jobs:
               .github/aio.Dockerfile | .github/release.Dockerfile) dist=true ;;
               .github/aio-entrypoint.ts | .github/image-entry.ts | .github/compile.sh) images=true; dist=true ;;
               .github/workflows/docker-build-check.yml | .github/image-smoke.sh) images=true; dist=true ;;
-              Dockerfile | agent/* | patches/* | wasm/* | package.json | packages/*/package.json | bun.lock | server.js) images=true ;;
+              Dockerfile | agent/* | patches/* | wasm/* | asr/* | package.json | packages/*/package.json | bun.lock | server.js) images=true ;;
               src/lib/server/address.ts | src/lib/server/compress.ts | src/lib/server/fresh-worker.ts | src/lib/server/hold-signals.ts | vite.config.ts | drizzle/* | .dockerignore) images=true ;;
               src/lib/server/fps.ts | scripts/fps-smoke.ts) images=true ;;
               packages/arib/src/cm-scan.ts | packages/arib/src/cm-scan-ffmpeg.test.ts | packages/arib/src/logo-scan.ts) images=true ;;
