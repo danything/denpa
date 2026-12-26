@@ -170,13 +170,6 @@ test.describe("データ放送のエンジン", () => {
     expect(box.x + box.width).toBeLessThanOrEqual(button.x);
     await page.getByTestId("live-remote-22").click();
     await expect.poll(text).toBe("d1|k22,u22,");
-    // 低い枠では縮め、下の操作バーのボタンに重ねない (入りきらなければ中をスクロールする)
-    await page.setViewportSize({ width: 740, height: 290 });
-    await wakeControls(page, "live-frame");
-    const low = (await over.boundingBox())!;
-    const play = (await page.getByTestId("live-play").boundingBox())!;
-    expect(low.width).toBe(160);
-    expect(low.y + low.height).toBeLessThanOrEqual(play.y);
     // 触らなければ操作バーと一緒に消える
     await expect(over).toHaveCSS("opacity", "0", { timeout: 10_000 });
     await expect(page.getByTestId("live-controls")).toHaveAttribute(
@@ -284,6 +277,29 @@ test.describe("データ放送のエンジン", () => {
       "data-open",
       "false",
     );
+  });
+});
+
+test.describe("スマホの横のデータ放送", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 844, height: 390 },
+  });
+
+  test("リモコンを映像の上に縮めて重ね、下の操作バーのボタンに掛けない", async ({
+    page,
+  }) => {
+    await prepare(page);
+    await openData(page);
+    await wakeControls(page, "live-frame");
+    const over = page.getByTestId("stage-remote");
+    await expect(over).toBeVisible();
+    await expect(page.getByTestId("live-remote")).toHaveCount(1);
+    const box = (await over.boundingBox())!;
+    const play = (await page.getByTestId("live-play").boundingBox())!;
+    expect(box.width).toBe(160);
+    expect(box.y + box.height).toBeLessThanOrEqual(play.y);
   });
 });
 

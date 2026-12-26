@@ -55,8 +55,8 @@
     z-index: var(--dp-z-stage-controls);
     box-sizing: border-box;
     width: 13rem;
-    /* 下の操作バーの上で止め、入りきらなければ中をスクロールする (右端の縦の列と同じ所まで。`ControlBar`) */
-    max-height: calc(100% - max(0px, var(--stage-bar, 0px) - 0.5rem) - 0.5rem);
+    /* 下の操作バーのボタンの 8px 上で止め、入りきらなければ中をスクロールする (上の 8px と合わせて 1rem) */
+    max-height: calc(100% - var(--stage-bar, 0px) - 1rem);
     overflow-y: auto;
     padding: var(--dp-space-2);
     border-radius: var(--dp-radius-lg);
