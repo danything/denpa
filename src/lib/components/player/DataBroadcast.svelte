@@ -110,6 +110,8 @@
      * 出すのは使う画面で、舞台の通知の列 (`PlayerStage` の `notes`) に積む。右上の隅に置くと、右端の縦の列と重なっていた
      */
     note?: string;
+    /** 映像の小窓がある側 (bind で受け取る。枠の真ん中で分ける)。小窓が無ければ null。映像に重ねるリモコンの置き場に使う (`StageRemote`) */
+    windowSide?: "left" | "right" | null;
     /** 郵便番号 (数字 7 桁。空なら渡さない)。受信機の設定として渡す (`nvram://receiverinfo/zipcode`) */
     postal: string;
     /** 都道府県 (`#lib/prefecture.js` の番号。未設定は 255。`nvram://receiverinfo/prefecture`) */
@@ -173,6 +175,7 @@
     press = $bindable(null),
     pressD = $bindable(null),
     note = $bindable(""),
+    windowSide = $bindable(null),
     postal,
     prefecture,
     network,
@@ -581,6 +584,12 @@
    */
   function placeVideo(want: boolean): void {
     const where = videoPlace(want);
+    windowSide =
+      where === null || where === "hidden"
+        ? null
+        : where.left + where.width / 2 > 0.5
+          ? "right"
+          : "left";
     if (onvideo !== null) {
       appHole = running !== null && where !== "hidden" ? where : null;
       // 同じ場所を何度も知らせない (`fit` は枠の大きさが変わるたびに呼ぶ)

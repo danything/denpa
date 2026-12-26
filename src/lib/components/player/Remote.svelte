@@ -9,7 +9,7 @@
 
   /**
    * 指で押すリモコン。データ放送を出している間だけ右の列に出す (キーボードは `DataBroadcast` の `key` が受ける)。
-   * 映像の上には重ねない。放送の画面は枠を下まで塗り潰すので埋もれる。「消す」は置かない (画面の d で消せる)
+   * 右の列の見えない全画面と横にしたスマホでは、映像の上に重ねる (`StageRemote`)。「消す」は置かない (画面の d で消せる)
    */
 
   interface Props {
@@ -154,7 +154,7 @@
     --pico-color: var(--ink);
     flex: 1;
     /* 下の十字のキーと同じ高さ (車の中のタブレットでも指で押せる) */
-    height: 3rem;
+    height: var(--remote-key, 3rem);
     padding: 0;
     font-size: var(--dp-text-sm);
   }
@@ -168,13 +168,13 @@
   }
   .pad {
     display: grid;
-    grid-template-columns: repeat(3, 3rem);
+    grid-template-columns: repeat(3, var(--remote-key, 3rem));
     gap: var(--dp-space-1);
     margin: 0 auto;
   }
   .key {
-    width: 3rem;
-    height: 3rem;
+    width: var(--remote-key, 3rem);
+    height: var(--remote-key, 3rem);
     padding: 0;
     font-size: var(--dp-text-lg);
   }

@@ -12,6 +12,7 @@
   import { plainPress } from "#lib/came-back.js";
   import { captionWords } from "#lib/caption-words.js";
   import DriveNotice from "#lib/components/DriveNotice.svelte";
+  import { asideShown } from "#lib/components/player/aside-shown.svelte.js";
   import CloseLink from "#lib/components/player/CloseLink.svelte";
   import ControlBar from "#lib/components/player/ControlBar.svelte";
   import ControlButton from "#lib/components/player/ControlButton.svelte";
@@ -75,7 +76,7 @@
   import { clock as clockLabel } from "#lib/format.js";
   import { JikkyoFeed, KAKOLOG_REFRESH } from "#lib/jikkyo/feed.svelte.js";
   import { KAKOLOG_LAG } from "#lib/jikkyo/kakolog.js";
-  import { jikkyoList, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
+  import { jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
   import { placeMoved } from "#lib/keep-place.js";
   import { write as remind } from "#lib/keep.js";
   import { livePlayer } from "#lib/live-player.svelte.js";
@@ -109,6 +110,8 @@
   let stageEl = $state<HTMLElement | null>(null);
   /** 全画面の出入り (3 画面共通。[fullscreen.svelte.ts](../../../lib/components/player/fullscreen.svelte.ts)) */
   const fullscreen = stageFullscreen(() => stageEl, { keep: toWatch });
+  /** 右の列が見えているか (`asideShown`) */
+  const asideVisible = asideShown(fullscreen);
 
   /** 右端を伸ばすための時計。1 秒刻みで十分 (バーの目盛りより細かい) */
   let clock = $state(Date.now());
@@ -216,9 +219,8 @@
    * 右の列に出す「コメントの一覧」(`JikkyoList`)。実況を流している間はいつも出す。
    * 右の列の無い形 (横にしたスマホ・全画面) では出さない (3 画面で同じ)
    */
-  const comments = jikkyoList(
-    () => jikkyoActive && data.jikkyo !== null,
-    () => fullscreen.active,
+  const commentsShown = $derived(
+    jikkyoActive && data.jikkyo !== null && asideVisible.current,
   );
   /** いま観ている場面の放送時刻 (元の TS の先頭にある放送時刻 + 追っかけの再生位置) */
   function airTime(): number | null {
@@ -695,7 +697,7 @@
     <FactsAside testid="chase-facts">
       {#snippet top()}
         <!-- 実況のコメントの一覧は、実況を流している間だけ列の先頭に (観る画面と同じ) -->
-        {#if comments.shown}
+        {#if commentsShown}
           <JikkyoList
             feed={jikkyo}
             air={airTime}

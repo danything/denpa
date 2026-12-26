@@ -8,6 +8,7 @@
   import type { Service } from "#lib/bml/engine.js";
   import { captionWords } from "#lib/caption-words.js";
   import DriveNotice from "#lib/components/DriveNotice.svelte";
+  import { asideShown } from "#lib/components/player/aside-shown.svelte.js";
   import { centerTap } from "#lib/components/player/center-tap.js";
   import ControlBar from "#lib/components/player/ControlBar.svelte";
   import ControlButton from "#lib/components/player/ControlButton.svelte";
@@ -67,6 +68,7 @@
   import SoundButton from "#lib/components/player/SoundButton.svelte";
   import SpeedMenu from "#lib/components/player/SpeedMenu.svelte";
   import StageNote from "#lib/components/player/StageNote.svelte";
+  import StageRemote from "#lib/components/player/StageRemote.svelte";
   import StageTail from "#lib/components/player/StageTail.svelte";
   import VolumeNote from "#lib/components/player/VolumeNote.svelte";
   import { playerWiring } from "#lib/components/player/wiring.svelte.js";
@@ -83,7 +85,7 @@
   import { JikkyoFeed } from "#lib/jikkyo/feed.svelte.js";
   import { slides } from "#lib/jikkyo/ranking.js";
   import { JikkyoRanking } from "#lib/jikkyo/ranking.svelte.js";
-  import { jikkyoList, jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
+  import { jikkyoSwitch } from "#lib/jikkyo/switch.svelte.js";
   import { livePlayer } from "#lib/live-player.svelte.js";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
   import type { HybridcastLink } from "#lib/live.js";
@@ -153,6 +155,8 @@
   let dataPress = $state<((code: number) => void) | null>(null);
   /** データ放送が映像の上に出す通知 (`DataBroadcast` の `note`。舞台の通知の列に積む) */
   let dataNote = $state("");
+  /** 映像の小窓がある側 (`StageRemote` の置き場) */
+  let windowSide = $state<"left" | "right" | null>(null);
   let dataButton = $state<(() => boolean) | null>(null);
   /** 自動で受信するかを切り替えたときの通知 */
   const dataReceive = new Note();
@@ -209,7 +213,7 @@
 
   /**
    * 実況に書き込む 1 行 (`JikkyoCompose`)。出せるのは流しているときと同じ条件 (世帯と端末の両方がオンで、映している局に
-   * 実況のチャンネルがある) で、書き込み用の設定は無い。書き先はニコニコと連携していれば公式のニコニコ実況と denpa-hub、ほかは denpa-hub だけ (`data.niconico`)。置き場はコメントの一覧の下 (下の `comments`)。
+   * 実況のチャンネルがある) で、書き込み用の設定は無い。書き先はニコニコと連携していれば公式のニコニコ実況と denpa-hub、ほかは denpa-hub だけ (`data.niconico`)。置き場はコメントの一覧の下 (下の `commentsShown`)。
    * 一覧を出せない形 (横にしたスマホ・全画面) では、右端の列のボタンで映像の上 (操作バーのすぐ上) に開き (`writing`)、
    * 開いている間は操作バーを引っ込めない
    */
@@ -438,20 +442,21 @@
   /** 全画面にする枠と、その出入り (3 画面共通) */
   let stageEl = $state<HTMLElement | null>(null);
   const fullscreen = stageFullscreen(() => stageEl);
+  /** 右の列が見えているか (`asideShown`) */
+  const asideVisible = asideShown(fullscreen);
 
   /**
    * 右の列に出す「コメントの一覧」(`JikkyoList`)。実況を流している間はいつも出す。
    * 書ける間は一覧の下に書き込む 1 行を付ける (上の `canWrite`)。右の列の無い形 (横にしたスマホ・全画面) では出さず、
    * 右端の列のボタンで映像の上の 1 行を開く
    */
-  const comments = jikkyoList(
-    () => jikkyoActive && jikkyoChannel !== null,
-    () => fullscreen.active,
+  const commentsShown = $derived(
+    jikkyoActive && jikkyoChannel !== null && asideVisible.current,
   );
   /** 映像の上の 1 行を開いている (一覧を出せない形だけ) */
   let writing = $state(false);
   $effect(() => {
-    if (!canWrite || comments.shown) writing = false;
+    if (!canWrite || commentsShown) writing = false;
   });
   $effect(() => {
     controls.writing = writing;
@@ -631,6 +636,7 @@
         bind:press={dataPress}
         bind:pressD={dataButton}
         bind:note={dataNote}
+        bind:windowSide
         postal={data.postalCode}
         prefecture={data.prefecture}
         network={data.bmlNetwork}
@@ -645,6 +651,11 @@
           if (on !== player.captions) player.toggleCaptions();
         }}
       />
+
+      <!-- 右の列の見えない形では、リモコンを映像の上に重ねる -->
+      {#if dataPress !== null && !asideVisible.current}
+        <StageRemote press={dataPress} {controls} {windowSide} />
+      {/if}
 
       <!--
         年越しのカウントダウンと紙吹雪 (季節の演出)。放送の時刻は、サーバの今から放送からの遅れ (`fromAir`) を引いたもの
@@ -716,7 +727,7 @@
             コメントの一覧を出せない形で、映像の上に書き込む 1 行を開く (`canWrite`。追い付いていないときも出し、1 行のほうで理由を言う)。
             一覧を出している間は、その下に 1 行がある
           -->
-          {#if canWrite && !comments.shown}
+          {#if canWrite && !commentsShown}
             <ControlButton
               icon={JIKKYO}
               label="実況に書く"
@@ -1049,10 +1060,10 @@
       その下に実況のコメントの一覧 (実況を流している間)
     -->
     {#snippet asideTop()}
-      {#if dataPress !== null}
+      {#if dataPress !== null && asideVisible.current}
         <Remote press={dataPress} />
       {/if}
-      {#if comments.shown}
+      {#if commentsShown}
         {@render commentList()}
       {/if}
     {/snippet}
