@@ -124,6 +124,7 @@ export class JikkyoFeed {
     this.stopKakolog();
     const channel = this.channel;
     if (!this.active || channel === null) return;
+    this.cursor.keepsAll = true;
     const run = ++this.kakologRun;
     const step = async (): Promise<void> => {
       let ok = true;

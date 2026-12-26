@@ -3,6 +3,7 @@ import { json, type RequestEvent } from "@sveltejs/kit";
 import { sameOrigin, tokenRefusal } from "#lib/server/auth.js";
 import { running } from "#lib/server/migrate.js";
 import { OffsetMismatch, TransferError } from "#lib/server/transfer.js";
+import { running as importingTs } from "#lib/server/ts-import.js";
 
 /**
  * 「denpa を別の機械へ移す」のエンドポイントの前に見るもの。断るなら返す応答、通すなら null。
@@ -20,17 +21,21 @@ export function refuse(event: RequestEvent): Response | null {
   return null;
 }
 
-/** EPGStation・EDCB の引き継ぎが走っている間は、書き出しも取り込みも始めない (1 回に 1 つだけ) */
+/**
+ * EPGStation・EDCB の引き継ぎか録画ファイルの取り込みが走っている間は、書き出しも取り込みも始めない (1 回に 1 つだけ)
+ */
 export function migrating(): Response | null {
-  return running()
-    ? json(
-        {
-          message:
-            "EPGStation か EDCB からの引き継ぎの途中です。終わってからにしてください",
-        },
+  const what = running()
+    ? "EPGStation か EDCB からの引き継ぎ"
+    : importingTs()
+      ? "録画ファイルの取り込み"
+      : null;
+  return what === null
+    ? null
+    : json(
+        { message: `${what}の途中です。終わってからにしてください` },
         { status: 409 },
-      )
-    : null;
+      );
 }
 
 /** 断った理由を JSON で返す。送る位置が食い違ったときは今の位置も */

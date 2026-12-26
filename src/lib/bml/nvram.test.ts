@@ -51,6 +51,11 @@ describe("2 進の表", () => {
     ]);
   });
 
+  test("大きすぎる長さは書かない", () => {
+    const fields = parseStructure("U:1B,P:999999999B")!;
+    expect(() => writeFields([1], fields, encodeEuc)).toThrow();
+  });
+
   test("郵便番号の範囲", () => {
     // 長さ 9、除く 0、含む: 上 2 桁 10〜10 と、7 桁の 1500001
     const zip = readFields(

@@ -13,20 +13,30 @@ import {
   volumeGain,
 } from "./volume";
 
+/** 「再生する音」だと言っている側 (`playbackSession`) */
+const playing = new Set<object>();
+/** `playbackSession` の `owner` を省いたときの持ち主 */
+const VIDEO = {};
+
 /**
  * **「再生する音」だと Safari に言う** (Audio Session API。Safari にしか無い)。
  *
  * Web Audio で鳴らす音を、言わずにおくと iOS は効果音と同じに扱い、**Safari を裏へ回すと止める**。
  * 小窓で観ていても音だけ消えた (iPhone 15 Pro Max、iOS 27.2)。消音スイッチで黙らないのも `<video>` と
- * 同じになる。破棄するときは既定 (`auto`) に戻す。
+ * 同じになる。
+ *
+ * 言っている側 (`owner`) を覚えておき、**誰も言わなくなったら**既定 (`auto`) に戻す。設定はページに 1 つなので、
+ * 片方が破棄したときに戻すと、もう片方の音が裏で止まる。`owner` を省けば `<video>` の音量 (`volume.svelte.ts`)
  *
  * これが言える端末 (Safari) では `<audio>` を通さない (`Outlet.route`)
  */
-export function playbackSession(on: boolean): void {
+export function playbackSession(on: boolean, owner: object = VIDEO): void {
+  if (on) playing.add(owner);
+  else playing.delete(owner);
   const session = audioSession();
   if (session === undefined) return;
   try {
-    session.type = on ? "playback" : "auto";
+    session.type = playing.size > 0 ? "playback" : "auto";
   } catch {
     // 受け付けない種類。言えなくても鳴らすことはできる
   }

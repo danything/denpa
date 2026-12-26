@@ -297,10 +297,7 @@ export async function tick(): Promise<void> {
   }
 
   // 持ち主のいない「録画中」を終える。起動時の回収だけでは終えられない場合がある (`failStrayRecordings`)
-  if (failStrayRecordings(at) > 0) {
-    emit("recordings");
-    emit("reservations");
-  }
+  if (failStrayRecordings(at) > 0) emit("reservations");
 
   // 始まらないまま終わってしまった予約を片付ける。
   // アプリが止まっていた間に放送が終わったものは、ここで片付けないと残り続ける。

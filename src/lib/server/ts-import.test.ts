@@ -604,3 +604,14 @@ describe("取り込んだあとに読む", () => {
     expect((await fetchTs(path)).status).toBe(404);
   });
 });
+
+test("取り込みの間は、別の機械へ移す書き出しと取り込みを断る", async () => {
+  const { migrating } =
+    await import("../../routes/settings/integrations/transfer/guard.server");
+  expect(migrating()).toBeNull();
+  place(join(importDir, "a.m2ts"), tsBytes());
+  expect((await tsImport.start(importDir, { apply: true })).started).toBe(true);
+  expect(migrating()?.status).toBe(409);
+  while (tsImport.running()) await Bun.sleep(5);
+  expect(migrating()).toBeNull();
+});

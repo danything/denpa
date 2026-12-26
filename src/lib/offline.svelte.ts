@@ -819,17 +819,18 @@ export async function rememberResume(
 /**
  * オンラインに戻ったらサーバへ伝える。
  * 削除は `DELETE /api/recordings/<id>`、視聴位置は `POST …/resume`。
- * 404 は「もう無い」なので済んだことにする。他の失敗 (まだ繋がっていない) は残して次の復帰で再試行
+ * 404 は「もう無い」なので済んだことにする。他の失敗 (まだ繋がっていない) は残して次の復帰で再試行。
+ * 送っている間に書き直された視聴位置も残す (`offline-db.ts` の `queue`)
  */
 async function flush(): Promise<void> {
   const send = async <T extends { id: number }>(
-    queue: { all(): Promise<T[]>; remove(id: number): Promise<unknown> },
+    queue: { all(): Promise<T[]>; sent(item: T): Promise<unknown> },
     request: (item: T) => Promise<Response>,
   ) => {
     for (const item of await queue.all()) {
       const res = await request(item).catch(() => null);
       if (res !== null && (res.ok || res.status === 404))
-        await queue.remove(item.id);
+        await queue.sent(item);
     }
   };
   await send(outbox, (item) =>

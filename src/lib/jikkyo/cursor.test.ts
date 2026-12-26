@@ -75,4 +75,20 @@ describe("Cursor", () => {
     expect(cursor.take(T + 2000).comments).toEqual([]);
     expect(texts(cursor.take(T + 3000))).toEqual(["2500"]);
   });
+
+  test("録画は 2 時間を超えても控えを捨てない。ライブは再生位置から遠いものを捨てる", () => {
+    const hour = 60 * 60_000;
+    const last = at(3 * hour + 500, "終わり");
+    for (const keepsAll of [true, false]) {
+      const cursor = new Cursor();
+      cursor.keepsAll = keepsAll;
+      cursor.receive([at(500, "始まり"), last]);
+      cursor.take(T);
+      expect(texts(cursor.take(T + 1000))).toEqual(["始まり"]);
+      cursor.take(T + 3 * hour);
+      expect(texts(cursor.take(T + 3 * hour + 1000))).toEqual(
+        keepsAll ? ["終わり"] : [],
+      );
+    }
+  });
 });

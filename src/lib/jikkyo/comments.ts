@@ -16,7 +16,7 @@ export interface Comment {
   mine?: true;
 }
 
-/** 控えに持つ長さ。前後あわせてこれを超えたら、再生位置から遠いほうから捨てる (長く観てもメモリが増え続けない) */
+/** ライブで控えに持つ長さ。前後あわせてこれを超えたら、再生位置から遠いほうから捨てる (長く観てもメモリが増え続けない) */
 export const KEEP_SPAN = 2 * 60 * 60_000;
 
 type Span = [from: number, to: number];

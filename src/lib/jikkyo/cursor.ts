@@ -27,7 +27,7 @@ const BACK_MS = 1_000;
 export function jumped(last: number | null, w: number): boolean {
   return last !== null && (w < last - BACK_MS || w - last > JUMP_MS);
 }
-/** 控えを前後あわせて 2 時間に収め直す間隔 (放送時刻の ms)。毎回見るほどのことではない */
+/** ライブで、控えを前後あわせて 2 時間に収め直す間隔 (放送時刻の ms)。毎回見るほどのことではない */
 const TRIM_EVERY = 60_000;
 
 /** 1 回の `take` の結果 */
@@ -39,6 +39,11 @@ export interface Take {
 
 export class Cursor {
   store = new CommentStore();
+  /**
+   * 控えを捨てないか (録画と追っかけ)。番組のぶんしか増えず、録画の過去ログは開いたときの 1 回しか取らないので、
+   * 捨てると 2 時間を超える録画の途中からコメントが出なくなる
+   */
+  keepsAll = false;
   /** 前の W */
   private last: number | null = null;
   /** ここまで出した (W に `ahead` を足したところの、いちばん先) */
@@ -74,7 +79,7 @@ export class Cursor {
     if (to <= this.upTo) return { comments: late, jumped: false };
     const comments = [...late, ...this.store.between(this.upTo, to)];
     this.upTo = to;
-    if (Math.abs(w - this.trimmedAt) > TRIM_EVERY) {
+    if (!this.keepsAll && Math.abs(w - this.trimmedAt) > TRIM_EVERY) {
       this.trimmedAt = w;
       this.store.trim(w);
     }

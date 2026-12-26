@@ -590,6 +590,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     if (codec === null || localMkv !== null) return false;
     const position = mediaTime();
     const from = step;
+    // 止めているなら、作り直しても止めたままにする (`canvasTick`)
+    if (canvas?.paused === true) keepPaused = true;
     stopCanvas();
     stepFrom = from;
     step = next;
@@ -1608,6 +1610,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     }
     saverPending = false;
     if (localSrc !== null || localMkv !== null) return;
+    // 止めているなら、観かたを替えて作り直しても再生を始めない。作り直したばかりで再生を待っている間は続ける
+    if (heldByUser() && !keepPlaying) keepPaused = true;
     if (choice !== "auto") {
       reselect(choiceNow());
       return;
@@ -1623,7 +1627,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   /**
    * 観るものを `fresh` に替えて、いまの位置 (`position`。省けばいま再生している位置) から観直す。
    * 元の TS (`raw`) は canvas に描き、それ以外は `<video>` で観る。描いていた canvas は破棄する。
-   * `play` が false なら、`<video>` は止めたままにする (canvas のプレイヤーは止めずに始める)
+   * `play` が false なら、`<video>` は止めたままにする (canvas のプレイヤーは `keepPaused` のときだけ止める)
    */
   function replay(
     fresh: Picked | null,
@@ -2052,7 +2056,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   let holdAt = 0;
   let holdGiveUp: ReturnType<typeof setTimeout> | null = null;
   /**
-   * 止めたまま追っかけから移ってきて、まだ 1 度も再生していないか。真の間は、観かたを替えて作り直しても再生を始めない。
+   * 止めたまま追っかけから移ってきたか、止めている間にデータセーバーを切り替えて (`applySaver`)、まだ再生していないか。
+   * 真の間は、観かたを替えて作り直しても再生を始めない。
    * canvas は止めたままでは何も描かないので、1 枚目を描いたところで止める (`canvasTick`)
    */
   let keepPaused = options.handed?.paused ?? false;

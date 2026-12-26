@@ -275,7 +275,7 @@ public sealed class BCas : IKeySource, IDisposable
 
     /// <summary>
     /// 送って応答を受ける。応答が <paramref name="least"/> バイトより短ければ、**同じ接続で**送り直す (<see cref="ShortRetries"/>)。
-    /// それでも短ければ断る。**接続は生きている**ので繋ぎ直さない (繋ぎ直しても同じ要求には同じ応答)
+    /// それでも短ければ <see cref="CardRefusedException"/> を送出する。接続は切れていないので繋ぎ直さない (繋ぎ直しても、同じ要求には同じ応答が返る)
     /// </summary>
     /// <param name="what">「カードが…に応答しません」に入れる要求の名前</param>
     private static byte[] Transmit(ICardLink link, byte[] apdu, int least, string what)
@@ -329,7 +329,7 @@ public sealed class BCas : IKeySource, IDisposable
         }
     }
 
-    /// <summary>接続が切れたことを示す例外か。<see cref="CardRefusedException"/> は接続が生きているので含めない</summary>
+    /// <summary>接続が切れたことを示す例外か。接続が切れていない <see cref="CardRefusedException"/> は含めない</summary>
     private static bool Broken(Exception error) => error is IOException or TimeoutException or ObjectDisposedException;
 
     /// <summary>記録と画面に出す理由。<see cref="ObjectDisposedException"/> の文は英語で、何が起きたか分からない</summary>

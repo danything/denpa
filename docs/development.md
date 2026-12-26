@@ -488,7 +488,7 @@ USB の機材はエミュレータに挿せないので、usbfs の fd (許可�
 
 ### リリースの APK と署名の鍵
 
-リリース (release.yml) は android.yml を `tag` 付きで呼び、arm64 のエージェントと asicen-userland だけを入れた release の APK を組んで、`denpa-<バージョン>-android-arm64.apk` と `.sha256` を添えます (出所の証明も付ける)。
+リリース (release.yml) は android.yml を `tag` 付きで呼び、arm64 だけの release の APK (エージェント・asicen-userland・bun・ffmpeg・denpa 本体入り) を組んで、`denpa-<バージョン>-android-arm64.apk` と `.sha256` を添えます (出所の証明も付ける)。
 
 - **リリースはいつも同じ鍵で署名します。** 鍵が違う APK は上書きで入れられないためです。denpa-tv とは別の鍵で、漏れたときに巻き込むアプリを 1 つにします
 - 鍵は PKCS12 (RSA 4096 ビット、有効期限 36500 日。denpa-tv と同じ作り) で、リポジトリの Actions の secrets に `DENPA_ANDROID_KEYSTORE_BASE64` (keystore を base64 にしたもの)・

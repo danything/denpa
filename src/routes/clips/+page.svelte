@@ -187,9 +187,13 @@
    */
   let dialog = $state<HTMLDialogElement>();
   let viewing = $state<Clip | null>(null);
+  /** 1 枚を開いているか (`viewing` は閉じても残る)。開いている間の通知は 1 枚の中に出す */
+  let viewerOpen = $state(false);
   function open(clip: Clip): void {
     viewing = clip;
-    if (dialog !== undefined && !dialog.open) dialog.showModal();
+    if (dialog === undefined || dialog.open) return;
+    dialog.showModal();
+    viewerOpen = true;
   }
   function close(): void {
     dialog?.close();
@@ -538,8 +542,12 @@
   >
 {/snippet}
 
-<div class="clips" data-testid="clips">
+{#snippet toasts()}
   <Toasts {notices} ondismiss={() => (notice = null)} />
+{/snippet}
+
+<div class="clips" data-testid="clips">
+  {#if !viewerOpen}{@render toasts()}{/if}
   <h1 class="visually-hidden">切り抜き</h1>
 
   <div class="c-main with-side">
@@ -768,6 +776,7 @@
   class="viewer"
   bind:this={dialog}
   onclose={() => {
+    viewerOpen = false;
     // `viewing` は空にしない。閉じて引っ込む間 (`.viewer:not([open]) .v-stage`) も中身を残し、次に開くときに替える
     deleting.fire();
   }}
@@ -900,6 +909,8 @@
       </ControlBar>
     </div>
   {/if}
+  <!-- 開いたダイアログはページの何より上に出るので、外に置いた通知は幕の後ろになって読めない -->
+  {#if viewerOpen}{@render toasts()}{/if}
 </dialog>
 
 <style>

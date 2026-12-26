@@ -4047,9 +4047,14 @@ class Session {
        * (追っかけは ffmpeg を起こすたびに `source` から読み直す。読んだぶんは閉じる)。読めた答えは録画ごとに覚える
        */
       if (this.readsVideo()) {
-        const head = await peekPmt(input, this.program, PMT_WAIT);
+        // `head.stream` はまだ読み始めていないので、閉じても中の finally が走らない。追っかけの録画は元の `read` で閉じる
+        const read = input;
+        const head = await peekPmt(read, this.program, PMT_WAIT);
         input = head.stream;
-        if (this.stopped) return;
+        if (this.stopped) {
+          if (chase) void read.return(undefined);
+          return;
+        }
         if (chase && head.count !== null)
           this.learnsBroadcast?.(head.video === "hevc" ? "hevc" : "mpeg2");
         const served = chase
@@ -4062,7 +4067,7 @@ class Session {
         if (!served.raw) {
           this.switchFormat(served);
           if (!chase) return await this.runEncode(label, input);
-          void input.return(undefined);
+          void read.return(undefined);
           return await this.runEncode(label);
         }
       }

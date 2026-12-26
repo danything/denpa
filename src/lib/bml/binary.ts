@@ -141,6 +141,9 @@ export function readFields(
   return [out, reader.position];
 }
 
+/** 書ける並びの長さ (バイト)。置き場の 1 ブロックは 64 バイト (`nvram.ts`) なので、余裕を持たせてある */
+const WRITE_MAX = 4096;
+
 /** 並びを書く。文字列は足りなければ空白で埋め、長ければ切る (TR-B14 第三分冊 8.1.15.6) */
 export function writeFields(
   values: readonly Cell[],
@@ -155,6 +158,12 @@ export function writeFields(
   const pushBytes = (bytes: Uint8Array): void => {
     for (const byte of bytes) push(byte, 8);
   };
+  // 書式は放送のスクリプトが書く。大きな長さを書かれても、埋めるだけの配列を作らない
+  const total = fields.reduce(
+    (sum, { length, unit }) => sum + (unit === "b" ? length / 8 : length),
+    0,
+  );
+  if (total > WRITE_MAX) throw new BinaryError(`${total} バイトは書けません`);
   let index = 0;
   for (const field of fields) {
     if (field.type === "P") {
