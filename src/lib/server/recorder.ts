@@ -1019,7 +1019,9 @@ async function pump(
             written += out.byteLength;
             if (drops?.feed(out, filter.streams, arrived) === true)
               saveDrops(recording.id, drops.places);
-            if (!sink.write(out)) await once(sink, "drain");
+            // 書けなくなったあとは `drain` も `error` も来ないので、終えるとき (abort) は待つのをやめる
+            if (!sink.write(out))
+              await once(sink, "drain", { signal: controller.signal });
             drops?.drained(Date.now());
             if (measure !== null) {
               measure.feed(out);

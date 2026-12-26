@@ -1544,7 +1544,7 @@ function scratchPath(input: string, suffix: string): string {
  * **保存先に繋がらないので、ジョブを失敗にせず待ち行列に戻す** (`storage.StorageUnreachable`)。取り出した回数 (`attempts`) も戻す。
  * 待ち行列のジョブは、繋がるまで `pump` が始めない
  */
-function requeueForStorage(jobId: number): void {
+function requeueForStorage(jobId: number, error: unknown): void {
   orm()
     .update(encodeJobs)
     .set({
@@ -1558,7 +1558,7 @@ function requeueForStorage(jobId: number): void {
     .where(eq(encodeJobs.id, jobId))
     .run();
   console.warn(
-    `[encode] 保存先 (${config.encodedDir}) に繋がらないため、ジョブ ${jobId} を待ち行列に戻しました`,
+    `[encode] 保存先 (${config.encodedDir}) に繋がらないため、ジョブ ${jobId} を待ち行列に戻しました: ${error}`,
   );
 }
 
@@ -3496,7 +3496,7 @@ export function pump(): void {
         canceled.has(jobId)
           ? finishCanceled(jobId, null)
           : error instanceof StorageUnreachable || !reachable()
-            ? requeueForStorage(jobId)
+            ? requeueForStorage(jobId, error)
             : failJob(jobId, String(error), jobName(next.kind)),
       )
       .finally(() => {

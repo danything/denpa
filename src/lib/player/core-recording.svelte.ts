@@ -1611,7 +1611,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     saverPending = false;
     if (localSrc !== null || localMkv !== null) return;
     // 止めているなら、観かたを替えて作り直しても再生を始めない。作り直したばかりで再生を待っている間は続ける
-    if (heldByUser() && !keepPlaying) keepPaused = true;
+    // 再生できずに止まっているのは、止めたうちに入れない
+    if (heldByUser() && !keepPlaying && canvasProblem === null)
+      keepPaused = true;
     if (choice !== "auto") {
       reselect(choiceNow());
       return;
