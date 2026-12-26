@@ -17,16 +17,22 @@
   const REISSUE = 1;
   const DELETE = 2;
 
-  /** 発行した URL。**このときだけ出す** (持つのはハッシュだけで、あとから見返せない) */
-  const issued = $derived(
-    form !== null && "eewUrl" in form && typeof form.eewUrl === "string"
-      ? form.eewUrl
-      : null,
-  );
+  /**
+   * 発行した URL。**画面を離れるまでだけ出す** (持つのはハッシュだけで、あとから見返せない)。
+   * `form` は同じ画面のほかの節のボタンを押すと入れ替わるので、ここに控える
+   */
+  let kept = $state<string | null>(null);
+  const issued = $derived(kept);
   let copied = $state("");
   $effect(() => {
-    void issued;
+    if (form === null || !("eewUrl" in form)) return;
+    if (typeof form.eewUrl !== "string") return;
+    kept = form.eewUrl;
     copied = "";
+  });
+  // 削除したら (ほかの端末からでも)、もう効かない URL を出さない
+  $effect(() => {
+    if (!data.eew.issued) kept = null;
   });
 
   async function copy(url: string): Promise<void> {

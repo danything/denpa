@@ -816,6 +816,11 @@ export async function rememberResume(
   });
 }
 
+/** いまの位置がサーバに届いた。前に送れずに覚えた古い位置を捨てる (残すと、次の `flush` がサーバの位置を古いものに戻す) */
+export async function forgetResume(id: number): Promise<void> {
+  await resumeQueue.remove(id);
+}
+
 /**
  * オンラインに戻ったらサーバへ伝える。
  * 削除は `DELETE /api/recordings/<id>`、視聴位置は `POST …/resume`。

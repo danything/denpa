@@ -355,6 +355,14 @@ export function shim(init: ShimInit): void {
     this["_url"] = new URL(String(url), document.baseURI).href;
     this["_headers"] = {};
     this["_sent"] = (this["_sent"] as number) + 1;
+    // 使い回したとき、前のレスポンスを残さない (次が時間切れや失敗だと、前のものが届いたように見える)
+    this["status"] = 0;
+    this["statusText"] = "";
+    this["response"] = null;
+    this["responseText"] = "";
+    this["responseXML"] = null;
+    this["responseURL"] = "";
+    this["_type"] = "";
     state4(this, 1);
   };
   proto["setRequestHeader"] = function (

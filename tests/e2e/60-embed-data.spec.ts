@@ -338,7 +338,15 @@ test.describe("データ放送のページ", () => {
     await page.waitForTimeout(500);
     await expect(overlay).toHaveAttribute("data-for", `recording/${id}`);
     await send(page, { type: "time", air: null, pos: 1000, paused: true });
-    await expect(overlay).toHaveAttribute("data-for", `recording/${id}:1000`);
+    await expect(overlay).toHaveAttribute("data-for", `recording/${id}:1`);
+    await expect(overlay).toHaveAttribute("data-state", "ready", {
+      timeout: 15_000,
+    });
+    // 同じ位置へもう一度戻っても作り直す
+    await send(page, { type: "time", air: null, pos: 60_000, paused: true });
+    await page.waitForTimeout(500);
+    await send(page, { type: "time", air: null, pos: 1000, paused: true });
+    await expect(overlay).toHaveAttribute("data-for", `recording/${id}:2`);
     await expect(overlay).toHaveAttribute("data-state", "ready", {
       timeout: 15_000,
     });

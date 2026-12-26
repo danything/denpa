@@ -33,11 +33,8 @@ const TLS_PORT = Number(process.env["FAKE_AGENT_TLS_PORT"] ?? PORT + 1);
 /** denpa の元の TS の置き場。本物では同じものをエージェント側にも見せてある */
 const RECORDED = resolve(process.env["RAW_DIR"] ?? "/media/raw");
 
-/** テストから切り替えるつまみ。本物では `tune.ts` がファイル越しに読む */
-const knobs: Knobs = {
-  ...DEFAULT_KNOBS,
-  scrambled: process.env["FAKE_SCRAMBLED"] === "1",
-};
+/** テストから切り替えるつまみ */
+const knobs: Knobs = { ...DEFAULT_KNOBS };
 /** チューナーが塞がっている状態。取り合いの見え方を確かめる */
 let busyTuners = false;
 /**

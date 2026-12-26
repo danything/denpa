@@ -736,6 +736,35 @@ public class Dt295NativeTests
     }
 
     [TestMethod]
+    public void 受信の確認が通っても_TS_が来なければ_次は同じチャンネルでも周波数から選局し直す()
+    {
+        var fake = Rig();
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000), () => Dt295NativeDevice.CloseIfIdle(port));
+        var t25 = ChannelTable.Parse("T25")!;
+        int Writes() => fake.I2cLog.Count(line => line.StartsWith("10 W FEC011"));
+        try
+        {
+            // 取り込みを始めても、書き込み位置が進まない
+            var end = fake.WpOnStart;
+            fake.WpOnStart = 0;
+            tuner.FirstTsTimeout = TimeSpan.FromMilliseconds(200);
+            var error = Assert.Throws<IOException>(() => tuner.Tune(t25));
+            Assert.Contains("TS が来ません", error.Message);
+            var first = Writes();
+
+            fake.WpOnStart = end;
+            tuner.FirstTsTimeout = Dt295NativeTuner.FirstTs;
+            tuner.Tune(t25);
+            Assert.IsGreaterThan(first, Writes());
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [TestMethod]
     public void 同期が続く範囲をまとめて渡し_端数は次に持ち越し_同期のずれは捨てる()
     {
         byte[] Packets(int count, byte tag) => Enumerable.Range(0, count).SelectMany(i => new byte[188].Select((_, at) => at == 0 ? (byte)0x47 : tag)).ToArray();

@@ -62,6 +62,8 @@ public sealed class Emm(Func<IKeySource> source, TimeProvider? clock = null, Act
     /// <summary>EMM を受け付けないことを検出した鍵の出どころ (古い配る側。<see cref="RemoteCard.Emm"/>)。出どころが替わるまで順番待ちに入れない</summary>
     private IKeySource? _unsupported;
     private DateTimeOffset _idsFailedAt = DateTimeOffset.MinValue;
+    /// <summary>番号を最後に取った時刻</summary>
+    private DateTimeOffset _idsAt = DateTimeOffset.MinValue;
 
     private readonly Queue<(byte[] Payload, string Hash)> _queue = new();
     /// <summary>順番待ちと、いま送っているもの。送り終えるまで同じものを入れない</summary>
@@ -165,6 +167,9 @@ public sealed class Emm(Func<IKeySource> source, TimeProvider? clock = null, Act
     internal bool Step()
     {
         var now = _clock.GetUtcNow();
+        // カードを替えると番号も替わる。送る直前にしか取り直さないと、替えたカード宛ての EMM は前の番号と合わず、いつまでも送る番が来ない
+        // (Init は持っている値を返すだけで、カードとはやり取りしない)
+        if (Ids is not null && now - _idsAt >= BCas.RetryAfter) Volatile.Write(ref _wantIds, 1);
         if (Volatile.Read(ref _wantIds) == 1 && now - _idsFailedAt >= BCas.RetryAfter) Refresh(now);
 
         (byte[] Payload, string Hash) item;
@@ -192,6 +197,7 @@ public sealed class Emm(Func<IKeySource> source, TimeProvider? clock = null, Act
         {
             Volatile.Write(ref _ids, source().Init().Ids);
             Volatile.Write(ref _wantIds, 0);
+            _idsAt = now;
         }
         catch (Exception error)
         {

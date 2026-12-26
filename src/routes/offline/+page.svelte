@@ -37,8 +37,8 @@
   let src = $state<string | null>(null);
   let poster = $state<string | null>(null);
   let video = $state<HTMLVideoElement | null>(null);
-  /** 観はじめる位置 (秒)。前回の続き */
-  let startAt = 0;
+  /** 観はじめる位置 (秒)。前回の続き。読み終わる前に `<video>` が `error` を返すことがあるので、Promise のまま持つ */
+  let startAt: Promise<number> = Promise.resolve(0);
   /** 何本目に観はじめたものか。読み込みを待つ間に閉じた・別のものを観はじめたら、遅れて来た結果を捨てる */
   let session = 0;
 
@@ -106,10 +106,12 @@
     poster =
       item.poster === undefined ? null : URL.createObjectURL(item.poster);
     // 前回の続きから。オフライン中の位置は resumeQueue に覚えている
-    const kept = await resumeQueue.get(item.id);
-    if (mine !== session) return;
-    startAt = kept?.at ?? 0;
-    if (video !== null) video.currentTime = startAt;
+    startAt = resumeQueue.get(item.id).then(
+      (kept) => kept?.at ?? 0,
+      () => 0,
+    );
+    const at = await startAt;
+    if (mine === session && video !== null) video.currentTime = at;
   }
 
   /** `<video>` が `error` を返した (読めない入れ物・形式)。canvas に描く */
@@ -117,21 +119,29 @@
     const item = playing;
     if (item?.video === undefined || canvasMode) return;
     const mine = session;
-    const at = video?.currentTime || startAt;
+    const seen = video?.currentTime ?? 0;
     canvasMode = true;
     if (src !== null) URL.revokeObjectURL(src);
     src = null;
-    const [{ canvasPlayer }, { openMkv }, { canvasSupport }] =
-      await Promise.all([
-        import("#lib/canvas-player.js"),
-        import("#lib/mkv-source.js"),
-        import("#lib/raw/support.js"),
-      ]);
-    const [source, support] = await Promise.all([
+    // この画面を開いたままサーバが新しくなると、古いファイルは無くなっていて `import` が失敗する
+    const engine = await Promise.all([
+      import("#lib/canvas-player.js"),
+      import("#lib/mkv-source.js"),
+      import("#lib/raw/support.js"),
+    ]).catch(() => null);
+    if (mine !== session) return;
+    if (engine === null) {
+      problem = "録画を読み込めませんでした。画面を再読み込みしてください";
+      return;
+    }
+    const [{ canvasPlayer }, { openMkv }, { canvasSupport }] = engine;
+    const [source, support, kept] = await Promise.all([
       openMkv(item.video).catch(() => null),
       canvasSupport(),
+      startAt,
     ]);
     if (mine !== session) return;
+    const at = seen || kept;
     if (source?.codec == null) {
       problem = "録画を読み込めませんでした";
       return;

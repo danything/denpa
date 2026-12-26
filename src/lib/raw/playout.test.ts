@@ -80,6 +80,18 @@ describe("Playout", () => {
     playout.rebase(here, 500);
     expect(playout.position(500 + LEAD)).toBeCloseTo(here, 5);
   });
+
+  test("バッファが多すぎる間に時計を替えたら、新しい時計で数え直して放送の今へ飛ぶ", () => {
+    const playout = new Playout<ReturnType<typeof chunk>>(0.1);
+    for (let n = 0; n < 10; n++) playout.push(chunk(n), 5000);
+    playout.tick(5000);
+    // 5 秒ぶんまとめて届く
+    for (let n = 10; n < 260; n++) playout.push(chunk(n), 5000);
+    expect(playout.tick(5000).kind).toBe("none");
+    playout.rebase(playout.position(5000), 5);
+    expect(playout.tick(5).kind).toBe("none");
+    expect(playout.tick(5 + SLACK_FOR).kind).toBe("jump");
+  });
 });
 
 describe("Playout (追っかけ: 放送の今を追わない)", () => {
@@ -172,6 +184,16 @@ describe("Playout (録画: 何も来ないまま終わった)", () => {
     expect(playout.tick(10 + LAST_WAIT / 2).kind).toBe("none");
     expect(playout.tick(10 + LAST_WAIT).kind).toBe("end");
     expect(playout.tick(20).kind).toBe("none");
+  });
+
+  test("末尾の先へ飛んで待っている間に時計を替えても、少し待ってから end", () => {
+    const playout = new Playout<ReturnType<typeof chunk>>(0.1);
+    playout.follow = true;
+    playout.finish();
+    expect(playout.tick(5000).kind).toBe("none");
+    playout.rebase(playout.position(5000), 5);
+    expect(playout.tick(5).kind).toBe("none");
+    expect(playout.tick(5 + LAST_WAIT).kind).toBe("end");
   });
 
   test("止めている間は終わりにしない", () => {

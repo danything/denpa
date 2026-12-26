@@ -410,6 +410,38 @@ describe("前のものを消す", () => {
     expect(readFileSync(join(next, "番組/a.mkv"), "utf8")).toBe("aaa");
   });
 
+  test("前の保存先の下にある RAW_DIR は、作業ファイルも空のフォルダも消さない", async () => {
+    const raw = config.rawDir;
+    try {
+      config.rawDir = join(current, "raw");
+      const work = put(config.rawDir, "1.m2ts.decoded.m2ts", "work");
+      const empty = join(config.rawDir, ".import");
+      mkdirSync(empty);
+      await switched();
+      await move.finalPass();
+      expect(move.cleanupPass()).toBe(true);
+      expect(existsSync(work)).toBe(true);
+      expect(existsSync(empty)).toBe(true);
+      expect(existsSync(join(current, "番組"))).toBe(false);
+    } finally {
+      config.rawDir = raw;
+    }
+  });
+
+  test("前の保存先の下にある空の RAW_DIR を消さない", async () => {
+    const raw = config.rawDir;
+    try {
+      config.rawDir = join(current, "raw");
+      mkdirSync(config.rawDir);
+      await switched();
+      await move.finalPass();
+      expect(move.cleanupPass()).toBe(true);
+      expect(existsSync(config.rawDir)).toBe(true);
+    } finally {
+      config.rawDir = raw;
+    }
+  });
+
   test("前の保存先で変わったものは消さない。どちらかに繋がらなければ何もしない", async () => {
     await switched();
     await move.finalPass();
@@ -559,6 +591,36 @@ describe("切り替えを待つ (pending)", () => {
     expect(existsSync(join(next, markerName(file.id!)))).toBe(true);
     expect(restarts).toBe(1);
     expect(move.cancelPending()).toContain("取り消せません");
+  });
+
+  test("確かめ直している間に定期の確認が重なっても、切り替えるのは 1 回だけ", async () => {
+    saveFile({ path: current, id: OLD });
+    load("win32");
+    unblock();
+    config.defaultEncodedDir = next;
+    await Promise.all([
+      move.confirmPending(detachCheck(next), { kind: "default" }),
+      move.moveTick(),
+    ]);
+    expect(restarts).toBe(1);
+    expect(storage.markerIds(next)).toEqual([currentFile()!.id!]);
+  });
+
+  test("確かめ直している間に待つものが増えたら、無くなるまで切り替えない", async () => {
+    saveFile({ path: current, id: OLD });
+    load("win32");
+    unblock();
+    config.defaultEncodedDir = next;
+    const confirming = move.confirmPending(detachCheck(next), {
+      kind: "default",
+    });
+    block();
+    await confirming;
+    expect(restarts).toBe(0);
+    expect(move.storageView(true).pending?.to).toBe(next);
+    unblock();
+    await move.moveTick();
+    expect(restarts).toBe(1);
   });
 
   test("確かめ直して通らなければ pending を捨てて notice に理由を出す", async () => {

@@ -210,10 +210,15 @@ export class Playout<T extends Chunk> {
 
   /**
    * 時計を替える (壁時計 ⇔ 音)。**いま鳴っている位置を新しい時計の上へ移す。**
-   * 予約し直すものを返す
+   * 予約し直すものを返す。鳴らしていなければ `position` は null。
+   *
+   * **前の時計で控えた時刻は、鳴らしていなくても捨てる。** 2 つの時計は 0 の位置が違うので、残すと
+   * 放送の今へ飛ばない・終わりにならない (またはすぐそうなる)
    */
-  rebase(position: number, now: number): Scheduled<T>[] {
-    if (!this.running) return [];
+  rebase(position: number | null, now: number): Scheduled<T>[] {
+    this.overSince = Number.NaN;
+    this.finishedAt = Number.NaN;
+    if (position === null) return [];
     this.origin = position;
     this.base = now + LEAD;
     return this.plan();

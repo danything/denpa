@@ -125,14 +125,17 @@
     return dayName(day, clock.now) ?? fullDate(day);
   }
 
+  /** 最後に選んだ条件。読み直しを待つ間に次を選んでも、前に選んだものを落とさない */
+  let asked = $derived(data.query);
   /** 条件を替える。URL を書き換えて load を回し直す (戻るボタンの履歴は積まない) */
   function apply(change: {
     [K in keyof ClipQuery]?: ClipQuery[K] | undefined;
   }): void {
-    const merged: Record<string, unknown> = { ...data.query, ...change };
+    const merged: Record<string, unknown> = { ...asked, ...change };
     for (const [key, value] of Object.entries(merged))
       if (value === undefined) delete merged[key];
-    const params = clipSearch(merged as ClipQuery);
+    asked = merged as ClipQuery;
+    const params = clipSearch(asked);
     void goto(`${resolve("clips")}${params.size === 0 ? "" : `?${params}`}`, {
       replace: true,
       // 読んでいる位置はそのまま

@@ -627,8 +627,8 @@ interface Channel {
 /** 公式の実況への接続をまとめるもの (サーバに 1 つ。下の `niconicoLive`) */
 export class NiconicoLive {
   private readonly sessions = new Map<string, Session>();
-  /** 繋げなかった局と、次に試してよい時刻 */
-  private readonly down = new Map<string, number>();
+  /** 繋げなかった局と、次に試してよい時刻、匿名の接続だったか */
+  private readonly down = new Map<string, { at: number; anonymous: boolean }>();
   private readonly channels = new Map<string, Channel>();
   /** 最後に書いた時刻 (世帯で 1 つのアカウントなので、局をまたいで数える) */
   private lastPost = Number.NEGATIVE_INFINITY;
@@ -693,10 +693,19 @@ export class NiconicoLive {
       if (session.state === "ready") this.lastReason = null;
       return session.state;
     }
-    const retryAt = this.down.get(channel);
-    if (retryAt !== undefined && this.deps.now() < retryAt) return "down";
+    if (this.resting(channel)) return "down";
     if (!this.reachable(channel)) return "down";
     return this.start(channel)?.state ?? "down";
+  }
+
+  /** 繋げなかったあとの待ちの間か。連携した・外したあとは開き方が替わるので、前の開き方の失敗では待たない */
+  private resting(channel: string): boolean {
+    const failed = this.down.get(channel);
+    return (
+      failed !== undefined &&
+      failed.anonymous === (this.deps.user() === null) &&
+      this.deps.now() < failed.at
+    );
   }
 
   /** 繋げる局か。連携していなければ、匿名で観られる局だけ */
@@ -738,7 +747,10 @@ export class NiconicoLive {
             this.sessions.delete(channel);
           // 過去のコメントのための接続が繋げなくても、ライブには待たせない (過去のコメントは端末が取り直す)
           if (ended.retryAt > 0 && !ended.past) {
-            this.down.set(channel, ended.retryAt);
+            this.down.set(channel, {
+              at: ended.retryAt,
+              anonymous: ended.anonymous,
+            });
             this.noteOverlap(channel);
           }
           // 追い出された・接続が多すぎると言われたら、しばらく過去のコメントのための接続を開かない (すぐ開くと、ほかの接続と追い出し合う)
@@ -886,9 +898,7 @@ export class NiconicoLive {
     if (!this.reachable(channel)) return { kind: "unlinked" };
     let session = this.current(channel);
     if (session === null) {
-      const retryAt = this.down.get(channel);
-      if (retryAt !== undefined && this.deps.now() < retryAt)
-        return { kind: "down" };
+      if (this.resting(channel)) return { kind: "down" };
       // 追い出された・接続が多すぎると言われたあとは、しばらく開かない (端末が取り直す)
       if (this.deps.now() < this.pastBlocked) return { kind: "down" };
       if (this.sessions.size >= this.max) return { kind: "busy" };

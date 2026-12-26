@@ -320,7 +320,7 @@ export const services = sqliteTable("services", {
    * **一度 true になったら false で上書きしない** (Gガイドの ES が一時的に PMT から外れても、隠した局を出し直さない)
    */
   gguide: flag("gguide"),
-  /** 最後に取り込みで見かけた時刻。見かけない時間が長い局の番組表と予約を片付けるのに使う (`epg.forgetMissing`) */
+  /** 最後に取り込みで見かけた時刻。一覧から外した局は外した時刻で、時間が経つと番組表と予約を片付ける (`epg.forgetMissing`) */
   updated_at: integer("updated_at").notNull(),
   /**
    * 番組表の取得 (`epg-collect.ts`) がこの局の番組を最後に書いた時刻。まだなら null。
@@ -696,7 +696,7 @@ export const reservations = sqliteTable(
      * 受け持つルールが無くなったら、行を消さずにこの形に戻す (`rules.applyRules`)。消すと人の決定の記録が無くなるため
      */
     claimed_from: text("claimed_from", { enum: ["canceled", "manual"] }),
-    /** 録れない・録らない理由 (チューナー不足の `conflict`、コピー禁止の `skipped`)。画面にそのまま出す */
+    /** 録れない・録らない理由 (チューナー不足の `conflict`、コピー禁止か同じ回を録画済みの `skipped`)。画面にそのまま出す */
     conflict_reason: text("conflict_reason"),
     created_at: integer("created_at").notNull(),
     updated_at: integer("updated_at").notNull(),

@@ -243,6 +243,11 @@ describe("時間帯と曜日", () => {
       slot: { time_from: 23 * 60, time_to: 61, weekdays: [1, 2, 3] },
       widened: true,
     });
+    // 次の日の 1 分前まで (始まりと終わりが同じ値になる) は、時刻では絞らない
+    expect(parseDateList([span(1, 20, 0, 2, 19, 59)])).toEqual({
+      slot: { time_from: null, time_to: null, weekdays: [1, 2] },
+      widened: true,
+    });
     // 7 日そろえば EDCB と同じ
     const all = [0, 1, 2, 3, 4, 5, 6].map((day) =>
       span(day, 23, 0, (day + 1) % 7, 1, 0),

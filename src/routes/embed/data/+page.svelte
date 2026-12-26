@@ -56,8 +56,8 @@
   let apps = $state<HybridcastLink[]>([]);
   /** 録画の変化ログを取得し終えたか */
   let timelineReady = $state(false);
-  /** 録画のエンジンを作り直す合図 (戻ったら変える。観る画面の `dataChannel` と同じ) */
-  let replay = $state("");
+  /** 録画のエンジンを作り直す合図 (戻った回数。位置にすると、同じ位置へ続けて戻ったときに変わらない) */
+  let replay = $state(0);
 
   let dataButton = $state<(() => boolean) | null>(null);
   let dataKey = $state<((code: number, down: boolean) => void) | null>(null);
@@ -73,7 +73,7 @@
     mode === "live" && service !== null
       ? `live/${service}`
       : mode === "recording" && recording !== null && timelineReady
-        ? `recording/${recording}${replay}`
+        ? `recording/${recording}${replay === 0 ? "" : `:${replay}`}`
         : null,
   );
 
@@ -85,10 +85,9 @@
   /** 録画の再生が進んだぶんを流す。**戻っていたらエンジンを作り直す** (観る画面の `feedData` と同じ) */
   function follow(): void {
     if (mode !== "recording" || !timelineReady) return;
-    const to = clock.pos();
-    if (!layer.follow(to)) {
+    if (!layer.follow(clock.pos())) {
       layer.rewind();
-      replay = `:${to}`;
+      replay += 1;
     }
   }
 

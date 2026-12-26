@@ -203,6 +203,34 @@ test.describe("ライブで実況に書き込む", () => {
     }
   });
 
+  test("返事を待つ間に打った字は、送れても消さない", async ({ page }) => {
+    await setJikkyo(page, true);
+    try {
+      const nx = await fakeComments({ quiet: true });
+      await openWriting(page);
+      let answer = (): void => undefined;
+      const held = new Promise<void>((resolve) => {
+        answer = () => resolve();
+      });
+      await page.route("**/api/jikkyo/comments", async (route) => {
+        await held;
+        await route.continue();
+      });
+      const input = page.getByTestId("jikkyo-compose-input");
+      const send = page.getByTestId("jikkyo-compose-send");
+      await input.fill("先の書き込み");
+      await input.press("Enter");
+      await expect(send).toBeDisabled();
+      await input.fill("次の書き込み");
+      answer();
+      await expect(send).toBeEnabled();
+      expect((await nx.posts()).map((p) => p.text)).toEqual(["先の書き込み"]);
+      await expect(input).toHaveValue("次の書き込み");
+    } finally {
+      await setJikkyo(page, false);
+    }
+  });
+
   test("変換中の Enter では送らない", async ({ page }) => {
     await setJikkyo(page, true);
     try {
@@ -374,9 +402,42 @@ test.describe("ニコニコと連携しているときの書き込み", () => {
     }
   });
 
+  test("ライブを開いたまま別のタブで連携したら、公式へ送る", async ({
+    page,
+  }) => {
+    await setJikkyo(page, true);
+    try {
+      const nx = await fakeComments({ quiet: true });
+      await openWriting(page);
+      const other = await page.context().newPage();
+      await linkNiconico(other);
+      await other.close();
+      // 戻ってきたときの読み直し (`Shell.svelte`) で、連携したことが届く
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await expect(page.getByTestId("jikkyo-compose-line")).toHaveText(
+        "ニコニコ実況と denpa-hub に書きます",
+        { timeout: 20_000 },
+      );
+      const input = page.getByTestId("jikkyo-compose-input");
+      await input.fill("連携してからの書き込み");
+      await input.press("Enter");
+      await expect(input).toHaveValue("");
+      await expect
+        .poll(() => nx.posts())
+        .toMatchObject([{ text: "連携してからの書き込み", official: true }]);
+    } finally {
+      await unlinkNiconico(page);
+      await setJikkyo(page, false);
+    }
+  });
+
   test("連携が切れていたら、連携し直すよう 1 行で出す", async ({ page }) => {
     await setJikkyo(page, true);
     try {
+      // 番組表の通知で読み直すと、欄の書き先が denpa-hub に替わる。替わる前を見るので、通知を止めておく
+      await page.route("**/api/events", (route) => route.abort());
       await linkNiconico(page);
       await fakeComments({ quiet: true });
       await openWriting(page, "ニコニコ実況と denpa-hub に書きます");

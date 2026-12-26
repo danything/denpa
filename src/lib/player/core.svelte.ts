@@ -1905,6 +1905,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
     retry.flowing();
     // 段を上げたあとの待ち (`upAsk`) を残すと、エラーの画面のまま段を下げてリクエストし直す
     upAsk = null;
+    // 裏で用意している段に入れ替えると、エラーの画面のまま再生が進む
+    dropSpare();
     thaw();
     /*
      * 選局が済まなかった (サーバが断った・繋がらなかった)。データ放送は閉じずに前の局のまま (`closing`)。
@@ -3739,10 +3741,19 @@ export function playbackCore(options: PlaybackCoreOptions) {
       paint(at);
       sweep(at);
       // 再生位置 (再エンコードの先頭からの秒)。追っかけは base を足して通しで出す (`chasePosition`)
-      const local = tenth(raw && chase !== null ? chase.rawAt(at) : at);
+      const local = tenth(
+        chase === null
+          ? at
+          : awaiting
+            ? chase.waitingAt(at)
+            : raw
+              ? chase.rawAt(at)
+              : at,
+      );
       if (local !== position) position = local;
     }
-    if (raw && chase !== null)
+    // 答えを待つ間のバッファは前のストリームのもの。新しいストリームを止めさせない
+    if (raw && chase !== null && !awaiting)
       chase.hold(engine.lead, paused, (on) => feed.send({ type: "hold", on }));
     /*
      * **互換モードの追っかけで抱えきれなくなっていたら、手元が尽きる前に再生している位置からリクエストし直す**

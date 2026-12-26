@@ -169,8 +169,8 @@ export const load = (({ url, locals }) => {
   const seed = editing ?? draftRule(fields);
 
   /*
-   * 取り残しの局は選ばせない (currentServices)。もう録れない局が並ぶだけ。並びは番組表・ライブと同じ。
-   * 隠した局 (`schema.hiddenService`) も並べないが、書く欄のルールが名指ししている局は残す (外せるように)
+   * 一覧から外れた局 (currentServices) と隠した局 (`schema.hiddenService`) は並べない。並びは番組表・ライブと同じ。
+   * 書く欄のルールが名指ししている局は、どちらでも残す (名前を出し、外せるように)
    */
   const named = seed?.service_ids ?? [];
   const services = orm()
@@ -181,9 +181,9 @@ export const load = (({ url, locals }) => {
     })
     .from(serviceTable)
     .where(
-      and(
-        currentServices(),
-        or(not(hiddenService(serviceTable)), inArray(serviceTable.id, named)),
+      or(
+        and(currentServices(), not(hiddenService(serviceTable))),
+        inArray(serviceTable.id, named),
       ),
     )
     .orderBy(sql.raw(SERVICE_TYPE_ORDER), sql.raw(SERVICE_ORDER))

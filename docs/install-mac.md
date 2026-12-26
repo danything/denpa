@@ -209,7 +209,7 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   LaunchAgent に載ること・上げ直すと動いているものを止めること・外すと消えることまで
 - **Intel の Mac** (CI の `macos-26-intel`。test.yml の `server-macos (x64)`・`agent-macos-x64`): 配布物の ffmpeg と `app/denpa` は arm64 と同じことを見る。
   エージェントは組んで起こし、`--status` が答えるところまで。install.sh で入れる流れは arm64 だけで流す
-- **Mac の実機でチューナーとカードを繋いで動いた報告は、PIX-DT295 (ファームウェアを入れる以前の方式) と CECH-ZD1 J だけです。** PIX-DT295 (#2218、[tuners.md](tuners.md#pixela-pix-dt295)) は、
+- **Mac の実機でチューナーとカードの両方を繋いで動いた報告は、PIX-DT295 (ファームウェアを入れる以前の方式) と CECH-ZD1 J だけです。** PIX-DT295 (#2218、[tuners.md](tuners.md#pixela-pix-dt295)) は、
   エージェントがユーザーの LaunchAgent だった前のバージョンの報告です。CECH-ZD1 J ([#3679](https://github.com/danything/denpa/issues/3679)) は、root の LaunchDaemon で動くエージェントで、内蔵の差し込み口に挿したカードで復号でき、VideoToolbox の H.265 でライブを観られました
 - **まだ確かめていないこと**: root の LaunchDaemon で動くエージェントから CECH-ZD1 J 以外の USB の機材とカードリーダー (PC/SC) を使えるか (PX-S1UD は初めて開いたときの受信まで報告がある)、VideoToolbox で
   エンコードした録画の画質と大きさ、スリープから起こす予約で録画が始まるか、実機の Docker からの移行、メニューバーのアプリの見た目と、

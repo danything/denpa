@@ -812,6 +812,68 @@ test.describe("ホームの 1 本の一覧", () => {
     }
   });
 
+  test("終わった予約が上限 (300 件) より多くても、「完了した予約も表示」でこれからの予約が消えない", async ({
+    page,
+    stack,
+  }) => {
+    const now = Date.now();
+    const at = new Date(2001, 5, 1, 21, 0).getTime();
+    sqlite(
+      `${stack.root}/denpa.db`,
+      `const s = db.prepare("INSERT INTO reservations (program_id, service_id, name, start_at, end_at, manual, state, created_at, updated_at) VALUES (?, (SELECT id FROM services ORDER BY id LIMIT 1), '上限試験', ?, ?, 1, 'canceled', ${now}, ${now})");
+            db.transaction(() => { for (let i = 0; i < 301; i++) s.run(960000 + i, ${at} + i * 1800000, ${at} + (i + 1) * 1800000); })();`,
+    );
+    try {
+      await goto(page, "/?all=1");
+      await expect(
+        rows(page).filter({ hasText: "一覧試験の予約" }),
+      ).toHaveCount(1);
+    } finally {
+      sqlite(
+        `${stack.root}/denpa.db`,
+        `db.run("DELETE FROM reservations WHERE name = '上限試験'");`,
+      );
+    }
+  });
+
+  /*
+   * **返事を待つ間に別の行の詳細を開いたら、そちらは閉じない。** 送った行の詳細を閉じる動きで、開いたばかりの詳細が消えていた
+   */
+  test("操作の返事を待つ間に開いた別の行の詳細は、返事が来ても閉じない", async ({
+    page,
+  }) => {
+    await goto(page, "/");
+    const detail = page.getByTestId("program-detail");
+    const open = (name: string) =>
+      rows(page).filter({ hasText: name }).getByTestId("detail-button").click();
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    await page.route(
+      (url) => url.search.includes("/watched"),
+      async (route) => {
+        await held;
+        // 行はほかのテストも使うので、サーバでは切り替えない
+        await route.fulfill({ json: { type: "success", status: 200 } });
+      },
+    );
+    await open("一覧試験の視聴済み");
+    await page.getByTestId("detail-more").click();
+    await page.getByTestId("watched-button").click();
+    // 1 回目の Esc は「その他…」のメニューだけを閉じる
+    await expect(async () => {
+      await page.keyboard.press("Escape");
+      await expect(detail).toHaveCount(0, { timeout: 500 });
+    }).toPass();
+    await open("一覧試験の未視聴");
+    await expect(detail).toContainText("一覧試験の未視聴");
+    const done = page.waitForResponse((res) => res.url().includes("/watched"));
+    answer();
+    await done;
+    // 一覧を読み直してから閉じていた。その間だけ待つ
+    await page.waitForTimeout(1_500);
+    await expect(detail).toContainText("一覧試験の未視聴");
+  });
+
   /*
    * **途中まで観た録画には、ポスターの下端に観たぶんのバーが見える** (4px。地は暗く透かし、観たぶんを主の色で)。
    * 3px の白く透かしたバーは明るいポスターや行の地に溶けて、無いように見えていた

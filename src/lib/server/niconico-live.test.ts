@@ -880,6 +880,18 @@ describe("連携していないとき (匿名)", () => {
     expect(h.asked).toHaveLength(2);
   });
 
+  test("匿名で繋げなかったあとに連携したら、待たずにアカウントで繋ぐ", async () => {
+    const opts: Parameters<typeof harness>[0] = {
+      user: null,
+      anonymous: () => ({ error: "視聴ページ HTTP 503", status: 503 }),
+    };
+    const h = harness(opts);
+    await h.live.feed("jk1", null, null);
+    await h.flush();
+    opts.user = "12345678";
+    expect(h.live.touch("jk1")).toBe("connecting");
+  });
+
   test("連携したら、匿名の接続を閉じてアカウントで繋ぎ直す", async () => {
     const opts: { user?: string | null } = { user: null };
     const h = harness(opts);

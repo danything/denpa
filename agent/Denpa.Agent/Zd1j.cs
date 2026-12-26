@@ -225,14 +225,15 @@ public sealed class Zd1jBoard : PortOwner<Zd1jBoard>, IDibTime
     /// </summary>
     public static void CloseIfIdle(string port) => CloseIdle(port, closeInRegistry: true);
 
-    /// <summary>DiB8096。初めてのときに電源を入れて初期化する (仕様書 4.6・4.7・6)</summary>
+    /// <summary>DiB8096。初めてのときと、選局が途中で例外になったあと (<see cref="Dib8096.Broken"/>) に、電源を入れ直して初期化する (仕様書 4.6・4.7・6)</summary>
     public Dib8096 Demod
     {
         get
         {
             lock (_gate)
             {
-                if (_demod is not null) return _demod;
+                if (_demod is { Broken: false }) return _demod;
+                _demod = null;
                 var started = Stopwatch.StartNew();
                 Bridge.ResetDemodulator(Sleep);
                 var demod = new Dib8096(Bridge, this, Trace, Locks.For(Port));
@@ -444,8 +445,9 @@ public sealed class Zd1jTuner : ITuneDevice
             }
             if (!keepLed && _red)
             {
-                board.Demod.Led(false);
+                // 失敗しても、次の選局では赤にし直す
                 _red = false;
+                board.Demod.Led(false);
             }
         }
         catch (IOException error)

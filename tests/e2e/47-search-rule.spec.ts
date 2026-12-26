@@ -306,6 +306,54 @@ test.describe("検索からルールを作る", () => {
   });
 
   /**
+   * 非表示にした局でも、直しているルールが名指ししていれば局の選択に残す。
+   * 残さないと、ほかの欄だけ直して更新したときに局の条件が消え、全局のルールになる
+   */
+  test("非表示にした局のルールを直して更新しても、局の条件は残る", async ({
+    page,
+    request,
+  }) => {
+    const hide = async (hidden: "0" | "1") => {
+      const res = await request.post("/settings/reception?/hideService", {
+        form: { id: String(BS11.id), hidden },
+        headers: { accept: "application/json", "x-sveltekit-action": "true" },
+      });
+      expect(((await res.json()) as { type: string }).type).toBe("success");
+    };
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await goto(page, `/search?q=${encodeURIComponent("どこにも無い番組")}`);
+    await page.getByTestId("channel-summary").click();
+    await page
+      .getByTestId("rule-services")
+      .locator(`input[value="${BS11.id}"]`)
+      .check();
+    await page.getByTestId("rule-submit").click();
+    await expect(page.getByTestId("rule-saved-link")).toBeVisible();
+    const rule = await page.getByTestId("rule-saved-link").getAttribute("href");
+
+    await hide("1");
+    try {
+      await goto(page, rule!);
+      await expect(page.getByTestId("rule-mode")).toContainText("編集中");
+      await expect(
+        page.getByTestId("rule-services").locator(`input[value="${BS11.id}"]`),
+      ).toBeChecked();
+      await page.getByTestId("rule-priority").selectOption("3");
+      await page.getByTestId("rule-update").click();
+      await expect(page.getByTestId("rule-saved")).toContainText(
+        "更新しました",
+      );
+    } finally {
+      // 途中で落ちても、後のテストのために戻しておく
+      await hide("0");
+    }
+    await goto(page, rule!);
+    await expect(page.getByTestId("rule-priority")).toHaveValue("3");
+    await expect(page.getByTestId("channel-summary")).toContainText(BS11.name);
+    await clearRules(page);
+  });
+
+  /**
    * **狭い画面では下から出す。** 結果の一覧の下に貼り付いたボタンで開き、上半分の一覧は見えたまま
    */
   test("狭い画面ではボタンで下から出す", async ({ page }) => {

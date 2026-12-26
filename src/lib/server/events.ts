@@ -44,6 +44,8 @@ export type DenpaEvent =
   | "storage"
   /** 音声から字幕を作る仕事の様子が変わった (`server/generated-captions.ts`)。設定の「録画」が読み直す */
   | "captions"
+  /** エンコードの速さの測定が始まった・終わった・待つ理由が変わった (`server/encode-measure.ts`)。設定の「録画」が読み直す */
+  | "measure"
   /**
    * **sonae から緊急地震速報 (警報) を受けた・取り消された** (`server/eew.ts`)。中身は `EewNotice`。
    * 映像を出している画面 (ライブ・追っかけ・観る画面) とテレビのアプリが、文を出して音を鳴らし、`tune` なら NHK総合に切り替える。

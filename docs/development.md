@@ -135,7 +135,7 @@ E2E の組は準備と片付けに 30 秒ほどかかるので、組を増やし
 - 分けた先のファイルは、ほかのファイルの後でも前でも、単独でも通るようにします。同じファイルの前のテストが録った録画を
   使い回していたもの (22-watch・23-watch-data) は、ファイルごとに 1 本録ります (`tests/e2e/watch.ts` の `sharedRecording`)。
   分けたファイルどうしで使う道具は、`tests/e2e/` の小さなモジュール (`jikkyo.ts`・`live.ts`・`watch.ts` など) に置きます
-- 映像を長くデコードし続けるスペック (20-live・22-watch・互換モードのものなどと、そこから分けたもの。一覧は shards.json の注記) は 1 つの組に 2 本までにします。混むとどれも遅くなります (3 本が同時に始まった組では、どれも 20 秒ほど延びた)。本数の都合で、2 組だけ 3 本にしています
+- 映像を長くデコードし続けるスペック (20-live・22-watch・互換モードのものなどと、そこから分けたもの。一覧は shards.json の注記) は 1 つの組に 2 本までにします。混むとどれも遅くなります (3 本が同時に始まった組では、どれも 20 秒ほど延びた)。本数の都合で、3 組だけ 3 本にしています
 - 9 組と 10 組は、ライブの貯め方 (50-live-pacing・51-live-gaps) を 1 本ずつ 1 ワーカーで流します (test.yml)。同じ組でほかのワーカーが動くと
   届く間隔が乱れ、貯める量がその間隔を覆う高さ (`pacing.ts` の `cover`) へ上がって、「下限のまま」を見るテストが落ちるためです
   (軽いスペックと組ませても 5 回に 2 回落ちた)。デコードが重なると、途中から入ったときにコマも落とします。
@@ -189,7 +189,7 @@ main は ruleset の必須チェックで守ってあります。`check`・`unit
   | ------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
   | e2e     | `e2e (1)`〜`(14)`                                                                | エージェント・通知領域のアプリ・文書・入れ方・配備のほかを触ったとき                          |
   | windows | `agent-windows`・`agent-windows-install`・`agent-asicen-windows`                 | `agent/`・`tray/Denpa.Tray*`・`install.ps1`・`scripts/build-wdi-simple.ps1`                   |
-  | macos   | `agent-macos`・`tray-macos`                                                      | `agent/`・`tray/mac/`・`install.sh`                                                           |
+  | macos   | `agent-macos`・`agent-macos-x64`・`tray-macos`                                   | `agent/`・`tray/mac/`・`install.sh`                                                           |
   | android | `agent-android`                                                                  | `agent/`・android.yml・Android で組む部品・Android の ffmpeg と native-smoke が使うもの       |
   | bundle  | `server-windows-bundle`・`server-windows`・`server-macos-bundle`・`server-macos` | 配布物の組み方・ffmpeg・入れ方・`tests/native-*`・依存と、OS ごとに扱いが違うサーバのファイル |
 

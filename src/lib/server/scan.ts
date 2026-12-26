@@ -832,9 +832,7 @@ class Scanner {
       });
       await pause(wait, this.aborter.signal);
       if (this.aborted) return;
-      await Promise.all(
-        this.live(workers).map((tuner) => this.work(tuner, jobs, false)),
-      );
+      await this.drain(workers, jobs, false);
       this.dropUnusable(workers, jobs, false);
     }
     if (this.unusable.has("CATV") || this.aborted) return;
@@ -847,9 +845,7 @@ class Scanner {
     this.onProgress({
       line: `CATV: 総当たりでロックしなかった ${rest.length} チャンネルを、最後にもう一度試します`,
     });
-    await Promise.all(
-      this.live(workers).map((tuner) => this.work(tuner, rest, false)),
-    );
+    await this.drain(workers, rest, false);
     this.dropUnusable(workers, rest, false);
   }
 
@@ -1025,16 +1021,7 @@ class Scanner {
        * 列が尽きて止まったチューナーがあるうちに、ほかのチューナーが列を足すことがある
        * (ケーブル局の NIT を読んで一覧の搬送波を足した・TSMF で束ねた TS を足した)。残っていれば全部のチューナーで回し直す
        */
-      do {
-        await Promise.all(
-          this.live(workers).map((tuner) => this.work(tuner, queue)),
-        );
-      } while (
-        !this.aborted &&
-        queue.some((job) =>
-          this.live(workers).some((t) => t.types.includes(job.type)),
-        )
-      );
+      await this.drain(workers, queue);
       this.dropUnusable(workers, queue);
 
       /*
@@ -1060,6 +1047,8 @@ class Scanner {
         await Promise.all(
           steady.map((tuner) => this.work(tuner, retry, false)),
         );
+        // 503 で止まった並びが列に戻したチャンネルを、休ませていた並びも入れて回す
+        await this.drain(workers, retry, false);
         this.dropUnusable(workers, retry, false);
       }
       await this.retryCable(workers);
@@ -1085,6 +1074,26 @@ class Scanner {
         line: `${type}: ${planned}ch 中 ${tuned}ch で受信、うち ${found}ch で局情報が揃いました`,
       });
     }
+  }
+
+  /**
+   * 列に受けられるチャンネルが残っている間、止めていない並びを全部動かす。
+   * 先に列が尽きて止まった並びは、ほかの並びが 503 で列に戻したチャンネルを引けないので、残っていれば動かし直す
+   */
+  private async drain(
+    workers: AgentTuner[],
+    queue: Job[],
+    first = true,
+  ): Promise<void> {
+    while (
+      !this.aborted &&
+      queue.some((job) =>
+        this.live(workers).some((t) => t.types.includes(job.type)),
+      )
+    )
+      await Promise.all(
+        this.live(workers).map((tuner) => this.work(tuner, queue, first)),
+      );
   }
 
   /** 止めていない並び (`retired`) */
@@ -1159,7 +1168,8 @@ class Scanner {
         const opened = await openChannel(
           type,
           on(this.agent, channel),
-          closer.signal,
+          // 選局の答えを待っている間も、中断されたらすぐ切る
+          AbortSignal.any([closer.signal, this.aborter.signal]),
           `scan ${channel}`,
           config.priority.scan,
         );
@@ -1190,6 +1200,7 @@ class Scanner {
           });
         }
       } catch (error) {
+        if (this.aborted) return;
         /*
          * チューナーが全部塞がっている。**飛ばさずに待つ。**
          * 録画中のチューナーは取り上げられないので、ここで諦めるとその
@@ -1522,7 +1533,8 @@ async function runScan(
       { state: "failed", error: String(error), finishedAt: Date.now() },
     );
   } finally {
-    running = [];
+    // 「完了しました」を出したあとの取り込みの間に、次のスキャンが始まっていることがある。その中断の相手は消さない
+    if (running === scanners) running = [];
   }
 }
 

@@ -1670,6 +1670,20 @@ function writeCaptions(
   writeFileSync(path, JSON.stringify(body));
 }
 
+/**
+ * 置いた動画の隣に付属のファイルを書く。**書けなくても (容量不足など) エンコードは失敗にしない。** 例外のままジョブを終えると、
+ * 置き終えた動画が録画の行に入らず、元の TS から作った作業ファイルも残る
+ */
+function attach(recordingId: number, write: () => void): void {
+  try {
+    write();
+  } catch (error) {
+    console.warn(
+      `[encode] 録画 ${recordingId}: 付属のファイルを書けませんでした: ${error}`,
+    );
+  }
+}
+
 /** ジョブを失敗にする (行を書くだけ。通知も画面の更新もしない) */
 function markFailed(jobId: number, reason: string): void {
   orm()
@@ -2765,11 +2779,13 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    */
   if (tlv) {
     for (const p of placed)
-      writeCaptions(
-        sidecarPaths(p.path).captions,
-        uhdCaptions,
-        (Number.isFinite(measured.formatStart) ? measured.formatStart : 0) +
-          p.skip,
+      attach(recording.id, () =>
+        writeCaptions(
+          sidecarPaths(p.path).captions,
+          uhdCaptions,
+          (Number.isFinite(measured.formatStart) ? measured.formatStart : 0) +
+            p.skip,
+        ),
       );
   }
 
@@ -2839,9 +2855,12 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   for (const other of [hevc, alt]) {
     if (other === null) continue;
     const to = sidecarPaths(other);
-    if (existsSync(from.thumbnail)) copyFileSync(from.thumbnail, to.thumbnail);
-    if (existsSync(from.dataBroadcast))
-      copyFileSync(from.dataBroadcast, to.dataBroadcast);
+    attach(recording.id, () => {
+      if (existsSync(from.thumbnail))
+        copyFileSync(from.thumbnail, to.thumbnail);
+      if (existsSync(from.dataBroadcast))
+        copyFileSync(from.dataBroadcast, to.dataBroadcast);
+    });
   }
 
   // 復号した TS は作業用。元の TS は残したままなので、やり直せる

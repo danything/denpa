@@ -100,9 +100,10 @@
                     submitting,
                     () =>
                       () =>
-                      async ({ update }) => {
+                      async ({ result, update }) => {
+                        // 断られたら、打った名前を残したまま出しておく
                         await update();
-                        renaming = null;
+                        if (result.type === "success") renaming = null;
                       },
                   )}
                 >

@@ -357,8 +357,8 @@ function store(
       if (!replacesLogo(storedLogoType(id), logoType)) continue;
       writeWhole(logoPath(id), data);
       /*
-       * **`updated_at` は触らない。** あれは「最後に取り込みで見かけた時刻」で、見かけない時間が長い局の
-       * 番組表と予約を片付けるのに使う (`epg.forgetMissing`)。進めると、選局できなくなった局が片付かない
+       * **`updated_at` は触らない。** 一覧から外した局の番組表と予約を片付けるまでの時間を、ここから数える
+       * (`epg.forgetMissing`)。進めると、選局できなくなった局が片付かない
        */
       orm()
         .update(services)

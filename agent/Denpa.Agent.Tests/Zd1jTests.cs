@@ -397,6 +397,39 @@ public class Zd1jTests
     }
 
     [TestMethod]
+    public void 選局の途中で_I2C_が失敗したら次の選局は初期化からやり直して_PLL_を書く()
+    {
+        const string port = "9-7";
+        try
+        {
+            var usb = new FakeBridgeUsb();
+            var tuner = new Zd1jTuner("test", () => Zd1jBoard.Acquire(port, () => usb), () => Zd1jBoard.CloseIfIdle(port));
+            tuner.Tune(ChannelTable.Parse("T27")!);
+            var t27 = usb.Dib.Tuner[0x15];
+            tuner.Tune(ChannelTable.Parse("T21")!);
+            Assert.AreNotEqual(t27, usb.Dib.Tuner[0x15]);
+
+            // PLL の書き込みが届かないまま失敗する
+            usb.Dib.FailTunerWrite = 0x15;
+            Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T27")!));
+            Assert.IsFalse(tuner.Tuned);
+            Assert.AreNotEqual(t27, usb.Dib.Tuner.GetValueOrDefault(0x15));
+
+            tuner.Tune(ChannelTable.Parse("T27")!);
+            Assert.IsTrue(tuner.Tuned);
+            Assert.AreEqual(t27, usb.Dib.Tuner[0x15]);
+            // 流している間は赤
+            Assert.AreEqual(0, usb.Dib.Demod[1029] & 2);
+            Assert.AreEqual(2, usb.Dib.Demod[1030] & 2);
+            tuner.Dispose();
+        }
+        finally
+        {
+            Zd1jBoard.CloseIfIdle(port);
+        }
+    }
+
+    [TestMethod]
     public void 一台だけなら挿し替えたポートに追従する()
     {
         // 設定のポートにあればそのまま

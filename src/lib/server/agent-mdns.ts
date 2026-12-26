@@ -354,7 +354,8 @@ function send(packet: Uint8Array): void {
   for (const address of list.length > 0 ? list : [null]) {
     try {
       if (address !== null) socket.setMulticastInterface(address);
-      socket.send(packet, MDNS_PORT, GROUP);
+      // コールバックを渡さないと、送信の失敗が `error` イベントになってソケットを閉じてしまう。次の問いで送り直す
+      socket.send(packet, MDNS_PORT, GROUP, () => {});
     } catch {
       // 消えかけのインターフェース
     }

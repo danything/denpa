@@ -45,7 +45,7 @@ let omitGroups = false;
  * アプリロール。**既定では載せません。** グループから移す途中なので、
  * 「roles だけ来る」形もテストから作れるようにしてあります
  */
-let roles = (process.env["FAKE_IDP_ROLES"] ?? "").split(",").filter(Boolean);
+let roles: string[] = [];
 
 /** 発行したコード → そのときの nonce。token で載せ直す */
 const codes = new Map<string, string>();

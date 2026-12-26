@@ -193,8 +193,9 @@ export const load = (async ({ url, cookies }) => {
   const showDeleted = url.searchParams.get("deleted") === "1";
 
   /*
-   * 並びは**放送日時の近い順**で固定し、録画中だけ先頭に置く。「完了した予約も表示」で向きを変えると、
-   * 押した瞬間に一覧がひっくり返って、見ていた行を見失うため。
+   * 画面での並びは `#lib/timeline.ts` が決める。ここの並びは**上限 (300 件) で何を残すか**だけを決める。
+   * 録画中、まだ終わっていないもの、終わったものの順で、どれも今に近いものから残す。放送日時の古い順にしていた頃は、
+   * 「完了した予約も表示」で終わった予約が上限を埋め、これからの予約が一覧から消えた。
    * 録り始めてからの状態は**録画の行から引く**。予約側に書き写すと、録画が失敗しても録画中のまま残るため。
    *
    * 出すのはまだ始まっていないものと録っているもの (「完了した予約も表示」なら全部)。
@@ -235,7 +236,12 @@ export const load = (async ({ url, cookies }) => {
     // その予約で録れた最新の録画
     .leftJoin(rec, eq(rec.id, latestReservationRecordingId(r.id)))
     .where(pending)
-    .orderBy(desc(sql`${rec.state} = 'recording'`), asc(r.start_at))
+    .orderBy(
+      // `=` は録画の無い予約で NULL になり、録り終えた予約 (0) より後ろに回る
+      desc(sql`${rec.state} IS 'recording'`),
+      desc(gt(r.end_at, now())),
+      asc(sql`abs(${r.start_at} - ${now()})`),
+    )
     .limit(300)
     .all();
   const involved = contenders(

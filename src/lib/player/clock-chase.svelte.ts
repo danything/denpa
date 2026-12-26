@@ -44,6 +44,8 @@ export class ChaseClock {
   private origin: number | null = null;
   /** `origin` が無いとき、リクエストし直してから最初に鳴った位置 (秒。PTS のまま) */
   private rawHead: number | null = null;
+  /** リクエストし直して答え (`tuned`) を待つ間に、前のストリームで最初に鳴っていた位置 (秒。`waitingAt`) */
+  private waitHead: number | null = null;
   /** サーバに送るのを止めさせているか (`{ type: 'hold' }`。元の TS で受けているときだけ) */
   private feedHeld = false;
 
@@ -66,6 +68,7 @@ export class ChaseClock {
     this.feedHeld = false;
     this.origin = null;
     this.rawHead = null;
+    this.waitHead = null;
   }
 
   /** 物差しが届いた (`timeline`)。**base はサーバが決めた実際の開始位置に合わせ直す** (録れている範囲に収められることがある) */
@@ -90,6 +93,16 @@ export class ChaseClock {
       return rawChasePosition(pts, this.base, this.origin);
     this.rawHead ??= pts;
     return pts - this.rawHead;
+  }
+
+  /**
+   * リクエストし直して答え (`tuned`) を待つ間の再生位置 (`base` からの秒)。canvas は手元に残った前のストリームを
+   * 描き続けるので、待ち始めてから進んだぶんだけを数える。前のストリームの位置をそのまま足すと、
+   * サーバが戻るまでリクエストし直すたびに先へ進む (`base` はもう新しい位置)
+   */
+  waitingAt(at: number): number {
+    this.waitHead ??= at;
+    return at - this.waitHead;
   }
 
   /**

@@ -197,6 +197,15 @@ test.describe("番組ランキング", () => {
     // 行からその場で取消・予約できる
     await mine.getByTestId("search-cancel").click();
     await expect(mine.getByTestId("search-program-state")).toHaveCount(0);
+
+    // 言葉で探して「録る / 録らない」を出したあと言葉を消すと、戻った人気の番組の行には付かない
+    const field = page.getByTestId("header-search-input");
+    await field.fill("テストアニメ");
+    await expect(page.getByTestId("search-verdict").first()).toBeVisible();
+    await field.fill("");
+    await expect(mine).toBeVisible();
+    await expect(mine.getByTestId("search-verdict")).toHaveCount(0);
+
     await mine.getByTestId("search-reserve").click();
     await expect(mine.getByTestId("search-program-state")).toHaveText(
       "予約済み",

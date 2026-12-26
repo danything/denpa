@@ -66,7 +66,7 @@ DB 名は `denpa-offline` で、ストアは次の 4 つです (正は [offline-
   試みの印 (`attempt`)、状態 (`state`) を持つ。
 - `outbox` (key: 録画 ID) … オンライン復帰で処理する予約 (`{op: 'delete', name, queuedAt}`)。
 - `resume` (key: 録画 ID) … オフライン中に進んだ視聴位置。復帰時にまとめて
-  `POST /api/recordings/<id>/resume` で送る。
+  `POST /api/recordings/<id>/resume` で送る。送る前に、観ている画面から新しい位置が届いたら捨てる。
 - `parts` (key: `[録画ID, 番号]`) … 動画の塊 (16 MiB ずつ。途切れたところの塊はそれより小さい)。
   受け取り終えた録画の `videos` の行は、`video` の代わりに塊の数 (`parts`) と形式 (`videoType`)、大きさ (`videoBytes`) を持つ。
   **読むときは `videos.get` / `all` が塊を 1 本の `video` につないで出す**ので、観る画面と `/offline` は

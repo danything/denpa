@@ -276,7 +276,8 @@ public class TunerPoolTests
     {
         var cancel = TestContext.CancellationToken;
         await Task.Yield();
-        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(10));
+        // 遅い機械でも、選局が終わる前に下の確認が済む長さにする
+        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(10));
         try
         {
             var opening = Background(() => rig.Pool.Open("GR", "T27", 3, "epg T27"));

@@ -52,6 +52,7 @@ import {
   junk,
   MOVE_MESSAGE,
   overlaps,
+  ownDir,
   samePath,
   type StorageCheck,
   type Target,
@@ -165,12 +166,6 @@ export function skipped(rel: string): boolean {
 /** フォルダが読めなかった。その周を失敗にする */
 class Unreadable extends Error {}
 
-/** RAW_DIR か DB のフォルダ (`collect` で飛ばす) */
-function ownDir(path: string): boolean {
-  return (
-    samePath(path, config.rawDir) || samePath(path, dirname(config.dbPath))
-  );
-}
 /**
  * 保存先の下のファイルを、相対パス (`/` 区切り) で集める。リンクはたどらない。コピーしないもの (`skipped`) は除く。
  * **読めないフォルダは例外にする** (`files.walk` は空として返すので使わない)。読めなかったフォルダの中身を「元から消えた」と読んで、
@@ -246,7 +241,7 @@ function partials(dir: string): string[] {
 
 /**
  * `dir` の下の空のフォルダを消す。`dir` そのものは `top` なら残し、そうでなければ空のときに消す。
- * OS が作るファイル (`.DS_Store` など) は無いものとして一緒に消す。
+ * OS が作るファイル (`.DS_Store` など) は無いものとして一緒に消す。RAW_DIR と DB のフォルダは空でも残す。
  * @returns `dir` が空になったか (消したときも true)
  */
 function pruneEmpty(dir: string, top = true): boolean {
@@ -260,7 +255,7 @@ function pruneEmpty(dir: string, top = true): boolean {
   for (const entry of list) {
     const path = join(dir, entry.name);
     if (entry.isDirectory() && !entry.isSymbolicLink()) {
-      if (!pruneEmpty(path, false)) empty = false;
+      if (ownDir(path) || !pruneEmpty(path, false)) empty = false;
     } else if (!junk(entry.name)) empty = false;
   }
   if (!empty || top) return empty;
@@ -867,7 +862,8 @@ async function tryPending(): Promise<void> {
   if (wait === null || wait.started || restarting) return;
   if (waitingFor() !== null) return;
   const again = await checkTarget(wait.target);
-  if (pending !== wait) return;
+  // 確かめている間に取り消したか、重ねて呼ばれたほうが書き始めたか、待つものが増えた (次の `moveTick` でもう一度確かめる)
+  if (pending !== wait || wait.started || waitingFor() !== null) return;
   if (!again.ok || again.kind !== wait.kind) {
     pending = null;
     notice = again.ok
@@ -1054,7 +1050,7 @@ export function cleanupPass(): boolean {
   return true;
 }
 
-/** 前の保存先に残ったコピーしなかった作業ファイル (目印ファイルを除く)。読めないフォルダは飛ばす */
+/** 前の保存先に残ったコピーしなかった作業ファイル (目印ファイルを除く)。読めないフォルダと、RAW_DIR・DB のフォルダは飛ばす */
 function workFiles(root: string, under = ""): string[] {
   const out: string[] = [];
   let list: Dirent[];
@@ -1066,8 +1062,9 @@ function workFiles(root: string, under = ""): string[] {
   for (const entry of list) {
     if (entry.isSymbolicLink()) continue;
     const rel = under === "" ? entry.name : `${under}/${entry.name}`;
-    if (entry.isDirectory()) out.push(...workFiles(root, rel));
-    else if (
+    if (entry.isDirectory()) {
+      if (!ownDir(join(root, rel))) out.push(...workFiles(root, rel));
+    } else if (
       entry.isFile() &&
       skipped(rel) &&
       !junk(entry.name) &&

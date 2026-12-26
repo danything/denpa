@@ -104,12 +104,7 @@ const TITLES = [
   "テスト番組C",
 ];
 
-/**
- * テストから切り替えるつまみ。
- *
- * 偽エージェントは自分の中に持てばいいが、選局コマンドは**別プロセス**なので
- * ファイル越しに渡す (`FAKE_CONTROL`)。持ち方が違うだけで中身は同じ。
- */
+/** テストから切り替えるつまみ。偽エージェント (`agent.ts`) が持ち、選局コマンド (`tune.ts`) は既定のまま流す */
 export interface Knobs {
   /** カードが読めていない状態。掛かったままの TS を流す */
   scrambled: boolean;
@@ -584,14 +579,6 @@ function logoPackets(service: FakeService): Uint8Array {
 }
 
 /**
- * 物理チャンネル 1 つぶんの表 (PAT / PMT / SDT / NIT)。選局したら真っ先に流れてくる。
- *
- * **NIT も出す。** チャンネルスキャンは NIT と SDT が**両方**揃って初めて
- * 「受信できた」とみなす (`packages/arib/src/psi.ts` の `ServiceReader`)。偽エージェントは
- * スキャンの結果を作り物で返していたので要らなかったが、本物のエージェントに
- * 渡すならこれが無いとどのチャンネルも見つからない。
- */
-/**
  * SKY の局の CA_system_id (0x000B)。**値は作り物。** スカパー！プレミアムの CA_system_id は
  * 実機の報告で分かるまで不明なので、B-CAS (0x0005) 以外の値を置いて、スキャンで分かったことが受信の設定に出るかを確かめる (`64-sky.spec.ts`)
  */
@@ -625,6 +612,14 @@ function scrambled(packets: Uint8Array): Uint8Array {
   return packets;
 }
 
+/**
+ * 物理チャンネル 1 つぶんの表 (PAT / PMT / SDT / NIT)。選局したら真っ先に流れてくる。
+ *
+ * **NIT も出す。** チャンネルスキャンは NIT と SDT が**両方**揃って初めて
+ * 「受信できた」とみなす (`packages/arib/src/psi.ts` の `ServiceReader`)。偽エージェントは
+ * スキャンの結果を作り物で返していたので要らなかったが、本物のエージェントに
+ * 渡すならこれが無いとどのチャンネルも見つからない。
+ */
 function tables(services: FakeService[], knobs: Knobs): Uint8Array {
   /*
    * ロゴを積んでいる中継にはエンジニアリングサービス (929) がある。

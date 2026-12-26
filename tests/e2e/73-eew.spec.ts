@@ -24,6 +24,14 @@ test.describe("緊急地震速報の URL", () => {
       "まだ受けていません",
     );
 
+    // 同じ画面のほかの節のボタンを押しても、URL は出したまま (あとから見返せないので、消えると発行し直しになる)
+    await page.getByTestId("webhook-url").fill("x");
+    await page.getByTestId("webhook-add").click();
+    await expect(page.getByTestId("settings-error").first()).toContainText(
+      "http(s) で始まる URL を入れてください",
+    );
+    await expect(section.getByTestId("eew-url")).toHaveValue(url);
+
     // sonae の「試しに送る」(event の無い本文) で、最後に受けた時刻が進む
     const tested = await request.post(path, {
       data: { text: "sonae からのテスト送信です" },
