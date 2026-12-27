@@ -270,6 +270,11 @@ test.describe("保存先", () => {
     );
     await expect(section.getByTestId("storage-change")).toHaveCount(0);
   });
+});
+
+test.describe("保存先のダイアログ", () => {
+  // Service Worker が取得すると、下の `page.route` の差し替えを通らない
+  test.use({ serviceWorkers: "block" });
 
   /**
    * **確かめている間に閉じて開き直したら、前の答えは出さない。** 外れた共有を確かめる答えは遅れて届く。
