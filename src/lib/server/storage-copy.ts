@@ -47,7 +47,7 @@ class StallError extends Error {}
 async function stalled<T>(
   task: Promise<T>,
   path: string,
-  what: "読み書き" | "名前の変更" | "削除",
+  what: "読み書き" | "名前の変更" | "削除" | "空きの確認",
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
