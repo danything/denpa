@@ -29,8 +29,62 @@ const END = /[。？！?!]$/;
 /** 行や 1 枚の先頭に置かない字 */
 const NOT_FIRST =
   /^[、。，．・？！?!ー」』）)ぁぃぅぇぉっゃゅょァィゥェォッャュョ々]/;
+/**
+ * 前の語に付いて読まれる語。行や 1 枚の先頭に置かない (助詞・助動詞・補助の動詞。単語の分割はこれらを 1 語として返す)
+ */
+const DEPENDENT = new Set(
+  (
+    "は が を に へ と も の で や か ね よ な わ ぞ さ て た だ ば ん し " +
+    "から まで より ので のに のは のが のを では には とは でも へは って たり だり ても けど けれど ながら " +
+    "だけ しか こそ さえ など ほど くらい ぐらい ばかり ずつ として という について によって " +
+    "です ます でし まし でした ました ません でしょ でしょう ましょう だっ だった だろう じゃ " +
+    "ない なかっ なく なけれ なら たい たら れる られる れ られ せる させる いる い いた いて いま ある あっ あり " +
+    "しまっ しまう くる き くれ くれる ください もらっ もらう おり みたい よう ようだ そう らしい " +
+    "てい ている ています ていた てる てた でいる こと もの もので"
+  ).split(" "),
+);
+const HIRAGANA = /^[ぁ-ゖー]$/;
+const COMMA = /[、，]/;
+
 /** 声の無い字だけ */
 const SILENT = /^[\s、。，．・？！?!]*$/;
+
+let segmenter: Intl.Segmenter | null = null;
+
+/** そこで切るときの読みにくさ。`WORD` までなら単語は切れない */
+const PHRASE = 10;
+const WORD = 40;
+const INSIDE = 300;
+const FORBIDDEN = 1000;
+
+/**
+ * 各文字の前で切るときの読みにくさ (小さいほうがよい)。「、」の後、文節の境目、単語の境目、単語の途中、の順。
+ * 文節の境目は、単語の境目のうち、ひらがなの後で漢字・カタカナ・英数字が始まる所か、付いて読まれる語 (`DEPENDENT`) でない
+ * ひらがなの語が始まる所とみなす
+ */
+function breakCosts(chars: readonly string[]): number[] {
+  segmenter ??= new Intl.Segmenter("ja", { granularity: "word" });
+  const costs = chars.map<number>((char) =>
+    NOT_FIRST.test(char) ? FORBIDDEN : INSIDE,
+  );
+  let at = 0;
+  let before = "";
+  for (const { segment } of segmenter.segment(chars.join(""))) {
+    if (at > 0 && costs[at] !== FORBIDDEN) {
+      const joined =
+        before === "お" ||
+        before === "ご" ||
+        !HIRAGANA.test(chars[at - 1]!) ||
+        DEPENDENT.has(segment);
+      if (COMMA.test(chars[at - 1]!)) costs[at] = 0;
+      else if (SILENT.test(chars[at - 1]!)) costs[at] = PHRASE;
+      else costs[at] = joined ? WORD : PHRASE;
+    }
+    at += [...segment].length;
+    before = segment;
+  }
+  return costs;
+}
 
 interface Char {
   at: number;
@@ -42,6 +96,12 @@ export function speechLines(tokens: readonly SpeechToken[]): SpeechLine[] {
   const cues: Char[][] = [];
   let cue: Char[] = [];
   const close = (): void => {
+    // 長すぎれば、入るところまでを 1 枚にする。語の区切りは続きの字まで見て決まるので、声の切れ目までためてから分ける
+    while (tooLong(cue)) {
+      const cut = cutAt(cue);
+      cues.push(cue.slice(0, cut));
+      cue = cue.slice(cut);
+    }
     if (cue.length > 0) cues.push(cue);
     cue = [];
   };
@@ -52,12 +112,6 @@ export function speechLines(tokens: readonly SpeechToken[]): SpeechLine[] {
     if (last !== undefined && !mark && at - last.at >= PAUSE) close();
     for (const char of text)
       cue.push({ at: mark ? (cue.at(-1)?.at ?? at) : at, text: char });
-    // 長すぎれば、入るところまでを 1 枚にする
-    while (tooLong(cue)) {
-      const cut = cutAt(cue);
-      cues.push(cue.slice(0, cut));
-      cue = cue.slice(cut);
-    }
     if (END.test(text)) close();
   }
   close();
@@ -83,46 +137,62 @@ export function speechLines(tokens: readonly SpeechToken[]): SpeechLine[] {
   return lines;
 }
 
-/** 1 枚に入らないか (字数か、出しておく長さ) */
+/** 1 枚に入らないか (字数か、出しておく長さか、2 行にすると単語の途中で切れるか) */
 function tooLong(cue: readonly Char[]): boolean {
   return (
     cue.length > MOST ||
-    (cue.length > 1 && cue.at(-1)!.at - cue[0]!.at > LONGEST - LEAD - TAIL)
+    (cue.length > 1 && cue.at(-1)!.at - cue[0]!.at > LONGEST - LEAD - TAIL) ||
+    rowBreak(cue.map((char) => char.text)).cost >= INSIDE
   );
 }
 
-/** 長すぎる 1 枚をどこで切るか。後ろ半分にある最後の「、」の後、無ければ入る字数 */
+/** 長すぎる 1 枚をどこで切るか。後ろ半分で、切った所と 2 行に分ける所が読みやすく、長く入る所 */
 function cutAt(cue: readonly Char[]): number {
   const fits = cue.filter(
     (char, i) => i < MOST && char.at - cue[0]!.at <= LONGEST - LEAD - TAIL,
   ).length;
   const most = Math.min(Math.max(1, fits), cue.length - 1);
-  for (let i = most; i > most / 2; i--) if (cue[i - 1]!.text === "、") return i;
-  for (let i = most; i > most / 2; i--)
-    if (!NOT_FIRST.test(cue[i]!.text)) return i;
-  return most;
+  const chars = cue.map((char) => char.text);
+  const costs = breakCosts(chars);
+  let best = most;
+  let score = Number.POSITIVE_INFINITY;
+  for (let i = most; i > most / 2; i--) {
+    const rows = rowBreak(chars.slice(0, i)).cost;
+    // 「、」の後があれば、長さによらずそこで切る
+    const rank = costs[i]! + (costs[i] === 0 ? 0 : 25) + rows / 2 + (most - i);
+    if (rank < score) {
+      best = i;
+      score = rank;
+    }
+  }
+  return best;
 }
 
-/** 1 枚の文字を行に分ける。2 行にするなら、真ん中に近い「、」の後、無ければ真ん中 */
+/** 1 枚の文字を行に分ける。2 行にするなら、「、」の後・文節・単語の境目の順に選び、同じなら真ん中に近い所 */
 export function speechRows(text: string): string[] {
   const chars = [...text];
-  if (chars.length <= COLUMNS) return [text];
+  const { at } = rowBreak(chars);
+  if (at === 0) return [text];
+  return [chars.slice(0, at).join(""), chars.slice(at).join("")];
+}
+
+/** 2 行に分ける位置と、そこで切るときの読みにくさ。1 行に入るなら 0 */
+function rowBreak(chars: readonly string[]): { at: number; cost: number } {
+  if (chars.length <= COLUMNS) return { at: 0, cost: 0 };
+  const costs = breakCosts(chars);
   const from = Math.max(1, chars.length - COLUMNS);
   const to = Math.min(COLUMNS, chars.length - 1);
   const middle = chars.length / 2;
   let best = Math.min(to, Math.ceil(middle));
   let score = Number.POSITIVE_INFINITY;
   for (let i = from; i <= to; i++) {
-    const rank =
-      Math.abs(i - middle) +
-      (chars[i - 1] === "、" ? 0 : 100) +
-      (NOT_FIRST.test(chars[i]!) ? 1000 : 0);
+    const rank = Math.abs(i - middle) + costs[i]! + (costs[i] === 0 ? 0 : 10);
     if (rank < score) {
       best = i;
       score = rank;
     }
   }
-  return [chars.slice(0, best).join(""), chars.slice(best).join("")];
+  return { at: best, cost: costs[best] ?? 0 };
 }
 
 /** 字幕の面と、標準の大きさの字の区画 (放送の字幕と同じ。字 36、字間 4、行間 24) */
