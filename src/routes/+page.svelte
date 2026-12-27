@@ -855,6 +855,9 @@
   });
 
   setHome({
+    get grouped() {
+      return grouped;
+    },
     get clock() {
       return clock;
     },

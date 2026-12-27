@@ -54,6 +54,15 @@ export function dateTime(ms: number): string {
   return `${date(ms)} ${time(ms)}`;
 }
 
+/**
+ * 放送の日時。今年でなければ西暦を付ける (`12/21(月) 21:00`・`2025/12/21(日) 21:00`)。
+ * まとめて表示の行と番組の見出しで使う (日付の見出しが無く、何年も前の回も並ぶ)
+ */
+export function airedAt(ms: number, now: number): string {
+  const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
+  return `${sameYear ? date(ms) : fullDate(ms)} ${time(ms)}`;
+}
+
 export function durationMs(ms: number): string {
   const min = Math.round(ms / 60000);
   if (min < 60) return `${min} 分`;

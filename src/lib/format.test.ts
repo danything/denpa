@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  airedAt,
   byteScale,
   capacityLabel,
   clipNote,
@@ -313,6 +314,21 @@ describe("西暦つきの日付", () => {
     // 月と日は前に 0 を付けない (見出しの「10/11(日)」と同じ形)
     expect(fullDate(new Date(2027, 0, 5, 12, 0).getTime())).toBe(
       "2027/1/5(火)",
+    );
+  });
+});
+
+describe("放送の日時", () => {
+  const now = new Date(2026, 11, 27, 12, 0).getTime();
+  test("今年は西暦を省き、前の年と次の年は付ける", () => {
+    expect(airedAt(new Date(2026, 0, 1, 0, 0).getTime(), now)).toBe(
+      "1/1(木) 00:00",
+    );
+    expect(airedAt(new Date(2025, 11, 31, 23, 59).getTime(), now)).toBe(
+      "2025/12/31(水) 23:59",
+    );
+    expect(airedAt(new Date(2027, 0, 1, 0, 0).getTime(), now)).toBe(
+      "2027/1/1(金) 00:00",
     );
   });
 });
