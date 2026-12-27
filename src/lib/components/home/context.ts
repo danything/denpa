@@ -53,7 +53,7 @@ export interface HomeControls extends ViewControls {
 }
 
 interface HomeContext {
-  /** まとめて表示か (日付の見出しが無いので、行に放送日を出す。`TimelineRow`) */
+  /** まとめて表示か (日付の見出しが無いので、行に放送日時を出す。`TimelineRow`) */
   readonly grouped: boolean;
   /** 描いた時刻。予約の側分けと並べ方の物差し (読み直すまで変えない) */
   readonly clock: number;

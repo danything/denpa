@@ -50,15 +50,17 @@ export function fullDate(ms: number): string {
   return `${new Date(ms).getFullYear()}/${date(ms)}`;
 }
 
-/** 今年なら日付だけ、ほかの年なら西暦つき (`12/21(月)`・`2025/12/21(日)`)。日付の見出しが無い一覧の行で使う */
-export function shortDate(ms: number, now: number): string {
-  return new Date(ms).getFullYear() === new Date(now).getFullYear()
-    ? date(ms)
-    : fullDate(ms);
-}
-
 export function dateTime(ms: number): string {
   return `${date(ms)} ${time(ms)}`;
+}
+
+/**
+ * 放送の日時。今年でなければ西暦を付ける (`12/21(月) 21:00`・`2025/12/21(日) 21:00`)。
+ * まとめて表示の行と番組の見出しで使う (日付の見出しが無く、何年も前の回も並ぶ)
+ */
+export function airedAt(ms: number, now: number): string {
+  const sameYear = new Date(ms).getFullYear() === new Date(now).getFullYear();
+  return `${sameYear ? date(ms) : fullDate(ms)} ${time(ms)}`;
 }
 
 export function durationMs(ms: number): string {

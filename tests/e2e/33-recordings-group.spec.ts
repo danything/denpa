@@ -255,17 +255,20 @@ test.describe("ホームの一覧のまとめて表示", () => {
       "グループ試験アニメ #5",
     ]);
 
-    // 日付の見出しが無いので、行の先頭は放送日 (今年でないので西暦つき)。予約は開始時刻も。1 本だけの番組も同じ
+    // 日付の見出しが無いので、行の先頭は放送日時 (今年でないので西暦つき)。録画も予約も 1 本だけの番組も同じ形で、見出しとそろう
     const when = (testid: string, name: string) =>
       page.getByTestId(testid).filter({ hasText: name }).locator(".t-time");
     await expect(when("recording-row", "グループ試験アニメ #1")).toHaveText(
-      "2099/1/2(金)",
+      "2099/1/2(金) 21:00",
     );
     await expect(when("recording-row", "グループ試験ドラマ")).toHaveText(
-      "2099/1/4(日)",
+      "2099/1/4(日) 09:00",
     );
     await expect(when("reservation-row", "グループ試験アニメ #4")).toHaveText(
       "2100/1/2(土) 21:00",
+    );
+    await expect(anime.getByTestId("recording-group-dates")).toHaveText(
+      "最新 2099/1/4(日) 21:00・次 2100/1/2(土) 21:00",
     );
 
     // キーボードでも開ける (本物の button なので Enter で押せる)

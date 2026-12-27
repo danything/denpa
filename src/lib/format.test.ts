@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  airedAt,
   byteScale,
   capacityLabel,
   clipNote,
@@ -21,7 +22,6 @@ import {
   dropSummary,
   MOST_DROP_PLACES,
   videoLossNote,
-  shortDate,
 } from "./format";
 
 const MIN = 60_000;
@@ -318,17 +318,17 @@ describe("西暦つきの日付", () => {
   });
 });
 
-describe("今年は西暦を省く日付", () => {
+describe("放送の日時", () => {
   const now = new Date(2026, 11, 27, 12, 0).getTime();
-  test("今年は日付だけ、前の年と次の年は西暦つき", () => {
-    expect(shortDate(new Date(2026, 0, 1, 0, 0).getTime(), now)).toBe(
-      "1/1(木)",
+  test("今年は西暦を省き、前の年と次の年は付ける", () => {
+    expect(airedAt(new Date(2026, 0, 1, 0, 0).getTime(), now)).toBe(
+      "1/1(木) 00:00",
     );
-    expect(shortDate(new Date(2025, 11, 31, 23, 59).getTime(), now)).toBe(
-      "2025/12/31(水)",
+    expect(airedAt(new Date(2025, 11, 31, 23, 59).getTime(), now)).toBe(
+      "2025/12/31(水) 23:59",
     );
-    expect(shortDate(new Date(2027, 0, 1, 0, 0).getTime(), now)).toBe(
-      "2027/1/1(金)",
+    expect(airedAt(new Date(2027, 0, 1, 0, 0).getTime(), now)).toBe(
+      "2027/1/1(金) 00:00",
     );
   });
 });

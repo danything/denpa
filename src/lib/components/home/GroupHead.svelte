@@ -7,7 +7,7 @@
    * 数は側ごとに「録画 5・予約 3」(録画の側には録り逃しと終わった予約も入る)、日付は「最新 …」「次 …」の両方を出す
    */
   import Icon from "#lib/components/player/Icon.svelte";
-  import { dateTime } from "#lib/format.js";
+  import { airedAt } from "#lib/format.js";
   import type { SeriesGroup } from "#lib/grouping.js";
 
   import { home, type Item } from "./context";
@@ -50,8 +50,8 @@
   );
   const dates = $derived(
     [
-      latest === undefined ? null : `最新 ${dateTime(latest.at)}`,
-      next === undefined ? null : `次 ${dateTime(next.at)}`,
+      latest === undefined ? null : `最新 ${airedAt(latest.at, ctx.clock)}`,
+      next === undefined ? null : `次 ${airedAt(next.at, ctx.clock)}`,
     ]
       .filter((part) => part !== null)
       .join("・"),
