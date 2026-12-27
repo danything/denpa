@@ -37,7 +37,7 @@ const { libraryFile, load, markerName, saveFile, currentFile, reachable } =
   storage;
 const move = await import("./storage-move");
 const watch = await import("./storage-watch");
-const { copyFile, placeFile, PARTIAL, Stopped } =
+const { copyFile, ensureRoom, placeFile, PARTIAL, Stopped } =
   await import("./storage-copy");
 
 const ID = "0123456789abcdef0123456789abcdef";
@@ -166,6 +166,24 @@ describe("保存先に置く (ensureDir を通す)", () => {
     await placeFile(from, join(current, "番組", "t.m2ts"));
     expect(existsSync(join(current, "番組", "t.m2ts"))).toBe(true);
     expect(existsSync(from)).toBe(false);
+  });
+
+  test("空きが足りなければコピーを始めない。前の書きかけは消してから数える", async () => {
+    const from = put(config.rawDir, `t${n}.m2ts`, "hello");
+    const to = join(current, "t.m2ts");
+    put(current, `t.m2ts${PARTIAL}`, "he");
+    const free = spyOn(await import("./disk"), "readFreeBytes");
+    try {
+      free.mockResolvedValue(4);
+      await expect(ensureRoom(from, to)).rejects.toThrow("空きが足りません");
+      expect(existsSync(`${to}${PARTIAL}`)).toBe(false);
+      free.mockResolvedValue(5);
+      await ensureRoom(from, to);
+      free.mockResolvedValue(null);
+      await ensureRoom(from, to);
+    } finally {
+      free.mockRestore();
+    }
   });
 });
 
