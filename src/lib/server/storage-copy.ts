@@ -10,6 +10,8 @@ import {
 } from "node:fs/promises";
 import { dirname } from "node:path";
 
+import { size } from "../format";
+import { readFreeBytes } from "./disk";
 import { syncDir } from "./library-file";
 import { ensureDir } from "./storage";
 
@@ -45,7 +47,7 @@ class StallError extends Error {}
 async function stalled<T>(
   task: Promise<T>,
   path: string,
-  what: "読み書き" | "名前の変更" | "削除",
+  what: "読み書き" | "名前の変更" | "削除" | "空きの確認",
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -154,8 +156,23 @@ export async function copyFile(
 }
 
 /**
+ * コピーする前に、保存先の空きが足りるかを確かめる。足りなければ例外にする。前に途切れた書きかけは先に消す。
+ * 確かめないと、入りきらない録画を途中まで書いて失敗するのを 5 分ごとに繰り返す。コピーの間はスリープさせないので (`power.ts`)、
+ * PC がスリープできなくなる。空きを読めなければ、そのままコピーする
+ */
+export async function ensureRoom(from: string, to: string): Promise<void> {
+  await stalled(rm(`${to}${PARTIAL}`, { force: true }), to, "削除");
+  const need = (await stat(from)).size;
+  const free = await stalled(readFreeBytes(dirname(to)), to, "空きの確認");
+  if (free !== null && free < need)
+    throw new Error(
+      `保存先の空きが足りません (要る ${size(need)}・空き ${size(free)})`,
+    );
+}
+
+/**
  * 録り終えた元の TS を保存先へ移す (`recorder.ts`)。フォルダは `storage.ensureDir` で作る (繋がらなければ `StorageUnreachable`)。
- * 同じボリュームなら rename、違えば (`EXDEV`) 非同期でコピーしてから元を消す
+ * 同じボリュームなら rename、違えば (`EXDEV`) 空きを確かめ、非同期でコピーしてから元を消す
  */
 export async function placeFile(from: string, to: string): Promise<void> {
   ensureDir(dirname(to));
@@ -165,6 +182,7 @@ export async function placeFile(from: string, to: string): Promise<void> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
   }
+  await ensureRoom(from, to);
   await copyFile(from, to);
   try {
     await unlink(from);

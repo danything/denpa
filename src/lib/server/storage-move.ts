@@ -332,6 +332,11 @@ export function etaMs(at: number = Date.now()): number | null {
 const abort = { stopped: false };
 /** 動いている周。最後まで終えたら true */
 let running: Promise<boolean> | null = null;
+
+/** 保存先を移すためのコピーが動いているか (スリープさせない。`power.ts`) */
+export function copyingLibrary(): boolean {
+  return running !== null;
+}
 /** 最後に周を終えた時刻 */
 let lastPass = 0;
 /** 切り替えのために再起動をリクエストした */

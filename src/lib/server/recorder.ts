@@ -1190,7 +1190,7 @@ const placing = new Set<number>();
  */
 let placeQueue: Promise<unknown> = Promise.resolve();
 
-/** 置いている途中か、置くのを待っている録画があるか (保存先の切り替えを待たせる。`storage-move.waitingFor`) */
+/** 置いている途中か、置くのを待っている録画があるか (保存先の切り替えを待たせる。`storage-move.waitingFor`。スリープもさせない。`power.ts`) */
 export function placingRecordings(): boolean {
   return placing.size > 0;
 }

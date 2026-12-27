@@ -1,5 +1,5 @@
 /**
- * **Windows と Mac のスリープ。** 録画・ライブ視聴・エンコード (待ち行列で待っている間も) の間はスリープさせず (`awake.ts`)、
+ * **Windows と Mac のスリープ。** 録画・ライブ視聴・エンコード (待ち行列で待っている間も)・録画を保存先へ移す間はスリープさせず (`awake.ts`)、
  * 次の録画の少し前にスリープから起こす。ほかの OS では何もしない (Linux はサーバとして動かす前提)。
  *
  * - Windows は、denpa 本体 (install.ps1 を流したユーザーか SYSTEM のタスク) が kernel32 の待機可能タイマーを
@@ -32,9 +32,10 @@ import { config } from "./config";
 import { orm } from "./db";
 import { pendingEncodes } from "./encoder";
 import { hasLiveViewers } from "./live";
-import { activeRecordingIds } from "./recorder";
+import { activeRecordingIds, placingRecordings } from "./recorder";
 import { dueSql, plannedStartSql } from "./recording";
 import { reservations } from "./schema";
+import { copyingLibrary } from "./storage-move";
 
 const MIN = 60_000;
 
@@ -85,13 +86,16 @@ export function dueRecording(at: number): boolean {
 
 /**
  * スリープさせないか。録画中・始める時刻を過ぎてまだ始めていない予約がある・エンコードが残っている (待ち行列で待っているものも)・
- * ライブを観ている人がいる、か次の録画が近い (`HOLD_BEFORE`)
+ * ライブを観ている人がいる・録画を保存先へ移している、か次の録画が近い (`HOLD_BEFORE`)。
+ *
+ * 移している間も見るのは、エンコードしない録画を別のディスクへ置くコピーが、録画の直後のスリープで途切れたとみられるため (#3999)
  */
 export function shouldHold(o: {
   recording: boolean;
   due: boolean;
   encoding: boolean;
   watching: boolean;
+  copying: boolean;
   next: number | null;
   now: number;
 }): boolean {
@@ -100,6 +104,7 @@ export function shouldHold(o: {
     o.due ||
     o.encoding ||
     o.watching ||
+    o.copying ||
     (o.next !== null && o.next - o.now < HOLD_BEFORE)
   );
 }
@@ -272,6 +277,7 @@ export async function checkPower(now = Date.now()): Promise<void> {
       due: dueRecording(now),
       encoding: pendingEncodes() > 0,
       watching: hasLiveViewers(),
+      copying: placingRecordings() || copyingLibrary(),
       next,
       now,
     }),

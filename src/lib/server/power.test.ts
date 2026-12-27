@@ -14,16 +14,18 @@ const idle = {
   due: false,
   encoding: false,
   watching: false,
+  copying: false,
   next: null,
   now: 1_000_000,
 };
 
 describe("shouldHold", () => {
-  test("録画・エンコード・ライブ視聴のどれかがあればスリープさせない", () => {
+  test("録画・エンコード・ライブ視聴・保存先へのコピーのどれかがあればスリープさせない", () => {
     expect(shouldHold(idle)).toBe(false);
     expect(shouldHold({ ...idle, recording: true })).toBe(true);
     expect(shouldHold({ ...idle, encoding: true })).toBe(true);
     expect(shouldHold({ ...idle, watching: true })).toBe(true);
+    expect(shouldHold({ ...idle, copying: true })).toBe(true);
   });
 
   test("次の録画が近ければスリープさせない (起こしたあとに眠り直させない)", () => {

@@ -36,7 +36,7 @@ export function freeBytes(dir: string): number | null {
 }
 
 /** `freeBytes` の非同期。保存先 (`ENCODED_DIR`) はこちらで読む (応答が遅いとライブまで止まるため。`fsx.readFileSize`) */
-async function readFreeBytes(dir: string): Promise<number | null> {
+export async function readFreeBytes(dir: string): Promise<number | null> {
   try {
     const stat = await statfs(dir);
     return stat.bsize * stat.bavail;
