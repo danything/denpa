@@ -430,7 +430,9 @@ async function othersStage(
   signal?: AbortSignal,
 ): Promise<number> {
   const attempts = row.attempts + 1;
-  const comments: SavedComment[] = [];
+  // 前の回に取れたぶんから足していく
+  const comments =
+    row.others === null ? [] : (decodeComments(row.others) ?? []);
   let complete = true;
   let calls = 0;
   for (const airing of airingsOf(row.recording_id)) {
@@ -458,15 +460,11 @@ async function othersStage(
   const again = !complete && attempts < KAKOLOG_WAITS.length;
   orm()
     .update(jikkyoSaves)
-    .set(
-      again
-        ? { attempts, next_at: kakologAt(row.to_at, attempts, deps.now()) }
-        : {
-            attempts,
-            next_at: null,
-            others: encodeComments(uniqueComments(comments)),
-          },
-    )
+    .set({
+      attempts,
+      next_at: again ? kakologAt(row.to_at, attempts, deps.now()) : null,
+      others: encodeComments(uniqueComments(comments)),
+    })
     .where(eq(jikkyoSaves.recording_id, row.recording_id))
     .run();
   return calls;
@@ -504,7 +502,7 @@ function failStage(row: Row, at: number): void {
             next_at: null,
             ...(row.kakolog === "pending"
               ? { kakolog: "partial" as const }
-              : { others: encodeComments([]) }),
+              : {}),
           }
         : { attempts, next_at: kakologAt(row.to_at, attempts, at) },
     )

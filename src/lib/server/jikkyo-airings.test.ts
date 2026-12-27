@@ -34,38 +34,40 @@ const [BS11, MX, MBS, BS_FUJI] = [1, 2, 3, 4] as const;
 
 orm()
   .insert(services)
-  .values(
-    [
-      {
-        id: BS11,
-        service_id: 211,
-        network_id: 4,
-        name: "ＢＳ１１",
-        type: "BS",
-      },
-      {
-        id: MX,
-        service_id: 23608,
-        network_id: 32391,
-        name: "ＴＯＫＹＯ　ＭＸ１",
-        type: "GR",
-      },
-      {
-        id: MBS,
-        service_id: 2064,
-        network_id: 32738,
-        name: "ＭＢＳ毎日放送",
-        type: "GR",
-      },
-      {
-        id: BS_FUJI,
-        service_id: 181,
-        network_id: 4,
-        name: "ＢＳフジ",
-        type: "BS",
-      },
-    ].map((s) => ({ ...s, updated_at: 0 })),
-  )
+  .values([
+    {
+      id: BS11,
+      service_id: 211,
+      network_id: 4,
+      name: "ＢＳ１１",
+      type: "BS",
+      updated_at: 0,
+    },
+    {
+      id: MX,
+      service_id: 23608,
+      network_id: 32391,
+      name: "ＴＯＫＹＯ　ＭＸ１",
+      type: "GR",
+      updated_at: 0,
+    },
+    {
+      id: MBS,
+      service_id: 2064,
+      network_id: 32738,
+      name: "ＭＢＳ毎日放送",
+      type: "GR",
+      updated_at: 0,
+    },
+    {
+      id: BS_FUJI,
+      service_id: 181,
+      network_id: 4,
+      name: "ＢＳフジ",
+      type: "BS",
+      updated_at: 0,
+    },
+  ])
   .run();
 
 const NAME = "テスト魔法 #12「さいごの呪文」";
@@ -86,7 +88,6 @@ function program(
       service_id,
       start_at,
       end_at: start_at + 30 * MIN,
-      duration: 30 * MIN,
       name: NAME,
       description: "",
       genres: [],
@@ -118,8 +119,10 @@ function record(extra: Partial<typeof recordings.$inferInsert> = {}) {
 }
 
 beforeEach(() => {
-  for (const table of [jikkyoSaves, recordings, programs, pastAirings])
-    orm().delete(table).run();
+  orm().delete(jikkyoSaves).run();
+  orm().delete(recordings).run();
+  orm().delete(programs).run();
+  orm().delete(pastAirings).run();
   saveSettings({ jikkyo: true });
 });
 
@@ -249,6 +252,26 @@ describe("別の局のコメントを保存する", () => {
       await advanceSave(row()!, deps);
     }
     expect(calls).toEqual(["jk211", "jk9", "jk9", "jk9"]);
+    expect(row()!.kakolog).toBe("complete");
+    expect(savedFor("jk211", T, T + HOUR)[0]!.others).toHaveLength(1);
+  });
+
+  test("前に取れたぶんは、あとの取り直しが全部失敗しても残る", async () => {
+    program(MX, T - 2 * HOUR);
+    record();
+    scheduleJikkyoSave(1, FINISHED);
+    const { deps, clock } = fake((channel) => channel !== "jk9");
+    await advanceSave(row()!, deps);
+    await advanceSave(row()!, deps);
+    const down: SaveDeps = {
+      ...deps,
+      kakolog: () => Promise.reject(new Error("届かない")),
+    };
+    for (let n = 0; n < 10 && row()!.next_at !== null; n++) {
+      clock.now = row()!.next_at!;
+      await advanceSave(row()!, down);
+    }
+    expect(row()!.next_at).toBeNull();
     expect(row()!.kakolog).toBe("complete");
     expect(savedFor("jk211", T, T + HOUR)[0]!.others).toHaveLength(1);
   });
