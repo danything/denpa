@@ -29,7 +29,13 @@ test.describe("録画の実況", () => {
       // 偽の過去ログ。録画の先頭から 0.1 秒おきに、先頭からの番号を本文にしたコメント
       const comments: unknown[] = [];
       for (let n = 0; n < 1200; n++)
-        comments.push({ at: target.head + n * 100, text: `${n}番`, src: "nx" });
+        comments.push({
+          at: target.head + n * 100,
+          text: `${n}番`,
+          src: "nx",
+          // 5 件に 1 件は、同じ回を流した別の局のコメント
+          ...(n % 5 === 0 ? { station: "ＢＳでんぱ" } : {}),
+        });
       await fakeComments({ quiet: true, kakolog: comments });
       await deviceOn(page);
       /*
@@ -63,6 +69,13 @@ test.describe("録画の実況", () => {
         .toBeGreaterThan(20);
       const before = await number(rows.last());
       await expect.poll(() => number(rows.last())).toBeGreaterThan(before);
+      // 別の局のコメントにだけ、局名が付く
+      const station = page.getByTestId("jikkyo-list-station");
+      await expect(station.last()).toHaveText("ＢＳでんぱ");
+      expect((await number(rows.filter({ has: station }).last())) % 5).toBe(0);
+      expect(
+        (await number(rows.filter({ hasNot: station }).last())) % 5,
+      ).not.toBe(0);
 
       // 時刻は書かれた時刻ではなく、録画の中の再生位置 (操作バーの位置と同じ形)。押せるボタン
       const count = await rows.count();

@@ -35,6 +35,7 @@ import { type Agent, listAgents, NO_AGENT } from "./agents";
 import { config } from "./config";
 import { affected, now, orm } from "./db";
 import { emit } from "./events";
+import { keepAirings } from "./jikkyo-airings";
 import { pruneReception, unreceivableChannels } from "./reception";
 import { applyRules } from "./rules";
 import { resolveConflicts } from "./scheduler";
@@ -1036,6 +1037,12 @@ function syncReservationTimes(): number {
 /** 終わった番組を消す。番組表は未来しか見ないので、直近の分だけ残せば足りる */
 function pruneOldPrograms(): number {
   const cutoff = now() - config.programRetention;
+  try {
+    keepAirings(cutoff);
+  } catch (error) {
+    // 写せなくても、番組表の片付けは進める
+    console.warn(`[jikkyo-airings] 放送時刻を残せませんでした: ${error}`);
+  }
   return affected(orm().delete(programs).where(lt(programs.end_at, cutoff)));
 }
 

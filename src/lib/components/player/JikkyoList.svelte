@@ -286,6 +286,9 @@
       <span class={["text", { "mine-line": comment.mine }]}
         >{comment.text}{#if comment.mine}<span class="visually-hidden"
             >(自分の書き込み)</span
+          >{/if}{#if comment.station !== undefined}<span
+            class="station"
+            data-testid="jikkyo-list-station">{comment.station}</span
           >{/if}</span
       >
     </span>
@@ -406,6 +409,12 @@
   .text {
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  /* 別の局のコメント。本文と読み分けられるよう、時刻と同じ控えた小さな字で */
+  .station {
+    margin-left: var(--dp-space-2);
+    font-size: var(--dp-text-xs);
+    color: var(--dp-muted);
   }
   /* スクロールして離れている間だけ出すので、重なるのは読み返している古い行か、この先の行 (「いま」の行は見えている所の外にある) */
   .latest {

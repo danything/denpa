@@ -411,7 +411,9 @@ const overlaps = (a: Airing, b: Airing) =>
 const SPECIAL =
   /総集|特別[編篇版回]|番外|一挙|振り?返[りる]|スペシャル|(?<![A-Za-z])SP(?![A-Za-z])/i;
 
-function special(airing: Airing): boolean {
+export function special(
+  airing: Pick<Described, "name" | "description">,
+): boolean {
   return SPECIAL.test(toHalfWidth(`${airing.name}\n${airing.description}`));
 }
 

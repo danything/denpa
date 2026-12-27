@@ -84,6 +84,7 @@ function atOf(raw: unknown): number | null {
  * - 公式のほかは、先に録り終えたときに保存したもの (`jikkyo-save.ts`) を引く。保存した区間で覆われ、過去ログも取りきれているなら hub に繋がない。
  *   そうでなければ denpa-hub に渡し、返事 `{"comments":[…],"complete":bool}` に合わせて返す。
  *   hub に届かなければ、保存したものか公式から読めたものがあればそれを `complete: false` で、無ければ 503
+ * - 保存に同じ回を流した別の局のコメントがあれば、それも混ぜる (`station` に局名。時刻はこの局の放送時刻に直してある)
  * - 過去ログを取りきれないまま保存した録画 (区間の終わりから 10 分たったもの) と重なれば、hub にはその保存の区間まで広げて渡し
  *   (3 日まで)、hub が取りきれたと返したらその場で書き直す。返すのは `[from, to)` だけ
  */
@@ -104,7 +105,9 @@ export const GET: RequestHandler = async ({ url }) => {
   const saved = savedFor(channel, from, to);
   const kept = uniqueComments(
     saved.flatMap((s) =>
-      s.comments.filter((c) => c.at >= from && c.at < to && !copied(c)),
+      [...s.comments.filter((c) => !copied(c)), ...s.others].filter(
+        (c) => c.at >= from && c.at < to,
+      ),
     ),
   );
   const reading = officialPast(channel, from, to);

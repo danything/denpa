@@ -51,6 +51,8 @@ function save(opts: {
   kakolog: "pending" | "complete" | "partial";
   /** null なら、まだ何も書いていない */
   comments: { at: number; text: string; src: string }[] | null;
+  /** 同じ回を流した別の局のコメント */
+  others?: { at: number; text: string; src: string; station: string }[];
 }): void {
   orm()
     .insert(jikkyoSaves)
@@ -63,6 +65,7 @@ function save(opts: {
       version: JIKKYO_SAVE_VERSION,
       data: opts.comments === null ? null : encodeComments(opts.comments),
       count: opts.comments?.length ?? 0,
+      others: opts.others === undefined ? null : encodeComments(opts.others),
     })
     .run();
 }
@@ -112,6 +115,28 @@ describe("保存したコメント", () => {
       complete: true,
     });
     expect(hubCalls).toBe(0);
+  });
+
+  test("同じ回を流した別の局のコメントを、局名付きで混ぜる。hub に届かなくても返す", async () => {
+    const other = { at: 2_000, text: "b", src: "nx", station: "ＢＳ１１" };
+    const comments = [{ at: 1_000, text: "a", src: "nx" }];
+    save({
+      kakolog: "complete",
+      comments,
+      others: [other, { ...other, at: 40_000 }],
+    });
+    const res = (await call(0, 30_000)) as Response;
+    expect(await res.json()).toEqual({
+      comments: [...comments, other],
+      complete: true,
+    });
+    // 覆いきれない区間でも混ざり、hub に届かなくても返る
+    reply = () => new Response("", { status: 500 });
+    const partial = (await call(0, 90_000)) as Response;
+    expect(await partial.json()).toEqual({
+      comments: [...comments, other, { ...other, at: 40_000 }],
+      complete: false,
+    });
   });
 
   test("覆いきれなければ hub から取り、保存したものを混ぜる", async () => {
