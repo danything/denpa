@@ -65,6 +65,19 @@ describe("文字の並びを 1 枚ずつに分ける", () => {
     expect(slow.map((line) => line[2]).join("").length).toBe(30);
   });
 
+  test("「、」が無く長い文は、文節の境目で切る。1 枚の中の行も単語の途中で折らない", () => {
+    const text =
+      "続いてのニュースです東京都内の新型コンピューターセンターで大規模なシステム障害が発生し利用者に影響が出ました";
+    const lines = speechLines(spoken(text, 0, 0.1));
+    expect(lines.map((line) => speechRows(line[2]))).toEqual([
+      [
+        "続いてのニュースです東京都内の",
+        "新型コンピューターセンターで大規模な",
+      ],
+      ["システム障害が発生し", "利用者に影響が出ました"],
+    ]);
+  });
+
   test("声の無い字だけなら何も出さない", () => {
     expect(speechLines([[1, "。"]])).toEqual([]);
     expect(speechLines([])).toEqual([]);
@@ -72,11 +85,16 @@ describe("文字の並びを 1 枚ずつに分ける", () => {
 });
 
 describe("1 枚を行に分けて置く", () => {
-  test("20 字までは 1 行。超えたら「、」の後か真ん中で 2 行にする", () => {
+  test("20 字までは 1 行。超えたら「、」の後か、真ん中に近い文節の境目で 2 行にする", () => {
     expect(speechRows("あ".repeat(20))).toEqual(["あ".repeat(20)]);
     expect(speechRows(`${"あ".repeat(12)}、${"い".repeat(12)}`)).toEqual([
       `${"あ".repeat(12)}、`,
       "い".repeat(12),
+    ]);
+    // 助詞や「ています」を行の先頭に置かない
+    expect(speechRows("警察と消防が火事の詳しい原因を調べています")).toEqual([
+      "警察と消防が火事の",
+      "詳しい原因を調べています",
     ]);
     expect(speechRows("あ".repeat(40)).map((row) => row.length)).toEqual([
       20, 20,
