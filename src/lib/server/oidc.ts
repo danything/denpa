@@ -125,11 +125,13 @@ interface Pending {
  * 戻る先。**自分のところの絶対パスだけ**受ける。
  *
  * そのまま使うと `?to=//evil.example` で外へ飛ばす踏み台になる
- * (`//` で始まる URL は「同じ scheme の別ホスト」を指す)。
+ * (`//` で始まる URL は「同じ scheme の別ホスト」を指す)。`/\` やタブの入ったものも、ブラウザは `//` と読むので、
+ * URL として読んだ結果で見る
  */
 export function safeReturn(to: string | null): string {
-  if (to === null || !to.startsWith("/") || to.startsWith("//")) return "/";
-  return to;
+  if (to === null || !to.startsWith("/")) return "/";
+  const here = "http://denpa.invalid";
+  return URL.parse(to, here)?.origin === here ? to : "/";
 }
 
 /**
@@ -155,6 +157,22 @@ export function readPending(raw: string | undefined): Pending | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * ログインできなかった理由を、人が読む画面として返す。
+ * 何が起きたか読めないと、設定のどこが悪いのか追えない
+ */
+export function loginFailed(cause: unknown, status = 403): Response {
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return new Response(`ログインできませんでした: ${message}`, {
+    status,
+    // 本文に URL で受け取った文 (`error_description`) が入るので、HTML として読ませない (`auth.denied` と同じ)
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "x-content-type-options": "nosniff",
+    },
+  });
 }
 
 export async function start(

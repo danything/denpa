@@ -79,12 +79,16 @@ function rowTop(page: Page, key: string) {
   );
 }
 
-/** 一覧で、入れた録画のうち 1 本を見えている所の真ん中に置き、上のほうの行を覚える */
-async function scrollList(page: Page) {
+/** 一覧で、入れた行のうち 1 本を見えている所の真ん中に置き、上のほうの行を覚える */
+async function scrollList(
+  page: Page,
+  row = "recording-row",
+  name = "戻り位置試験 30",
+) {
   await page
-    .getByTestId("recording-row")
-    .filter({ hasText: "戻り位置試験 30" })
-    .evaluate((row) => row.scrollIntoView({ block: "center" }));
+    .getByTestId(row)
+    .filter({ hasText: name })
+    .evaluate((node) => node.scrollIntoView({ block: "center" }));
   const anchor = await topVisibleRow(page);
   expect(anchor).not.toBeNull();
   return anchor!;
@@ -216,6 +220,45 @@ for (const [form, viewport] of [
       await page.goBack();
       await page.waitForURL((url) => url.pathname === "/");
       await expectRowAt(page, anchor);
+    });
+
+    /*
+     * 開いた瞬間に描く予約は近い 15 行だけ。その先まで送ってから戻ると、見ていた行がまだ無く「いま」へ送っていた
+     */
+    test("録画の一覧: 遠い予約まで送ってから戻っても、見ていた行が同じ高さに戻る", async ({
+      page,
+      stack,
+    }) => {
+      const now = Date.now();
+      sqlite(
+        `${stack.root}/denpa.db`,
+        `
+        const res = db.prepare("INSERT INTO reservations (program_id, service_id, name, start_at, end_at, manual, state, created_at, updated_at) VALUES (?, (SELECT id FROM services ORDER BY id LIMIT 1), ?, ?, ?, 1, 'scheduled', ${now}, ${now})");
+        for (let i = 1; i <= 30; i++) {
+          const start = ${now} + i * ${24 * HOUR};
+          res.run(980300 + i, '戻り位置予約 ' + i, start, start + 1800000);
+        }
+        `,
+      );
+      try {
+        await goto(page, "/");
+        const anchor = await scrollList(
+          page,
+          "reservation-row",
+          "戻り位置予約 24",
+        );
+
+        await openTab(page, "guide");
+        await page.waitForURL((url) => url.pathname === "/guide");
+        await page.goBack();
+        await page.waitForURL((url) => url.pathname === "/");
+        await expectRowAt(page, anchor);
+      } finally {
+        sqlite(
+          `${stack.root}/denpa.db`,
+          `db.run("DELETE FROM reservations WHERE program_id BETWEEN 980301 AND 980330");`,
+        );
+      }
     });
 
     test("録画の一覧: 観る画面の「一覧へ戻る」で戻ると、見ていた行が同じ高さに戻る", async ({

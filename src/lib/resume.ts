@@ -10,6 +10,7 @@ import type { PlayAxis } from "./ts/playback";
  *
  * - 出ていく間際 (`leaving`) は `sendBeacon` で送る。画面を閉じたあとの
  *   `fetch` はブラウザに捨てられることがあり、**最後に観たところがいちばん要る**
+ * - 繋がっていないときに出ていくなら、送らずに端末に覚える。`sendBeacon` は届かなくても分からない
  * - 届かなければ端末に覚えて、オンライン復帰時にまとめて送る
  *   (`offline.svelte.ts` の resume の控え)。次に届いたら、覚えたものは捨てる
  * - 位置は観ているものの物差し (`axis`) で送る。サーバが元の TS の物差しに直して覚える
@@ -23,6 +24,10 @@ export function keepResume(
   leaving = false,
 ): void {
   const body = JSON.stringify({ at, length, source: axis });
+  if (leaving && !navigator.onLine) {
+    void rememberResume(id, at, length, axis).catch(() => undefined);
+    return;
+  }
   const url = resolve(`api/recordings/${id}/resume`);
   if (leaving && navigator.sendBeacon !== undefined) {
     navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));

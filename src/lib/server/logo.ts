@@ -1613,6 +1613,9 @@ export async function sweepNow(): Promise<{
   if ([...free.values()].every((count) => count === 0)) {
     return { started: false, message: "空いているチューナーがありません" };
   }
+  // 空きを訊いている間に、もう 1 回押されたぶんが先に始めていることがある (並べて走らせると、片方を止められなくなる)
+  if (state.running)
+    return { started: false, message: "まだ前の分を集めています" };
   /*
    * CDT (地上波・ケーブル) を先に回す。中継ごとに違う局が入っているので、数が捌けるのはこちら。
    * 衛星は**当たりと分かっている中継を外れ探しより先に**開く。外れの控えは上で捨てたので、並びのままだと

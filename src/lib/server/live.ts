@@ -1762,6 +1762,11 @@ export function blameLiveHw(
   return true;
 }
 
+/** 覚えた GPU の失敗を忘れる。設定で GPU を確かめ直したとき、直した GPU を次の選局から使えるように */
+export function forgetLiveHwFailures(): void {
+  gpuFailed.clear();
+}
+
 /** 放送の実時刻を配り直す間隔 (ms)。配り続ける理由は `Session.tellClock` */
 const CLOCK_EVERY = 5_000;
 

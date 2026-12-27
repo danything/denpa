@@ -23,6 +23,7 @@ import {
   AUDIO_FORM,
   audioArgs,
   blameLiveHw,
+  forgetLiveHwFailures,
   CardNumber,
   CHASE_STREAM_HOLD,
   chaseForm,
@@ -765,6 +766,9 @@ describe("GPU でエンコードする", () => {
     expect(liveHwFailed("h264", hw)).toBe(true);
     // コーデックが違えば別の方式
     expect(liveHwFailed("av1", hw)).toBe(false);
+    // 設定で確かめ直したら忘れる
+    forgetLiveHwFailures();
+    expect(liveHwFailed("h264", hw)).toBe(false);
   });
 });
 

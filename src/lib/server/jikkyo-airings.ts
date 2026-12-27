@@ -36,6 +36,7 @@ export interface OtherAiring {
   channel: string;
   station: string;
   start_at: number;
+  /** 録画の番組より長い放送は、録画の番組の長さで切る (その先は、録画した局では次の番組になる) */
   end_at: number;
   /** この放送の時刻に足すと、録画した局の放送時刻になる (ms) */
   shift: number;
@@ -154,7 +155,7 @@ export function otherAirings(recording: Recording): OtherAiring[] {
         channel: a.channel,
         station: a.station,
         start_at: a.start_at,
-        end_at: a.end_at,
+        end_at: Math.min(a.end_at, a.start_at + (end_at - start_at)),
         shift: start_at - a.start_at,
       });
   return [...near.values()].slice(0, MOST);

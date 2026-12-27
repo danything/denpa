@@ -128,12 +128,6 @@ public class BCasTests
         public void Dispose() => Disposed = true;
     }
 
-    private sealed class FakeClock : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = new(2026, 9, 26, 0, 0, 0, TimeSpan.Zero);
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
-
     private static CardLinkCandidate Candidate(ICardLink link) => new(link.Name, () => link);
 
     private static int EcmsSent(FakeLink link) => link.Sent.Count(apdu => apdu[1] == 0x34);
@@ -373,7 +367,7 @@ public class BCasTests
     {
         var broken = new FakeLink("broken", _ => throw new IOException("USB が外れました"));
         var finds = 0;
-        var clock = new FakeClock();
+        var clock = new StepClock();
         using var card = BCas.Open(() =>
         {
             finds++;
@@ -396,10 +390,31 @@ public class BCasTests
         Assert.AreEqual("back", card.Name);
     }
 
+    /// <summary>起動の直後に NTP が時刻を戻しても、戻ったぶんを待たずに探し直し、古い応答も返さない</summary>
+    [TestMethod]
+    public void 時刻が戻っても_探し直しとキャッシュの期限は経過時間で決める()
+    {
+        var clock = new StepClock();
+        var link = new FakeLink("reader");
+        var finds = 0;
+        using var card = BCas.Open(() => ++finds == 2 ? [] : [Candidate(finds == 1 ? new FakeLink("broken", _ => throw new IOException("USB が外れました")) : link)], clock);
+        Assert.Throws<IOException>(() => card.Ecm(SampleEcm));
+
+        clock.Adjusted = TimeSpan.FromHours(-9);
+        clock.Now += BCas.RetryAfter;
+        card.Ecm(SampleEcm);
+        Assert.AreEqual(1, EcmsSent(link));
+
+        clock.Adjusted = TimeSpan.FromHours(-18);
+        clock.Now += TimeSpan.FromSeconds(4);
+        card.Ecm(SampleEcm);
+        Assert.AreEqual(2, EcmsSent(link));
+    }
+
     [TestMethod]
     public void 同じ_ECM_は_3_秒のあいだカードに問い合わせない()
     {
-        var clock = new FakeClock();
+        var clock = new StepClock();
         var link = new FakeLink("reader");
         using var card = BCas.Open(() => [Candidate(link)], clock);
 
@@ -422,7 +437,7 @@ public class BCasTests
     {
         var link = new FakeLink("reader");
         // 時計は止めておく。混んだ CI で 64 本が 3 秒を跨ぐと、キャッシュした応答が切れて数が合わなくなる
-        using var card = BCas.Open(() => [Candidate(link)], new FakeClock());
+        using var card = BCas.Open(() => [Candidate(link)], new StepClock());
 
         var ecms = Enumerable.Range(0, 32).Select(n => new byte[] { 0x80, (byte)n, 0x01, 0x02 }).ToArray();
         await Task.WhenAll(Enumerable.Range(0, 64).Select(n => Task.Run(() => card.Ecm(ecms[n % ecms.Length]))));
@@ -437,7 +452,7 @@ public class BCasTests
     public void キャッシュした応答はそのことを示す()
     {
         var link = new FakeLink("reader");
-        using var card = BCas.Open(() => [Candidate(link)], new FakeClock());
+        using var card = BCas.Open(() => [Candidate(link)], new StepClock());
 
         var first = card.Ecm(SampleEcm);
         var again = card.Ecm(SampleEcm);
@@ -510,7 +525,7 @@ public class BCasTests
     [TestMethod]
     public void 開けなかったあとは間を置いてから探し直す()
     {
-        var clock = new FakeClock();
+        var clock = new StepClock();
         var link = new FakeLink("reader");
         var ready = false;
         var opened = 0;
@@ -526,6 +541,8 @@ public class BCasTests
         Assert.Throws<IOException>(() => local.Init());
         Assert.AreEqual(1, opened);
 
+        // 時刻が戻っても、待つのは残りの 1 秒だけ
+        clock.Adjusted = TimeSpan.FromHours(-9);
         clock.Now += TimeSpan.FromSeconds(1);
         Assert.AreEqual(5, local.Init().CaSystemId);
         Assert.AreEqual(2, opened);

@@ -635,17 +635,17 @@
           Number(b.job_state === "running") - Number(a.job_state === "running"),
       ),
   );
-  /** 次の録画 (「いま」の行の一言)。絞り込みに関係なく、いまより後に始まる予約のうちいちばん早いもの */
+  /** 次の録画 (「いま」の行の一言)。絞り込みに関係なく、いまより後に始まる予約 (録れない競合は除く) のうちいちばん早いもの */
   const nextRes = $derived.by(() => {
     let next: Res | null = null;
     for (const item of items) {
       if (
         item.kind !== "res" ||
         item.zone !== "future" ||
-        !cancelable(item.res)
+        item.res.state !== "scheduled" ||
+        item.res.start_at <= clock
       )
         continue;
-      if (item.res.state === "skipped" || item.res.start_at <= clock) continue;
       if (next === null || item.res.start_at < next.start_at) next = item.res;
     }
     return next;
@@ -716,7 +716,12 @@
   ): Promise<void> {
     returned = true;
     filter = shown;
-    if (anchor !== null) showPastUpTo(anchor.key);
+    if (anchor !== null) {
+      showPastUpTo(anchor.key);
+      // 予約も開いた瞬間は近いぶんしか描かない
+      if (lineIndex(lines.future, anchor.key) >= 0)
+        futureShown = Number.POSITIVE_INFINITY;
+    }
     await tick();
     if (listBox === undefined) return;
     const list = listBox;

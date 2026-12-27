@@ -23,6 +23,7 @@ import {
   hwEncode,
   probe,
 } from "#lib/server/hwenc.js";
+import { forgetLiveHwFailures } from "#lib/server/live.js";
 import { saveSettings, settings } from "#lib/server/settings.js";
 import { checkTarget, type Target } from "#lib/server/storage-check.js";
 import {
@@ -263,6 +264,7 @@ export const actions = {
   /** GPU を挿し直した・権限を直したあとに、再起動せずに確かめ直す */
   probeHw: async () => {
     await probe();
+    forgetLiveHwFailures();
     return { success: true, probed: true };
   },
 

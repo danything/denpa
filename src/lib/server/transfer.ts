@@ -1414,7 +1414,8 @@ export function swapAtBoot(): "none" | "swapped" | "storage" {
     const to = `${path}.before-import-${at}`;
     if (existsSync(path) && !existsSync(to)) renameSync(path, to);
   };
-  aside(logos);
+  // 今の DB を退けたあとの `logos/` は、前の起動が置いた取り込んだロゴのことがあるので退けない
+  if (!existsSync(`${config.dbPath}.before-import-${at}`)) aside(logos);
   for (const suffix of ["", "-wal", "-shm"]) aside(`${config.dbPath}${suffix}`);
   if (existsSync(join(dir, LOGOS)) && !existsSync(logos))
     renameSync(join(dir, LOGOS), logos);

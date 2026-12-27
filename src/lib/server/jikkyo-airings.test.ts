@@ -166,6 +166,13 @@ describe("同じ回を流した別の局を探す", () => {
     expect(otherAirings(record()).map((a) => a.shift)).toEqual([2 * HOUR]);
   });
 
+  test("録画の番組より長い放送は、録画の番組の長さまで (その先は次の番組に重なる)", () => {
+    program(MX, T - 2 * HOUR, { end_at: T - 2 * HOUR + 33 * MIN });
+    expect(otherAirings(record()).map((a) => a.end_at)).toEqual([
+      T - 2 * HOUR + 30 * MIN,
+    ]);
+  });
+
   test("編の違う 2 つに当たったら、どちらも足さない", () => {
     program(MX, T - 2 * HOUR, { name: "テスト魔法 はじまり編 #12" });
     program(BS_FUJI, T - HOUR, { name: "テスト魔法 おわり編 #12" });

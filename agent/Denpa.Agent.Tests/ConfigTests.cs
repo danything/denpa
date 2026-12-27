@@ -94,6 +94,22 @@ public class TunerSpecTests
         Assert.AreEqual("b", read[0].Name);
     }
 
+    /// <summary>抜き差しを受け取ったときは、読めないファイルを「書いていない」と取り違えると、使っているチューナーが見つけたもので置き換わる</summary>
+    [TestMethod]
+    public void 読めないファイルと_1_台でも書き損じたファイルは_無いファイルと区別できる()
+    {
+        var config = Fresh();
+        Assert.IsEmpty(config.LoadWholeTuners()!);
+
+        File.WriteAllText(config.TunersFile, "{ これは JSON ではない");
+        Assert.IsNull(config.LoadWholeTuners());
+        File.WriteAllText(config.TunersFile, """{ "tuners": [{ "name": "a", "disabled": "yes" }, { "name": "b" }] }""");
+        Assert.IsNull(config.LoadWholeTuners());
+
+        File.WriteAllText(config.TunersFile, """{ "tuners": [{ "name": "b" }] }""");
+        Assert.AreEqual("b", config.LoadWholeTuners()!.Single().Name);
+    }
+
     [TestMethod]
     public void 形式の違うファイルは空として扱う()
     {

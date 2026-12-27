@@ -51,7 +51,7 @@ public sealed class LocalCard(Func<IReadOnlyList<CardLinkCandidate>>? find = nul
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Lock _gate = new();
     private BCas? _card;
-    private (DateTimeOffset At, IOException Error)? _failed;
+    private (TimeSpan At, IOException Error)? _failed;
 
     /// <summary>いま使っているリーダー。開いていなければ空</summary>
     public string Name => _card?.Name ?? "";
@@ -65,7 +65,7 @@ public sealed class LocalCard(Func<IReadOnlyList<CardLinkCandidate>>? find = nul
         lock (_gate)
         {
             if (_card is not null) return _card;
-            if (_failed is { } failed && _clock.GetUtcNow() - failed.At < BCas.RetryAfter) throw failed.Error;
+            if (_failed is { } failed && _clock.Elapsed() - failed.At < BCas.RetryAfter) throw failed.Error;
             try
             {
                 _card = _open();
@@ -74,7 +74,7 @@ public sealed class LocalCard(Func<IReadOnlyList<CardLinkCandidate>>? find = nul
             }
             catch (IOException error)
             {
-                _failed = (_clock.GetUtcNow(), error);
+                _failed = (_clock.Elapsed(), error);
                 throw;
             }
         }

@@ -271,3 +271,97 @@ test.describe("保存先", () => {
     await expect(section.getByTestId("storage-change")).toHaveCount(0);
   });
 });
+
+test.describe("保存先のダイアログ", () => {
+  // Service Worker が取得すると、下の `page.route` の差し替えを通らない
+  test.use({ serviceWorkers: "block" });
+
+  /**
+   * **確かめている間に閉じて開き直したら、前の答えは出さない。** 外れた共有を確かめる答えは遅れて届く。
+   * Docker の denpa には「変更」が無いので、ほかの画面から移るときのデータの `choosable` を差し替えて出す
+   */
+  test("保存先を確かめている間に開き直しても、前の結果が出ない", async ({
+    page,
+  }) => {
+    await page.route("**/settings/recording/__data.json*", async (route) => {
+      const response = await route.fetch();
+      const [first = "", ...rest] = (await response.text()).split("\n");
+      const body = JSON.parse(first) as {
+        nodes?: ({ data?: unknown } | null)[];
+      };
+      for (const node of body.nodes ?? []) {
+        if (!Array.isArray(node?.data)) continue;
+        // 値は配列に並び、項目はその番号を指す
+        const values = node.data as unknown[];
+        const storage = values.find(
+          (value): value is Record<string, number> =>
+            typeof value === "object" && value !== null && "choosable" in value,
+        );
+        if (storage !== undefined) storage["choosable"] = values.push(true) - 1;
+      }
+      await route.fulfill({
+        response,
+        body: [JSON.stringify(body), ...rest].join("\n"),
+      });
+    });
+    const volume = (label: string) => ({
+      volume: label,
+      label,
+      root: `/${label}/denpa`,
+      fs: "ext4",
+      free: 1024 ** 4,
+      total: 2 * 1024 ** 4,
+      library: null,
+      count: null,
+      usable: true,
+      reason: null,
+    });
+    await page.route("**/settings/recording/storage/volumes", (route) =>
+      route.fulfill({ json: [volume("試験の甲"), volume("試験の乙")] }),
+    );
+    /** 確かめる要求。答えは試験が返すまで届かない */
+    const answers: ((message: string) => Promise<void>)[] = [];
+    const asksCheck = (url: URL) => url.search.startsWith("?/storageCheck");
+    await page.route(asksCheck, (route) => {
+      answers.push((message) =>
+        route.fulfill({
+          json: {
+            type: "failure",
+            status: 409,
+            data: JSON.stringify([{ message: 1 }, message]),
+          },
+        }),
+      );
+    });
+
+    await goto(page, "/settings/general");
+    await page.getByTestId("settings-nav-recording").click();
+    const dialog = page.getByTestId("storage-dialog");
+    const volumes = dialog.getByTestId("storage-volume");
+    const checking = dialog.getByText("確かめています…");
+
+    await page.getByTestId("storage-change").click();
+    await volumes.filter({ hasText: "試験の甲" }).click();
+    await expect.poll(() => answers.length).toBe(1);
+    await dialog.locator(".modal-close").click();
+    await expect(dialog).toBeHidden();
+
+    await page.getByTestId("storage-change").click();
+    await volumes.filter({ hasText: "試験の乙" }).click();
+    await expect.poll(() => answers.length).toBe(2);
+
+    const late = page.waitForResponse((response) =>
+      asksCheck(new URL(response.url())),
+    );
+    await answers[0]!("甲に繋がりません");
+    await (await late).finished();
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 300)));
+    await expect(checking).toBeVisible();
+    await expect(dialog.getByTestId("storage-error")).toHaveCount(0);
+
+    await answers[1]!("乙に繋がりません");
+    await expect(dialog.getByTestId("storage-error")).toHaveText(
+      "乙に繋がりません",
+    );
+  });
+});

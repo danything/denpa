@@ -564,6 +564,47 @@ describe("denpa と組む", () => {
     );
   });
 
+  test("登録を書けなければ、組むのも消すのも 500 で理由を返し、ログにも出す", async () => {
+    const leaver = identity("stuck");
+    expect((await pair(main, leaver)).status).toBe(200);
+    // 書きかけのファイルの名前にフォルダを置いて、書けなくする (root でも書けない)
+    const blocked = join(paths().tls, "clients.writing");
+    mkdirSync(blocked);
+    try {
+      const refused = [
+        await pair(main, identity("unsaved")),
+        await call(
+          main,
+          "/denpa/pair",
+          { method: "DELETE", keepalive: false },
+          leaver,
+        ),
+      ];
+      for (const res of refused) {
+        expect(res.status).toBe(500);
+        expect(((await res.json()) as { error: string }).error).toContain(
+          "denpa の登録を保存できませんでした",
+        );
+      }
+      expect(await (await get("/denpa/logs")).text()).toContain(
+        "denpa の登録を保存できませんでした",
+      );
+    } finally {
+      rmSync(blocked, { recursive: true });
+    }
+    // 書けるようになれば消せる
+    expect(
+      (
+        await call(
+          main,
+          "/denpa/pair",
+          { method: "DELETE", keepalive: false },
+          leaver,
+        )
+      ).status,
+    ).toBe(204);
+  });
+
   test("組む URL は組む前の起動のときだけ標準出力に出し、/denpa/logs には載せない", async () => {
     expect(log).toContain(`denpa と組むときの URL: https://`);
     expect(log).toContain(`:${PORT}#pair=${TOKEN}`);

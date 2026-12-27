@@ -152,7 +152,8 @@ public sealed class Config(string tunersFile, string channelsFile)
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "denpa"),
             "config");
 
-    private static JsonArray ReadArray(string path, string? key)
+    /// <summary>配列を読む。ファイルが無ければ空、あるのに読めなければ理由をログに出して null</summary>
+    private static JsonArray? ReadArray(string path, string? key)
     {
         // まだ無い。空でよい (画面が「まだありません」と出す)
         if (!File.Exists(path)) return [];
@@ -162,13 +163,13 @@ public sealed class Config(string tunersFile, string channelsFile)
             var found = key is null ? parsed : (parsed as JsonObject)?[key];
             if (found is JsonArray list) return list;
             Log.Write($"{path} の形式が違うので読みませんでした ({(key is null ? "配列" : $"{key} の配列")}が必要です)");
-            return [];
+            return null;
         }
         catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
         {
-            // 起動できないよりは空として続ける。ログを残さずに自動検出に戻ると人が気づけないので、ログに書く
-            Log.Write($"{path} を読めませんでした。無いものとして続けます: {error.Message}");
-            return [];
+            // ログを残さずに自動検出に戻ると人が気づけないので、ログに書く
+            Log.Write($"{path} を読めませんでした: {error.Message}");
+            return null;
         }
     }
 
@@ -181,10 +182,22 @@ public sealed class Config(string tunersFile, string channelsFile)
         File.Move(working, path, overwrite: true);
     }
 
-    public List<TunerSpec> LoadTuners()
+    /// <summary>書いてある定義。読めなければ空、書き損じた 1 台は飛ばす (起動できないよりは、読めたぶんで続ける)</summary>
+    public List<TunerSpec> LoadTuners() => ReadTuners().Tuners;
+
+    /// <summary>書いてある定義。ファイルが無ければ空、**1 台でも読めなければ null** (手で書き換えている途中・ほかのソフトが開いているなど)</summary>
+    public List<TunerSpec>? LoadWholeTuners()
+    {
+        var (tuners, whole) = ReadTuners();
+        return whole ? tuners : null;
+    }
+
+    private (List<TunerSpec> Tuners, bool Whole) ReadTuners()
     {
         var tuners = new List<TunerSpec>();
-        foreach (var item in ReadArray(TunersFile, "tuners"))
+        if (ReadArray(TunersFile, "tuners") is not { } items) return (tuners, false);
+        var whole = true;
+        foreach (var item in items)
         {
             try
             {
@@ -193,10 +206,11 @@ public sealed class Config(string tunersFile, string channelsFile)
             catch (FormatException error)
             {
                 // 1 台の書き損じで全部を捨てない
+                whole = false;
                 Log.Write($"{TunersFile} の 1 台を飛ばしました: {error.Message}");
             }
         }
-        return tuners;
+        return (tuners, whole);
     }
 
     /// <summary>
@@ -273,7 +287,7 @@ public sealed class Config(string tunersFile, string channelsFile)
         _ => 9,
     };
 
-    public JsonArray LoadChannels() => ReadArray(ChannelsFile, null);
+    public JsonArray LoadChannels() => ReadArray(ChannelsFile, null) ?? [];
 
     /// <summary>
     /// 預かった顔ぶれで差し替える。

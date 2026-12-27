@@ -61,9 +61,9 @@ public sealed class Emm(Func<IKeySource> source, TimeProvider? clock = null, Act
     private int _wantIds;
     /// <summary>EMM を受け付けないことを検出した鍵の出どころ (古い配る側。<see cref="RemoteCard.Emm"/>)。出どころが替わるまで順番待ちに入れない</summary>
     private IKeySource? _unsupported;
-    private DateTimeOffset _idsFailedAt = DateTimeOffset.MinValue;
-    /// <summary>番号を最後に取った時刻</summary>
-    private DateTimeOffset _idsAt = DateTimeOffset.MinValue;
+    private TimeSpan? _idsFailedAt;
+    /// <summary>番号を最後に取ったとき</summary>
+    private TimeSpan? _idsAt;
 
     private readonly Queue<(byte[] Payload, string Hash)> _queue = new();
     /// <summary>順番待ちと、いま送っているもの。送り終えるまで同じものを入れない</summary>
@@ -71,7 +71,7 @@ public sealed class Emm(Func<IKeySource> source, TimeProvider? clock = null, Act
     /// <summary>カードが応答したもの。古いものから捨てる</summary>
     private readonly HashSet<string> _answered = [];
     private readonly Queue<string> _answeredOrder = new();
-    private DateTimeOffset _lastSend = DateTimeOffset.MinValue;
+    private TimeSpan? _lastSend;
     private string? _logged;
 
     /// <summary>比べるカードの番号。まだ取れていなければ null</summary>
@@ -166,16 +166,16 @@ public sealed class Emm(Func<IKeySource> source, TimeProvider? clock = null, Act
     /// </summary>
     internal bool Step()
     {
-        var now = _clock.GetUtcNow();
+        var now = _clock.Elapsed();
         // カードを替えると番号も替わる。送る直前にしか取り直さないと、替えたカード宛ての EMM は前の番号と合わず、いつまでも送る番が来ない
         // (Init は持っている値を返すだけで、カードとはやり取りしない)
-        if (Ids is not null && now - _idsAt >= BCas.RetryAfter) Volatile.Write(ref _wantIds, 1);
-        if (Volatile.Read(ref _wantIds) == 1 && now - _idsFailedAt >= BCas.RetryAfter) Refresh(now);
+        if (Ids is not null && Passed(now, _idsAt, BCas.RetryAfter)) Volatile.Write(ref _wantIds, 1);
+        if (Volatile.Read(ref _wantIds) == 1 && Passed(now, _idsFailedAt, BCas.RetryAfter)) Refresh(now);
 
         (byte[] Payload, string Hash) item;
         lock (_gate)
         {
-            if (_queue.Count == 0 || now - _lastSend < SendEvery) return false;
+            if (_queue.Count == 0 || !Passed(now, _lastSend, SendEvery)) return false;
             item = _queue.Dequeue();
             _lastSend = now;
         }
@@ -190,8 +190,11 @@ public sealed class Emm(Func<IKeySource> source, TimeProvider? clock = null, Act
         return true;
     }
 
+    /// <summary><paramref name="since"/> から <paramref name="wait"/> たったか。まだ一度も無ければ (null) たったものとする</summary>
+    private static bool Passed(TimeSpan now, TimeSpan? since, TimeSpan wait) => since is not { } at || now - at >= wait;
+
     /// <summary>カードの番号を取る。取れなければ <see cref="BCas.RetryAfter"/> のあいだは取らず、その間の EMM は捨てる</summary>
-    private void Refresh(DateTimeOffset now)
+    private void Refresh(TimeSpan now)
     {
         try
         {
@@ -206,7 +209,7 @@ public sealed class Emm(Func<IKeySource> source, TimeProvider? clock = null, Act
         }
     }
 
-    private void Send(byte[] payload, string hash, DateTimeOffset now)
+    private void Send(byte[] payload, string hash, TimeSpan now)
     {
         var card = source();
         /*
@@ -322,7 +325,7 @@ public sealed class CardNotice(Action emit, TimeProvider? clock = null)
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Lock _gate = new();
-    private DateTimeOffset _last = DateTimeOffset.MinValue;
+    private TimeSpan? _last;
 
     /// <summary>間が明けたら知らせる。待っている間だけある</summary>
     private ITimer? _later;
@@ -333,8 +336,8 @@ public sealed class CardNotice(Action emit, TimeProvider? clock = null)
         {
             // 知らせる時機を待っている (期限が来て、タイマーがロックを取る前も含む) なら、タイマーに任せる
             if (_later is not null) return;
-            var now = _clock.GetUtcNow();
-            var wait = _last + Every - now;
+            var now = _clock.Elapsed();
+            var wait = _last is { } last ? last + Every - now : TimeSpan.Zero;
             if (wait > TimeSpan.Zero)
             {
                 _later = _clock.CreateTimer(_ => Later(), null, wait, Timeout.InfiniteTimeSpan);
@@ -351,7 +354,7 @@ public sealed class CardNotice(Action emit, TimeProvider? clock = null)
         {
             _later?.Dispose();
             _later = null;
-            _last = _clock.GetUtcNow();
+            _last = _clock.Elapsed();
         }
         emit();
     }
