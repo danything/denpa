@@ -233,7 +233,7 @@ for (const [form, viewport] of [
       sqlite(
         `${stack.root}/denpa.db`,
         `
-        const res = db.prepare("INSERT INTO reservations (program_id, service_id, name, start_at, end_at, manual, state, created_at, updated_at) VALUES (?, 211, ?, ?, ?, 1, 'scheduled', ${now}, ${now})");
+        const res = db.prepare("INSERT INTO reservations (program_id, service_id, name, start_at, end_at, manual, state, created_at, updated_at) VALUES (?, (SELECT id FROM services ORDER BY id LIMIT 1), ?, ?, ?, 1, 'scheduled', ${now}, ${now})");
         for (let i = 1; i <= 30; i++) {
           const start = ${now} + i * ${24 * HOUR};
           res.run(980300 + i, '戻り位置予約 ' + i, start, start + 1800000);
