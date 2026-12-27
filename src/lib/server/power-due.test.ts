@@ -12,8 +12,8 @@ const dir = mkdtempSync(join(tmpdir(), "denpa-power-"));
 config.dbPath = join(dir, "denpa.db");
 
 const { orm } = await import("./db");
-const { dueRecording } = await import("./power");
-const { reservations } = await import("./schema");
+const { dueRecording, encodesHold } = await import("./power");
+const { encodeJobs, reservations } = await import("./schema");
 
 const MIN = 60_000;
 const start = Date.UTC(2026, 11, 8, 9, 40);
@@ -45,6 +45,18 @@ function clear(): void {
 }
 beforeEach(clear);
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+test("待っているエンコードがあればスリープさせない。保存先が外れている間は、始まらないので数えない", () => {
+  expect(encodesHold("ok")).toBe(false);
+  orm()
+    .insert(encodeJobs)
+    .values({ recording_id: 1, state: "queued", created_at: 0 })
+    .run();
+  expect(encodesHold("ok")).toBe(true);
+  expect(encodesHold("missing")).toBe(false);
+  expect(encodesHold("foreign")).toBe(false);
+  orm().delete(encodeJobs).run();
+});
 
 describe("dueRecording", () => {
   test("始める時刻を過ぎてから、始めるか終わる時刻を過ぎるまで true", () => {

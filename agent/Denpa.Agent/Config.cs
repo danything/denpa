@@ -155,6 +155,21 @@ public sealed class Config(string tunersFile, string channelsFile)
     /// <summary>配列を読む。ファイルが無ければ空、あるのに読めなければ理由をログに出して null</summary>
     private static JsonArray? ReadArray(string path, string? key)
     {
+        try
+        {
+            return ParseArray(path, key);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // ログを残さずに自動検出に戻ると人が気づけないので、ログに書く
+            Log.Write($"{path} を読めませんでした: {error.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>配列を読む。ファイルが無ければ空、JSON や形式が違えば理由をログに出して null。**ファイルそのものを読めなければ例外のまま送出する**</summary>
+    private static JsonArray? ParseArray(string path, string? key)
+    {
         // まだ無い。空でよい (画面が「まだありません」と出す)
         if (!File.Exists(path)) return [];
         try
@@ -165,7 +180,7 @@ public sealed class Config(string tunersFile, string channelsFile)
             Log.Write($"{path} の形式が違うので読みませんでした ({(key is null ? "配列" : $"{key} の配列")}が必要です)");
             return null;
         }
-        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
+        catch (JsonException error)
         {
             // ログを残さずに自動検出に戻ると人が気づけないので、ログに書く
             Log.Write($"{path} を読めませんでした: {error.Message}");
@@ -256,6 +271,17 @@ public sealed class Config(string tunersFile, string channelsFile)
     }
 
     /// <summary>
+    /// 定義を書いていないときに探し直した機材の並び。**いまある機材の順を保ち、増えた機材は末尾に足す。**
+    /// チューナーは番号で見分ける (<see cref="TunerPool.Replace"/>) ので、見つけた順のまま渡すと、
+    /// 挿した機材が前に入ったときに、後ろの機材の番号がずれて録画が切れる
+    /// </summary>
+    public static List<TunerSpec> KeepOrder(IReadOnlyList<TunerSpec> current, IReadOnlyList<TunerSpec> found)
+    {
+        var order = current.Select(tuner => tuner.Device).ToList();
+        return [.. found.OrderBy(tuner => order.IndexOf(tuner.Device) is var at and >= 0 ? at : int.MaxValue)];
+    }
+
+    /// <summary>
     /// 機材を決める。**書いてあればそれ、無ければ自分で見つける。**
     ///
     /// <para>
@@ -287,7 +313,18 @@ public sealed class Config(string tunersFile, string channelsFile)
         _ => 9,
     };
 
+    /// <summary>預かっているチャンネル。読めなければ空 (起動したときに件数を記録に出すため)。denpa に返すのは <see cref="ReadChannels"/></summary>
     public JsonArray LoadChannels() => ReadArray(ChannelsFile, null) ?? [];
+
+    /// <summary>
+    /// 預かっているチャンネル。まだ無いか、中身が壊れていれば空。**ファイルそのものを読めなければ (ほかのソフトが開いているなど) 例外を送出する。**
+    /// 空を返すと、denpa がこのエージェントの局を全部外す
+    /// </summary>
+    public JsonArray ReadChannels()
+    {
+        // 書き込みと重ねない (Windows では、読んでいる間のファイルを置き換えられず、保存が失敗する)
+        lock (ChannelsGate) return ParseArray(ChannelsFile, null) ?? [];
+    }
 
     /// <summary>
     /// 預かった顔ぶれで差し替える。
@@ -302,6 +339,11 @@ public sealed class Config(string tunersFile, string channelsFile)
     /// 読んでから書くまでを 1 つのロックで囲む。地上波のスキャンと BS・CS の書き込みが重なると、
     /// 先に書いたほうの結果が消える (書きかけのファイルの名前も同じなので、書き込みも失敗する)
     /// </para>
+    ///
+    /// <para>
+    /// **前のファイルを読めなければ、書かずに例外を送出する** (<see cref="ReadChannels"/>)。空とみなして書くと、探していない種別が消える。
+    /// 中身が壊れたファイルは、残せるものが無いので置き換える (スキャンし直せば戻せるように)
+    /// </para>
     /// </summary>
     public JsonArray SaveChannels(JsonArray found, HashSet<string> scanned)
     {
@@ -312,7 +354,7 @@ public sealed class Config(string tunersFile, string channelsFile)
 
     private JsonArray MergeChannels(JsonArray found, HashSet<string> scanned)
     {
-        var entries = LoadChannels().OfType<JsonNode>()
+        var entries = ReadChannels().OfType<JsonNode>()
             .Where(kept => !scanned.Contains(kept["type"]?.GetValue<string>() ?? ""))
             .Concat(found.OfType<JsonNode>())
             .Select(entry => entry.DeepClone())

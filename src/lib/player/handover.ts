@@ -49,6 +49,39 @@ export function takeHandover(
   return now - last.since > HANDOVER_KEEP ? null : last.state;
 }
 
+/** エンコードが終わったかを読めなかったとき、読み直すまで (ms) */
+export const REREAD = 5000;
+
+/**
+ * エンコードが終わったかを読む。**読めなければ間をあけて読み直す。** 終わったあとの通知は 1 回しか来ないことがあり、
+ * その回を読めないと観る画面へ移れない。`read` は、読めたら true、読み直すなら false を返す (reject も読み直す)
+ */
+export function encodedCheck(
+  read: () => Promise<boolean>,
+  wait: number = REREAD,
+): { run: () => void; stop: () => void } {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const run = () => {
+    clearTimeout(timer);
+    if (stopped) return;
+    void read()
+      .catch(() => false)
+      .then((done) => {
+        if (done || stopped) return;
+        clearTimeout(timer);
+        timer = setTimeout(run, wait);
+      });
+  };
+  return {
+    run,
+    stop: () => {
+      stopped = true;
+      clearTimeout(timer);
+    },
+  };
+}
+
 /** 録れているところの終わりまでがこれより短ければ、自動では移らない (秒)。移ってもすぐ終わる */
 export const TAIL = 10;
 

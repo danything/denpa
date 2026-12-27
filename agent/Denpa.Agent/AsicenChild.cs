@@ -93,13 +93,29 @@ public sealed class AsicenChild
             return false;
         }
         var expected = $"denpa-asicen {Protocol} asicen-userland {Version}";
-        var (code, output) = Shell.Run(program, ["--version"], TimeSpan.FromSeconds(10));
+        var (code, output) = Again(() => Shell.Run(program, ["--version"], TimeSpan.FromSeconds(10)));
+        if (code == -1)
+        {
+            Problem = $"{program} --version を確かめられません ({output})";
+            return false;
+        }
         if (code != 0 || output.Trim() != expected)
         {
             Problem = $"{program} --version が「{output.Trim()}」(exit {code}) でした。対応しているのは {expected} だけです";
             return false;
         }
         return true;
+    }
+
+    /// <summary>
+    /// 終わらずに止めた・起動できなかった (<see cref="Shell.Run"/> の -1) なら、もう 1 回だけ起動する。
+    /// 結果はエージェントが終わるまで使うので、PC を起動した直後の遅さ (ウイルス対策ソフトの検査など) で 1 回時間切れになっただけで、
+    /// 再起動するまで ASICEN の機材を使えなくなるのを避ける
+    /// </summary>
+    internal static (int Code, string Output) Again(Func<(int Code, string Output)> run)
+    {
+        var first = run();
+        return first.Code == -1 ? run() : first;
     }
 
     /// <summary>上流の Error の名前 (<c>TIMEOUT</c>)</summary>

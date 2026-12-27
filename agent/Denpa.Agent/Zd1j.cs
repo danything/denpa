@@ -379,6 +379,15 @@ public sealed class Zd1jTuner : ITuneDevice
     public void Tune(ChannelTable.Tuning tuning)
     {
         if (tuning.Delivery != ChannelTable.SysIsdbt) throw new IOException($"{Zd1j.Model} は地上波だけです ({tuning.Type} は受けられません)");
+        Tune(tuning, reopen: true);
+    }
+
+    /// <param name="reopen">
+    /// USB が抜けたかブリッジが応答しなければ、ボードを開き直して 1 回だけ選局し直すか。開いたままのボードは誰も使っていない間に見ていないので、
+    /// PC のスリープからの復帰などで USB がつながり直していても、選局するまで分からない
+    /// </param>
+    private void Tune(ChannelTable.Tuning tuning, bool reopen)
+    {
         lock (_gate)
         {
             Stop(keepLed: true);
@@ -409,8 +418,15 @@ public sealed class Zd1jTuner : ITuneDevice
             }
             catch (Exception error)
             {
-                _board?.Fail(error);
+                var board = _board;
+                board?.Fail(error);
                 Stop(keepLed: false);
+                if (reopen && board is { Faulted: true })
+                {
+                    Log.Write($"[{_name}] 選局できなかったので、機材を開き直します ({error.Message})");
+                    Tune(tuning, reopen: false);
+                    return;
+                }
                 if (error is UsbGoneException) throw new IOException($"{error.Message}。挿し直してください");
                 throw;
             }
@@ -450,8 +466,9 @@ public sealed class Zd1jTuner : ITuneDevice
                 board.Demod.Led(false);
             }
         }
-        catch (IOException error)
+        catch (Exception error) when (error is IOException or ObjectDisposedException)
         {
+            // カードが先にボードを開き直していると、このボードの USB はもう閉じられている (ObjectDisposedException)
             board.Fail(error);
             Log.Write($"[{_name}] 流し終われませんでした ({error.Message})");
         }

@@ -720,37 +720,42 @@ test.describe("録画を観る", () => {
     }
   });
 
-  test("切り抜きの絞り込みを続けて押すと、読み直しを待つ間に押したぶんも効く", async ({
-    page,
-    request,
-  }) => {
-    test.setTimeout(180_000);
-    const id = await watchable(page, request);
-    await goto(page, "/clips");
-    const clip = await putClip(page, request, id, 9);
-    try {
+  test.describe("絞り込みの読み込みを遅らせる", () => {
+    // Service Worker が取得すると、下の `page.route` を通らず、遅らせられない
+    test.use({ serviceWorkers: "block" });
+
+    test("切り抜きの絞り込みを続けて押すと、読み直しを待つ間に押したぶんも効く", async ({
+      page,
+      request,
+    }) => {
+      test.setTimeout(180_000);
+      const id = await watchable(page, request);
       await goto(page, "/clips");
-      const side = page.getByTestId("clip-side");
-      const station = side
-        .locator('[data-testid="clip-service"][data-service]')
-        .first();
-      await expect(station).toBeVisible();
-      await page.route("**/clips/__data.json*", async (route) => {
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-        await route.continue();
-      });
-      await side
-        .locator('[data-testid="clip-kind"][data-kind="recorded"]')
-        .click();
-      await station.click();
-      await page.waitForURL(
-        ({ searchParams }) =>
-          searchParams.has("service") &&
-          searchParams.get("kind") === "recorded",
-      );
-    } finally {
-      await request.delete(`/api/clips?ids=${clip}`);
-    }
+      const clip = await putClip(page, request, id, 9);
+      try {
+        await goto(page, "/clips");
+        const side = page.getByTestId("clip-side");
+        const station = side
+          .locator('[data-testid="clip-service"][data-service]')
+          .first();
+        await expect(station).toBeVisible();
+        await page.route("**/clips/__data.json*", async (route) => {
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+          await route.continue();
+        });
+        await side
+          .locator('[data-testid="clip-kind"][data-kind="recorded"]')
+          .click();
+        await station.click();
+        await page.waitForURL(
+          ({ searchParams }) =>
+            searchParams.has("service") &&
+            searchParams.get("kind") === "recorded",
+        );
+      } finally {
+        await request.delete(`/api/clips?ids=${clip}`);
+      }
+    });
   });
 
   /**

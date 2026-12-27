@@ -43,26 +43,37 @@ const STALL_MS = 2 * 60_000;
 /** 読み書きが `STALL_MS` のうちに終わらなかった */
 class StallError extends Error {}
 
-/** `task` が `STALL_MS` のうちに終わらなければ `StallError` にする。`what` は文言に出す操作の名前 */
-async function stalled<T>(
+/** タイマーが予定よりこれ以上遅れて動いたら、その間 PC がスリープしていたとみなす (ms) */
+const SLEPT_MS = 30_000;
+
+/**
+ * `task` が `STALL_MS` のうちに終わらなければ `StallError` にする。`what` は文言に出す操作の名前、`ms` はテストが短くする。
+ * **途中で PC がスリープしていたら、復帰してから待ち直す。** スリープしていた時間も数えると、復帰した直後に、
+ * 続きから進められる読み書きまで打ち切る (保存先を移すコピーは、打ち切ると「再試行」を押すまで止まる)
+ */
+export async function stalled<T>(
   task: Promise<T>,
   path: string,
   what: "読み書き" | "名前の変更" | "削除" | "空きの確認",
+  ms = STALL_MS,
 ): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       task,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () =>
+        const wait = () => {
+          const from = Date.now();
+          timer = setTimeout(() => {
+            if (Date.now() - from > ms + SLEPT_MS) return wait();
             reject(
               new StallError(
                 `${path} の${what}が ${STALL_MS / 60_000} 分終わらないため、止めました`,
               ),
-            ),
-          STALL_MS,
-        );
+            );
+          }, ms);
+        };
+        wait();
       }),
     ]);
   } finally {
@@ -152,7 +163,15 @@ export async function copyFile(
   await stalled(rename(temporary, to), to, "名前の変更");
   syncDir(dirname(to));
   const at = new Date(options.mtimeMs ?? source.mtimeMs);
-  await utimes(to, at, at);
+  /*
+   * 合わせられなくても、コピーは済んでいるので失敗にしない (ファイルの持ち主を付け替える NFS では、時刻を指定した変更を断られる)。
+   * 失敗にすると、置く処理が更新時刻の違うファイルを自分のものと見分けられず (`recorder.placedBefore`)、5 分ごとに 2 本目を作る
+   */
+  try {
+    await utimes(to, at, at);
+  } catch (error) {
+    console.warn(`[storage] ${to} の更新時刻を元に合わせられません: ${error}`);
+  }
 }
 
 /**

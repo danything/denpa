@@ -529,7 +529,7 @@ public sealed unsafe partial class WinUsbDevice : IUsbDevice
                     if (_overlapped[i] is null || !_pending[i]) continue;
                     uint done = 0;
                     if (WinUsb_GetOverlappedResult(handle, (nint)_overlapped[i], &done, 1) == 0
-                        && Marshal.GetLastPInvokeError() is not (ErrorOperationAborted or ErrorGenFailure or ErrorBadCommand or ErrorDeviceNotConnected))
+                        && Marshal.GetLastPInvokeError() is not (ErrorOperationAborted or ErrorGenFailure or ErrorBadCommand or ErrorNoSuchDevice or ErrorDeviceNotConnected))
                     {
                         // 済んだか分からない転送要求のバッファは返さない
                         Log.Write($"[{_owner.Name}] TS の転送要求が済んだか分からないので、バッファを返さずに残します");

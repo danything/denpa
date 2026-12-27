@@ -108,8 +108,8 @@ if [ ! -x "$TALOSCTL" ] || ! "$TALOSCTL" version --client --short 2>/dev/null | 
 	esac
 	say "talosctl $TALOS_VERSION を取ってきます"
 	base="https://github.com/siderolabs/talos/releases/download/$TALOS_VERSION"
-	curl -fsSL "$base/talosctl-$os-$arch" -o "$TALOSCTL.tmp"
-	want=$(curl -fsSL "$base/sha256sum.txt" | awk -v f="talosctl-$os-$arch" '$2 == f { print $1 }')
+	curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 "$base/talosctl-$os-$arch" -o "$TALOSCTL.tmp"
+	want=$(curl -fsSL --retry 3 --connect-timeout 20 --max-time 60 "$base/sha256sum.txt" | awk -v f="talosctl-$os-$arch" '$2 == f { print $1 }')
 	if command -v sha256sum >/dev/null 2>&1; then
 		got=$(sha256sum "$TALOSCTL.tmp" | awk '{ print $1 }')
 	else
@@ -168,7 +168,7 @@ if talosctl get disks --insecure -n "$NODE" -e "$NODE" >/dev/null 2>&1; then
 	say "Image Factory で schematic の ID を受け取ります"
 	fetch schematic.yaml "$DIR/schematic.yaml"
 	fetch patch.yaml "$DIR/patch.yaml"
-	id=$(curl -fsS -X POST --data-binary "@$DIR/schematic.yaml" https://factory.talos.dev/schematics |
+	id=$(curl -fsS --connect-timeout 20 --max-time 60 -X POST --data-binary "@$DIR/schematic.yaml" https://factory.talos.dev/schematics |
 		sed -n 's/.*"id":"\([0-9a-f]*\)".*/\1/p')
 	[ -n "$id" ] || die "Image Factory から schematic の ID を受け取れませんでした"
 

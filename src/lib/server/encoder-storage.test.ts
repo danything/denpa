@@ -23,7 +23,7 @@ config.ffmpeg = "tests/fake/ffmpeg.sh";
 
 const { orm } = await import("./db");
 const { encodeJobs, recordings } = await import("./schema");
-const { pump } = await import("./encoder");
+const { placing, pump } = await import("./encoder");
 const { load, markerName, saveFile } = await import("./storage");
 const { saveSettings } = await import("./settings");
 
@@ -92,6 +92,19 @@ test("ジョブの途中で保存先が外れたら、失敗にせず待ち行�
   expect(after.state).toBe("queued");
   expect(after.attempts).toBe(0);
   expect(after.error).toBeNull();
+});
+
+test("元の TS を保存先に置いている途中の録画は、置き終えるまでジョブを始めない", async () => {
+  placing.add(1);
+  try {
+    pump();
+    expect(job().state).toBe("queued");
+  } finally {
+    placing.delete(1);
+  }
+  pump();
+  expect(job().state).toBe("running");
+  await settled();
 });
 
 test("保存先に繋がらない間は、ジョブを始めない", () => {

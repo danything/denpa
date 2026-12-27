@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   type ChaseNow,
   chaseNext,
+  encodedCheck,
   handOver,
   type Handover,
   HANDOVER_KEEP,
@@ -76,5 +77,35 @@ describe("追っかけがいますること", () => {
     expect(chaseNext({ ...now, busy: true })).toBe("link");
     expect(chaseNext({ ...now, busy: true, broken: true })).toBe("link");
     expect(chaseNext({ ...now, blocked: true, broken: true })).toBe("link");
+  });
+});
+
+describe("エンコードが終わったかを読む", () => {
+  test("読めなければ、次の通知を待たずに読み直し、読めたらやめる", async () => {
+    let reads = 0;
+    const check = encodedCheck(async () => {
+      reads++;
+      if (reads === 1) throw new Error("繋がりません");
+      return reads === 3;
+    }, 5);
+    check.run();
+    const deadline = Date.now() + 5000;
+    while (reads < 3 && Date.now() < deadline) await Bun.sleep(5);
+    await Bun.sleep(50);
+    expect(reads).toBe(3);
+    check.stop();
+  });
+
+  test("画面を離れたら、読み直しを待っていてもやめる", async () => {
+    let reads = 0;
+    const check = encodedCheck(async () => {
+      reads++;
+      return false;
+    }, 20);
+    check.run();
+    await Bun.sleep(0);
+    check.stop();
+    await Bun.sleep(60);
+    expect(reads).toBe(1);
   });
 });

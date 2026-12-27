@@ -430,6 +430,89 @@ public class Zd1jTests
     }
 
     [TestMethod]
+    public void 開いたままのボードの_USB_がつながり直していたら_開き直してその選局で受ける()
+    {
+        const string port = "9-17";
+        try
+        {
+            var before = new FakeBridgeUsb();
+            var after = new FakeBridgeUsb();
+            var opened = new Queue<FakeBridgeUsb>([before, after]);
+            // 誰も使っていない間 (PC のスリープなど) に USB がつながり直した
+            Zd1jBoard.Acquire(port, opened.Dequeue).Release();
+            before.Gone = true;
+
+            var tuner = new Zd1jTuner("test", () => Zd1jBoard.Acquire(port, opened.Dequeue), () => Zd1jBoard.CloseIfIdle(port));
+            tuner.Tune(ChannelTable.Parse("T27")!);
+            Assert.IsTrue(tuner.Tuned);
+            Assert.IsTrue(before.Disposed);
+            Assert.AreSame(after, tuner.Board!.Usb);
+            tuner.Dispose();
+        }
+        finally
+        {
+            Zd1jBoard.CloseIfIdle(port);
+        }
+    }
+
+    [TestMethod]
+    public void 開き直しても抜けたままなら_1_回でやめて理由を返す()
+    {
+        const string port = "9-18";
+        try
+        {
+            var opened = 0;
+            var tuner = new Zd1jTuner("test", () => Zd1jBoard.Acquire(port, () =>
+            {
+                if (++opened > 1) throw new IOException("見当たりません");
+                return new FakeBridgeUsb();
+            }));
+            tuner.Tune(ChannelTable.Parse("T27")!);
+            ((FakeBridgeUsb)tuner.Board!.Usb).Gone = true;
+
+            var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T21")!));
+            Assert.AreEqual("見当たりません", error.Message);
+            Assert.AreEqual(2, opened);
+            Assert.IsNull(tuner.Board);
+        }
+        finally
+        {
+            Zd1jBoard.CloseIfIdle(port);
+        }
+    }
+
+    [TestMethod]
+    public void 流している間に抜け_カードが先にボードを開き直しても_次の選局で受ける()
+    {
+        const string port = "9-19";
+        try
+        {
+            var before = new FakeBridgeUsb();
+            var after = new FakeBridgeUsb();
+            var opened = new Queue<FakeBridgeUsb>([before, after]);
+            Zd1jBoard Acquire() => Zd1jBoard.Acquire(port, opened.Dequeue);
+            var tuner = new Zd1jTuner("test", Acquire, () => Zd1jBoard.CloseIfIdle(port));
+            tuner.Tune(ChannelTable.Parse("T27")!);
+
+            // カードの側が抜けたことに気付いて開き直すと、チューナーが持っているボードの USB は閉じられる
+            before.Gone = true;
+            tuner.Board!.Fail(new UsbGoneException("usb 1-2 が抜かれました"));
+            Acquire().Release();
+            Assert.IsTrue(before.Disposed);
+
+            // 流し終わりの書き込みが ObjectDisposedException になり、選局が 2 回続けて失敗していた
+            tuner.Tune(ChannelTable.Parse("T27")!);
+            Assert.IsTrue(tuner.Tuned);
+            Assert.AreSame(after, tuner.Board!.Usb);
+            tuner.Dispose();
+        }
+        finally
+        {
+            Zd1jBoard.CloseIfIdle(port);
+        }
+    }
+
+    [TestMethod]
     public void 一台だけなら挿し替えたポートに追従する()
     {
         // 設定のポートにあればそのまま
