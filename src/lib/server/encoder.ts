@@ -906,6 +906,12 @@ export function activeEncodeJob(recordingId: number): number | undefined {
 }
 
 /**
+ * **保存先に置いている途中と、置くのを待っている録画** (`recorder.placeRecorded` が足して外す)。
+ * 元の TS を移している最中なので、`pump` は置き終えるまでその録画のジョブを始めない
+ */
+export const placing = new Set<number>();
+
+/**
  * 待ち行列に入れる。**その録画に生きているジョブがあれば、それを返すだけ** (種類が違っても)。
  * エンコードしている最中に CM 検出のやり直しを重ねる (またはその逆) と、同じファイルを 2 つが書き換える
  */
@@ -2923,6 +2929,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     fps,
     cm_kept: null,
     encode_skip: primary.skip,
+    // 元の TS を置くのを待っていた録画 (`recorder.placePending`) も、もう置かない。置くと、エンコードしたものの列を元の TS で上書きする
+    place_pending: false,
     updated_at: now(),
   };
   // 落ちたコーデックがあれば元の TS は消さない (再エンコードすれば全部作り直せるように)。
@@ -3378,6 +3386,7 @@ function recordMemory(): number {
  *   空いたデバイスは先に待っていたコーデックへ回す。選んだ GPU が上限に達しているか、ライブを優先して空けておくなら、
  *   そのジョブと同じ録画のジョブを飛ばして次のジョブを見る
  * - **メモリが足りなければ、そこで止める** (後ろのジョブも始めない。前のジョブを追い越して始めない)。動いているジョブが無ければ始める
+ * - 保存先に置いている途中の録画のジョブは飛ばす (`placing`)
  * - 4K の局の録画は同時に `encode-room.UHD_MOST` 本まで (飛ばして次を見る)
  * - 元の TS を読んで 4K か確かめる (`planStart`) のはジョブごとに 1 回。方式を選べなかった 1080p・4K は、その回は選び直さない。
  *   飛ばした録画が `encode-room.SKIP_MOST` に達したか、1080p も 4K も始められなければ、CM 検出のジョブだけを見る
@@ -3392,7 +3401,7 @@ export function pump(): void {
    * 置く先が無いままエンコードしても置けず、最後の 1 周 (`storage-move.finalPass`) の間に始めると前の保存先に書くため
    */
   if (!reachable()) return;
-  const skipped: number[] = [];
+  const skipped: number[] = [...placing];
   // この回で方式を選べなかった 1080p (`false`) と 4K (`true`)。ジョブを始めても空きは増えないので、選び直さない
   const noWay = new Set<boolean>();
   let blocked = false;
@@ -3403,7 +3412,7 @@ export function pump(): void {
   const codec = probed ? leadCodec() : undefined;
   const cmOnly = () =>
     recordsClosed({
-      skipped: skipped.length,
+      skipped: skipped.length - placing.size,
       noHd: noWay.has(false),
       noUhd: noWay.has(true),
       uhdRunning: runningUhd.size,

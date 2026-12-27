@@ -558,13 +558,13 @@ public sealed class Dt295NativeTuner : ITuneDevice
 
     public void Tune(ChannelTable.Tuning tuning)
     {
-        // 開いたままの機材 (カードリーダーが開いたものも) が、OS のスリープからの復帰などで初期化されていたら、開き直して 1 回だけ選局し直す。
-        // 失敗した選局が機材を返す (Dead で Faulted) ので、2 回目は Acquire が開き直す
+        // 開いたままの機材 (カードリーダーが開いたものも) が、OS のスリープからの復帰などで初期化されていたか、USB がつながり直して前のハンドルが
+        // 使えなくなっていたら、開き直して 1 回だけ選局し直す。失敗した選局が機材を返す (Dead で Faulted) ので、2 回目は Acquire が開き直す
         try
         {
             TuneOnce(tuning);
         }
-        catch (Dt295NativeLostException)
+        catch (Exception error) when (error is Dt295NativeLostException or UsbGoneException)
         {
             TuneOnce(tuning);
         }

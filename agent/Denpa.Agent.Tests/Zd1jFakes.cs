@@ -142,7 +142,17 @@ internal sealed class FakeBridgeUsb : IUsbDevice
 
     public List<byte[]> Packets { get; } = [];
 
+    /// <summary>USB がつながり直して、前のハンドルが使えなくなった状態を再現する</summary>
+    public bool Gone { get; set; }
+
     public string Name => "usb 1-2";
+
+    /// <summary>本物と同じく、閉じたあとは <see cref="ObjectDisposedException"/>、抜けたあとは <see cref="UsbGoneException"/></summary>
+    private void Alive()
+    {
+        ObjectDisposedException.ThrowIf(Disposed, this);
+        if (Gone) throw new UsbGoneException($"{Name} が抜かれました");
+    }
 
     private uint _alive;
     private int _answered;
@@ -161,6 +171,7 @@ internal sealed class FakeBridgeUsb : IUsbDevice
 
     public int ControlIn(byte requestType, byte request, ushort value, ushort index, Span<byte> data, int timeoutMs)
     {
+        Alive();
         var address = Address(value, index);
         Log.Add($"R {address:X8}");
         for (var at = 0; at < data.Length; at += 4)
@@ -173,6 +184,7 @@ internal sealed class FakeBridgeUsb : IUsbDevice
 
     public void ControlOut(byte requestType, byte request, ushort value, ushort index, ReadOnlySpan<byte> data, int timeoutMs)
     {
+        Alive();
         var address = Address(value, index);
         for (var at = 0; at < data.Length; at += 4)
         {
@@ -193,6 +205,7 @@ internal sealed class FakeBridgeUsb : IUsbDevice
 
     public void BulkWrite(byte endpoint, ReadOnlySpan<byte> data, int timeoutMs)
     {
+        Alive();
         Log.Add($"B {endpoint:X2} {data.Length}");
         Packets.Add(data.ToArray());
     }
@@ -200,6 +213,7 @@ internal sealed class FakeBridgeUsb : IUsbDevice
     /// <summary>EP 0x83: 応答していない塊があれば、命令を DibModel に届けて応答を作る</summary>
     public int Read(byte endpoint, Span<byte> buffer, int timeoutMs)
     {
+        Alive();
         if (!Core1Bulk || _answered >= Packets.Count) return 0;
         var chunk = Packets[_answered++];
         var sequence = BinaryPrimitives.ReadUInt32BigEndian(chunk);

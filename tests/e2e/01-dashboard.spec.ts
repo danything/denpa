@@ -811,21 +811,26 @@ test.describe("ホームと画面遷移", () => {
    * ここでは行き先の読み込みを遅らせて窓を作り、その間に通知を飛ばす
    * (`reconcile` は `emit('recordings')` する)
    */
-  test("遷移中に通知が来ても、押した先へ着く", async ({ page, request }) => {
-    await syncEpg(request);
-    await goto(page, "/");
+  test.describe("遷移中の通知", () => {
+    // Service Worker が取得すると、下の `page.route` を通らず、遅らせられない
+    test.use({ serviceWorkers: "block" });
 
-    await page.route("**/guide/__data.json*", async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-      await route.continue();
+    test("遷移中に通知が来ても、押した先へ着く", async ({ page, request }) => {
+      await syncEpg(request);
+      await goto(page, "/");
+
+      await page.route("**/guide/__data.json*", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        await route.continue();
+      });
+
+      await page.getByTestId("nav-guide").click();
+      await request.post("/?/reconcile", { form: {} });
+
+      // 打ち切られていなければ番組表に着く
+      await expect(page).toHaveURL(/\/guide/);
+      await expect(page.getByTestId("guide-grid")).toBeVisible();
     });
-
-    await page.getByTestId("nav-guide").click();
-    await request.post("/?/reconcile", { form: {} });
-
-    // 打ち切られていなければ番組表に着く
-    await expect(page).toHaveURL(/\/guide/);
-    await expect(page.getByTestId("guide-grid")).toBeVisible();
   });
 
   /**

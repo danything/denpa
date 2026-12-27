@@ -9,6 +9,8 @@
  *   ほかのトラックも書き出さない (`late-audio.ts` の試験)。そのとき増えないのは出力に書いた量
  * - `total_size` が数でなければ (出力が大きさを持たないとき) `frame` を見る
  * - ffmpeg そのものが固まって行が来なくなっても止まるよう、行が来るのを待たずに時計で確かめる
+ * - 確かめる間隔が大きく空いたら、その間 PC がスリープしていたとみなして、そこから数え直す。スリープしていた時間も数えると、
+ *   復帰した直後に、続きから進められる ffmpeg を止めてエンコードを失敗にする
  */
 
 /**
@@ -24,6 +26,9 @@ export const STALL_MS = 20 * 60_000;
 
 /** 時計で確かめる間隔 (ms)。止めるのは `STALL_MS` から多くてこれだけ遅れる */
 const CHECK_MS = 30_000;
+
+/** 確かめる間隔のこの倍より長く空いたら、スリープしていたとみなす */
+const SLEPT_CHECKS = 4;
 
 /** 止めたときの理由の文。失敗したジョブの理由とログに出る */
 export function stallReason(ms = STALL_MS): string {
@@ -60,18 +65,24 @@ export function stallWatch(
   options: { ms?: number; every?: number; now?: () => number } = {},
 ): StallWatch {
   const ms = options.ms ?? STALL_MS;
+  const every = options.every ?? CHECK_MS;
   const now = options.now ?? Date.now;
   let most = Number.NEGATIVE_INFINITY;
   let since = now();
+  /** 最後に時計で確かめた時刻 */
+  let checked = since;
   let stalled = false;
   let pending: Record<string, string> = {};
   const check = (): void => {
-    if (stalled || now() - since < ms) return;
+    const at = now();
+    if (at - checked > every * SLEPT_CHECKS) since = at;
+    checked = at;
+    if (stalled || at - since < ms) return;
     stalled = true;
     clearInterval(timer);
     onStall();
   };
-  const timer = setInterval(check, options.every ?? CHECK_MS);
+  const timer = setInterval(check, every);
   const block = (values: Record<string, string>): void => {
     const value = written(values);
     if (value > most) {

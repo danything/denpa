@@ -333,10 +333,11 @@ const abort = { stopped: false };
 /** 動いている周。最後まで終えたら true */
 let running: Promise<boolean> | null = null;
 
-/** 保存先を移すためのコピーが動いているか (スリープさせない。`power.ts`) */
+/** 保存先を移すためのコピーが動いているか。起動の最初の最後の 1 周 (`finalPass`) も含む (スリープさせない。`power.ts`) */
 export function copyingLibrary(): boolean {
-  return running !== null;
+  return running !== null || isSwitching();
 }
+
 /** 最後に周を終えた時刻 */
 let lastPass = 0;
 /** 切り替えのために再起動をリクエストした */

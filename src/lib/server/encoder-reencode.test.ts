@@ -142,6 +142,16 @@ test("出来上がったら同じ名前の前のものを置き換える", async
   expect(existsSync(bml)).toBe(false);
 }, 60_000);
 
+test("元の TS を置くのを待っていた録画は、エンコードできたら待つのをやめる (エンコードしたものの列を元の TS で上書きしない)", async () => {
+  seed();
+  orm().update(recordings).set({ place_pending: true }).run();
+  const job = await reencode();
+  expect(job.state).toBe("done");
+  expect(row().place_pending).toBe(false);
+  expect(row().library_path).toBe(av1);
+  expect(row().ts_path).toBe(ts);
+}, 60_000);
+
 test("もう一方の隣にサムネイルを複製できなくても、置いた動画を行に書いて終える", async () => {
   seed();
   saveSettings({ codecs: ["av1", "h264"], keepOriginal: true });

@@ -320,6 +320,7 @@ public sealed class XboxOneTuner : ITuneDevice
             StopStream();
             if (_broken) Close();
             Tsmf = null;
+            var kept = _device is not null;
             XboxOneDevice device;
             try
             {
@@ -344,6 +345,13 @@ public sealed class XboxOneTuner : ITuneDevice
             {
                 // 機材の状態が分からないので閉じる。次の選局で開き直す
                 Close();
+                if (kept && error is UsbGoneException)
+                {
+                    // 開いたままの機材は、選局していない間に見ていない。PC のスリープからの復帰などで USB がつながり直していれば、開き直すと使える
+                    Log.Write($"[{_name}] 選局できなかったので、機材を開き直します ({error.Message})");
+                    Tune(tuning);
+                    return;
+                }
                 if (error is UsbGoneException) throw new IOException($"{error.Message}。挿し直してください", error);
                 throw new IOException(UsbDevices.Reason(error), error);
             }

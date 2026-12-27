@@ -39,6 +39,14 @@ public class XboxOneTests
         /// <summary>この OUT のデータ (16 進) を失敗させる</summary>
         public Func<string, bool>? FailOut { get; set; }
 
+        /// <summary>USB がつながり直して、前のハンドルが使えなくなった状態を再現する</summary>
+        public bool Gone { get; set; }
+
+        private void Alive()
+        {
+            if (Gone) throw new UsbGoneException($"{Name} が抜かれました");
+        }
+
         /// <summary>偽の TS (null パケット) を流す</summary>
         public BlockingCollection<byte[]> Ts { get; } = [];
 
@@ -59,6 +67,7 @@ public class XboxOneTests
 
         public int ControlIn(byte requestType, byte request, ushort value, ushort index, Span<byte> data, int timeoutMs)
         {
+            Alive();
             Log.Add($"in {request:X2}");
             if (request == 0x15)
             {
@@ -75,6 +84,7 @@ public class XboxOneTests
 
         public void ControlOut(byte requestType, byte request, ushort value, ushort index, ReadOnlySpan<byte> data, int timeoutMs)
         {
+            Alive();
             Log.Add($"out {Convert.ToHexString(data)}");
             if (FailOut?.Invoke(Convert.ToHexString(data)) == true) throw new IOException("stall");
             if (request != 0x13) return;
@@ -434,6 +444,30 @@ public class XboxOneTests
         Assert.IsFalse(usb.Disposed);
         Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("QC14")!));
         Assert.AreEqual(1, opened);
+    }
+
+    [TestMethod]
+    [Timeout(60_000, CooperativeCancellation = true)]
+    public void 開いたままの機材の_USB_がつながり直していたら_開き直すのは_1_回だけ()
+    {
+        // ロックしないので、開いたままになる
+        var before = new FakeXbox();
+        before.Set(Mn88472.Bank1, 0x84, 0x00);
+        var after = new FakeXbox();
+        for (var i = 0; i < 200; i++) after.Ts.Add(NullPackets(21), TestContext.CancellationToken);
+        var opened = new Queue<FakeXbox>([before, after]);
+        using var tuner = new XboxOneTuner("Xbox 1-2", () => opened.TryDequeue(out var usb) ? Started(usb) : throw new IOException("見当たりません"));
+        Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("QC13")!));
+
+        before.Gone = true;
+        tuner.Tune(ChannelTable.Parse("QC13")!);
+        Assert.IsTrue(tuner.Tuned);
+        Assert.IsTrue(before.Disposed);
+
+        // 開き直しても見当たらなければ、その理由を返す
+        after.Gone = true;
+        var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("QC13")!));
+        Assert.AreEqual("見当たりません", error!.Message);
     }
 
     public TestContext TestContext { get; set; }

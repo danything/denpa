@@ -244,6 +244,19 @@ public class AsicenTests
     }
 
     [TestMethod]
+    public void バージョンの確認は_時間切れのときだけもう_1_回起動する()
+    {
+        var answers = new Queue<(int, string)>([(-1, "10 秒で終わらないので止めました"), (0, "denpa-asicen 1"), (0, "呼ばない")]);
+        Assert.AreEqual((0, "denpa-asicen 1"), AsicenChild.Again(answers.Dequeue));
+        Assert.HasCount(1, answers);
+
+        // 合わないバージョンや失敗の終了コードは、もう一度起動しても変わらない
+        var refused = new Queue<(int, string)>([(1, "駄目"), (0, "呼ばない")]);
+        Assert.AreEqual((1, "駄目"), AsicenChild.Again(refused.Dequeue));
+        Assert.HasCount(1, refused);
+    }
+
+    [TestMethod]
     public void 子プロセスが無ければ何も挙げない()
     {
         if (Environment.GetEnvironmentVariable("ASICEN_CHILD") is not null) return;

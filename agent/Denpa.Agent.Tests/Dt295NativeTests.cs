@@ -603,6 +603,33 @@ public class Dt295NativeTests
     }
 
     [TestMethod]
+    public void 開いたままの機材の_USB_がつながり直していたら_開き直してその選局で受ける()
+    {
+        var before = Rig();
+        var after = Rig();
+        var opened = new Queue<Dt295Fake>([before, after]);
+        var port = $"test-{Guid.NewGuid():N}";
+        Dt295NativeDevice Acquire() => Dt295NativeDevice.Acquire(port, opened.Dequeue, null, _ => { }, 2000);
+        var tuner = new Dt295NativeTuner("test", Acquire, () => Dt295NativeDevice.CloseIfIdle(port));
+        try
+        {
+            // 誰も使っていない間 (PC のスリープなど) に USB がつながり直した
+            var first = Acquire();
+            first.Release();
+            before.Gone = true;
+
+            tuner.Tune(ChannelTable.Parse("T25")!);
+
+            Assert.IsTrue(first.Faulted);
+            Assert.AreSame(after, tuner.Device!.Usb);
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [TestMethod]
     public void 同じ種別の選局し直しは先頭の手順を省き_衛星へ替わるときは先に_T_側を待機させる()
     {
         var fake = Rig();

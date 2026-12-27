@@ -44,6 +44,9 @@ async function airingProgram(request: APIRequestContext): Promise<number> {
 }
 
 test.describe("追っかけ再生の入口", () => {
+  // Service Worker が取得すると、下の `page.route` (`WATCH_DATA`) を通らず、観る画面へ自動で移って案内が出ない
+  test.use({ serviceWorkers: "block" });
+
   test("録っている最中は追っかけで観られ、録り終えてエンコードが終わったら観る画面へ案内する", async ({
     browser,
     page,

@@ -21,6 +21,7 @@ import { join } from "node:path";
 
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
 
+import type { StorageState } from "../storage-text";
 import {
   holdAwake,
   type MacPower,
@@ -30,12 +31,14 @@ import {
 } from "./awake";
 import { config } from "./config";
 import { orm } from "./db";
-import { pendingEncodes } from "./encoder";
+import { pendingEncodes, runningEncodes } from "./encoder";
 import { hasLiveViewers } from "./live";
+import { status as migrateStatus } from "./migrate";
 import { activeRecordingIds, placingRecordings } from "./recorder";
 import { dueSql, plannedStartSql } from "./recording";
 import { reservations } from "./schema";
 import { copyingLibrary } from "./storage-move";
+import { storageState } from "./storage-watch";
 
 const MIN = 60_000;
 
@@ -85,8 +88,17 @@ export function dueRecording(at: number): boolean {
 }
 
 /**
+ * エンコードのためにスリープさせないか。待ち行列で待っているものも数える (`encoder.pendingEncodes`)。
+ * **保存先が外れている間 (2 回続けて読めなかった。`storage-watch.storageState`) は、動いているものだけを見る。**
+ * 待っているエンコードは繋がるまで始まらない (`encoder.pump`) ので、数えると HDD を外したままの PC がスリープしなくなる
+ */
+export function encodesHold(state: StorageState = storageState()): boolean {
+  return (state === "ok" ? pendingEncodes() : runningEncodes()) > 0;
+}
+
+/**
  * スリープさせないか。録画中・始める時刻を過ぎてまだ始めていない予約がある・エンコードが残っている (待ち行列で待っているものも)・
- * ライブを観ている人がいる・録画を保存先へ移している、か次の録画が近い (`HOLD_BEFORE`)。
+ * ライブを観ている人がいる・録画を保存先へ移している (EPGStation・EDCB からの引き継ぎも)、か次の録画が近い (`HOLD_BEFORE`)。
  *
  * 移している間も見るのは、エンコードしない録画を別のディスクへ置くコピーが、録画の直後のスリープで途切れたとみられるため (#3999)
  */
@@ -275,9 +287,12 @@ export async function checkPower(now = Date.now()): Promise<void> {
     shouldHold({
       recording: activeRecordingIds().length > 0,
       due: dueRecording(now),
-      encoding: pendingEncodes() > 0,
+      encoding: encodesHold(),
       watching: hasLiveViewers(),
-      copying: placingRecordings() || copyingLibrary(),
+      copying:
+        placingRecordings() ||
+        copyingLibrary() ||
+        migrateStatus().state === "running",
       next,
       now,
     }),

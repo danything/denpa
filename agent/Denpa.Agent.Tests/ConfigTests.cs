@@ -110,6 +110,20 @@ public class TunerSpecTests
         Assert.AreEqual("b", config.LoadWholeTuners()!.Single().Name);
     }
 
+    /// <summary>自動で見つけているときに機材を挿すと、見つけた順では前に入ることがある。番号がずれると、後ろの機材の録画が切れる (TunerPool.Replace)</summary>
+    [TestMethod]
+    public void 探し直しても_いまある機材の順を保ち_増えた機材は末尾に足す()
+    {
+        static TunerSpec Spec(string device) => new(device, ["GR"], false, device);
+        var current = new[] { Spec("dt295:2-1"), Spec("it930x:3-1:0") };
+
+        var added = Config.KeepOrder(current, [Spec("siano:1-1"), Spec("dt295:2-1"), Spec("it930x:3-1:0"), Spec("xbox:4-1")]);
+        Assert.AreSequenceEqual(["dt295:2-1", "it930x:3-1:0", "siano:1-1", "xbox:4-1"], added.Select(tuner => tuner.Device!));
+
+        var removed = Config.KeepOrder(current, [Spec("it930x:3-1:0")]);
+        Assert.AreSequenceEqual(["it930x:3-1:0"], removed.Select(tuner => tuner.Device!));
+    }
+
     [TestMethod]
     public void 形式の違うファイルは空として扱う()
     {
@@ -147,6 +161,34 @@ public class ChannelStoreTests
         var merged = config.SaveChannels(Entries(("GR", "T21")), ["GR"]);
 
         Assert.AreSequenceEqual(["T21", "BS11:18000"], merged.Select(entry => entry!["channel"]!.GetValue<string>()));
+    }
+
+    [TestMethod]
+    public void 前のファイルを読めなければ_書かずに断る()
+    {
+        // 空とみなして書くと、探していない種別 (BS) が消えていた
+        var config = Fresh();
+        config.SaveChannels(Entries(("GR", "T16"), ("BS", "BS11:18000")), ["GR", "BS"]);
+
+        using (new FileStream(config.ChannelsFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Throws<IOException>(() => config.SaveChannels(Entries(("GR", "T21")), ["GR"]));
+            // GET /denpa/channels も、空ではなく失敗で返す
+            Assert.Throws<IOException>(() => config.ReadChannels());
+        }
+
+        Assert.AreSequenceEqual(["T16", "BS11:18000"], config.ReadChannels().Select(entry => entry!["channel"]!.GetValue<string>()));
+    }
+
+    [TestMethod]
+    public void 中身が壊れたファイルは_スキャンし直せば置き換わる()
+    {
+        var config = Fresh();
+        File.WriteAllText(config.ChannelsFile, "[ これは JSON ではない");
+
+        var merged = config.SaveChannels(Entries(("GR", "T21")), ["GR"]);
+
+        Assert.AreSequenceEqual(["T21"], merged.Select(entry => entry!["channel"]!.GetValue<string>()));
     }
 
     [TestMethod]

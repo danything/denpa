@@ -275,6 +275,7 @@ void Rescan()
         seen = [.. found.Select(tuner => tuner.Device)];
         if (written.Count == 0)
         {
+            found = Config.KeepOrder(pool.Tuners, found);
             if (found.Select(tuner => tuner.Device).SequenceEqual(pool.Tuners.Select(tuner => tuner.Device))) return;
             Log.Write($"挿さっている機材が変わりました ({found.Count} 台)");
             pool.Replace(found);
@@ -623,7 +624,20 @@ app.MapPut("/denpa/tuners", async (HttpContext http) =>
     await Respond.Write(http, TunerList());
 });
 
-app.MapGet("/denpa/channels", (HttpContext http) => Respond.Write(http, config.LoadChannels()));
+app.MapGet("/denpa/channels", (HttpContext http) =>
+{
+    try
+    {
+        return Respond.Write(http, config.ReadChannels());
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    {
+        // 空を返すと、denpa がこのエージェントの局を全部外す。500 なら前の写しのまま使う (denpa の epg.ts の readChannels)
+        var why = $"チャンネルを読めませんでした: {error.Message}";
+        Log.Write(why);
+        return Respond.Error(http, why, 500);
+    }
+});
 
 /*
  * スキャンの結果を預かる。**書いてくるのは denpa** (Config.cs)。

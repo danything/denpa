@@ -8,6 +8,7 @@
  */
 import { eq, notInArray, type SQL, sql } from "drizzle-orm";
 
+import type { ChannelType } from "../types";
 import { parsePlaces, type Place } from "./agent-order";
 import { orm } from "./db";
 import {
@@ -61,6 +62,16 @@ export function storeAgentChannels(read: AgentChannels): void {
       })
       .run();
   }
+}
+
+/** その種別のチャンネルが、どれかのエージェントの写しに残っているか (`scan.removeType`) */
+export function anyChannelOf(type: ChannelType): boolean {
+  const row = orm()
+    .select({ agent: agentChannels.agent_id })
+    .from(agentChannels)
+    .where(eq(agentChannels.type, type))
+    .get();
+  return row !== undefined;
 }
 
 /**
