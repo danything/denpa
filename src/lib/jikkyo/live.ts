@@ -73,6 +73,7 @@ export function readLiveComment(raw: unknown): LiveComment | null | undefined {
   };
   if (Object.keys(style).length > 0) comment.style = style;
   if (typeof c["id"] === "string") comment.id = c["id"];
+  if (typeof c["station"] === "string") comment.station = c["station"];
   return comment;
 }
 

@@ -30,6 +30,7 @@ import type { SpeechLine } from "#lib/speech-lines.js";
 
 import { config } from "./config";
 import type { ContractState } from "./contract-status";
+import type { Episode } from "./episode";
 
 /**
  * **テーブルの定義はここにしか無い** (drizzle)。
@@ -980,11 +981,34 @@ export const jikkyoSaves = sqliteTable(
     data: blob("data", { mode: "buffer" }),
     count: integer("count").notNull().default(0),
     saved_at: integer("saved_at"),
+    /**
+     * 同じ回を流した別の局のコメント (`jikkyo-airings.ts`)。形式は `data` と同じで局名が付き、時刻は録画した局の放送時刻に直してある。
+     * まだ取っていなければ NULL、無ければ空の配列
+     */
+    others: blob("others", { mode: "buffer" }),
   },
   (t) => [
     index("jikkyo_saves_next").on(t.next_at),
     index("jikkyo_saves_channel").on(t.channel, t.to_at),
   ],
+);
+
+/**
+ * **番組表から消した番組の放送時刻と回** (`jikkyo-airings.ts`)。同じ回を先に流した別の局の実況を、録画に足すときに引く。
+ * 実況のある局の、回の読める番組だけ。15 日で消す
+ */
+export const pastAirings = sqliteTable(
+  "past_airings",
+  {
+    /** 実況のチャンネル (`jk9` など) */
+    channel: text("channel").notNull(),
+    start_at: integer("start_at").notNull(),
+    end_at: integer("end_at").notNull(),
+    /** 局名 */
+    station: text("station").notNull(),
+    episode: text("episode", { mode: "json" }).$type<Episode>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.channel, t.start_at] })],
 );
 
 /**

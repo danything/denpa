@@ -15,7 +15,9 @@
  * - 書く前に、録画の行が消えていないか、世帯の設定がオンのままかを確かめる。消えていれば行ごと捨て、オフなら取り消す
  *   (保存したものは残す)
  * - 例外で終わっても 1 回試したことに数え、`KAKOLOG_WAITS` の回数に届いたら `partial` にする (`failStage`)
- * - 1 本進めるたびに少なくとも `MIN_GAP` 待つ (hub の過去ログは 1 分に 30 回まで)
+ * - 自分の局のぶんを終えたら、同じ回を先か同時に流した別の局のぶんを取る (`jikkyo-airings.otherAirings`)。番組の始まりを
+ *   そろえて録画した局の放送時刻に直し、`others` に保存する。取りきれなければ同じ `KAKOLOG_WAITS` で取り直す
+ * - hub を呼んだ回数 × `MIN_GAP` だけ待ってから次を進める (hub の過去ログは 1 分に 30 回まで)
  */
 import { and, asc, eq, gt, isNotNull, lt, lte } from "drizzle-orm";
 
@@ -26,6 +28,7 @@ import type { Recording } from "../types";
 import { config } from "./config";
 import { orm } from "./db";
 import { recordingJikkyo } from "./jikkyo";
+import { type OtherAiring, otherAirings } from "./jikkyo-airings";
 import { HUB_TIMEOUT, hubFetch } from "./jikkyo-hub";
 import { plannedStart, tsHeadOf } from "./recording";
 import { jikkyoSaves, recordings } from "./schema";
@@ -46,7 +49,7 @@ export const KAKOLOG_WAITS = [
 ];
 /** 過去ログを 1 回に取る長さ (ms) */
 const KAKOLOG_CHUNK = 6 * 60 * 60_000;
-/** 1 本進めたあとに少なくとも待つ時間 (ms) */
+/** hub を 1 回呼ぶごとに、次を進めるまで待つ時間 (ms) */
 const MIN_GAP = 2_000;
 /** 起動してから始めるまで (ms) */
 const START_DELAY = 60_000;
@@ -62,6 +65,8 @@ export interface SavedComment {
   src: string;
   /** 書いた人が公式のニコニコ実況にも書いたもの (hub の独自コメント)。今の番組 (4:00 から) の中では公式から読むので、返さない */
   official?: true;
+  /** 同じ回を流した別の局のコメントなら、その局名 */
+  station?: string;
 }
 
 type Row = typeof jikkyoSaves.$inferSelect;
@@ -132,6 +137,7 @@ export function readSavedComment(raw: unknown): SavedComment | null {
   if (typeof mail === "string" && Object.keys(readMail(mail)).length > 0)
     comment.mail = mail;
   if (c["official"] === true) comment.official = true;
+  if (typeof c["station"] === "string") comment.station = c["station"];
   return comment;
 }
 
@@ -320,22 +326,30 @@ function kakologAt(to: number, attempts: number, at: number): number {
   return Math.max(at, to + KAKOLOG_WAITS[attempts]!);
 }
 
-/** 過去ログを hub から取って書く */
-async function kakologStage(
-  row: Row,
+/** 過去ログを `KAKOLOG_CHUNK` ごとに分けて hub から取る。`calls` は hub を呼んだ回数 */
+async function read(
+  channel: string,
+  from: number,
+  to: number,
   deps: SaveDeps,
   signal?: AbortSignal,
-): Promise<void> {
-  const attempts = row.attempts + 1;
+): Promise<{
+  comments: SavedComment[];
+  complete: boolean;
+  reason: string;
+  calls: number;
+}> {
   const comments: SavedComment[] = [];
   let complete = true;
   let reason = "";
-  for (let start = row.from_at; start < row.to_at; start += KAKOLOG_CHUNK) {
+  let calls = 0;
+  for (let start = from; start < to; start += KAKOLOG_CHUNK) {
     // 止めたら、残りの区間は hub に取りに行かない
-    if (signal?.aborted === true) return;
-    const stop = Math.min(start + KAKOLOG_CHUNK, row.to_at);
+    if (signal?.aborted === true) break;
+    const stop = Math.min(start + KAKOLOG_CHUNK, to);
+    calls++;
     try {
-      const got = await deps.kakolog(row.channel, start, stop, signal);
+      const got = await deps.kakolog(channel, start, stop, signal);
       comments.push(...got.comments);
       if (!got.complete) {
         complete = false;
@@ -346,7 +360,24 @@ async function kakologStage(
       reason = `hub に届きません (${error instanceof Error ? error.message : String(error)})`;
     }
   }
-  if (signal?.aborted === true || !writable(row)) return;
+  return { comments, complete, reason, calls };
+}
+
+/** 過去ログを hub から取って書く。hub を呼んだ回数を返す */
+async function kakologStage(
+  row: Row,
+  deps: SaveDeps,
+  signal?: AbortSignal,
+): Promise<number> {
+  const attempts = row.attempts + 1;
+  const { comments, complete, reason, calls } = await read(
+    row.channel,
+    row.from_at,
+    row.to_at,
+    deps,
+    signal,
+  );
+  if (signal?.aborted === true || !writable(row)) return calls;
   const id = row.recording_id;
   if (!complete && attempts < KAKOLOG_WAITS.length) {
     console.log(
@@ -357,8 +388,10 @@ async function kakologStage(
       .set({ attempts, next_at: kakologAt(row.to_at, attempts, deps.now()) })
       .where(eq(jikkyoSaves.recording_id, id))
       .run();
-    return;
+    return calls;
   }
+  // 別の局のぶんは次に進める (行を読み直してから。途中で設定をオフにされても、ここで書いたものは残る)
+  const more = airingsOf(id).length > 0;
   const unique = uniqueComments(comments);
   if (!complete)
     console.warn(
@@ -369,46 +402,110 @@ async function kakologStage(
     .set({
       kakolog: complete ? "complete" : "partial",
       attempts,
-      next_at: null,
+      next_at: more ? deps.now() : null,
       data: encodeComments(unique),
       count: unique.length,
       saved_at: deps.now(),
+      ...(more ? {} : { others: encodeComments([]) }),
     })
     .where(eq(jikkyoSaves.recording_id, id))
     .run();
+  return calls;
 }
 
-/** 1 本の行を進める */
+/** 録画と同じ回を流した別の局の放送 */
+function airingsOf(recordingId: number): OtherAiring[] {
+  const recording = orm()
+    .select()
+    .from(recordings)
+    .where(eq(recordings.id, recordingId))
+    .get();
+  return recording === undefined ? [] : otherAirings(recording);
+}
+
+/** 別の局のコメントを hub から取り、録画した局の放送時刻に直して書く。hub を呼んだ回数を返す */
+async function othersStage(
+  row: Row,
+  deps: SaveDeps,
+  signal?: AbortSignal,
+): Promise<number> {
+  const attempts = row.attempts + 1;
+  const comments: SavedComment[] = [];
+  let complete = true;
+  let calls = 0;
+  for (const airing of airingsOf(row.recording_id)) {
+    // 録画の区間より後ろは、まだ過去ログに入っていないことがある
+    const got = await read(
+      airing.channel,
+      airing.start_at,
+      Math.min(airing.end_at, row.to_at),
+      deps,
+      signal,
+    );
+    calls += got.calls;
+    if (!got.complete) complete = false;
+    // `official` は持たない。公式から読んだものと重ねないための印で、別の局の公式は読まない
+    for (const { at, text, mail, src } of got.comments)
+      comments.push({
+        at: at + airing.shift,
+        text,
+        ...(mail === undefined ? {} : { mail }),
+        src,
+        station: airing.station,
+      });
+  }
+  if (signal?.aborted === true || !writable(row)) return calls;
+  const again = !complete && attempts < KAKOLOG_WAITS.length;
+  orm()
+    .update(jikkyoSaves)
+    .set(
+      again
+        ? { attempts, next_at: kakologAt(row.to_at, attempts, deps.now()) }
+        : {
+            attempts,
+            next_at: null,
+            others: encodeComments(uniqueComments(comments)),
+          },
+    )
+    .where(eq(jikkyoSaves.recording_id, row.recording_id))
+    .run();
+  return calls;
+}
+
+/** 1 本の行を 1 段進める。hub を呼んだ回数を返す */
 export async function advanceSave(
   row: Row,
   deps: SaveDeps = server,
   signal?: AbortSignal,
-): Promise<void> {
-  if (!writable(row)) return;
+): Promise<number> {
+  if (!writable(row)) return 0;
   try {
-    if (row.kakolog === "pending") await kakologStage(row, deps, signal);
-    else
-      orm()
-        .update(jikkyoSaves)
-        .set({ next_at: null })
-        .where(eq(jikkyoSaves.recording_id, row.recording_id))
-        .run();
+    return await (row.kakolog === "pending"
+      ? kakologStage(row, deps, signal)
+      : othersStage(row, deps, signal));
   } catch (error) {
     // 止めたことで終わったものは、試したことに数えない
-    if (signal?.aborted === true) return;
+    if (signal?.aborted === true) return 0;
     console.error(`[jikkyo-save] 録画 ${row.recording_id}: ${error}`);
     failStage(row, deps.now());
+    return 1;
   }
 }
 
-/** 例外で終わったものも、1 回試したことに数える (同じ行ばかり選ばず、試し続けない)。`KAKOLOG_WAITS` の回数に届いたら `partial` にする */
+/** 例外で終わったものも、1 回試したことに数える (同じ行ばかり選ばず、試し続けない)。`KAKOLOG_WAITS` の回数に届いたら終える (自分の局のぶんなら `partial`) */
 function failStage(row: Row, at: number): void {
   const attempts = row.attempts + 1;
   orm()
     .update(jikkyoSaves)
     .set(
       attempts >= KAKOLOG_WAITS.length
-        ? { kakolog: "partial", attempts, next_at: null }
+        ? {
+            attempts,
+            next_at: null,
+            ...(row.kakolog === "pending"
+              ? { kakolog: "partial" as const }
+              : { others: encodeComments([]) }),
+          }
         : { attempts, next_at: kakologAt(row.to_at, attempts, at) },
     )
     .where(eq(jikkyoSaves.recording_id, row.recording_id))
@@ -422,6 +519,8 @@ export interface Saved {
   to: number;
   kakolog: Row["kakolog"];
   comments: SavedComment[];
+  /** 同じ回を流した別の局のコメント (時刻は録画した局の放送時刻) */
+  others: SavedComment[];
 }
 
 /**
@@ -451,6 +550,7 @@ export function savedFor(channel: string, from: number, to: number): Saved[] {
         to: row.to_at,
         kakolog: row.kakolog,
         comments,
+        others: row.others === null ? [] : (decodeComments(row.others) ?? []),
       },
     ];
   });
@@ -523,11 +623,11 @@ async function step(): Promise<void> {
     const row = nextDue(Date.now());
     if (row !== undefined) {
       try {
-        await advanceSave(row, server, abort.signal);
+        wait = MIN_GAP * (await advanceSave(row, server, abort.signal));
       } catch (error) {
         console.error(`[jikkyo-save] 録画 ${row.recording_id}: ${error}`);
       }
-      wait = MIN_GAP;
+      wait = Math.max(MIN_GAP, wait ?? 0);
     }
   } catch (error) {
     console.error(`[jikkyo-save] ${error}`);

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { jikkyoChannel } from "./channels";
+import { jikkyoChannel, sourceChannel } from "./channels";
 import { TERRESTRIAL } from "./terrestrial";
 
 /*
@@ -82,4 +82,15 @@ describe("jikkyoChannel", () => {
       expect(jk >= 1 && jk <= 14 && jk !== 3, String(jk)).toBe(true);
     }
   });
+});
+
+test("足す元にできるのは、BS・CS・独立局と、jk1〜8 では関東広域の局だけ", () => {
+  const source = (type: string, service_id: number, network_id = 0x7fe0) =>
+    sourceChannel({ type, service_id, network_id });
+  expect(source("BS", 211, 4)).toBe("jk211");
+  expect(source("GR", 23608)).toBe("jk9");
+  expect(source("GR", 1048)).toBe("jk6");
+  // 毎日放送と NHK 総合・札幌。放送時刻が東京と違うことがある
+  expect(source("GR", 2064)).toBeNull();
+  expect(source("GR", 10240)).toBeNull();
 });

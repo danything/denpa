@@ -61,3 +61,17 @@ export function jikkyoChannel(station: JikkyoStation): string | null {
   const jk = TERRESTRIAL.get(station.service_id);
   return jk === undefined ? null : `jk${jk}`;
 }
+
+/**
+ * その局の放送時刻に書かれたコメントが、その局の番組のものと言えるチャンネル。言えない局は null。
+ *
+ * 地上波の jk1〜8 には全国の局が当たっているが、書かれるのは関東の放送のコメント。ほかの地域の局が違う時刻に流した番組では、
+ * 別の番組のコメントになるので、関東広域の局 (service_id 1024〜1072) だけにする
+ */
+export function sourceChannel(station: JikkyoStation): string | null {
+  const channel = jikkyoChannel(station);
+  if (channel === null || !/^jk[1-8]$/.test(channel)) return channel;
+  return station.service_id >= 1024 && station.service_id <= 1072
+    ? channel
+    : null;
+}
