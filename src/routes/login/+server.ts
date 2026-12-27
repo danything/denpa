@@ -31,9 +31,12 @@ export const GET: RequestHandler = async ({ url, cookies, request }) => {
       safeReturn(url.searchParams.get("to")),
     );
   } catch (cause) {
-    // IdP に繋がらない・`OIDC_ISSUER` が違う。理由の無い 500 にしない
+    // IdP に繋がらない・`OIDC_ISSUER` が違う。理由には内部のアドレスが入ることがあり、ここはログイン前の相手も開けるので、ログにだけ出す
     console.warn(`[auth] ログインを始められません: ${cause}`);
-    return loginFailed(cause, 502);
+    return loginFailed(
+      "ログイン先 (IdP) と通信できません。理由は denpa のログに出ています",
+      502,
+    );
   }
   const { url: authorize, pending } = started;
   cookies.set(PENDING_COOKIE, JSON.stringify(pending), {

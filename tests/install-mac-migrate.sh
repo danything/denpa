@@ -28,8 +28,8 @@ case "\$1" in
     out=
     for arg in "\$@"; do case "\$arg" in *:/o) out=\${arg%:/o} ;; esac; done
     [ -n "\$out" ] || exit 1
-    # 1 回目は、denpa.db の中身の途中で切れた tar を渡す
-    if [ -f '$fake/truncate' ]; then tar -C '$volume' -cf - ./denpa.db | head -c 8192 > "\$out/data.tar"; exit 0; fi
+    # 1 回目は、denpa.db の中身の途中で切れた tar を渡す (中身が WAL にあると denpa.db は 4096 バイトしか無いので、それより短く)
+    if [ -f '$fake/truncate' ]; then tar -C '$volume' -cf - ./denpa.db | head -c 2048 > "\$out/data.tar"; exit 0; fi
     tar -C '$volume' -cf "\$out/data.tar" . && exit 0 ;;
 esac
 exit 1

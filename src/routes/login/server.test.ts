@@ -20,11 +20,11 @@ afterAll(() => {
 });
 
 describe("ログインを始める", () => {
-  test("IdP に繋がらなければ、理由を画面に返し、途中経過の Cookie を置かない", async () => {
+  test("IdP に繋がらなければ、内部のアドレスを出さずに断り、途中経過の Cookie を置かない", async () => {
     forget();
     globalThis.fetch = (() =>
       Promise.reject(
-        new Error("IdP に繋がりません"),
+        new Error("connect ECONNREFUSED 10.0.0.5:443"),
       )) as unknown as typeof fetch;
     const url = new URL("http://denpa.test/login?to=/recordings");
     const placed: string[] = [];
@@ -36,7 +36,7 @@ describe("ログインを始める", () => {
     expect(res.status).toBe(502);
     expect(res.headers.get("content-type")).toContain("text/plain");
     expect(await res.text()).toBe(
-      "ログインできませんでした: IdP に繋がりません",
+      "ログインできませんでした: ログイン先 (IdP) と通信できません。理由は denpa のログに出ています",
     );
     expect(placed).toEqual([]);
   });
