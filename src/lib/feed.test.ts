@@ -74,6 +74,29 @@ describe("下端で続きを足す一覧 (`Feed`)", () => {
     expect(feed.loading).toBe(false);
   });
 
+  test("取り直す間は前の続きを出したままにし、そろってから差し替える", async () => {
+    const s = server();
+    const shown: number[][] = [];
+    const feed = new Feed(10, s.fetchPage, () => shown.push(feed.items));
+    void feed.loadMore();
+    await s.answer();
+    void feed.loadMore();
+    await s.answer();
+    // 先頭に 1 件増えて、続きの位置が 1 つずれた
+    void feed.reset(11, 4);
+    expect(feed.items).toEqual([9, 8, 7, 6]);
+    await s.answer();
+    expect(feed.items).toEqual([9, 8, 7, 6]);
+    await s.answer();
+    expect(feed.items).toEqual([10, 9, 8, 7]);
+    expect(feed.next).toBe(7);
+    expect(shown).toEqual([
+      [9, 8],
+      [9, 8, 7, 6],
+      [10, 9, 8, 7],
+    ]);
+  });
+
   test("終わりまで来たら取得しない", async () => {
     const s = server();
     const feed = new Feed<number>(null, s.fetchPage);

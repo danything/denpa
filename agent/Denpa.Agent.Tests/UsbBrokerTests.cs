@@ -228,7 +228,7 @@ public sealed partial class UsbBrokerTests
         Assert.IsTrue(numbers.All(fd => fd > 2));
         var output = await child.StandardOutput.ReadToEndAsync(TestContext.CancellationToken);
         await child.WaitForExitAsync(TestContext.CancellationToken);
-        Assert.AreSequenceEqual(new[] { "/memfd:second (deleted)", "/memfd:first (deleted)" }, output.Split('\n', StringSplitOptions.RemoveEmptyEntries), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "/memfd:second (deleted)", "/memfd:first (deleted)" }, output.Split('\n', StringSplitOptions.RemoveEmptyEntries));
         // こちらの複製は閉じた (子プロセスの写しは子が持つ)。受け取った fd はそのまま
         // (番号はほかのテストの fd に使い回されることがあるので、指す先で見る)
         Assert.IsFalse(numbers.Select(fd => new FileInfo($"/proc/self/fd/{fd}").LinkTarget)

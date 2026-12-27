@@ -72,6 +72,13 @@
   .right {
     right: 4rem;
   }
+  /*
+   * ライブの「音を出す」(`routes/live` の `.unmute`。音を消している間、舞台の左上に浮く) は、リモコンが左にある間はその右へ寄せる
+   * (リモコンの左の余白と幅に、間の 8px を足した所)。リモコンが消えている間も戻さない (出入りのたびにボタンが動かない)
+   */
+  .left ~ :global(.unmute) {
+    left: calc(13rem + 2 * var(--dp-space-2));
+  }
   .away {
     opacity: 0;
     pointer-events: none;
@@ -83,6 +90,9 @@
   /* 低い枠 (横にしたスマホなど) では、操作バーのボタンと同じ 40px に縮めて間も詰める */
   :global([data-compact]) > .over {
     width: 10rem;
+  }
+  :global([data-compact]) > .left ~ :global(.unmute) {
+    left: calc(10rem + 2 * var(--dp-space-2));
   }
   :global([data-compact]) > .over > :global(.remote) {
     --remote-key: 2.5rem;

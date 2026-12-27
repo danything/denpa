@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import { fakeAgentTls, fakeAgentUrl } from "./fake-agent";
 import { trustFakeAgent } from "./fake-agent-trust";
@@ -45,6 +45,7 @@ config.dbPath = join(
 );
 // 置き場 (組んだエージェントの証明書など) も同じ一時ディレクトリに。既定の /data は CI では書けない
 config.dataDir = dirname(config.dbPath);
+config.rawDir = join(config.dataDir, "raw");
 config.agentUrl = fakeAgentUrl(agent.port!);
 trustFakeAgent();
 
@@ -392,6 +393,61 @@ describe("途中で止めた番組を録り直す", () => {
       state: "recording",
     });
     expect(startedAt(5)).toBe(NOW - 5 * MINUTE);
+  });
+});
+
+/*
+ * 録り始めた時刻だけが残ると、その予約は二度と録り始めない。局の情報が無い予約にして、
+ * 録画の行ができたらチューナーを使わずにすぐ失敗で終わらせる
+ */
+describe("録画の行を作れないとき", () => {
+  const due = (programId: number, name: string) =>
+    orm()
+      .insert(reservations)
+      .values({
+        program_id: programId,
+        service_id: 1,
+        name,
+        start_at: NOW - MINUTE,
+        end_at: NOW + 20 * MINUTE,
+        created_at: 0,
+        updated_at: 0,
+      })
+      .run();
+  const startedAt = (programId: number) =>
+    orm()
+      .select({ started_at: reservations.started_at })
+      .from(reservations)
+      .where(eq(reservations.program_id, programId))
+      .get()?.started_at;
+  const recorded = () =>
+    orm()
+      .select({ program_id: recordings.program_id })
+      .from(recordings)
+      .orderBy(recordings.program_id)
+      .all()
+      .map((row) => row.program_id);
+
+  test("録り始めた時刻も行も残さず、ほかの予約は録り始め、次の tick でもう一度試す", async () => {
+    reset();
+    due(1, "書けない番組");
+    due(2, "書ける番組");
+    // 行を入れたあと、ファイルのパスを書くところで失敗させる
+    orm().run(
+      sql`CREATE TRIGGER refuse_path BEFORE UPDATE OF ts_path ON recordings WHEN NEW.name = '書けない番組' BEGIN SELECT RAISE(ABORT, 'disk full'); END`,
+    );
+    try {
+      await tick();
+      expect(startedAt(1)).toBeNull();
+      expect(recorded()).toEqual([2]);
+      await tick();
+      expect(recorded()).toEqual([2]);
+    } finally {
+      orm().run(sql`DROP TRIGGER refuse_path`);
+    }
+    await tick();
+    expect(startedAt(1)).toBeGreaterThan(0);
+    expect(recorded()).toEqual([1, 2]);
   });
 });
 

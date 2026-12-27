@@ -4,7 +4,7 @@
 #   irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1 | iex
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1))) -Uninstall
 #       引数を渡すときはこの書き方。-NoOpen (ブラウザを開かない) / -Uninstall (止めて外す。DB・設定・録画は残す) /
-#       -AgentOnly (エージェントだけ。denpa 本体は別の機械で動かす) /
+#       -AgentOnly (エージェントだけ。denpa 本体は別の機械で動かす。前に本体も入れていたら外し、DB と設定は残す。Remove-Server) /
 #       -User <ユーザー> (本体のタスクをそのユーザーで動かす。パスワードを聞く。-User SYSTEM なら SYSTEM で動かす。Select-ServerUser)
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1))) -WinUsb
 #       入れたあとで。挿さっているチューナーのドライバを WinUSB に替える (機材ごとに聞いてから。-Yes を足すと聞かずに替える。Invoke-WinUsb)
@@ -225,7 +225,7 @@ function Stop-Loop([string[]]$Paths) {
 # 伝えられない (前のバージョンのエージェントは --stop を受け付けず、404 を返す) か、録画が無くなってから 60 秒で終わらなければ、
 # 置き場から起きたもの (前のバージョンの置き場のものも) を落とす。伝えられなかったときは、その理由を出す。
 # 聞くのに使う denpa-agent は $Exe (上げ直すときは取ってきた新しいほう。古いものは --status・--stop を受け付けない)。
-# -Server を付けなければエージェントだけ (-AgentOnly のとき)。エンコードの途中なら、次に起きたときにやり直す
+# -Server を付けなければエージェントだけ (-AgentOnly で本体を入れていないときと、-WinUsb のあと)。エンコードの途中なら、次に起きたときにやり直す
 function Stop-Denpa([string]$Exe, [switch]$Server) {
     $tasks = @($TaskName)
     # 通知領域のアイコン (denpa-tray.exe) と ASICEN 系の機材の子プロセス (asicen\denpa-asicen.exe) もエージェントと同じ bin\ にあるので、入れ替える前に落とす。
@@ -529,12 +529,19 @@ function Move-FromWslc {
             & wslc run --rm -v "${Volume}:/d" -v "${work}:/o" alpine tar -C /d -cf /o/data.tar .
             if ($LASTEXITCODE -ne 0) { throw "wslc のボリューム $Volume を読めません" }
             Set-DataDir
-            & $Tar -xf (Join-Path $work 'data.tar') -C $Data
+            # denpa.db は一時フォルダに取り出し、最後に置き場へ移す。途中で止まって欠けた DB が残ると、流し直したときに写し終えたものとして使うため
+            $stage = Join-Path $Data '.move'
+            if (Test-Path -LiteralPath $stage) { Remove-Item -Recurse -Force -LiteralPath $stage -ErrorAction Stop }
+            New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+            & $Tar -xf (Join-Path $work 'data.tar') -C $Data --exclude ./denpa.db
             if ($LASTEXITCODE -ne 0) { throw "$Data に書けません" }
+            & $Tar -xf (Join-Path $work 'data.tar') -C $stage ./denpa.db
+            if ($LASTEXITCODE -ne 0) { throw "denpa.db を取り出せません (wslc のボリューム $Volume に無いか、$Data に書けません)" }
+            Move-Item -LiteralPath (Join-Path $stage 'denpa.db') -Destination $db -ErrorAction Stop
+            Remove-Item -Recurse -Force -LiteralPath $stage -ErrorAction SilentlyContinue
         } finally {
             Remove-Item -Recurse -Force -LiteralPath $work -ErrorAction SilentlyContinue
         }
-        if (-not (Test-Path -LiteralPath $db)) { throw "wslc のボリューム $Volume に denpa.db がありません" }
     }
     if ($exists) {
         & wslc rm $Container *> $null
@@ -784,6 +791,20 @@ function Remove-WakeTask {
     if (Test-Path -LiteralPath $xml) { Remove-Item -Force -LiteralPath $xml }
 }
 
+# この PC に本体を入れてあるか。denpa.cmd は Register-Server が書き、Remove-Server が最後に消す
+function Test-Server { return Test-Path -LiteralPath (Join-Path $Data 'denpa.cmd') }
+
+# 本体のタスク・受信の規則・プログラムと、本体を起こす denpa.cmd を外す (-Uninstall と、本体を入れてあった PC の -AgentOnly)。
+# DB と denpa.env は残す。denpa.cmd は最後に消す (途中で止まっても、流し直せば Test-Server が見つけて続きから外す)
+function Remove-Server {
+    Unregister-ScheduledTask -TaskName $DenpaTask -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-WakeTask
+    Remove-NetFirewallRule -Name $FirewallRule -ErrorAction SilentlyContinue
+    foreach ($path in (Join-Path $Prefix 'server'), (Join-Path $Data 'denpa.cmd')) {
+        if (Test-Path -LiteralPath $path) { Remove-Item -Recurse -Force -LiteralPath $path }
+    }
+}
+
 # denpa 本体を起こす .cmd とタスク。**置き場・ffmpeg・エージェントの宛先はここで決め、denpa.env より勝たせる**
 # (denpa.env は手で直すところで、そこに書いても SYSTEM で動かすものは変えられない)。
 # エージェントは同じ PC なので 127.0.0.1 で繋ぐ (denpa は組んだときの証明書そのもので確かめるので、名前は見ない)。
@@ -918,7 +939,8 @@ function Install-Denpa([string]$Ref, [string]$Token, [switch]$AgentOnly, [pscred
         if (-not $AgentOnly) { Move-FromWslc }
 
         # --- 入れ替える。**揃ってから止める** (取ってこられなかったら、動いているものに触らない) ---
-        Stop-Denpa "$work\new\bin\denpa-agent.exe" -Server:(-not $AgentOnly)
+        # -AgentOnly でも、前に本体を入れていたら止める (あとで Remove-Server が外す)
+        Stop-Denpa "$work\new\bin\denpa-agent.exe" -Server:(-not $AgentOnly -or (Test-Server))
         foreach ($dir in $Prefix, "$DenpaDir\config", "$Media\recorded", "$Media\library") {
             New-Item -ItemType Directory -Force -Path $dir | Out-Null
         }
@@ -947,7 +969,12 @@ function Install-Denpa([string]$Ref, [string]$Token, [switch]$AgentOnly, [pscred
     }
 
     Register-Agent
-    if (-not $AgentOnly) {
+    if ($AgentOnly) {
+        if (Test-Server) {
+            Remove-Server
+            Say "この PC の denpa 本体は外しました。DB と denpa.env は $Data に残してあります"
+        }
+    } else {
         Register-Server $(if ($env:DENPA_SERVER_ZIP) { $Ref } else { $script:ServerVersion }) $Token -Credential $Credential -AsSystem:$AsSystem
     }
     Register-Tray -AgentOnly:$AgentOnly
@@ -990,16 +1017,12 @@ function Invoke-Main([switch]$NoOpen, [switch]$Uninstall, [switch]$AgentOnly, [s
         $exe = "$Prefix\bin\denpa-agent.exe"
         if (-not (Test-Path -LiteralPath $exe)) { $exe = "$OldPrefix\bin\denpa-agent.exe" }
         Stop-Denpa $exe -Server
-        foreach ($task in $DenpaTask, $TaskName) {
-            Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
-        }
-        Remove-WakeTask
-        Remove-NetFirewallRule -Name $FirewallRule -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Server
         Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue
         foreach ($dir in $Prefix, $OldPrefix) {
             if (Test-Path -LiteralPath $dir) { Remove-Item -Recurse -Force -LiteralPath $dir }
         }
-        if (Test-Path -LiteralPath "$Data\denpa.cmd") { Remove-Item -Force -LiteralPath "$Data\denpa.cmd" }
         Remove-Px4Runtime
         Say '外しました。残してあるもの (要らなければ手で消してください):'
         Say "  DB と denpa.env $Data / エージェントの設定とログ $DenpaDir / 録画 $Media"

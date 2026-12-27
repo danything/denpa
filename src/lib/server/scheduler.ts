@@ -11,7 +11,7 @@ import {
 } from "drizzle-orm";
 
 import { COPY_NEVER_REASON } from "../format";
-import type { Reservation } from "../types";
+import type { Recording, Reservation } from "../types";
 import { type CardNarrow, cardNarrower } from "./agent-cards";
 import { shareKey } from "./agent-channels";
 import { config } from "./config";
@@ -21,6 +21,7 @@ import { affected, now, orm } from "./db";
 import { emit } from "./events";
 import {
   activeRecordingIds,
+  createRecording,
   failStrayRecordings,
   recordingUntil,
   startRecording,
@@ -266,6 +267,47 @@ export const recheckContracts = oneAtATime(async () => {
   }
 });
 
+/** 録画の行を作れなかった予約。`tick` のたびに試すので、同じ予約のログは 1 回だけ出す */
+const failedToStart = new Set<number>();
+
+/**
+ * **録り始めた時刻と録画の行を 1 つのトランザクションで書く。** 別々に書くと、行を作れなかった (容量不足など) ときに
+ * 録り始めた時刻だけが残り、その予約は二度と録り始めない。作れなければどちらも書かずに null を返し、次の `tick` でもう一度試す。
+ * もう録り始めている予約 (`tick` が重なったとき) も null
+ */
+function claimRecording(
+  reservation: Reservation,
+  at: number,
+): Recording | null {
+  try {
+    const recording = orm().transaction((tx) => {
+      const claimed = tx
+        .update(reservations)
+        .set({ started_at: at, updated_at: at })
+        .where(
+          and(
+            eq(reservations.id, reservation.id),
+            isNull(reservations.started_at),
+            eq(reservations.state, "scheduled"),
+          ),
+        )
+        .returning({ id: reservations.id })
+        .get();
+      return claimed === undefined ? null : createRecording(reservation);
+    });
+    failedToStart.delete(reservation.id);
+    return recording;
+  } catch (error) {
+    if (!failedToStart.has(reservation.id)) {
+      failedToStart.add(reservation.id);
+      console.error(
+        `[録画] ${reservation.name}: 録画の行を作れませんでした。放送が終わるまで試します: ${error}`,
+      );
+    }
+    return null;
+  }
+}
+
 /**
  * runtime.ts の `SCHEDULER_TICK` (5 秒) ごとに呼ばれる本体。開始時刻に達した予約を録画に移し、終了時刻を過ぎた録画を止める。
  * 録画の終わり方 (完了・失敗) は recorder.ts が書く。
@@ -342,22 +384,8 @@ export async function tick(): Promise<void> {
   }
 
   for (const reservation of due) {
-    /*
-     * 録り始めた時刻を先に立ててから開始する。tick が重なっても二重に開始しない。
-     */
-    const claimed = orm()
-      .update(reservations)
-      .set({ started_at: at, updated_at: at })
-      .where(
-        and(
-          eq(reservations.id, reservation.id),
-          isNull(reservations.started_at),
-          eq(reservations.state, "scheduled"),
-        ),
-      )
-      .returning({ id: reservations.id })
-      .get();
-    if (claimed === undefined) continue;
+    const recording = claimRecording(reservation, at);
+    if (recording === null) continue;
     /*
      * **止めた録画を引き継ぎとして渡す** (`after`)。止めたことがエージェントに届くのは
      * 非同期なので、届く前に次の選局が着くと、前のチューナーがまだ塞がって見えて次の順位のチューナーに
@@ -368,6 +396,6 @@ export async function tick(): Promise<void> {
      * どれとどれを組にするかは決めない。どのチューナーに入るかはエージェントが順位で選ぶので、
      * 止めたものを全部渡せば足りる (選ばれなかったチューナーの利用者には触らない約束)
      */
-    await startRecording(reservation, stopped);
+    await startRecording(reservation, stopped, recording);
   }
 }

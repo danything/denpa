@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  behindStage,
   exitNative,
   fullscreenMode,
   landscapeLock,
@@ -183,5 +184,49 @@ describe("全画面への切り替え方", () => {
       exitFullscreen: async () => void out.push("none"),
     });
     expect(out).toEqual(["standard", "webkit"]);
+  });
+});
+
+describe("広げた枠の裏", () => {
+  interface Fake {
+    tagName: string;
+    name: string;
+    children: Fake[];
+    parentElement: Fake | null;
+    ownerDocument: { body: Fake | null };
+  }
+  const doc: Fake["ownerDocument"] = { body: null };
+  const node = (name: string, children: Fake[] = []): Fake => {
+    const made: Fake = {
+      tagName: name === "dialog" ? "DIALOG" : "DIV",
+      name,
+      children,
+      parentElement: null,
+      ownerDocument: doc,
+    };
+    for (const child of children) child.parentElement = made;
+    return made;
+  };
+
+  test("枠の親と枠の中は除き、body までのほかの子を集める。ダイアログは入れない", () => {
+    const stage = node("stage", [node("controls")]);
+    const main = node("main", [
+      node("layout", [node("room", [node("outside"), stage]), node("aside")]),
+      node("toasts"),
+      node("dialog"),
+    ]);
+    doc.body = node("body", [
+      node("shell", [node("navbar"), main, node("tabbar")]),
+      node("dialog"),
+    ]);
+    node("html", [node("head"), doc.body]);
+    const behind = behindStage(stage as unknown as HTMLElement);
+    expect(behind.map((el) => (el as unknown as Fake).name)).toEqual([
+      "outside",
+      "aside",
+      "toasts",
+      "navbar",
+      "tabbar",
+    ]);
   });
 });

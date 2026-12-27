@@ -114,6 +114,19 @@ describe("fixMoof", () => {
     expect(fixMoof(bytes, 0, 1, "h264", 4)).toBe(0);
     expect(flagsOf(bytes)).toEqual([SYNC, SYNC, SYNC]);
   });
+
+  // コマごとの欄が無い trun は、数が大きくても枠からはみ出さない。42 億回まわり続けていた
+  test("数だけが大きい trun は読まない", () => {
+    const tfhd = box("tfhd", [0, 0x02, 0, 0], u32(1));
+    const trun = (offset: number) =>
+      box("trun", [0, 0, 0, 0x05], u32(0xffffffff), u32(offset), u32(SYNC));
+    const size = box("moof", box("traf", tfhd, trun(0))).length;
+    const bytes = Uint8Array.from([
+      ...box("moof", box("traf", tfhd, trun(size + 8))),
+      ...box("mdat", P),
+    ]);
+    expect(fixMoof(bytes, 0, 1, "h264", 4)).toBe(0);
+  });
 });
 
 describe("SyncMarks", () => {

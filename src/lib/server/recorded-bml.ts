@@ -37,6 +37,7 @@ import {
 import type { Recording } from "../types";
 import { orm } from "./db";
 import { keepNewest } from "./expiring";
+import { removeIfExists } from "./fsx";
 import { encodedFile } from "./library";
 import { sidecarPaths } from "./metadata";
 import { fillTsHead } from "./recording";
@@ -171,10 +172,16 @@ export async function saveRecordedBml(
     toPlaybackTimeline(timeline, head ?? 0, { kept: null, skip }),
     recording,
   );
-  writeFileSync(
-    sidecarPath,
-    `${placed.map((item) => JSON.stringify(item)).join("\n")}\n`,
-  );
+  try {
+    writeFileSync(
+      sidecarPath,
+      `${placed.map((item) => JSON.stringify(item)).join("\n")}\n`,
+    );
+  } catch (error) {
+    // 途中まで書けたもの (容量不足など) を残すと、観る画面が途中で終わる変化ログを使い続ける
+    removeIfExists(sidecarPath);
+    throw error;
+  }
   return placed.length;
 }
 
@@ -241,6 +248,18 @@ export async function recordedData(
   return { autoStart: await recordedAutoStart(path) };
 }
 
+/**
+ * 変化ログの 1 行。読めなければ null。**書いている途中でプロセスが止まると、最後の行が途中で切れたまま残る。**
+ * その行だけを飛ばし、読めた行までの変化を使う (観る画面とデータ放送を開けなくしない)
+ */
+function parseLine(line: string): PlacedMessage | null {
+  try {
+    return JSON.parse(line) as PlacedMessage;
+  } catch {
+    return null;
+  }
+}
+
 /** 変化ログを先頭から読み、どこかの PMT の入口の部品に自動起動の指定があるか (`recordedAutoStart`) */
 async function readAutoStart(sidecarPath: string): Promise<boolean> {
   const input = createReadStream(sidecarPath, { encoding: "utf8" });
@@ -248,15 +267,9 @@ async function readAutoStart(sidecarPath: string): Promise<boolean> {
   try {
     for await (const line of lines) {
       if (!line.includes(PMT_LINE)) continue;
-      // 書いている途中 (`saveRecordedBml`) に読むと、最後の行が書きかけのことがある。読めない行は飛ばす (観る画面を開けなくしない)
-      let placed: PlacedMessage;
-      try {
-        placed = JSON.parse(line) as PlacedMessage;
-      } catch {
-        continue;
-      }
-      const { message } = placed;
-      if (message.type === "pmt" && autoStarts(message.components)) return true;
+      const message = parseLine(line)?.message;
+      if (message?.type === "pmt" && autoStarts(message.components))
+        return true;
     }
     return false;
   } finally {
@@ -266,11 +279,10 @@ async function readAutoStart(sidecarPath: string): Promise<boolean> {
   }
 }
 
-/** サイドカーを読む。無ければ空 (データ放送を持たない録画・古い録画) */
+/** サイドカーを読む。無ければ空 (データ放送を持たない録画・古い録画)。読めない行は飛ばす (`parseLine`) */
 export function loadRecordedBml(sidecarPath: string): PlacedMessage[] {
   if (!existsSync(sidecarPath)) return [];
   return readFileSync(sidecarPath, "utf8")
     .split("\n")
-    .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line) as PlacedMessage);
+    .flatMap((line) => parseLine(line) ?? []);
 }

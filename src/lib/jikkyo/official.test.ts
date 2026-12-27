@@ -95,6 +95,21 @@ describe("書き込む", () => {
     result = "something-new";
     expect(await h.writer.post("a", DEFAULT_POST_STYLE)).toBe("unknown");
   });
+
+  test("受け付けられなかったと言うのは本文を断られた (400) ときだけ。サーバの失敗は送れたか分からない", async () => {
+    const status = { now: 400 };
+    const writer = new OfficialWriter(
+      { session: "/session", comments: "/comments" },
+      () => "jk1",
+      {
+        now: () => 0,
+        fetch: async () => new Response("", { status: status.now }),
+      },
+    );
+    expect(await writer.post("a", DEFAULT_POST_STYLE)).toBe("rejected");
+    for (status.now of [500, 502, 504])
+      expect(await writer.post("a", DEFAULT_POST_STYLE)).toBe("unknown");
+  });
 });
 
 describe("OfficialReader", () => {

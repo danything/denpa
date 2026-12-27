@@ -91,6 +91,7 @@
                 <input
                   type="checkbox"
                   role="switch"
+                  name="enabled"
                   checked={webhook.enabled}
                   aria-label="「{webhook.url}」に送る"
                   onchange={(event) =>

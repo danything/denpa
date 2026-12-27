@@ -32,9 +32,9 @@ public class It930xTests
     public void フレームの先頭は全体の長さから_1_を引いた値()
     {
         // QUERYINFO、シーケンス番号 5、中身 1 (IT9300_getFirmwareVersion)
-        Assert.AreSequenceEqual(new byte[] { 0x06, 0x00, 0x22, 0x05, 0x01, 0xFA, 0xDC }, It930xFrame.Build(0x0022, 5, [1]), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x06, 0x00, 0x22, 0x05, 0x01, 0xFA, 0xDC }, It930xFrame.Build(0x0022, 5, [1]));
         // BOOT、シーケンス番号 7、中身なし
-        Assert.AreSequenceEqual(new byte[] { 0x05, 0x00, 0x23, 0x07, 0xF8, 0xDC }, It930xFrame.Build(0x0023, 7, []), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x05, 0x00, 0x23, 0x07, 0xF8, 0xDC }, It930xFrame.Build(0x0023, 7, []));
     }
 
     [TestMethod]
@@ -60,7 +60,7 @@ public class It930xTests
     [TestMethod]
     public void 応答の長さとチェックサムと状態を確かめる()
     {
-        Assert.AreSequenceEqual(new byte[] { 0x12, 0x34 }, It930xFrame.Parse(Reply(0, 0x12, 0x34), 2, 0), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x12, 0x34 }, It930xFrame.Parse(Reply(0, 0x12, 0x34), 2, 0));
         var shortReply = Assert.Throws<It930xException>(() => It930xFrame.Parse(Reply(0, 0x12), 2, 0));
         Assert.Contains("長さ 6 バイト、期待は 7 バイト", shortReply.Message);
         var broken = Reply(0, 0x12, 0x34);
@@ -113,7 +113,7 @@ public class It930xTests
         usb.Silent = 2;
         usb.KeepLate = false;
         Assert.IsNull(bridge.Firmware());
-        Assert.AreSequenceEqual(new[] { "QUERYINFO", "QUERYINFO" }, usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "QUERYINFO", "QUERYINFO" }, usb.Log);
     }
 
     // ---------------------------------------------------------------------
@@ -142,10 +142,10 @@ public class It930xTests
             $"W 4994={Convert.ToHexString(data, 0, 51)}",
             $"W 49C7={Convert.ToHexString(data, 51, 51)}",
             $"W 49FA={Convert.ToHexString(data, 102, 18)}",
-        }, usb.Log, SequenceOrder.InAnyOrder);
+        }, usb.Log);
         usb.Log.Clear();
-        Assert.AreSequenceEqual(data, bridge.ReadRegisters(0x4994, 120), SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new[] { "R 4994 58", "R 49CE 58", "R 4A08 4" }, usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(data, bridge.ReadRegisters(0x4994, 120));
+        Assert.AreSequenceEqual(new[] { "R 4994 58", "R 49CE 58", "R 4A08 4" }, usb.Log);
     }
 
     [TestMethod]
@@ -249,9 +249,9 @@ public class It930xTests
         expected.AddRange(It930xFirmware.Segments.Select(length => $"SCATTER {length}"));
         expected.Add("BOOT");
         expected.Add("QUERYINFO");
-        Assert.AreSequenceEqual(expected, usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(expected, usb.Log);
         // 区切りの中身は、ファームウェアを先頭から区切りどおりに並べたもの
-        Assert.AreSequenceEqual(It930xFirmware.Code, usb.Loaded.ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(It930xFirmware.Code, usb.Loaded.ToArray());
         Assert.AreSequenceEqual(new[] { 20 }, sleeps, SequenceOrder.InAnyOrder);
         Assert.AreEqual("1.4.0.0", It930xBoot.Format(boot.Version));
     }
@@ -263,8 +263,8 @@ public class It930xTests
         var (bridge, sleeps) = Bridge(usb);
         var boot = bridge.Start(It930xFirmware.Code);
         Assert.AreEqual(new It930xBoot(FakeIt930x.BootVersion, true, FakeIt930x.BootVersion), boot);
-        Assert.AreSequenceEqual(new[] { "QUERYINFO", "REBOOT", "QUERYINFO", "W 4976=00" }, usb.Log.Take(4), SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new[] { 10, 20 }, sleeps, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "QUERYINFO", "REBOOT", "QUERYINFO", "W 4976=00" }, usb.Log.Take(4));
+        Assert.AreSequenceEqual(new[] { 10, 20 }, sleeps);
     }
 
     [TestMethod]
@@ -273,8 +273,8 @@ public class It930xTests
         var usb = new FakeIt930x { Running = FakeIt930x.BootVersion, SilentAfterReboot = 2 };
         var (bridge, sleeps) = Bridge(usb);
         bridge.Reboot();
-        Assert.AreSequenceEqual(new[] { "REBOOT", "QUERYINFO", "QUERYINFO", "QUERYINFO" }, usb.Log, SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new[] { 10, 10, 10 }, sleeps, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "REBOOT", "QUERYINFO", "QUERYINFO", "QUERYINFO" }, usb.Log);
+        Assert.AreSequenceEqual(new[] { 10, 10, 10 }, sleeps);
     }
 
     [TestMethod]
@@ -339,7 +339,7 @@ public class It930xTests
             Usb("1-4", "0511", "924e");
             Usb("1-2:1.0", "0511", "084e");
             var found = It930x.Found(new SysfsUsbHost(dir.FullName), null);
-            Assert.AreSequenceEqual(new[] { "1-2 PLEX PX-MLT5U", "1-4 e-Better DTV02A-5TS-P" }, found.Select(item => $"{item.Port} {item.Model.Name}"), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "1-2 PLEX PX-MLT5U", "1-4 e-Better DTV02A-5TS-P" }, found.Select(item => $"{item.Port} {item.Model.Name}"));
         }
         finally
         {
@@ -400,7 +400,7 @@ public class It930xTests
         Assert.AreEqual(2, opened);
         Assert.Contains("REBOOT のあと USB がつなぎ直されました", output.ToString());
         // 終わりに REBOOT して、ファームウェアが動いていない状態に戻す
-        Assert.AreSequenceEqual(new[] { "BOOT", "QUERYINFO", "REBOOT", "QUERYINFO" }, second.Log.TakeLast(4), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "BOOT", "QUERYINFO", "REBOOT", "QUERYINFO" }, second.Log.TakeLast(4));
         Assert.AreEqual(0u, second.Running);
         Assert.Contains("USB はつなぎ直されませんでした", output.ToString());
     }

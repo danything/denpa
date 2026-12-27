@@ -6,14 +6,15 @@ param([string]$Installer = (Join-Path $PSScriptRoot '../install.ps1'))
 # SYSTEM のタスクは SYSTEM のまま、人が変えた実行ユーザーのタスクは載せ直さず、
 # そのユーザーに %ProgramData%\denpa と置き場とログの権限を足し直す / -User ならそのユーザーとパスワードで載せる /
 # -User SYSTEM で SYSTEM に戻す / エージェントのタスクも、人が変えた実行ユーザーのまま残す /
-# 前のバージョンの本体が書いていた起こすタスク (denpa-wake) と XML を、実行ユーザーをどちらへ替えても消す
+# 前のバージョンの本体が書いていた起こすタスク (denpa-wake) と XML を、実行ユーザーをどちらへ替えても消す /
+# 本体を入れてあった PC に -AgentOnly で流すと、本体を止めて外し、DB と denpa.env は残す (Install-Denpa・Remove-Server)
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput(
     [IO.File]::ReadAllText((Resolve-Path $Installer)), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors) { throw ($parseErrors | Out-String) }
-foreach ($name in 'Say', 'Write-Text', 'Write-Loop', 'Set-DataDir', 'Test-SystemName', 'Get-TaskUser', 'Grant-Modify', 'Register-Loop', 'Remove-WakeTask', 'Register-Server', 'Select-ServerUser') {
+foreach ($name in 'Say', 'Write-Text', 'Write-Loop', 'Set-DataDir', 'Test-SystemName', 'Get-TaskUser', 'Grant-Modify', 'Register-Loop', 'Remove-WakeTask', 'Register-Server', 'Select-ServerUser', 'Test-Server', 'Remove-Server', 'Install-Denpa') {
     $definition = $ast.Find({ param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $true)
@@ -24,6 +25,7 @@ foreach ($name in 'Say', 'Write-Text', 'Write-Loop', 'Set-DataDir', 'Test-System
 $System = 'S-1-5-18'
 $Administrators = 'S-1-5-32-544'
 $DenpaTask = 'denpa'
+$FirewallRule = 'denpa'
 $WakeTask = 'denpa-wake'
 $Port = 25252
 $WebPort = 3000
@@ -64,7 +66,7 @@ function Unregister-ScheduledTask {
     param([string]$TaskName, [switch]$Confirm)
     $script:tasks.Remove($TaskName)
 }
-function Remove-NetFirewallRule { [CmdletBinding()] param([string]$Name) }
+function Remove-NetFirewallRule { [CmdletBinding()] param([string]$Name) $script:closed += , $Name }
 function New-NetFirewallRule { [CmdletBinding()] param($Name, $DisplayName, $Description, $Direction, $Protocol, $LocalPort, $Profile, $Action) }
 function Test-Health { return $true }
 # 権限を書く代わりに、誰に許したかを控える
@@ -274,5 +276,34 @@ $failed = $false
 try { Select-ServerUser 'PC\bob' | Out-Null } catch { $failed = $true }
 if (-not $failed -or $asked.Count -ne 0) { throw '-User: a non-interactive run should stop without asking' }
 Write-Host 'PASS: -User asks for that user, and stops without a password'
+
+# -AgentOnly: 取ってくる・止める・エージェントを載せるところは偽物にして、入れ替えの流れ (Install-Denpa) を流す
+function Get-Payload([string]$Ref, [string]$Work, [switch]$Server) { New-Item -ItemType Directory -Force -Path (Join-Path $Work 'new/bin') | Out-Null }
+function Stop-Denpa([string]$Exe, [switch]$Server) { $script:stopped += , [bool]$Server }
+function Register-Agent { }
+function Register-Tray([switch]$AgentOnly) { }
+function Remove-Px4Runtime { }
+
+# 本体を入れてあった: 本体も止め、タスク・受信の規則・プログラム・denpa.cmd を外す。DB と denpa.env は残す
+Set-Case @{ denpa = 'PC\alice'; 'denpa-agent' = 'SYSTEM' }
+$Prefix = Join-Path $case 'prefix'
+$stopped = @()
+$closed = @()
+New-Item -ItemType Directory -Force -Path $Data, (Join-Path $Prefix 'server') | Out-Null
+foreach ($file in 'denpa.cmd', 'denpa.db', 'denpa.env') { [IO.File]::WriteAllText((Join-Path $Data $file), $file) }
+Install-Denpa 'v1.0.1' 'token' -AgentOnly
+if (($stopped -join ',') -ne 'True') { throw "-AgentOnly: the server was not stopped: $stopped" }
+if (($tasks.Keys -join ',') -ne 'denpa-agent') { throw "-AgentOnly: wrong tasks: $($tasks.Keys)" }
+if ($closed -notcontains 'denpa') { throw '-AgentOnly: firewall rule left' }
+foreach ($path in (Join-Path $Prefix 'server'), (Join-Path $Data 'denpa.cmd')) { if (Test-Path -LiteralPath $path) { throw "-AgentOnly: $path left" } }
+foreach ($file in 'denpa.db', 'denpa.env') { if (-not (Test-Path -LiteralPath (Join-Path $Data $file))) { throw "-AgentOnly: $file removed" } }
+Write-Host 'PASS: -AgentOnly removes the installed server and keeps the DB'
+
+# もう一度流す (本体は無い): エージェントだけを止める
+$stopped = @()
+$closed = @()
+Install-Denpa 'v1.0.1' 'token' -AgentOnly
+if (($stopped -join ',') -ne 'False' -or $closed.Count -ne 0) { throw "-AgentOnly again: touched the server: $stopped / $closed" }
+Write-Host 'PASS: -AgentOnly without a server touches only the agent'
 
 Remove-Item -Recurse -Force -LiteralPath $root

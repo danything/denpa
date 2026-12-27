@@ -326,10 +326,23 @@ export function writeCaptionIndex(
     )
       return false;
     const before = tx
-      .select({ attempts: captionIndex.attempts })
+      .select({
+        attempts: captionIndex.attempts,
+        library_path: captionIndex.library_path,
+        ts_path: captionIndex.ts_path,
+        encode_skip: captionIndex.encode_skip,
+      })
       .from(captionIndex)
       .where(eq(captionIndex.recording_id, snapshot.id))
       .get();
+    // 失敗した回数は、同じファイルを読んだぶんだけを数える
+    const attempted =
+      before !== undefined &&
+      before.library_path === snapshot.library_path &&
+      before.ts_path === snapshot.ts_path &&
+      before.encode_skip === snapshot.encode_skip
+        ? before.attempts
+        : 0;
     const at = now();
     const row = {
       recording_id: snapshot.id,
@@ -357,7 +370,7 @@ export function writeCaptionIndex(
       };
     } else if (result.state === "failed") {
       // 前に読めていた行 (前のファイルから作ったもの) は残す。時刻は元の TS の物差しなので、エンコードの前後で変わらない
-      const attempts = (before?.attempts ?? 0) + 1;
+      const attempts = attempted + 1;
       values = {
         ...row,
         state: "failed",
@@ -371,7 +384,7 @@ export function writeCaptionIndex(
         ...row,
         state: "waiting",
         error: result.error,
-        attempts: before?.attempts ?? 0,
+        attempts: attempted,
         retry_at: at + WAITING_RETRY,
       };
     }

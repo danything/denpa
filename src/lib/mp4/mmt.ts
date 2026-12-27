@@ -224,7 +224,13 @@ export class MmtFmp4 {
             this.sequence++,
             trackId,
             taken[0]!.dts - this.zero!,
-            taken.map((p) => p.sample),
+            // 捨てられたコマがあれば、手前のコマを次の DTS まで伸ばす (trun は長さを足して並べるので、詰めると後ろが早い時刻になる)
+            taken.map(({ dts, sample }, i) => {
+              const next = taken[i + 1];
+              return next !== undefined && next.dts > dts
+                ? { ...sample, duration: next.dts - dts }
+                : sample;
+            }),
           ),
         );
       return index < 0 ? [] : list.slice(index);

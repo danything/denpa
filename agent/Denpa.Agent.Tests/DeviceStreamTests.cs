@@ -154,7 +154,7 @@ public partial class DeviceStreamTests
             Assert.AreEqual(fresh.Length, Write(write, fresh));
             var buffer = new byte[188];
             var read = stream.Read(buffer, 0, buffer.Length, () => false);
-            Assert.AreSequenceEqual(fresh, buffer.AsSpan(0, read).ToArray(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(fresh, buffer.AsSpan(0, read).ToArray());
         }
     }
 
@@ -244,7 +244,7 @@ public class DeviceStreamPipedTests
 
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x02, 0x03 }, cancel);
         Assert.AreEqual(3, await second.WaitAsync(TimeSpan.FromSeconds(5), cancel));
-        Assert.AreSequenceEqual([(byte)0x47, (byte)0x02, (byte)0x03], buffer[..3], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual([(byte)0x47, (byte)0x02, (byte)0x03], buffer[..3]);
     }
 
     /*
@@ -286,7 +286,7 @@ public class DeviceStreamPipedTests
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x01, 0x02 }, cancel);
         Assert.AreEqual(2, stream.Read(buffer, 0, 2, () => false));
         Assert.AreEqual(1, stream.Read(buffer, 2, 10, () => false));
-        Assert.AreSequenceEqual([(byte)0x47, (byte)0x01, (byte)0x02], buffer[..3], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual([(byte)0x47, (byte)0x01, (byte)0x02], buffer[..3]);
     }
 
     /*
@@ -313,7 +313,7 @@ public class DeviceStreamPipedTests
 
         await pipe.Writer.WriteAsync(new byte[] { 0x47, 0x04 }, cancel);
         Assert.AreEqual(2, stream.Read(buffer, 0, buffer.Length, () => false));
-        Assert.AreSequenceEqual([(byte)0x47, (byte)0x04], buffer[..2], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual([(byte)0x47, (byte)0x04], buffer[..2]);
     }
 
     /// <summary>**前の読む側が中で待っている間は触らず、抜けたら捨てる** (PipeReader は同時に 1 つしか読めない)</summary>

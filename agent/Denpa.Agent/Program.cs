@@ -246,10 +246,9 @@ var tunersGate = new Lock();
 // 前に探したときに挿さっていた機材。起動したときに挿さっていたものは、挿されたとは数えない
 HashSet<string?> seen = [];
 
-// 定義を書き、読み直したものに入れ替える。tunersGate の中で呼ぶ
-void ApplyTuners(List<TunerSpec> next)
+// 書いた定義を読み直して入れ替える。tunersGate の中で呼ぶ
+void ReloadTuners()
 {
-    config.SaveTuners(next);
     var (resolved, auto) = config.ResolveTuners();
     pool.Detected = auto;
     pool.Replace(resolved);
@@ -273,7 +272,8 @@ void Rescan()
         {
             if (added.Count == 0) return;
             foreach (var tuner in added) Log.Write($"挿した機材を定義に足しました: {tuner.Name} [{string.Join(", ", tuner.Types)}] {tuner.Device}");
-            ApplyTuners([.. written, .. added]);
+            config.SaveTuners([.. written, .. added]);
+            ReloadTuners();
         }
     }
     PrepareAsicen();
@@ -588,10 +588,20 @@ app.MapPut("/denpa/tuners", async (HttpContext http) =>
     }
 
     // 入れ替えは選局と読み出しが止まるのを待つ (十数秒かかることがある) ので、要求のスレッドを塞がない
-    await Task.Run(() =>
+    var refused = await Task.Run(() =>
     {
-        lock (tunersGate) ApplyTuners([.. next.OfType<TunerSpec>()]);
+        lock (tunersGate)
+        {
+            if (Respond.Save("チューナーの定義", () => config.SaveTuners([.. next.OfType<TunerSpec>()])) is { } why) return why;
+            ReloadTuners();
+            return null;
+        }
     });
+    if (refused is not null)
+    {
+        await Respond.Error(http, refused, 500);
+        return;
+    }
     // 新しく書かれた筐体があれば開く。数秒かかるので応答は待たせない
     _ = Task.Run(PrepareAsicen);
     await Respond.Write(http, TunerList());
@@ -627,7 +637,12 @@ app.MapPut("/denpa/channels", async (HttpContext http) =>
         return;
     }
     var types = scanned.Select(node => node?.GetValue<string>() ?? "").ToHashSet();
-    var merged = config.SaveChannels(found, types);
+    JsonArray merged = [];
+    if (Respond.Save("チャンネル", () => merged = config.SaveChannels(found, types)) is { } refused)
+    {
+        await Respond.Error(http, refused, 500);
+        return;
+    }
     Log.Write($"チャンネルを保存しました: {found.OfType<JsonObject>().Count()} 件 ({string.Join(", ", types)})");
     /*
      * 局が入れ替わった。denpa は**これを合図に取り込み直す。**
@@ -650,7 +665,12 @@ app.MapDelete("/denpa/channels", async (HttpContext http) =>
         await Respond.Error(http, "type が必要です", 400);
         return;
     }
-    var merged = config.SaveChannels([], [type]);
+    JsonArray merged = [];
+    if (Respond.Save("チャンネル", () => merged = config.SaveChannels([], [type])) is { } refused)
+    {
+        await Respond.Error(http, refused, 500);
+        return;
+    }
     Log.Write($"チャンネルを消しました ({type})");
     events.Emit("channels");
     await Respond.Write(http, merged);
@@ -684,7 +704,12 @@ app.MapPut("/denpa/card/readers", async (HttpContext http) =>
         return;
     }
     var present = await Task.Run(CardLinks.All);
-    CardChoice.Save(list.Select(node => node!.GetValue<string>()), present.Select(candidate => candidate.Name).ToHashSet());
+    if (Respond.Save("カードリーダーの設定", () =>
+        CardChoice.Save(list.Select(node => node!.GetValue<string>()), present.Select(candidate => candidate.Name).ToHashSet())) is { } refused)
+    {
+        await Respond.Error(http, refused, 500);
+        return;
+    }
     var disabled = CardChoice.Disabled;
     await Task.Run(() =>
     {
@@ -832,7 +857,15 @@ if (tune.FakeTune is null)
 {
     _ = Task.Run(() =>
     {
-        lock (tunersGate) seen = [.. DeviceProbe.Detect().Select(tuner => tuner.Device)];
+        try
+        {
+            lock (tunersGate) seen = [.. DeviceProbe.Detect().Select(tuner => tuner.Device)];
+        }
+        catch (Exception error)
+        {
+            Log.Write($"挿さっている機材を探せなかったため、抜き差しを受け取りません ({error.Message})");
+            return;
+        }
         Interlocked.Exchange(ref watch, new DeviceWatch(UsbHost.Current, Rescan));
         // 受け取り始める前に止まり始めていたら、ここで手放す
         if (app.Lifetime.ApplicationStopping.IsCancellationRequested) Interlocked.Exchange(ref watch, null)?.Dispose();
@@ -923,6 +956,25 @@ internal static class Respond
 
     public static Task Error(HttpContext http, string message, int status) =>
         Write(http, new JsonObject { ["error"] = message }, status);
+
+    /// <summary>
+    /// 設定のファイルを書く。書けなければ (読み取り専用の置き場・ディスクの空きが無いなど) 理由をログに出して返す。書けたら null。
+    /// 例外のまま送出すると Kestrel が本文の無い 500 を返し、ログにも残らない
+    /// </summary>
+    public static string? Save(string what, Action write)
+    {
+        try
+        {
+            write();
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            var why = $"{what}を保存できませんでした: {error.Message}";
+            Log.Write(why);
+            return why;
+        }
+    }
 
     /// <summary>無いか文字列か (<c>GetValue&lt;string&gt;</c> で読んでも例外にならない)</summary>
     public static bool IsText(JsonNode? node) => node is null || (node is JsonValue value && value.TryGetValue<string>(out _));
@@ -1039,8 +1091,9 @@ internal sealed class Drain(TunerPool pool, long waitMs, IHostApplicationLifetim
             Log.Write(requested
                 ? $"止まれの要求 (--stop)。録画が終わるまで待ちます (上限 {waitMs / 1000} 秒。止まれの合図を 2 回送ると待たずに終了します)"
                 : $"止まれの合図。録画が終わるまで待ちます (上限 {waitMs / 1000} 秒。もう一度合図を送ると待たずに終了します)");
-            var until = DateTime.UtcNow.AddMilliseconds(waitMs);
-            while (pool.Recording && DateTime.UtcNow < until && !_waiting.Task.IsCompleted)
+            // 時刻が合わせ直されても上限が動かないよう、起動してからの時間で測る
+            var until = Environment.TickCount64 + waitMs;
+            while (pool.Recording && Environment.TickCount64 < until && !_waiting.Task.IsCompleted)
             {
                 await Task.WhenAny(_waiting.Task, Task.Delay(1000));
             }

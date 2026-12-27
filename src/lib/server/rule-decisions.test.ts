@@ -50,7 +50,7 @@ const {
 } = await import("./schema");
 const { applyRules } = await import("./rules");
 const { cancelProgram, reserve, restore } = await import("./reservations");
-const { createRule, deleteRule, toggleRule, updateRule } =
+const { createRule, deleteRule, switchRule, updateRule } =
   await import("./rule-actions");
 
 afterAll(() => {
@@ -170,8 +170,8 @@ describe("取り消しのあとに保存したルール", () => {
     expect(rowOf(10)).toMatchObject({ state: "canceled", rule_id: rule });
 
     // 止めて有効に戻すだけでは保存した時刻は変わらない (一覧のスイッチには下見が無い)
-    await toggleRule(rule);
-    await toggleRule(rule);
+    await switchRule(rule, false);
+    await switchRule(rule, true);
     expect(rowOf(10)).toMatchObject({ state: "canceled" });
 
     await later();
@@ -213,7 +213,7 @@ describe("取り消しのあとに保存したルール", () => {
     await cancelProgram(10);
     await later();
     const rule = await saveRule("テスト魔法");
-    await toggleRule(rule);
+    await switchRule(rule, false);
     expect(rowOf(10)).toMatchObject({ state: "canceled", manual: true });
   });
 
@@ -323,7 +323,7 @@ describe("手動予約のあとに保存したルール", () => {
     const newer = await saveRule("テスト魔法");
     expect(rowOf(10)).toMatchObject({ rule_id: newer, manual: false });
 
-    await toggleRule(newer);
+    await switchRule(newer, false);
     expect(rowOf(10)).toMatchObject({ rule_id: null, manual: true });
     expect(older).toBeGreaterThan(0);
   });

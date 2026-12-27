@@ -102,7 +102,7 @@ public class Dt295NativeTests
         Assert.AreEqual(0x00F00000u, fake.Get(0xEA3D8, 4));
         Assert.AreEqual(0x00F00000u, fake.Get(0xE9EBC, 4));
         // 地上波側は待機させる (仕様書 9 章)
-        Assert.AreSequenceEqual(new[] { "10 W 2500", "10 W 234D", "10 W 0390", "10 W FEC01200", "10 W FEC00B00" }, i2c[^5..], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "10 W 2500", "10 W 234D", "10 W 0390", "10 W FEC01200", "10 W FEC00B00" }, i2c[^5..]);
 
         // TS: 連続性の飛びが無く、同期バイトが全部合っている
         Assert.Contains("continuity_counter の飛び: 0 回", output);
@@ -271,7 +271,7 @@ public class Dt295NativeTests
         foreach (var register in Dt295NativeI2c.ClockRegisters) link.AllowedCoreWrites.Add(register);
         var bus = new Dt295NativeI2c(link);
         bus.Prepare();
-        Assert.AreSequenceEqual(new[] { (0xFD8010u, 0x14u), (0xFD8014u, 0u), (0xFD80B0u, 1u), (0xFD80C0u, 0u) }, fake.Stores.Where(s => s.Address is 0xFD8010 or 0xFD8014 or 0xFD80B0 or 0xFD80C0).Select(s => (s.Address, s.Value)), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { (0xFD8010u, 0x14u), (0xFD8014u, 0u), (0xFD80B0u, 1u), (0xFD80C0u, 0u) }, fake.Stores.Where(s => s.Address is 0xFD8010 or 0xFD8014 or 0xFD80B0 or 0xFD80C0).Select(s => (s.Address, s.Value)));
         Assert.IsTrue(bus.Alive);
     }
 
@@ -285,7 +285,7 @@ public class Dt295NativeTests
         foreach (var address in words)
         {
             var values = fake.Stores.Where(s => s.Address == address).Select(s => s.Value).ToList();
-            Assert.AreSequenceEqual(new[] { 0x00010000u, 0u }, values, SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { 0x00010000u, 0u }, values);
         }
         // 0xF10080〜0xF100FF は一度も読まない (書く前の値も、書いたあとの読み戻しも)
         Assert.AreEqual(0, fake.ReadsF10080);
@@ -300,7 +300,7 @@ public class Dt295NativeTests
         fake.Put(0xF10114, 4, 0x80000000);
         var (code, _, _) = Run(fake, "T25");
         Assert.AreEqual(0, code);
-        Assert.AreSequenceEqual(new[] { 0x80200000u, 0x80000000u }, fake.Stores.Where(s => s.Address == 0xF10114).Select(s => s.Value), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 0x80200000u, 0x80000000u }, fake.Stores.Where(s => s.Address == 0xF10114).Select(s => s.Value));
         // I2C の準備 (0xFD8FF8 の書き込み) より前
         Assert.IsLessThan(fake.Stores.FindIndex(s => s.Address == 0xFD8FF8), fake.Stores.FindIndex(s => s.Address == 0xF10114));
     }
@@ -313,8 +313,8 @@ public class Dt295NativeTests
         var (code, _, _) = Run(fake, "T25");
         Assert.AreEqual(0, code);
         var starts = fake.Stores.Where(s => s.Address == 0x1902010).Select(s => s.Value).ToList();
-        Assert.AreSequenceEqual(new[] { 0x02000000u, 0x04000000u }, starts, SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new[] { 0x22000200u, 0x02000200u }, fake.Stores.Where(s => s.Address == 0x1900020).Select(s => s.Value), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 0x02000000u, 0x04000000u }, starts);
+        Assert.AreSequenceEqual(new[] { 0x22000200u, 0x02000200u }, fake.Stores.Where(s => s.Address == 0x1900020).Select(s => s.Value));
     }
 
     [TestMethod]
@@ -324,7 +324,7 @@ public class Dt295NativeTests
         fake.Put(0xF1001C, 4, 0x7FFD0000);
         var (code, _, _) = Run(fake, "T25");
         Assert.AreEqual(0, code);
-        Assert.AreSequenceEqual(new[] { 0x2F7D0000u, 0x2F7F0000u, 0x7FFD0000u }, fake.Stores.Where(s => s.Address == 0xF1001C).Select(s => s.Value), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 0x2F7D0000u, 0x2F7F0000u, 0x7FFD0000u }, fake.Stores.Where(s => s.Address == 0xF1001C).Select(s => s.Value));
         // 0xF1001C の 2 回目は 0xF10018 と同じ段階 (0xF10018 = 0x00020000 の書き込みのあと)
         var stores = fake.Stores;
         Assert.IsGreaterThan(stores.FindIndex(s => s.Address == 0xF10018 && s.Value == 0x00020000), stores.FindIndex(s => s.Address == 0xF1001C && s.Value == 0x2F7F0000));
@@ -685,6 +685,20 @@ public class Dt295NativeTests
     }
 
     [TestMethod]
+    public void 復調のレジスタの経過は_機材を開けなければ_理由を出して_1_を返す()
+    {
+        var options = new Dt295NativeProbe.Options("test", "T25", ChannelTable.Parse("T25")!, TimeSpan.FromSeconds(1), false, DemodTrace: true);
+        var output = new StringWriter();
+        var closed = false;
+
+        var code = Dt295NativeProbe.DemodTrace(options, _ => throw new IOException("ほかのソフトが使っています"), () => closed = true, output);
+
+        Assert.AreEqual(1, code);
+        Assert.Contains("ほかのソフトが使っています", output.ToString());
+        Assert.IsTrue(closed);
+    }
+
+    [TestMethod]
     public void 同じチャンネルをもう一度選局すると_受信が続いていれば周波数を書き直さず_取り込みは始め直して_TS_が届く()
     {
         var fake = Rig();
@@ -795,7 +809,7 @@ public class Dt295NativeTests
         framer.PushRuns(split[100..150], run => runs.Add(run.ToArray()));
         Assert.AreEqual(0, runs.Count);
         framer.PushRuns(split[150..].Concat(Packets(1, 6)).ToArray(), run => runs.Add(run.ToArray()));
-        Assert.AreSequenceEqual(new[] { 188, 188 }, runs.Select(run => run.Length), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 188, 188 }, runs.Select(run => run.Length));
         Assert.AreEqual((byte)5, runs[0][187]);
     }
 

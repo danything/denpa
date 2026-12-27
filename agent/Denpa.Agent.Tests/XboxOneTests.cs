@@ -178,7 +178,7 @@ public class XboxOneTests
         Assert.AreEqual(0x3153ABu, Mn88472.IfValue(3_950_000));
         Assert.AreEqual((byte)0x4F, Tda18250.IfRegister(Tda18250.IfKhz));
         var rows = Mn88472.Rows(0x3153AB).ToList();
-        Assert.AreSequenceEqual([(byte)0x31, (byte)0x53, (byte)0xAB], rows.Skip(5).Take(3).Select(row => row.Value), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual([(byte)0x31, (byte)0x53, (byte)0xAB], rows.Skip(5).Take(3).Select(row => row.Value));
         Assert.AreEqual((Mn88472.Bank2, (byte)0xF8, (byte)0x9F), rows[^1]);
     }
 
@@ -265,16 +265,16 @@ public class XboxOneTests
 
         var records = Dib0700.Records(XboxOne.BridgeFirmware());
         Assert.AreEqual(records.Count + 1, usb.Bulk.Count);
-        Assert.AreSequenceEqual(records[0], usb.Bulk[0], SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(Dib0700.RunRequest, usb.Bulk[^1], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(records[0], usb.Bulk[0]);
+        Assert.AreSequenceEqual(Dib0700.RunRequest, usb.Bulk[^1]);
         // バージョン (失敗) → バージョン → GPIO6 を 0・1、GPIO10 を 1・0・1
         var gpio = usb.Log.Where(line => line.StartsWith("out 0C", StringComparison.Ordinal)).ToList();
-        Assert.AreSequenceEqual(["out 0C0880", "out 0C08C0", "out 0C0FC0", "out 0C0F80", "out 0C0FC0"], gpio, SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(["in 15", "in 15"], usb.Log.Take(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(["out 0C0880", "out 0C08C0", "out 0C0FC0", "out 0C0F80", "out 0C0FC0"], gpio);
+        Assert.AreSequenceEqual(["in 15", "in 15"], usb.Log.Take(2));
         Assert.IsGreaterThan(1, usb.Log.IndexOf("out 0C0880"));
 
         // 復調のファームウェアは 21 バイトずつ、最後は残り
-        Assert.AreSequenceEqual(DemodCode, usb.DemodFirmware, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(DemodCode, usb.DemodFirmware);
         var chunks = usb.Writes.Where(write => write.Address == Mn88472.Bank0 && write.Data[0] == 0xF6).ToList();
         Assert.AreEqual(96, chunks.Count);
         Assert.AreEqual(1 + 2_012 - 95 * 21, chunks[^1].Data.Length);
@@ -346,7 +346,7 @@ public class XboxOneTests
         usb.Log.Clear();
         device.StartTs();
         device.StopTs();
-        Assert.AreSequenceEqual(["out 000015", "out 0F100100", "clear 82", "stream 82 3948x16", "stream stop", "out 0F000000"], usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(["out 000015", "out 0F100100", "clear 82", "stream 82 3948x16", "stream stop", "out 0F000000"], usb.Log);
     }
 
     [TestMethod]
@@ -357,7 +357,7 @@ public class XboxOneTests
         using var device = Started(usb);
         usb.Log.Clear();
         device.StartTs();
-        Assert.AreSequenceEqual(["out 0F100100", "clear 82", "stream 82 3584x16"], usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(["out 0F100100", "clear 82", "stream 82 3584x16"], usb.Log);
     }
 
     [TestMethod]

@@ -100,7 +100,7 @@ public class TlvObservationTests
 
         var lines = observation.Describe().ToList();
         Assert.AreEqual(whole[0] + "  読み飛ばしたバイト 3", lines[0]);
-        Assert.AreSequenceEqual(whole.Skip(1), lines.Skip(1), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(whole.Skip(1), lines.Skip(1));
     }
 
     [TestMethod]

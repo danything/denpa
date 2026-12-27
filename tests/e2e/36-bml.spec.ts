@@ -301,6 +301,33 @@ test.describe("スマホの横のデータ放送", () => {
     expect(box.width).toBe(160);
     expect(box.y + box.height).toBeLessThanOrEqual(play.y);
   });
+
+  test("映像の左上の「音を出す」は、左にあるリモコンの右へ寄せて重ねない", async ({
+    page,
+  }) => {
+    // 音ありの自動再生を断る (消音なら再生できる)
+    await page.addInitScript(() => {
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        return this.muted
+          ? play.call(this)
+          : Promise.reject(new DOMException("blocked", "NotAllowedError"));
+      };
+    });
+    await prepare(page);
+    await openData(page);
+    await wakeControls(page, "live-frame");
+    const over = page.getByTestId("stage-remote");
+    await expect(over).toHaveAttribute("data-side", "left");
+    const unmute = page.locator("button.unmute");
+    await expect(unmute).toBeVisible({ timeout: 15_000 });
+    const box = (await over.boundingBox())!;
+    const button = (await unmute.boundingBox())!;
+    expect(button.x).toBeGreaterThanOrEqual(box.x + box.width);
+    // 右端の縦の列にも掛けない
+    const data = (await page.getByTestId("live-data-button").boundingBox())!;
+    expect(button.x + button.width).toBeLessThanOrEqual(data.x);
+  });
 });
 
 /**

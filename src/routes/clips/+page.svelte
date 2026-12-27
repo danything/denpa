@@ -106,7 +106,14 @@
     const first = data.next;
     untrack(() => void feed.reset(first, keep));
   });
-  const clips = $derived([...data.clips, ...more]);
+  /**
+   * 並べる切り抜き。続きを取り直す間 (`Feed.reset`) は前の続きが残っているので、消して繰り上がり最初のページに入ったものを重ねて並べない
+   * (`{#each}` のキーが重なると例外になる)
+   */
+  const clips = $derived.by(() => {
+    const first = new Set(data.clips.map((clip) => clip.id));
+    return [...data.clips, ...more.filter((clip) => !first.has(clip.id))];
+  });
 
   /** 撮った日ごとに分ける (新しい順のまま) */
   const days = $derived.by(() => {

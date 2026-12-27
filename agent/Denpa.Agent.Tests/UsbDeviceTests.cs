@@ -130,7 +130,7 @@ public class UsbDeviceTests
         endpoint.Answers.Add([1, 2, 3, 4, 5, 6, 7, 8], TestContext.CancellationToken);
         var small = new byte[4];
         Assert.AreEqual(4, pump.Read(small, 1000));
-        Assert.AreSequenceEqual(new byte[] { 1, 2, 3, 4 }, small, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 1, 2, 3, 4 }, small);
         // 残りは捨てる (Linux・Windows の 1 回の読み出しと同じ)
         Assert.AreEqual(0, pump.Read(small, 10));
     }

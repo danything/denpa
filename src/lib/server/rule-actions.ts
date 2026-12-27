@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, ne, not, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 
 import { parseId } from "../id";
 import { now, orm } from "./db";
@@ -91,13 +91,12 @@ export async function updateRule(
   return saved;
 }
 
-/** 有効と無効を入れ替える。止めたルールの予約は猶予を置かずに引っ込む (`rules.applyRules`) */
-export async function toggleRule(id: number): Promise<void> {
-  orm()
-    .update(ruleTable)
-    .set({ enabled: not(ruleTable.enabled) })
-    .where(eq(ruleTable.id, id))
-    .run();
+/**
+ * 有効・無効を渡された値にする。反転にすると、ほかのタブで切り替えたあとの古い画面から押したときに逆になる。
+ * 止めたルールの予約は猶予を置かずに引っ込む (`rules.applyRules`)
+ */
+export async function switchRule(id: number, enabled: boolean): Promise<void> {
+  orm().update(ruleTable).set({ enabled }).where(eq(ruleTable.id, id)).run();
   await reapply();
 }
 

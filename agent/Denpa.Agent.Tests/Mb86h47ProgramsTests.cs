@@ -378,7 +378,7 @@ public class Mb86h47ProgramsTests
             "1078=460", "1068=1000000");
         Assert.AreEqual(expected, string.Join(" ", rig.Stores.Take(45)));
         // 回る間は DMA 2 の読んでよい所を書き込み側の位置まで進める。満たし中なので満たさない
-        Assert.AreSequenceEqual(new[] { "1038=1230", "1038=1230", "1038=1230" }, rig.Stores.Skip(45).Take(3), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "1038=1230", "1038=1230", "1038=1230" }, rig.Stores.Skip(45).Take(3));
     }
 
     [TestMethod]

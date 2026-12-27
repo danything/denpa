@@ -76,7 +76,7 @@ public class Cxd2856CableTests
         var (frontend, bus, clock) = Make();
         var tuning = ChannelTable.Parse("H40")!;
         Assert.IsTrue(frontend.TuneJ83b(ChannelTable.Khz(tuning.Frequency)));
-        Assert.AreSequenceEqual(FirstTuneLog, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(FirstTuneLog, bus.Log);
         // 仕様書 4.5 の手順 8 のあと 50 ms。J.83B はロックのあとに待ち足さない (仕様書 5.6 は ISDB-T だけ)
         Assert.AreSequenceEqual(new[] { 50 }, clock.Sleeps, SequenceOrder.InAnyOrder);
         Assert.AreEqual(0, frontend.LockMs);
@@ -93,7 +93,7 @@ public class Cxd2856CableTests
         Assert.AreSequenceEqual(new[]
         {
             "T 00=00", "T C3=01", "T 00=10", "T B6=140000", "T 00=40", "T 14=10", "T 26=07770777", "X 08=01",
-        }, bus.Log.Take(8), SequenceOrder.InAnyOrder);
+        }, bus.Log.Take(8));
         Assert.DoesNotContain("X 17=08", bus.Log);
         Assert.AreEqual("U 01=00", Relayed(bus.Log)[0]);
         Assert.DoesNotContain("U 5E=150000", Relayed(bus.Log));
@@ -156,7 +156,7 @@ public class Cxd2856CableTests
         Assert.IsGreaterThan(sleptAt, start);
         Assert.Contains("T D3=00", log);
         // チューナーは地上波側のまま、J.83B の周波数を全部書き直す (仕様書 10.2)
-        Assert.AreSequenceEqual(CableTunerLog, Relayed(log), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(CableTunerLog, Relayed(log));
     }
 
     [TestMethod]
@@ -170,7 +170,7 @@ public class Cxd2856CableTests
         // ISDB-S のスリープ (仕様書 6.5) → J.83B の起動 (仕様書 10.1)
         Assert.IsGreaterThan(log.IndexOf("X 28=13"), log.IndexOf("X 17=08"));
         // 衛星側の停止 (仕様書 4.7) → J.83B の周波数 (仕様書 4.5・10.2)
-        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0" }.Concat(CableTunerLog), Relayed(log), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0" }.Concat(CableTunerLog), Relayed(log));
     }
 
     [TestMethod]
@@ -182,7 +182,7 @@ public class Cxd2856CableTests
         Assert.IsTrue(frontend.TuneIsdbs(Bs15, new CxdStream(16625)));
         var log = bus.Log;
         // TS を選ぶ (仕様書 6.3) → J.83B のスリープ (仕様書 7.4 と 2.4) → ISDB-S の起動 (仕様書 10.1)
-        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=40F100" }, log.Take(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=40F100" }, log.Take(2));
         var sleep = log.IndexOf("T 26=099A00EE");
         var common = log.IndexOf("T 49=33");
         var start = log.IndexOf("X 17=0C");
@@ -190,7 +190,7 @@ public class Cxd2856CableTests
         Assert.IsGreaterThan(sleep, common);
         Assert.IsGreaterThan(common, start);
         // チューナーは地上波側を止めてから衛星の周波数 (仕様書 4.7・10.2)
-        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=00", "U 5E=150000", "U 88=00", "U 87=C0" }, Relayed(log).Take(6), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=00", "U 5E=150000", "U 88=00", "U 87=C0" }, Relayed(log).Take(6));
     }
 
     [TestMethod]
@@ -212,7 +212,7 @@ public class Cxd2856CableTests
             "T 00=11", "T A3=00", "T 00=40", "T 21=00", "T C3=00", "T B3=02", "T 1E=00", "T 8E=0E", "T 00=41", "T CF=77", "T 00=40", "T 14=1F", "T 26=099A00EE",
             // 2.4 の共通の後始末
             "X 00=00", "X 18=01", "T 00=00", "T 49=33", "T 4B=21", "T FE=01", "T 2C=00", "T A9=00", "X 17=01",
-        }, bus.Log, SequenceOrder.InAnyOrder);
+        }, bus.Log);
         // スリープからの選局は起動からやり直す
         bus.Log.Clear();
         frontend.TuneJ83b(H40);
@@ -273,7 +273,7 @@ public class Cxd2856CableTests
             "T 01=01", "T 00=40", "T 88?", "T 10?", "T 19?", "T 4C?", "T 5C?", "T 01=00",
             // 仕様書 9.7 の地上波・J.83B (チューナーから読む)
             "X 08=01", "U 87=C441", "U 59=0501", "U 5B?", "U 59=0301", "U 5B?", "U 59=04", "U 88=00", "U 87=C0", "U 69?", "X 08=00",
-        }, bus.Log, SequenceOrder.InAnyOrder);
+        }, bus.Log);
         Assert.IsTrue(signal.Locked);
         Assert.AreEqual(-9.5 * Math.Log(1032) + 95.941, signal.Cn);
         Assert.AreEqual(TunerSignal.Db, signal.Unit);
@@ -286,7 +286,7 @@ public class Cxd2856CableTests
         demod.CableStatus = _ => 0x00;
         bus.Log.Clear();
         signal = frontend.Signal()!;
-        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=40", "T 88?", "T 10?", "T 01=00" }, bus.Log.Take(5), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=40", "T 88?", "T 10?", "T 01=00" }, bus.Log.Take(5));
         Assert.IsFalse(signal.Locked);
         Assert.IsNull(signal.Cn);
         Assert.IsNull(frontend.CableModulation);
@@ -329,9 +329,9 @@ public class Cxd2856CableTests
         // 閉じている (スリープの) 受信機は、初期化し直して待機させる (仕様書 4.8)。初期化の手順 2 が 02 (仕様書 4.2)
         frontend.KeepMatching(standby: true);
         Assert.IsTrue(frontend.KeepsMatching);
-        Assert.AreSequenceEqual(new[] { "X 00=00", "X 10=01" }, bus.Log.Take(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "X 00=00", "X 10=01" }, bus.Log.Take(2));
         // 中継を開けてすぐ、初期化の前に 62 を読む (仕様書 10.3)
-        Assert.AreSequenceEqual(new[] { "U 62?", "U 01=00", "U 67=02" }, Relayed(bus.Log).Take(3), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 62?", "U 01=00", "U 67=02" }, Relayed(bus.Log).Take(3));
 
         // 選局では bit1 を 0 にし (仕様書 4.5 の手順 7)、止めるときに 02 に戻す (仕様書 4.7 の手順 2)
         bus.Log.Clear();
@@ -339,18 +339,18 @@ public class Cxd2856CableTests
         Assert.Contains("U 67=00", Relayed(bus.Log));
         bus.Log.Clear();
         frontend.Sleep();
-        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=02" }, Relayed(bus.Log).Take(3), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=02" }, Relayed(bus.Log).Take(3));
 
         // 衛星を受ける前に、手順 1A で 67 の bit1 を 0 にする (仕様書 4.4。推定の手順)。地上波側の停止 (仕様書 4.7) で立てた bit1 を戻す
         bus.Log.Clear();
         frontend.TuneIsdbs(Bs15, new CxdStream(16625));
-        Assert.AreSequenceEqual(new[] { "U 15=02", "U 67?", "U 67=00" }, Relayed(bus.Log).Take(3), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 15=02", "U 67?", "U 67=00" }, Relayed(bus.Log).Take(3));
         Assert.AreEqual("U 43=06", Relayed(bus.Log)[3]);
 
         // 衛星側の停止のあとにも 67 の bit1 を立てる (仕様書 4.7)
         bus.Log.Clear();
         frontend.Sleep();
-        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0", "U 67?", "U 67=02" }, Relayed(bus.Log), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0", "U 67?", "U 67=02" }, Relayed(bus.Log));
     }
 
     [TestMethod]
@@ -362,7 +362,7 @@ public class Cxd2856CableTests
         frontend.KeepMatching(standby: true);
         Assert.IsEmpty(bus.Log);
         frontend.Sleep();
-        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=02" }, Relayed(bus.Log).Take(3), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=02" }, Relayed(bus.Log).Take(3));
         // 待機させない呼び方は、スリープでも書かない (これから選局する受信機)
         var (other, otherBus, _) = Make();
         other.KeepMatching(standby: false);

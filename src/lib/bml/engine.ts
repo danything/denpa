@@ -375,6 +375,8 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   private token = 0;
   private queue: Job[] = [];
   private running = false;
+  /** 動いているスクリプトが待っている (sleep・通信)。待つ間に届いた画像は描く (`drawSoon`) */
+  private suspended = false;
   private scheduled = false;
   private destroyed = false;
   /** PMT にある音声の ES の部品タグ (PMT の順。部品タグの無い ES は null。`audioComponents`) */
@@ -673,6 +675,7 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     this.entered = null;
     this.queue = [];
     this.running = false;
+    this.suspended = false;
     this.clearTimers();
   }
 
@@ -1303,8 +1306,10 @@ class Engine implements DomHost, BrowserHost, RenderHost {
       case "suspend": {
         // 待つ間 (sleep など) に、ここまでの変化を見せる
         this.draw();
+        this.suspended = true;
         const go = (value: Value) => {
           if (token !== this.token || vm !== this.vm) return;
+          this.suspended = false;
           vm.resume(value);
           this.step(token, vm);
         };
@@ -1344,7 +1349,7 @@ class Engine implements DomHost, BrowserHost, RenderHost {
 
   /** 外から (モジュール・画像が届いた) の描き直し。区切りを使い切っていれば次のタスクで */
   private drawSoon(): void {
-    if (this.running) return;
+    if (this.running && !this.suspended) return;
     if (this.budget.spent()) {
       if (this.drawDeferred) return;
       this.drawDeferred = true;

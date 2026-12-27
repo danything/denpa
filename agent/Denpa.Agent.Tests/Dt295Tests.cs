@@ -40,7 +40,7 @@ public class Dt295Tests
             Usb(dir, "1-3", "054c", "04b2");
             Usb(dir, "1-2:1.0", "06b8", "103b");
             Usb(dir, "2-1.4", "06b8", "103b");
-            Assert.AreSequenceEqual(new[] { "1-2", "2-1.4" }, Dt295.Ports(new SysfsUsbHost(dir.FullName), null), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "1-2", "2-1.4" }, Dt295.Ports(new SysfsUsbHost(dir.FullName), null));
         }
         finally
         {

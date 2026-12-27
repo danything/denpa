@@ -164,6 +164,15 @@ describe("Fmp4Video (追っかけで抱えきれないとき)", () => {
   });
 });
 
+describe("Fmp4Video (読めない init)", () => {
+  test("読めるトラックが 1 つも無ければ、黒いまま待たせずに打ち切る", () => {
+    const { video, seen } = watcher(false);
+    // 中身の無い moov
+    video.feed(Uint8Array.of(0, 0, 0, 8, 0x6d, 0x6f, 0x6f, 0x76));
+    expect(seen.failed).toEqual(["再生できない形式です"]);
+  });
+});
+
 /*
  * **末尾まで読んだら、渡しきってから 1 回だけ flush する** (`finish`)。B フレームを並べ替えるデコーダは
  * 最後の数枚を次のコマが来るまで持っているので、呼ばないと録画の最後の数コマが描かれない

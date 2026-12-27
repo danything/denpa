@@ -321,6 +321,28 @@ describe("インデックスに書く・消す", () => {
     expect(retries).toEqual([6, 12, 24, 48, null]);
   });
 
+  test("諦めたあとに読むファイルが変わったら、回数を数え直す", () => {
+    const r = addRecording(8, {
+      library_path: join(config.encodedDir, "m.mkv"),
+      ts_path: join(config.rawDir, "m.m2ts"),
+    });
+    for (let i = 0; i < 5; i++)
+      writeCaptionIndex(snapshotOf(r), { state: "failed", error: "時間切れ" });
+    // エンコード済みが保存先から消えて、元の TS だけになった
+    orm()
+      .update(recordings)
+      .set({ library_path: null })
+      .where(eq(recordings.id, 8))
+      .run();
+    writeCaptionIndex(snapshotOf({ ...r, library_path: null }), {
+      state: "failed",
+      error: "時間切れ",
+    });
+    const row = orm().select().from(captionIndex).get()!;
+    expect(row.attempts).toBe(1);
+    expect(row.retry_at).not.toBeNull();
+  });
+
   test("録画の行が無くなったものを片付ける", () => {
     const r = addRecording(6, { ts_path: join(config.rawDir, "d.m2ts") });
     writeCaptionIndex(snapshotOf(r), {

@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { concatBytes } from "@danything/arib/bytes";
-import { packetize, patSection, programMap } from "@danything/arib/synth";
+import {
+  eitSection,
+  packetize,
+  patSection,
+  programMap,
+} from "@danything/arib/synth";
 import {
   compressedIp,
   m2SectionMessage,
@@ -819,6 +824,100 @@ describe("揃う前に閉じたストリーム (endedEarly)", () => {
       await collectOnce();
       // 最初の 1 回と、途中で切れた回の読み直し (`CUT_LIMIT` の 3 回)
       expect(tuned).toBe(4);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  /*
+   * 途中で切れた回も、読めたところまでは番組を書いている。そのあと選局できずに終わると、
+   * 書いた番組に予約を合わせる処理 (`epg.settle`) まで飛ばしていた
+   */
+  test("途中で切れたあと選局できずに終わっても、書いた番組に予約を合わせる", async () => {
+    const { fakeAgentUrl, serveFakeAgent } = await import("./fake-agent");
+    const { orm } = await import("./db");
+    const { programs } = await import("./schema");
+    const HOUR = 3600_000;
+    const SERVICE = 0x0450;
+    const service = serviceKey(NETWORK, SERVICE, "GR");
+    const offered = [channel("T41", [SERVICE])];
+    const tuner = {
+      index: 0,
+      name: "PX-MLT5PE",
+      types: ["GR"],
+      disabled: false,
+      rank: 0,
+      device: "it930x:1-1:0",
+      pin: "it930x:1-1:0",
+      lnb: null,
+      channel: null,
+      users: [],
+      error: null,
+      signal: null,
+    };
+    // 保存の期限を過ぎた番組。`settle` が走れば消える
+    const OLD = 987_654_321;
+    const now = Date.now();
+    orm()
+      .insert(programs)
+      .values({
+        id: OLD,
+        service_id: service,
+        network_id: NETWORK,
+        event_id: 1,
+        start_at: now - config.programRetention - 2 * HOUR,
+        end_at: now - config.programRetention - HOUR,
+        updated_at: now,
+      })
+      .run();
+    // 2 つあるセクションの 1 つ目だけ (揃わない)。0x51 は 5 日目からの表で、いつ走らせても過ぎた時間帯にならない
+    const eit = concatBytes([
+      packetize(
+        0x0012,
+        eitSection({
+          tableId: 0x51,
+          serviceId: SERVICE,
+          transportStreamId: NETWORK,
+          originalNetworkId: NETWORK,
+          sectionNumber: 0,
+          lastSectionNumber: 1,
+          events: [
+            {
+              eventId: 2,
+              startAt: now + HOUR,
+              duration: HOUR,
+              name: "次の番組",
+            },
+          ],
+        }),
+      ),
+    ]);
+    let tuned = 0;
+    const server = serveFakeAgent((request) => {
+      const url = new URL(request.url);
+      if (url.pathname === "/denpa/channels") return Response.json(offered);
+      if (url.pathname === "/denpa/tuners")
+        return Response.json({ tuners: [tuner], detected: false });
+      if (url.pathname === "/denpa/stream") {
+        // 1 回目は途中で閉じ、2 回目からは選局できない
+        if (tuned++ > 0) return new Response("no lock", { status: 500 });
+        return new Response(eit, {
+          headers: { "Content-Type": "video/MP2T" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    try {
+      config.agentUrl = fakeAgentUrl(server.port ?? 0);
+      expect(await collectOnce()).toBe(0);
+      expect(
+        orm()
+          .select({ name: programs.name })
+          .from(programs)
+          .where(inArray(programs.service_id, [service]))
+          .all()
+          .map((row) => row.name),
+      ).toEqual(["次の番組"]);
     } finally {
       server.stop(true);
     }

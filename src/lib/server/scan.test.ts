@@ -33,6 +33,7 @@ import {
   channelEntry,
   channelsFor,
   dedupeCatv,
+  notLocked,
   readServices,
   readTlvServices,
   scanTargets,
@@ -136,6 +137,19 @@ describe("選局するチャンネル", () => {
     expect(tsmfJobs("QC30", 1)).toEqual([]);
     expect(tsmfJobs("C30", 3)).toEqual([]);
     expect(tsmfJobs("QC30:1", 3)).toEqual([]);
+  });
+
+  test("TSMF の 2 つ目からの TS は、回していなければ搬送波がロックしなかったかで決める", () => {
+    const seen = new Set(["QC30", "QC31", "QC31:1"]);
+    const unlocked = new Set(["QC30", "QC31:1"]);
+    expect(notLocked("QC30", unlocked, seen)).toBe(true);
+    // 搬送波がロックしなかったので、列に入らなかった
+    expect(notLocked("QC30:1", unlocked, seen)).toBe(true);
+    // 搬送波はロックし、回した
+    expect(notLocked("QC31", unlocked, seen)).toBe(false);
+    expect(notLocked("QC31:1", unlocked, seen)).toBe(true);
+    // 搬送波はロックしたが、もう束ねていない
+    expect(notLocked("QC31:2", unlocked, seen)).toBe(false);
   });
 
   test("同じ TS が 2 つの CATV のチャンネルで見つかったら、先のほうだけを残す", () => {

@@ -345,6 +345,31 @@ test.describe("観る画面でファイルの直再生が途中で切れる", ()
     expect(Number(asked[0]!.searchParams.get("from"))).toBeGreaterThan(2);
   });
 
+  test("止めている間に切れても、読み直したら「繋ぎ直しています」を引っ込め、止めたままにする", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { id } = await recordOne(page, request);
+    await openFile(page, id);
+    const video = page.getByTestId("watch-video");
+    await video.evaluate((v) => (v as HTMLVideoElement).pause());
+    await cut(page);
+    await expect(page.getByTestId("watch-status-note")).toHaveText(
+      "繋ぎ直しています",
+    );
+    await expect(page.getByTestId("watch-status")).toHaveCount(0, {
+      timeout: 15_000,
+    });
+    // 読み直しても再生は始めず、止めた位置に戻る
+    expect(
+      await video.evaluate((v) => {
+        const { paused, currentTime } = v as HTMLVideoElement;
+        return { paused, back: currentTime > 2 };
+      }),
+    ).toEqual({ paused: true, back: true });
+  });
+
   test("読み直すのを待つ間にコーデックを選ぶと、選んだものを読み直さずに観続ける", async ({
     page,
     request,

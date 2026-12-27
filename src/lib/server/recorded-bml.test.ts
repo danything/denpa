@@ -214,6 +214,17 @@ describe("saveRecordedBml / loadRecordedBml", () => {
     expect(withProgramInfo([], recording(T))).toEqual([]);
   });
 
+  test("途中で切れた最後の行は飛ばし、その前までの変化を読む", async () => {
+    const ts = join(dir, "torn.ts");
+    const sidecar = join(dir, "torn.bml.jsonl");
+    writeFileSync(ts, recorded());
+    await saveRecordedBml(ts, sidecar, recording(T), 0);
+    const whole = loadRecordedBml(sidecar);
+    const text = readFileSync(sidecar, "utf8");
+    writeFileSync(sidecar, text.slice(0, -5));
+    expect(loadRecordedBml(sidecar)).toEqual(whole.slice(0, -1));
+  });
+
   test("データ放送を持たない TS では書かない・読めば空", async () => {
     const ts = join(dir, "plain.ts");
     const sidecar = join(dir, "plain.bml.jsonl");
