@@ -361,7 +361,7 @@ public partial class It930xConcurrencyTests
         {
             "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00",
             "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA1D=01", "W DA1D=00",
-        }, after, SequenceOrder.InAnyOrder);
+        }, after);
         Assert.IsGreaterThan(usb.Log.LastIndexOf("W DA1D=00"), usb.Log.IndexOf("TS 閉じる"));
     }
 
@@ -424,14 +424,14 @@ public partial class It930xConcurrencyTests
             var cancelled = log.IndexOf("TS 閉じる");
             var submitted = log.IndexOf($"TS {It930xBridge.TsRequestSize} {It930xBridge.TsDepth}");
             // 転送要求を取り消す前に、入力を全部閉じて EP 0x84 をリセットした (DRV_ResetRxPort の閉じる側。機材を閉じるときと同じ順)
-            Assert.AreSequenceEqual(new[] { "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA1D=01", "W DA1D=00" }, log.Take(cancelled).Where(It930xDeviceTests.TsRouteWrite), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA1D=01", "W DA1D=00" }, log.Take(cancelled).Where(It930xDeviceTests.TsRouteWrite));
             // IT930x の仕様書 6.4: 0xDA1D の bit0 ← 1、EP 0x84 を読む、bit0 ← 0 → EP 0x84 のリセット → 転送要求を出す
             Assert.AreSequenceEqual(new[]
             {
                 "TS 閉じる", "R DA1D 1", "W DA1D=01", "TS R 512", "TS R 0", "R DA1D 1", "W DA1D=00", "CLEAR_HALT 84", $"TS {It930xBridge.TsRequestSize} {It930xBridge.TsDepth}",
-            }, log.Skip(cancelled).Take(submitted - cancelled + 1), SequenceOrder.InAnyOrder);
+            }, log.Skip(cancelled).Take(submitted - cancelled + 1));
             // 転送要求を出したあとで、使う入力を開け直した
-            Assert.AreSequenceEqual(new[] { "W DA4C=01", "W DA4D=01", "W DA4E=01", "W DA4F=01", "W DA50=01", "W DA5A=1F" }, log.Skip(submitted + 1).Where(It930xDeviceTests.TsRouteWrite), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "W DA4C=01", "W DA4D=01", "W DA4E=01", "W DA4F=01", "W DA50=01", "W DA5A=1F" }, log.Skip(submitted + 1).Where(It930xDeviceTests.TsRouteWrite));
             Assert.IsTrue(Flowing(tuner));
         }
         finally
@@ -464,7 +464,7 @@ public partial class It930xConcurrencyTests
             List<string> log;
             lock (usb.Log) log = [.. usb.Log.Skip(from)];
             Assert.DoesNotContain($"TS {It930xBridge.TsRequestSize} {It930xBridge.TsDepth}", log);
-            Assert.AreSequenceEqual(InputsClosed.Concat(InputsClosed).ToArray(), log.Where(It930xDeviceTests.TsRouteWrite), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(InputsClosed.Concat(InputsClosed).ToArray(), log.Where(It930xDeviceTests.TsRouteWrite));
         }
         finally
         {
@@ -508,7 +508,7 @@ public partial class It930xConcurrencyTests
             lock (usb.Log) log = [.. usb.Log.Skip(from)];
             // やり直しの始めに入力を閉じ、止まらなかったあとも閉じ直した。転送要求は出し直さず、入力も開け直さない。次のやり直しもしない
             Assert.DoesNotContain($"TS {It930xBridge.TsRequestSize} {It930xBridge.TsDepth}", log);
-            Assert.AreSequenceEqual(InputsClosed.Concat(InputsClosed).ToArray(), log.Where(It930xDeviceTests.TsRouteWrite), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(InputsClosed.Concat(InputsClosed).ToArray(), log.Where(It930xDeviceTests.TsRouteWrite));
             Assert.IsFalse(device.RestartStream("テスト"));
         }
         finally
@@ -573,8 +573,8 @@ public partial class It930xConcurrencyTests
         var before = clock.Sleeps.Count;
         It930xDevice.CloseIfIdle("11-5", TimeSpan.Zero);
         // GPIOH2 ← 0、GPIOH7 ← 1 のあと 100 ms (IT930x の仕様書 7.2・10、CXD2856 の仕様書 10.3)。その前の 10 ms は、入力を全部閉じてから EP 0x84 をリセットするまでの待ち (DRV_ResetRxPort)
-        Assert.AreSequenceEqual(new[] { "W D8B7=00", "W D8C3=01" }, usb.Log.TakeLast(2), SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new[] { It930xBridge.InputsOffSettleMs, It930xDevice.PowerOffSettleMs }, clock.Sleeps.Skip(before), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "W D8B7=00", "W D8C3=01" }, usb.Log.TakeLast(2));
+        Assert.AreSequenceEqual(new[] { It930xBridge.InputsOffSettleMs, It930xDevice.PowerOffSettleMs }, clock.Sleeps.Skip(before));
         Assert.AreEqual(100, It930xDevice.PowerOffSettleMs);
     }
 
@@ -714,7 +714,7 @@ public partial class It930xConcurrencyTests
             Assert.AreEqual((byte)0x10, frontend.PowerProbe);
             // 中継を開けてすぐ、CXD2856 の仕様書 4.2 の手順 1 より前に読む (CXD2856 の仕様書 10.3)
             var open = bus3.Log.IndexOf("65 X 08=01");
-            Assert.AreSequenceEqual(new[] { "65 X 08=01", "65 U 62?", "65 U 01=00" }, bus3.Log.Skip(open).Take(3), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "65 X 08=01", "65 U 62?", "65 U 01=00" }, bus3.Log.Skip(open).Take(3));
         }
         finally
         {

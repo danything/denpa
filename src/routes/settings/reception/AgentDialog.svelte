@@ -40,6 +40,8 @@
   let video = $state<HTMLVideoElement | null>(null);
   let stream: MediaStream | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  /** カメラの許可を待っている間。続けて押しても 2 つ開かない (先に開いたほうを止められなくなる) */
+  let asking = false;
 
   /** 開くたびに欄を空にする。追うのは `target` と `dialog` だけ */
   $effect(() => {
@@ -81,6 +83,8 @@
    * カメラを使わせてもらえなければ理由を出し、貼る形に戻す
    */
   async function startScan() {
+    if (asking) return;
+    asking = true;
     message = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -90,6 +94,8 @@
       message =
         "カメラを使えません。スマートフォンのカメラで QR を読み、出た URL を貼ってください";
       return;
+    } finally {
+      asking = false;
     }
     // カメラの許可を待つ間にダイアログを閉じていたら、届いたカメラをすぐ止める (閉じたときの `stopScan` はもう済んでいる)
     if (dialog?.open !== true) {

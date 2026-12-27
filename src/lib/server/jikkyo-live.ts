@@ -247,7 +247,11 @@ class Channel {
     }
     if (name === "state") {
       const state = body as { nx?: unknown; epoch?: unknown };
-      if (typeof state.epoch === "string") this.hubEpoch = state.epoch;
+      if (typeof state.epoch === "string" && state.epoch !== this.hubEpoch) {
+        // hub が再起動して番号が振り直された。前の番号を新しい印と一緒に渡すと、それまでのコメントが返らない
+        this.hubAfter = null;
+        this.hubEpoch = state.epoch;
+      }
       const nx = state.nx === "down" ? "down" : "up";
       if (nx !== this.nx) {
         this.nx = nx;

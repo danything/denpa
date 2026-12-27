@@ -52,7 +52,7 @@ public class CardChoiceTests
         var shown = Card.WithDisabled(survey, off, () => [Never("Gemplus (usb 3-11)"), Never("PIXELA PIX-DT295 3-5 Card Reader", "dt295:3-5")]);
 
         // 挿さっていないもの (抜いたリーダー) は足さない
-        Assert.AreSequenceEqual(new[] { "Gemplus (usb 3-11)", "PIXELA PIX-DT295 3-5 Card Reader" }, shown.Readers.Select(r => r.Name).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "Gemplus (usb 3-11)", "PIXELA PIX-DT295 3-5 Card Reader" }, shown.Readers.Select(r => r.Name).ToArray());
         Assert.AreEqual("Gemplus (usb 3-11)", shown.Readers[0].Name);
         Assert.IsTrue(shown.Readers[1].Disabled);
         Assert.IsFalse(shown.Readers[1].Card);

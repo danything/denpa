@@ -70,7 +70,7 @@ public class Dt295NativeProgramsTests
         asm.LdubAc(R11, R0);
         asm.CmpI(1, R0);
         var words = asm.Words().SelectMany(word => new[] { (byte)(word >> 8), (byte)word }).ToArray();
-        Assert.AreSequenceEqual(Dt295NativePrograms.OriginalHook[..6], words, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(Dt295NativePrograms.OriginalHook[..6], words);
         // BNE +0x2B 語の飛び先は 0xEA75A、手前の落ちる先は 0xEA704 (仕様書 3.2)
         var branch = Dt295NativePrograms.Hook + 6;
         Assert.AreEqual(Dt295NativePrograms.ContinueWrite, branch + 2 + 0x2B * 2);
@@ -123,7 +123,7 @@ public class Dt295NativeProgramsTests
         Assert.AreEqual(1u, reply.Aligned);
         Assert.AreEqual(0u, reply.Alignment);
         var expected = Expected(40);
-        Assert.AreSequenceEqual(expected[..(14 * 512)], Output(fake), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(expected[..(14 * 512)], Output(fake));
         // 14 × 512 = 7168 バイト = 38 記録 + 24 バイト。読み出し位置は 192 の倍数で進む
         Assert.AreEqual(38u * 192, reply.ReadPosition);
         Assert.AreEqual(24u, reply.PacketPosition);
@@ -206,7 +206,7 @@ public class Dt295NativeProgramsTests
         Assert.AreEqual(1u, reply.Aligned);
         Assert.IsGreaterThanOrEqualTo(12u, reply.Sent);
         var expected = Expected(40);
-        Assert.AreSequenceEqual(expected[..((int)reply.Sent * 512)], Output(fake), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(expected[..((int)reply.Sent * 512)], Output(fake));
     }
 
     [TestMethod]
@@ -224,7 +224,7 @@ public class Dt295NativeProgramsTests
         var reply = Kick(fake, 512);
         Assert.IsGreaterThanOrEqualTo(9u, reply.Sent);
         var expected = Expected(30);
-        Assert.AreSequenceEqual(expected[..((int)reply.Sent * 512)], Output(fake), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(expected[..((int)reply.Sent * 512)], Output(fake));
         // 読み出し位置は長さで折り返している
         Assert.IsLessThan(Length, reply.ReadPosition);
     }
@@ -242,7 +242,7 @@ public class Dt295NativeProgramsTests
         Assert.AreEqual(32u, first.PacketPosition);
         var second = Kick(fake, 512);
         Assert.AreEqual(11u, second.Sent);
-        Assert.AreSequenceEqual(Expected(40)[..(14 * 512)], Output(fake), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(Expected(40)[..(14 * 512)], Output(fake));
     }
 
     [TestMethod]

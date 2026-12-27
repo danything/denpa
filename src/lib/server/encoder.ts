@@ -2413,38 +2413,28 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   ) => {
     const release = await slots.acquire(jobId, signal);
     if (release === null) return null;
-    if (canceled.has(jobId)) {
-      release();
-      return null;
-    }
-    // 2 本目からは、選んだ GPU が上限より下になるまで待つ (枠は持ったまま。CPU の本数は増えていない)
     let placed = decided;
-    if (placed === null) {
-      const found = await waitWay(codec, uhd, signal);
-      if (found === null) {
-        release();
-        return null;
-      }
-      if (canceled.has(jobId)) {
-        found.held.release();
-        release();
-        return null;
-      }
-      placed = found;
-    }
-    /*
-     * **段階をエンコードに戻す。** 枠を待っている間に 1 本目が「CM の境目を決めています」(cm) に
-     * 進んでいると、エンコードしている間ずっと「CM 検出中」と出る
-     */
-    if (encoding === 0)
-      setPhase(jobId, "encode", `${codec} でエンコードしています`);
-    encoding++;
+    // 途中で例外になっても (方式を選ぶときの設定や DB の読み書き)、枠と数えたデバイスを必ず返す
     try {
-      return await encodeWays(codec, workingOf(codec), extra, placed);
+      if (canceled.has(jobId)) return null;
+      // 2 本目からは、選んだ GPU が上限より下になるまで待つ (枠は持ったまま。CPU の本数は増えていない)
+      placed ??= await waitWay(codec, uhd, signal);
+      if (placed === null || canceled.has(jobId)) return null;
+      /*
+       * **段階をエンコードに戻す。** 枠を待っている間に 1 本目が「CM の境目を決めています」(cm) に
+       * 進んでいると、エンコードしている間ずっと「CM 検出中」と出る
+       */
+      if (encoding === 0)
+        setPhase(jobId, "encode", `${codec} でエンコードしています`);
+      encoding++;
+      try {
+        return await encodeWays(codec, workingOf(codec), extra, placed);
+      } finally {
+        encoding--;
+      }
     } finally {
-      encoding--;
       // このコーデックの ffmpeg が終わったら、数えたデバイスを返す (`pump` と、デバイスの空きを待つほかのコーデックに伝わる)
-      placed.held.release();
+      placed?.held.release();
       release();
     }
   };

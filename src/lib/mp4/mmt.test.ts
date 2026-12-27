@@ -299,6 +299,34 @@ describe("MmtFmp4 (ffmpeg の HEVC と AAC)", () => {
       true,
     );
   });
+
+  test("途中のコマが捨てられても、後ろのコマの時刻は変わらない", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    const units: (VideoUnit | AudioUnit)[] = [];
+    let assets: MediaAsset[] = [];
+    for (const event of [...reader.feed(tlv()), ...reader.end()]) {
+      if (event.kind === "assets") assets = event.assets;
+      else if (event.kind !== "caption") units.push(event);
+    }
+    const times = (list: typeof units) => {
+      const muxer = new MmtFmp4(assets);
+      const out = [...list.flatMap((u) => muxer.push(u)), ...muxer.flush()];
+      const tracks = readInit(out[0]!.data);
+      return out
+        .slice(1)
+        .flatMap((s) => readFragment(s.data, tracks))
+        .map((s) => `${s.track}:${s.dts}`);
+    };
+    const all = times(units);
+    // 先頭の MPU の 3 コマ目と、3 つ目の音声が欠けた
+    const lost = [
+      units.filter((u) => u.kind === "video")[2]!,
+      units.filter((u) => u.kind === "audio")[2]!,
+    ];
+    const rest = times(units.filter((u) => !lost.includes(u)));
+    expect(rest).toHaveLength(all.length - lost.length);
+    expect(rest.filter((t) => !all.includes(t))).toEqual([]);
+  });
 });
 
 /** 本物の ffprobe で、組んだ fMP4 を読めるか。入っていない所 (CI の単体) では飛ばす */

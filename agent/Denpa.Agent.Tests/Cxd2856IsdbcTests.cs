@@ -86,7 +86,7 @@ public class Cxd2856IsdbcTests
         var (frontend, bus, clock) = Make();
         var tuning = ChannelTable.Parse("QC51")!;
         Assert.IsTrue(frontend.TuneIsdbc(ChannelTable.Khz(tuning.Frequency)));
-        Assert.AreSequenceEqual(FirstTuneLog, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(FirstTuneLog, bus.Log);
         // 仕様書 4.6 の手順 8 のあと 50 ms。ISDB-C はロックのあとに待ち足さない (仕様書 8.6)
         Assert.AreSequenceEqual(new[] { 50 }, clock.Sleeps, SequenceOrder.InAnyOrder);
         Assert.AreEqual(0, frontend.LockMs);
@@ -113,7 +113,7 @@ public class Cxd2856IsdbcTests
         Assert.IsTrue(frontend.TuneIsdbc(C51));
         // 仕様書 8.4: T 00 ← 00、C3 ← 01 だけ (帯域も IF も TSMF の設定も書き直さない) → チューナー (地上波側のままなので止めない。仕様書 10.2)
         string[] expected = ["T 00=00", "T C3=01", "X 08=01", .. IsdbcTunerLog, "X 08=00", .. FinishAndLockLog];
-        Assert.AreSequenceEqual(expected, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(expected, bus.Log);
     }
 
     [TestMethod]
@@ -280,11 +280,11 @@ public class Cxd2856IsdbcTests
             "T 00=11", "T A3=00", "T 00=48", "T 2C=01", "T 00=40", "T 14=1F", "T 1E=00",
             // 2.4 の共通の後始末
             "X 00=00", "X 18=01", "T 00=00", "T 49=33", "T 4B=21", "T FE=01", "T 2C=00", "T A9=00", "X 17=01",
-        }, bus.Log, SequenceOrder.InAnyOrder);
+        }, bus.Log);
         // スリープからの選局は起動からやり直す
         bus.Log.Clear();
         frontend.TuneIsdbc(C51);
-        Assert.AreSequenceEqual(FirstTuneLog, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(FirstTuneLog, bus.Log);
     }
 
     [TestMethod]
@@ -300,7 +300,7 @@ public class Cxd2856IsdbcTests
         var sleptAt = log.IndexOf("X 17=01");
         Assert.IsGreaterThan(0, sleep);
         Assert.IsGreaterThan(sleep, sleptAt);
-        Assert.AreSequenceEqual(FirstTuneLog, log.Skip(sleptAt + 1), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(FirstTuneLog, log.Skip(sleptAt + 1));
     }
 
     [TestMethod]
@@ -315,7 +315,7 @@ public class Cxd2856IsdbcTests
         Assert.IsGreaterThan(log.IndexOf("X 28=13"), log.IndexOf("X 17=09"));
         Assert.IsGreaterThan(log.IndexOf("X 28=13"), log.IndexOf("T 00=49"));
         // 衛星側の停止 (仕様書 4.7) → ISDB-C の周波数 (仕様書 4.6・10.2)
-        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0" }.Concat(IsdbcTunerLog), Relayed(log), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0" }.Concat(IsdbcTunerLog), Relayed(log));
     }
 
     [TestMethod]
@@ -331,7 +331,7 @@ public class Cxd2856IsdbcTests
         var sleptAt = log.IndexOf("X 17=01");
         Assert.IsGreaterThanOrEqualTo(0, sleep);
         Assert.IsGreaterThan(sleep, sleptAt);
-        Assert.AreSequenceEqual(FirstTuneLog, log.Skip(sleptAt + 1), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(FirstTuneLog, log.Skip(sleptAt + 1));
     }
 
     [TestMethod]
@@ -343,7 +343,7 @@ public class Cxd2856IsdbcTests
         Assert.IsTrue(frontend.TuneJ83b(H40));
         var log = bus.Log;
         // ISDB-C のスリープ (仕様書 8.5。バンク 48 の 2C を戻すのは ISDB-C だけ) → 2.4 → J.83B の起動 (仕様書 10.1)
-        Assert.AreSequenceEqual(new[] { "T 00=00", "T C3=01" }, log.Take(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=00", "T C3=01" }, log.Take(2));
         var sleep = log.IndexOf("T 00=48");
         var sleptAt = log.IndexOf("X 17=01");
         var start = log.IndexOf("X 17=08");
@@ -353,7 +353,7 @@ public class Cxd2856IsdbcTests
         // J.83B の起動は TSMF の設定 (バンク 49) を書かない
         Assert.DoesNotContain("T 00=49", log);
         // チューナーは地上波側のまま、J.83B の周波数を全部書き直す (仕様書 10.2)
-        Assert.AreSequenceEqual(J83bTunerLog, Relayed(log), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(J83bTunerLog, Relayed(log));
     }
 
     [TestMethod]
@@ -365,14 +365,14 @@ public class Cxd2856IsdbcTests
         Assert.IsTrue(frontend.TuneIsdbs(Bs15, new CxdStream(16625)));
         var log = bus.Log;
         // TS を選ぶ (仕様書 6.3) → ISDB-C のスリープ (仕様書 8.5 と 2.4) → ISDB-S の起動 (仕様書 10.1)
-        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=40F100" }, log.Take(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=40F100" }, log.Take(2));
         var sleep = log.IndexOf("T 00=48");
         var common = log.IndexOf("T 49=33");
         Assert.IsGreaterThan(1, sleep);
         Assert.IsGreaterThan(sleep, common);
         Assert.IsGreaterThan(common, log.IndexOf("X 17=0C"));
         // チューナーは地上波側を止めてから衛星の周波数 (仕様書 4.7・10.2)
-        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=00", "U 5E=150000", "U 88=00", "U 87=C0" }, Relayed(log).Take(6), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 74=02", "U 67?", "U 67=00", "U 5E=150000", "U 88=00", "U 87=C0" }, Relayed(log).Take(6));
 
         var (other, otherBus, _) = Make();
         other.TuneIsdbc(C51);
@@ -454,7 +454,7 @@ public class Cxd2856IsdbcTests
             "T 5C?", "T 60?", "T 62?", "T EA?", "T 49?",
             // 仕様書 9.7 の地上波・J.83B・ISDB-C (チューナーから読む)
             "X 08=01", "U 87=C441", "U 59=0501", "U 5B?", "U 59=0301", "U 5B?", "U 59=04", "U 88=00", "U 87=C0", "U 69?", "X 08=00",
-        }, bus.Log, SequenceOrder.InAnyOrder);
+        }, bus.Log);
         Assert.IsTrue(signal.Locked);
         Assert.AreEqual(-9.5 * Math.Log(1032) + 95.941, signal.Cn);
         // ISDB-C の補正は J.83B と同じ -1.5 dB (仕様書 9.7)
@@ -473,7 +473,7 @@ public class Cxd2856IsdbcTests
         demod.CableStatus = _ => 0x00;
         bus.Log.Clear();
         signal = frontend.Signal()!;
-        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=40", "T 88?", "T 10?", "T 01=00", "T 5C?", "T 60?", "T 62?", "T EA?", "T 49?" }, bus.Log.Take(10), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=40", "T 88?", "T 10?", "T 01=00", "T 5C?", "T 60?", "T 62?", "T EA?", "T 49?" }, bus.Log.Take(10));
         Assert.IsFalse(signal.Locked);
         Assert.IsNull(signal.Cn);
         Assert.IsNull(frontend.CableModulation);

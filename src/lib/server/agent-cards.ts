@@ -83,8 +83,12 @@ const kept = new Map<number, { card: AgentCard; at: number }>();
 /** 振り分けで読んだカードを使い回す長さ (ms) */
 const CARD_KEEP = 60_000;
 
+/** 控えを捨てた回数。訊いている間に捨てられたら、その答えは捨てる前のものかもしれないので控えない (`routeCards`) */
+let forgets = 0;
+
 /** カードの控えを捨てる。`agent` を渡さなければ全部 */
 export function forgetAgentCard(agent?: number): void {
+  forgets++;
   if (agent === undefined) kept.clear();
   else kept.delete(agent);
 }
@@ -105,10 +109,12 @@ async function routeCards(
       if (entry !== undefined && now - entry.at < CARD_KEEP) return entry.card;
       const agent = all.get(id);
       if (agent === undefined) return null;
+      const asked = forgets;
       const status = await cardStatus(agent, wait);
       const card = cardOf(id, status);
       // 繋がらなかった・読めなかった答えは控えない (次の選局で訊き直す)
-      if (status.ok) kept.set(id, { card, at: Date.now() });
+      if (status.ok && asked === forgets)
+        kept.set(id, { card, at: Date.now() });
       return card;
     }),
   );

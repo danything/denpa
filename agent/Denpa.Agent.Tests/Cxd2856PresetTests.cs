@@ -280,7 +280,7 @@ public class Cxd2856PresetTests
         Assert.AreEqual("X 08=00", bus.Log[step8 + 1]);
         Assert.IsGreaterThan(step8, finish);
         Assert.IsGreaterThan(finish, tail);
-        Assert.AreSequenceEqual(new[] { "X 08=01", "U 88=00", "U 87=C0", "X 08=00" }, bus.Log.Skip(tail - 1).Take(4), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "X 08=01", "U 88=00", "U 87=C0", "X 08=00" }, bus.Log.Skip(tail - 1).Take(4));
         // 選局の書き込みの中に 50 ms の待ちは無い。読み出しは 0・10・20・30・40 ms の 5 回、50 ms で手順 9〜10、続けて読む
         Assert.AreEqual(5, bus.Log.Take(tail).Count(line => line == "T 10?"));
         Assert.AreEqual("T 00=60", bus.Log[tail + 3]);
@@ -300,8 +300,8 @@ public class Cxd2856PresetTests
         clock.Sleeps.Clear();
         Assert.IsTrue(frontend.TuneIsdbt(557143));
         Assert.AreEqual(20, frontend.LockMs);
-        Assert.AreSequenceEqual(new[] { 10, 10, 30, 300 }, clock.Sleeps, SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new[] { "X 08=01", "U 88=00", "U 87=C0", "X 08=00" }, bus.Log.TakeLast(4), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 10, 10, 30, 300 }, clock.Sleeps);
+        Assert.AreSequenceEqual(new[] { "X 08=01", "U 88=00", "U 87=C0", "X 08=00" }, bus.Log.TakeLast(4));
     }
 
     [TestMethod]
@@ -312,7 +312,7 @@ public class Cxd2856PresetTests
         bus.Log.Clear();
         var notes = frontend.IsdbtNotes();
         // 値を固めて読む (仕様書 2.3)
-        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=60", "T 40?", "T 01=00" }, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=60", "T 40?", "T 01=00" }, bus.Log);
         Assert.AreEqual("モード 3  ガードインターバル 1/8 (60 の 40 = 06)", notes[^1]);
         Assert.Contains("TMCC の 13 バイト (60 の 32〜3E) A0 A1 A2 A3 A4 A5 A6 A7 A8 A9 AA AB AC", notes);
     }

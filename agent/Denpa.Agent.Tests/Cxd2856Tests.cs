@@ -55,9 +55,9 @@ public class Cxd2856Tests
     {
         var (frontend, bus, clock) = Make();
         frontend.Init();
-        Assert.AreSequenceEqual(InitLog, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(InitLog, bus.Log);
         // 仕様書 2.2 のクロックのあと 4 ms、50 とリセットを解除したあと 1 ms ずつ、4.2 の 9B のあと 10 ms、VCO の電流のあと 1 ms
-        Assert.AreSequenceEqual(new[] { 4, 1, 1, 10, 1 }, clock.Sleeps, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 4, 1, 1, 10, 1 }, clock.Sleeps);
         Assert.AreEqual((byte)0x90, frontend.ChipId);
     }
 
@@ -114,9 +114,9 @@ public class Cxd2856Tests
         bus.Log.Clear();
         clock.Sleeps.Clear();
         Assert.IsTrue(frontend.TuneIsdbt(ChannelTable.Khz(ChannelTable.Parse("T27")!.Frequency)));
-        Assert.AreSequenceEqual(FirstTuneLog, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(FirstTuneLog, bus.Log);
         // すぐロックしたので、手順 8 から 50 ms たつまで待って手順 9〜10 を書き (仕様書 4.3)、確かめ始めてから 350 ms になるまで待つ (仕様書 5.6)
-        Assert.AreSequenceEqual(new[] { 50, 300 }, clock.Sleeps, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 50, 300 }, clock.Sleeps);
         Assert.AreEqual(0, frontend.LockMs);
     }
 
@@ -132,7 +132,7 @@ public class Cxd2856Tests
         {
             "T 00=00", "T C3=01", "T 00=10", "T 9F=17A0800000", "T A6=31A8299B279C289E29A429A229A8", "T B6=12EEEF", "T D7=04", "T D9=1F79",
             "T 00=12", "T 71=07", "T 00=15", "T BE=02",
-        }, bus.Log.Take(12), SequenceOrder.InAnyOrder);
+        }, bus.Log.Take(12));
         Assert.AreEqual("X 08=01", bus.Log[12]);
         // T13 の中心 473,143 kHz = 0x73837
         Assert.Contains("U 68=0088000B2200171B373807FF0199002487", bus.Log);
@@ -160,7 +160,7 @@ public class Cxd2856Tests
         clock.Sleeps.Clear();
         Assert.IsFalse(frontend.TuneIsdbt(557143));
         // 20 ms で失敗と分かり、手順 8 から 50 ms たつまで待って手順 9〜10 を書く
-        Assert.AreSequenceEqual(new[] { 10, 10, 30 }, clock.Sleeps, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 10, 10, 30 }, clock.Sleeps);
     }
 
     [TestMethod]
@@ -205,7 +205,7 @@ public class Cxd2856Tests
             "T 00=17", "T 38=0102", "T 00=1E", "T 73=00", "T 00=63", "T 81=01",
             // 2.4 の共通の後始末
             "X 00=00", "X 18=01", "T 00=00", "T 49=33", "T 4B=21", "T FE=01", "T 2C=00", "T A9=00", "X 17=01",
-        }, bus.Log, SequenceOrder.InAnyOrder);
+        }, bus.Log);
         // スリープからの選局は起動からやり直す
         bus.Log.Clear();
         frontend.TuneIsdbt(557143);
@@ -229,7 +229,7 @@ public class Cxd2856Tests
         {
             "T 01=01", "T 00=60", "T 10?", "T 28?", "T 01=00",
             "X 08=01", "U 87=C441", "U 59=0501", "U 5B?", "U 59=0301", "U 5B?", "U 59=04", "U 88=00", "U 87=C0", "U 69?", "X 08=00",
-        }, bus.Log, SequenceOrder.InAnyOrder);
+        }, bus.Log);
         Assert.IsTrue(signal.Locked);
         // r = 0x0C80 = 3200。10 × log10(3200 / 8) = 26.02 dB
         Assert.AreEqual(10 * Math.Log10(400), signal.Cn!.Value, 1e-9);
@@ -248,7 +248,7 @@ public class Cxd2856Tests
         Assert.IsFalse(signal.Locked);
         Assert.IsNull(signal.Cn);
         // 固めた値は読み終えたら戻す (仕様書 2.3)
-        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=60", "T 10?", "T 01=00" }, bus.Log.Take(4), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 01=01", "T 00=60", "T 10?", "T 01=00" }, bus.Log.Take(4));
     }
 
     [TestMethod]

@@ -245,6 +245,7 @@
               <input
                 type="checkbox"
                 role="switch"
+                name="enabled"
                 checked={rule.enabled}
                 aria-label="「{rule.name}」を有効にする"
                 onchange={(event) => event.currentTarget.form?.requestSubmit()}

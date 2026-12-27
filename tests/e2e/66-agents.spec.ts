@@ -93,6 +93,32 @@ test.describe("エージェントの登録", () => {
     await dialog.getByRole("button", { name: "閉じる" }).last().click();
   });
 
+  // 許可を待つ間に 2 回押すとカメラを 2 つ開き、先のカメラが点いたまま残っていた
+  test("「QR を読む」を続けて押しても、カメラは 1 つだけ開く", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const opened = { count: 0 };
+      Object.assign(window, { BarcodeDetector: class {}, opened });
+      Object.defineProperty(navigator, "mediaDevices", {
+        value: {
+          getUserMedia: () => {
+            opened.count++;
+            return new Promise(() => {});
+          },
+        },
+      });
+    });
+    await goto(page, `${spare.appUrl}/settings/reception#agents`);
+    await page.getByTestId("agent-add").click();
+    await page.getByTestId("agent-qr").dblclick();
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { opened: { count: number } }).opened.count,
+      ),
+    ).toBe(1);
+  });
+
   test("名前を変え、削除する", async ({ page }) => {
     await goto(page, `${spare.appUrl}/settings/reception#agents`);
     const row = page.getByTestId("agent-row").nth(1);

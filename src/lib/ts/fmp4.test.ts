@@ -384,6 +384,80 @@ describe("fMP4 の中身を読む", () => {
     expect(readFragment(Uint8Array.of(0, 0, 0, 1), tracks)).toEqual([]);
     expect(readInit(Uint8Array.of(1, 2, 3))).toEqual([]);
   });
+
+  // 短いボックスを読むと例外になり、canvas で描く worker ごと止まる
+  test("tkhd や mdhd が途中で切れたトラックは、例外を出さずに飛ばす", () => {
+    const read = (tkhd: Uint8Array, mdhd: Uint8Array) => {
+      const entry = visual("avc1", 1920, 1080, boxOf("avcC", AVCC));
+      const stsd = boxOf("stsd", be([0, 4], [1, 4]), entry);
+      const minf = boxOf("minf", boxOf("stbl", stsd));
+      const mdia = boxOf("mdia", boxOf("mdhd", mdhd), minf);
+      return readInit(boxOf("moov", boxOf("trak", boxOf("tkhd", tkhd), mdia)))
+        .length;
+    };
+    const tkhd = be([0, 4], [0, 8], [1, 4]);
+    const mdhd = be([0, 4], [0, 8], [90000, 4]);
+    expect(read(tkhd, mdhd)).toBe(1);
+    expect(read(tkhd.subarray(0, 12), mdhd)).toBe(0);
+    // バージョン 1 と書いてあるのに、バージョン 0 の長さしか無い
+    expect(read(tkhd, be([0x01000000, 4], [0, 8], [90000, 4]))).toBe(0);
+  });
+
+  describe("壊れた moof は、おかしな時刻や大量のコマにせず、そこで読むのをやめる", () => {
+    const track = {
+      ...readInit(init())[0]!,
+      defaults: { duration: 0, size: 0, flags: 0 },
+    };
+    const read = (tfdt: Uint8Array, ...trun: [number, number][]) =>
+      readFragment(
+        join(
+          boxOf(
+            "moof",
+            boxOf(
+              "traf",
+              boxOf("tfhd", be([0x020000, 4], [1, 4])),
+              boxOf("tfdt", tfdt),
+              boxOf("trun", be(...trun)),
+            ),
+          ),
+          boxOf("mdat", new Uint8Array(16)),
+        ),
+        [track],
+      );
+    const START = be([0, 4], [9000, 4]);
+
+    test("壊れていなければ読める", () => {
+      expect(
+        read(START, [0x201, 4], [1, 4], [80, 4], [4, 4]).map((s) => s.dts),
+      ).toEqual([9000]);
+    });
+
+    test("数だけが大きい trun (大きさも長さも書いていない)", () => {
+      expect(read(START, [0x001, 4], [100_000, 4], [80, 4])).toEqual([]);
+    });
+
+    test("data_offset の手前で切れた trun", () => {
+      expect(read(START, [0x001, 4], [1, 4])).toEqual([]);
+      expect(read(START, [0x005, 4], [1, 4], [80, 4])).toEqual([]);
+    });
+
+    test("data_offset の無い trun は、moof の先頭をコマの中身として読まない", () => {
+      expect(read(START, [0x200, 4], [1, 4], [4, 4])).toEqual([]);
+    });
+
+    test("バージョン 1 なのに短い tfdt と、2^53 を超える tfdt", () => {
+      const trun: [number, number][] = [
+        [0x201, 4],
+        [1, 4],
+        [80, 4],
+        [4, 4],
+      ];
+      expect(read(be([0x01000000, 4], [1, 4]), ...trun)).toEqual([]);
+      expect(
+        read(be([0x01000000, 4], [0x00400000, 4], [0, 4]), ...trun),
+      ).toEqual([]);
+    });
+  });
 });
 
 describe("ADTS のヘッダを組む", () => {

@@ -128,7 +128,7 @@ public class EmmTests
         emm.Section(Section(Payload(0x0000_9999_8888, 1), Payload(Mine, 2), Payload(Group, 3)));
         Tick(emm, clock, 5);
 
-        Assert.AreSequenceEqual(new byte[] { 2, 3 }, card.Sent.Select(p => p[10]).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 2, 3 }, card.Sent.Select(p => p[10]).ToArray());
     }
 
     /// <summary>関連情報バイト長が 0 の自分宛て (7 バイト) はカードが受け付けないので送らず、うしろのペイロードは送る</summary>

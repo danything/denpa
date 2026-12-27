@@ -202,6 +202,15 @@ function view(data: Uint8Array): DataView {
 
 const hex = (value: number) => value.toString(16).padStart(2, "0");
 
+/**
+ * tkhd の track_ID と mdhd の timescale。どちらも、作った時刻・変えた時刻 (バージョン 1 は 8 バイトずつ) の次にある。
+ * **ボックスが短くて読めなければ 0** (どちらも 0 は使わない値なので、そのトラックを飛ばす)
+ */
+function afterTimes(body: Uint8Array): number {
+  const at = body[0] === 1 ? 20 : 12;
+  return at + 4 > body.length ? 0 : view(body).getUint32(at);
+}
+
 /** trex に何も無いときの既定 */
 const NO_DEFAULTS = { duration: 0, size: 0, flags: 0 };
 
@@ -233,11 +242,11 @@ export function readInit(data: Uint8Array): Fmp4Track[] {
     const stsd = path(trak.body, "mdia", "minf", "stbl", "stsd");
     if (tkhd === null || mdhd === null || stsd === null || stsd.length < 8)
       continue;
-    const id = view(tkhd).getUint32(tkhd[0] === 1 ? 20 : 12);
-    const timescale = view(mdhd).getUint32(mdhd[0] === 1 ? 20 : 12);
+    const id = afterTimes(tkhd);
+    const timescale = afterTimes(mdhd);
     // stsd: version+flags(4) entry_count(4) のあとに sample entry が並ぶ
     const entry = boxes(stsd.subarray(8))[0];
-    if (entry === undefined || timescale === 0) continue;
+    if (entry === undefined || id === 0 || timescale === 0) continue;
     const track = readEntry(
       entry,
       id,
@@ -496,12 +505,13 @@ function readTraf(
 
   const tfdt = child(traf, "tfdt");
   let dts = 0;
-  if (tfdt !== null && tfdt.length >= 8) {
+  if (tfdt !== null) {
+    const long = tfdt[0] === 1;
+    if (tfdt.length < (long ? 12 : 8)) return false;
     const t = view(tfdt);
-    dts =
-      tfdt[0] === 1 && tfdt.length >= 12
-        ? Number(t.getBigUint64(4))
-        : t.getUint32(4);
+    dts = long ? Number(t.getBigUint64(4)) : t.getUint32(4);
+    // 2^53 を超える時刻は 1 刻みまで数えられない (壊れている)
+    if (!Number.isSafeInteger(dts)) return false;
   }
   for (const trun of boxes(traf).filter((b) => b.type === "trun")) {
     const body = trun.body;
@@ -509,12 +519,12 @@ function readTraf(
     const r = view(body);
     const tflags = r.getUint32(0) & 0xffffff;
     const count = r.getUint32(4);
+    // data_offset の無い trun (前の trun の続き) は、denpa の ffmpeg は出さない (いつも付ける) ので扱わない
+    if ((tflags & TRUN_DATA_OFFSET) === 0) return false;
     let p = 8;
-    let offset = 0;
-    if (tflags & TRUN_DATA_OFFSET) {
-      offset = r.getInt32(p);
-      p += 4;
-    }
+    if (body.length < p + (tflags & TRUN_FIRST_FLAGS ? 8 : 4)) return false;
+    const offset = r.getInt32(p);
+    p += 4;
     let first: number | null = null;
     if (tflags & TRUN_FIRST_FLAGS) {
       first = r.getUint32(p);
@@ -526,13 +536,14 @@ function readTraf(
         (bit) => tflags & bit,
       ).length * 4;
     if (p + each * count > body.length) return false;
+    // 大きさも長さも既定値なら `each` は 0 で、上では数が正しいか分からない。中身のバイト数より多いコマは無い
+    if (count > data.length) return false;
     /** 1 コマぶんの並びから次の 4 バイトを読む。バージョン 1 の合成時刻のずれは符号あり (B フレームで負になる) */
     const next = (signed = false): number => {
       const value = signed ? r.getInt32(p) : r.getUint32(p);
       p += 4;
       return value;
     };
-    // data_offset の無い trun (前の trun の続き) は、denpa の ffmpeg は出さない (いつも付ける) ので扱わない
     let position = origin + offset;
     for (let i = 0; i < count; i++) {
       const duration = tflags & TRUN_DURATION ? next() : duration0;

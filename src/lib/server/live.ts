@@ -5153,7 +5153,14 @@ function counted(
     counting = false;
     httpStreams--;
   };
-  const reader = open(end).getReader();
+  let reader: ReadableStreamDefaultReader<Uint8Array>;
+  try {
+    reader = open(end).getReader();
+  } catch (error) {
+    // 開けなかった。応答は返らないので、数えたままにしない
+    end();
+    throw error;
+  }
   reader.closed.then(end, end);
   return new ReadableStream<Uint8Array>(
     {
@@ -5681,7 +5688,9 @@ export function attend(connection: Connection): void {
      * 別に受ける。押すたびに再エンコードしていたら映像が途切れる
      */
     if (asked.type === "data") {
-      current?.wantData(viewer, asked.on);
+      // 何も観ていない間 (追っかけを断ったあと) は意思だけを覚える。次に入るセッションが見る (`Session.add`)
+      if (current === null) viewer.wantsData = asked.on;
+      else current.wantData(viewer, asked.on);
       return;
     }
     // 字幕の言語は再エンコードせずに替える (`Session.setLanguage`)

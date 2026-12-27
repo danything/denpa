@@ -859,9 +859,27 @@ test.describe("iPhone で全画面", () => {
     expect(layout.captions).toEqual(layout.video);
     expect(layout.bar.y + layout.bar.h).toBeLessThanOrEqual(390);
 
+    // Tab で何度移っても、枠の裏 (ナビ・右の列) へは行かない
+    const strayed = () =>
+      stage.evaluate(
+        (el) =>
+          document.activeElement !== document.body &&
+          !el.contains(document.activeElement),
+      );
+    for (let i = 0; i < 30; i++) {
+      await page.keyboard.press("Tab");
+      expect(await strayed(), `Tab ${i + 1} 回目`).toBe(false);
+    }
+    // 番組の中身は枠の裏にあり、出たら元どおり使える
+    const facts = page.getByTestId("watch-facts");
+    const inert = () => facts.evaluate((el) => el.closest("[inert]") !== null);
+    expect(await inert()).toBe(true);
+    await showControls();
+
     // 同じボタンで出る
     await full.tap();
     await restored();
+    expect(await inert()).toBe(false);
 
     // もう一度入って、Esc で出る
     await showControls();

@@ -117,3 +117,21 @@ export async function exitNative(doc: object): Promise<void> {
     // 出られなかったものは UA の Esc に任せる
   }
 }
+
+/**
+ * 枠を画面いっぱいに広げている間、枠の裏に隠れる要素。枠から `<body>` までの、それぞれの親の下にあるほかの子。
+ * まとめて `inert` にすると、Tab でも読み上げでも裏へ移らない。
+ * `<dialog>` は `showModal` で枠の上に開くので入れない (裏の要素の中にあるものは、親が `inert` でも使える)
+ */
+export function behindStage(stage: HTMLElement): HTMLElement[] {
+  const behind: HTMLElement[] = [];
+  let at = stage;
+  while (at !== stage.ownerDocument.body && at.parentElement !== null) {
+    for (const child of at.parentElement.children) {
+      if (child !== at && child.tagName !== "DIALOG")
+        behind.push(child as HTMLElement);
+    }
+    at = at.parentElement;
+  }
+  return behind;
+}

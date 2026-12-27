@@ -132,15 +132,18 @@ orm()
   .run();
 placeServices([{ id: SERVICE, channel: "QC30" }]);
 
-/** 画面の WebSocket の代わり。送られた制御の JSON を取っておく */
+/** 画面の WebSocket の代わり。送られた制御の JSON を取っておき、データ放送のフレームを数える */
 function viewer(): {
   connection: InstanceType<typeof Connection>;
   notices: Record<string, unknown>[];
+  data: () => number;
 } {
   const notices: Record<string, unknown>[] = [];
+  let data = 0;
   const socket = {
     getBufferedAmount: () => 0,
     sendBinary: (out: Uint8Array) => {
+      if (out[0] === CHANNEL.data) data++;
       if (out[0] !== CHANNEL.control) return;
       notices.push(
         JSON.parse(new TextDecoder().decode(out.subarray(9))) as Record<
@@ -152,7 +155,7 @@ function viewer(): {
   };
   const connection = new Connection(socket as never);
   attend(connection);
-  return { connection, notices };
+  return { connection, notices, data: () => data };
 }
 
 async function until(check: () => boolean, ms = 5_000): Promise<void> {
@@ -299,5 +302,39 @@ describe("先回りしただけのセッション (`warm`)", () => {
 
     a.connection.finish();
     b.connection.finish();
+  });
+});
+
+/**
+ * **追っかけを断られて何も観ていない間に送られたデータ放送の指示も、次に選局した局で効く** (`attend`)。
+ * 画面は変わったときだけ送るので、捨てると次の局で配り始めない・配り続ける
+ */
+describe("何も観ていない間のデータ放送の指示", () => {
+  const h264 = { ...tune(0), codec: "h264", playable: ["h264"] };
+  /** 無い録画の追っかけ (断られる) */
+  const refused = { type: "chase", recordingId: 999, at: 0 };
+
+  test("出すと言えば、次に選局した局で配り始める", () => {
+    const a = viewer();
+    a.connection.onmessage?.(refused);
+    expect(a.notices[0]).toMatchObject({ type: "error" });
+    a.connection.onmessage?.({ type: "data", on: true });
+    a.connection.onmessage?.(h264);
+    expect(a.data()).toBeGreaterThan(0);
+    a.connection.finish();
+  });
+
+  test("やめると言えば、次に選局した局では配らず、出すと言い直したら配り始める", () => {
+    const a = viewer();
+    a.connection.onmessage?.(h264);
+    a.connection.onmessage?.({ type: "data", on: true });
+    a.connection.onmessage?.(refused);
+    a.connection.onmessage?.({ type: "data", on: false });
+    const before = a.data();
+    a.connection.onmessage?.(h264);
+    expect(a.data()).toBe(before);
+    a.connection.onmessage?.({ type: "data", on: true });
+    expect(a.data()).toBeGreaterThan(before);
+    a.connection.finish();
   });
 });

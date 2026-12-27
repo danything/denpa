@@ -8,7 +8,8 @@
 # 渡したフォルダを Docker のボリューム denpa_denpa-data の中身として、偽の docker が tar にして渡す。
 # 前のバージョンが置いたもの (~/denpa/compose.yml・compose.override.yml、ユーザーの下のエージェントの置き場) も作っておく。
 # 確かめること: コンテナを止めてからボリュームを読み、DB を本体の置き場へ写し、compose.yml を外し、
-# 古いエージェントの置き場を消す。compose.override.yml とボリュームには触らない
+# 古いエージェントの置き場を消す。compose.override.yml とボリュームには触らない。
+# DB を写す途中で止まったら欠けた DB を残さず、流し直すと写し直す。--agent-only で流し直すと本体を外し、DB は残す
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -26,7 +27,10 @@ case "\$1" in
     # docker run --rm -v denpa_denpa-data:/d -v <一時フォルダ>:/o alpine tar -C /d -cf /o/data.tar .
     out=
     for arg in "\$@"; do case "\$arg" in *:/o) out=\${arg%:/o} ;; esac; done
-    [ -n "\$out" ] && tar -C '$volume' -cf "\$out/data.tar" . && exit 0 ;;
+    [ -n "\$out" ] || exit 1
+    # 1 回目は、denpa.db の中身の途中で切れた tar を渡す
+    if [ -f '$fake/truncate' ]; then tar -C '$volume' -cf - ./denpa.db | head -c 8192 > "\$out/data.tar"; exit 0; fi
+    tar -C '$volume' -cf "\$out/data.tar" . && exit 0 ;;
 esac
 exit 1
 EOF
@@ -37,6 +41,15 @@ printf '%s\n' '# install.sh が置いた (版 v2.0.0。手を入れず、足す�
 printf 'name: denpa\n' > "$HOME/denpa/.compose.yml.orig"
 printf 'services: {}\n' > "$HOME/denpa/compose.override.yml"
 
+data="/Library/Application Support/denpa/data"
+# DB を写す途中で止まった
+touch "$fake/truncate"
+if sudo -E env PATH="$fake:$PATH" bash install.sh --no-open; then exit 1; fi
+sudo test ! -e "$data/denpa.db"
+test -f "$HOME/denpa/compose.yml"
+
+rm "$fake/truncate"
+: > "$log"
 sudo -E env PATH="$fake:$PATH" bash install.sh --no-open
 
 cat "$log"
@@ -44,8 +57,8 @@ grep -qx 'docker compose down' "$log"
 grep -q '^docker run --rm -v denpa_denpa-data:/d ' "$log"
 # コンテナを止めてから読む
 [ "$(grep -n 'compose down' "$log" | cut -d: -f1)" -lt "$(grep -n '^docker run' "$log" | cut -d: -f1)" ]
-data="/Library/Application Support/denpa/data"
 sudo test -f "$data/denpa.db"
+sudo test ! -e "$data/.move"
 test "$(sudo stat -f %Su "$data/denpa.db")" = root
 test ! -e "$HOME/denpa/compose.yml"
 test ! -e "$HOME/denpa/.compose.yml.orig"
@@ -59,4 +72,14 @@ if grep -q 'volume rm' "$log"; then exit 1; fi
 : > "$log"
 sudo -E env PATH="$fake:$PATH" bash install.sh --no-open
 test ! -s "$log"
+
+# エージェントだけにすると本体を外す (plist が残ると、Mac を起動し直したときに本体がまた動く)。DB は残し、入れ直せば続きから使う
+plist=/Library/LaunchDaemons/io.github.danything.denpa.plist
+test -f "$plist"
+sudo -E env PATH="$fake:$PATH" bash install.sh --agent-only
+test ! -e "$plist"
+test ! -e "/Library/Application Support/denpa/server"
+sudo test -f "$data/denpa.db"
+sudo -E env PATH="$fake:$PATH" bash install.sh --no-open
+test -f "$plist"
 echo "migrate from Docker: ok"

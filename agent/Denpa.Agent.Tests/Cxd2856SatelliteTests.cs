@@ -66,9 +66,9 @@ public class Cxd2856SatelliteTests
         var (frontend, bus, clock) = Make();
         var tuning = ChannelTable.Parse("BS15:16625")!;
         Assert.IsTrue(frontend.TuneIsdbs(tuning.Frequency, CxdStream.From(tuning.StreamId)));
-        Assert.AreSequenceEqual(FirstTuneLog, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(FirstTuneLog, bus.Log);
         // 仕様書 4.4 の手順 8 のあと 10 ms、手順 10 のあと 50 ms。ISDB-S はロックのあとに待ち足さない (仕様書 5.6 は ISDB-T だけ)
-        Assert.AreSequenceEqual(new[] { 10, 50 }, clock.Sleeps, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 10, 50 }, clock.Sleeps);
         Assert.AreEqual(0, frontend.LockMs);
     }
 
@@ -79,7 +79,7 @@ public class Cxd2856SatelliteTests
         // CS は TSID を選り分けない (選局表)。相対 TS 番号で選ぶ形は 00、n、01 (仕様書 6.3)
         var tuning = ChannelTable.Parse("CS4")!;
         frontend.TuneIsdbs(tuning.Frequency, CxdStream.From(tuning.StreamId));
-        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=000001" }, bus.Log.Take(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=000001" }, bus.Log.Take(2));
         bus.Log.Clear();
         frontend.TuneIsdbs(Bs15, new CxdStream(null, 3));
         Assert.AreEqual("T E9=000301", bus.Log[1]);
@@ -99,12 +99,12 @@ public class Cxd2856SatelliteTests
     {
         // q = (f + 2) / 4 の下位 8 ビット、次の 8 ビット、上位 4 ビット (仕様書 4.4)。CS2 は 1613000 → 403250 = 0x62732
         var row = Cxd2858.SatelliteRows(1613000)[7];
-        Assert.AreSequenceEqual(new byte[] { 0x32, 0x27, 0x06 }, row.Values.Skip(12).Take(3), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x32, 0x27, 0x06 }, row.Values.Skip(12).Take(3));
         // 2 kHz は切り上げ、1 kHz は切り捨て
         Assert.AreEqual((byte)0xE3, Cxd2858.SatelliteRows(1049482)[7].Values[12]);
         Assert.AreEqual((byte)0xE2, Cxd2858.SatelliteRows(1049481)[7].Values[12]);
         // 上限の周波数は q がちょうど 20 ビットいっぱい
-        Assert.AreSequenceEqual(new byte[] { 0xFF, 0xFF, 0x0F }, Cxd2858.SatelliteRows(Cxd2858.MaxSatelliteKhz)[7].Values.Skip(12).Take(3), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0xFF, 0xFF, 0x0F }, Cxd2858.SatelliteRows(Cxd2858.MaxSatelliteKhz)[7].Values.Skip(12).Take(3));
     }
 
     [TestMethod]
@@ -115,7 +115,7 @@ public class Cxd2856SatelliteTests
         bus.Log.Clear();
         Assert.IsTrue(frontend.TuneIsdbs(1049480, new CxdStream(16400)));
         // 仕様書 6.3 の手順 1 → 2 (T 00 ← 00、C3 ← 01) → 3 (チューナー。衛星側のままなので止めない。仕様書 10.2)
-        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=401000", "T 00=00", "T C3=01", "X 08=01" }, bus.Log.Take(5), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=401000", "T 00=00", "T C3=01", "X 08=01" }, bus.Log.Take(5));
         Assert.DoesNotContain("X 17=0C", bus.Log);
         Assert.AreEqual("U 15=02", Relayed(bus.Log)[0]);
         Assert.DoesNotContain("U 0C=140000", Relayed(bus.Log));
@@ -149,7 +149,7 @@ public class Cxd2856SatelliteTests
         Assert.IsTrue(frontend.TuneIsdbs(Bs15, Tsid16625));
         var log = bus.Log;
         // TS を選ぶ (仕様書 6.3 の手順 1) → ISDB-T のスリープ (5.7。最後は 2.4 の X 17 ← 01) → ISDB-S の起動 (3.3・6.2) (仕様書 10.1)
-        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=40F100" }, log.Take(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=C0", "T E9=40F100" }, log.Take(2));
         var sleep = log.IndexOf("T 38=0102");
         var sleptAt = log.IndexOf("X 17=01");
         var start = log.IndexOf("X 17=0C");
@@ -162,7 +162,7 @@ public class Cxd2856SatelliteTests
         {
             "U 74=02", "U 67?", "U 67=00", "U 5E=150000", "U 88=00", "U 87=C0",
             "U 15=02", "U 43=06", "U 6A=0000", "U 75=99", "U 9D=00", "U 61=07", "U 01=01", "U 04=C4400200B4780830FF021E161C0705FF0001", "U 05=00", "U 04=C0",
-        }, Relayed(log), SequenceOrder.InAnyOrder);
+        }, Relayed(log));
     }
 
     [TestMethod]
@@ -175,7 +175,7 @@ public class Cxd2856SatelliteTests
         var log = bus.Log;
         // ISDB-S のスリープ (仕様書 6.5) → ISDB-T の起動 (3.3・5.2) (仕様書 10.1)。TS を選ぶ書き込みは無い
         Assert.DoesNotContain("T 00=C0", log);
-        Assert.AreSequenceEqual(new[] { "T 00=00", "T C3=01", "T 80?" }, log.Take(3), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=00", "T C3=01", "T 80?" }, log.Take(3));
         var sleep = log.IndexOf("X 28=13");
         var start = log.IndexOf("X 17=06");
         Assert.IsGreaterThan(0, sleep);
@@ -185,7 +185,7 @@ public class Cxd2856SatelliteTests
         Assert.Contains("T 33=02", log);
         // チューナーは衛星側を止めてから地上波の周波数 (仕様書 4.3 の手順 0・4.7・10.2)
         var relayed = Relayed(log);
-        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0", "U 01=00" }, relayed.Take(7), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "U 15=02", "U 43=07", "U 0C=140000", "U 01=00", "U 05=00", "U 04=C0", "U 01=00" }, relayed.Take(7));
         Assert.Contains("U 68=0088000B2200171B578008FF0199002487", relayed);
     }
 
@@ -206,7 +206,7 @@ public class Cxd2856SatelliteTests
             "T 00=00", "T C4?", "T 00=00", "T 81?", "T 81=01",
             // 6.5 の手順 5〜17
             "X 00=00", "X 18=01", "T 00=00", "T 6A=11", "T 4B=21", "X 28=13", "T FE=01", "T 2C=00", "T A9=00", "T 2D=00", "X 17=01", "T 00=A0", "T D7=00",
-        }, bus.Log, SequenceOrder.InAnyOrder);
+        }, bus.Log);
         // スリープからの選局は起動からやり直す
         bus.Log.Clear();
         frontend.TuneIsdbs(Bs15, Tsid16625);
@@ -235,7 +235,7 @@ public class Cxd2856SatelliteTests
         // 次の選局は初期化から
         bus.Log.Clear();
         frontend.TuneIsdbs(Bs15, Tsid16625);
-        Assert.AreSequenceEqual(new[] { "X 00=00", "X 10=01" }, bus.Log.Take(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "X 00=00", "X 10=01" }, bus.Log.Take(2));
     }
 
     [TestMethod]
@@ -253,7 +253,7 @@ public class Cxd2856SatelliteTests
         demod.T[(0xA0, 0x20)] = 0x93;
         bus.Log.Clear();
         var signal = frontend.Signal()!;
-        Assert.AreSequenceEqual(new[] { "T 00=A0", "T 10?", "T 00=A1", "T 10?", "T 00=A0", "T 1F?" }, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=A0", "T 10?", "T 00=A1", "T 10?", "T 00=A0", "T 1F?" }, bus.Log);
         Assert.IsTrue(signal.Locked);
         Assert.AreEqual(8.0, signal.Cn);
         Assert.AreEqual(TunerSignal.Db, signal.Unit);
@@ -308,13 +308,13 @@ public class Cxd2856SatelliteTests
         bus.Log.Clear();
         var tsids = frontend.SatelliteStreams()!;
         // 仕様書 6.4: 固める (2.3) → バンク C0 の 31〜40 (相対 TS 0〜7 の TSID。2 バイトずつ上位から) → 戻す
-        Assert.AreSequenceEqual(new[] { "T 00=A0", "T 10?", "T 01=01", "T 00=C0", "T 31?", "T 01=00" }, bus.Log, SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new ushort[] { 0x40F1, 0x40F2, 0, 0, 0, 0, 0, 0 }, tsids, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=A0", "T 10?", "T 01=01", "T 00=C0", "T 31?", "T 01=00" }, bus.Log);
+        Assert.AreSequenceEqual(new ushort[] { 0x40F1, 0x40F2, 0, 0, 0, 0, 0, 0 }, tsids);
         // TS はロックしていても TMCC がロックしていなければ読まない
         demod.SatelliteStatus = _ => 0x40;
         bus.Log.Clear();
         Assert.IsNull(frontend.SatelliteStreams());
-        Assert.AreSequenceEqual(new[] { "T 00=A0", "T 10?" }, bus.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "T 00=A0", "T 10?" }, bus.Log);
     }
 
     [TestMethod]

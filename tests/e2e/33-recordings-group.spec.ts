@@ -271,6 +271,24 @@ test.describe("ホームの一覧のまとめて表示", () => {
       "最新 2099/1/4(日) 21:00・次 2100/1/2(土) 21:00",
     );
 
+    // 狭い画面では、西暦つきの放送日時の横に番組名が入らなければ次の段へ送る (右のボタンに重ねない)
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 360, height: 780 });
+    for (const testid of ["recording-row", "reservation-row"]) {
+      const row = page
+        .getByTestId(testid)
+        .filter({ hasText: "グループ試験アニメ" })
+        .first();
+      const spill = () =>
+        row.evaluate((el) => {
+          const name = el.querySelector(".row-name")!.getBoundingClientRect();
+          const body = el.querySelector(".row-body")!.getBoundingClientRect();
+          return name.right - body.right;
+        });
+      await expect.poll(spill, testid).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize(size);
+
     // キーボードでも開ける (本物の button なので Enter で押せる)
     const news = page.locator(
       '[data-testid="recording-group"][data-zone="past"][data-group="グループ試験ニュース"]',

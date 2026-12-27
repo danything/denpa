@@ -3,7 +3,8 @@ param([string]$Installer = (Join-Path $PSScriptRoot '../install.ps1'))
 # install.ps1 の Move-FromWslc (前のバージョンの wslc の本体から DB を写す) を、偽の wslc で流す。
 # 入れずに関数だけを取り出して動かすので、Linux の pwsh でも流せる (test.yml の install-linux)。
 # 見ること: 前のバージョンが無ければ何もしない / コンテナを止めてから DB を写して外す / denpa.env のこの PC の送信元を
-# ループバックに書き換える / 流し直しても写し直さない / wslc が無ければ止まる
+# ループバックに書き換える / 流し直しても写し直さない / DB を写す途中で止まったら欠けた DB を残さず、流し直すと写し直す /
+# wslc が無ければ止まる
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $parseErrors = $null
@@ -33,7 +34,8 @@ $DenpaTask = 'denpa'
 $root = Join-Path ([IO.Path]::GetTempPath()) "denpa-migrate-test-$([Guid]::NewGuid().ToString('N'))"
 $fixture = Join-Path $root 'volume'
 New-Item -ItemType Directory -Force -Path (Join-Path $fixture 'logos') | Out-Null
-[IO.File]::WriteAllText((Join-Path $fixture 'denpa.db'), 'db')
+$dbText = 'db' * 8192
+[IO.File]::WriteAllText((Join-Path $fixture 'denpa.db'), $dbText)
 [IO.File]::WriteAllText((Join-Path $fixture 'logos/1.png'), 'png')
 
 function Set-Case([bool]$Old, [bool]$Container) {
@@ -44,6 +46,7 @@ function Set-Case([bool]$Old, [bool]$Container) {
     $script:calls = @()
     $script:unregistered = @()
     $script:hasContainer = $Container
+    $script:truncate = $false
     New-Item -ItemType Directory -Force -Path $OldPrefix, $DenpaDir | Out-Null
     if ($Old) {
         [IO.File]::WriteAllText((Join-Path $OldPrefix 'denpa-start.ps1'), '# old')
@@ -59,8 +62,15 @@ function wslc {
         'rm' { $script:hasContainer = $false }
         'run' {
             $out = ($args[5] -replace ':/o$', '')
-            & tar -C $fixture -cf (Join-Path $out 'data.tar') .
+            $archive = Join-Path $out 'data.tar'
+            & tar -C $fixture -cf $archive ./logos ./denpa.db
             $global:LASTEXITCODE = $LASTEXITCODE
+            # 途中で切れた tar。最後にある denpa.db の中身が欠ける
+            if ($script:truncate) {
+                $bytes = [IO.File]::ReadAllBytes($archive)
+                $header = [Text.Encoding]::ASCII.GetString($bytes).IndexOf('./denpa.db')
+                [IO.File]::WriteAllBytes($archive, $bytes[0..($header + 511 + 4096)])
+            }
         }
     }
 }
@@ -76,7 +86,8 @@ Write-Host 'PASS: no old install'
 Set-Case $true $true
 Move-FromWslc
 if ((& $verbs) -ne 'info,inspect,stop,run,rm') { throw "old install: wrong wslc calls: $(& $verbs)" }
-if ([IO.File]::ReadAllText((Join-Path $Data 'denpa.db')) -ne 'db') { throw 'old install: DB not copied' }
+if ([IO.File]::ReadAllText((Join-Path $Data 'denpa.db')) -ne $dbText) { throw 'old install: DB not copied' }
+if (Test-Path (Join-Path $Data '.move')) { throw 'old install: temporary folder left' }
 if (-not (Test-Path (Join-Path $Data 'logos/1.png'))) { throw 'old install: logos not copied' }
 $envText = [IO.File]::ReadAllText((Join-Path $Data 'denpa.env'))
 if ($envText -notmatch 'TRUSTED_NETWORKS=127\.0\.0\.0/8,::1/128,192\.168\.0\.0/16') { throw "old install: denpa.env not rewritten: $envText" }
@@ -94,6 +105,20 @@ Move-FromWslc
 if ((& $verbs) -ne 'info,inspect,stop,rm') { throw "rerun: wrong wslc calls: $(& $verbs)" }
 if ([IO.File]::ReadAllText((Join-Path $Data 'denpa.db')) -ne 'copied') { throw 'rerun: DB copied again' }
 Write-Host 'PASS: rerun'
+
+# DB を写す途中で止まった: 欠けた DB を残さず、流し直すと写し直す
+Set-Case $true $true
+$truncate = $true
+$failed = $false
+try { Move-FromWslc } catch { $failed = $true }
+if (-not $failed) { throw 'interrupted copy: should stop' }
+if (Test-Path (Join-Path $Data 'denpa.db')) { throw 'interrupted copy: partial DB left' }
+if (-not (Test-Path (Join-Path $OldPrefix 'denpa-start.ps1'))) { throw 'interrupted copy: denpa-start.ps1 removed' }
+$truncate = $false
+Move-FromWslc
+if ([IO.File]::ReadAllText((Join-Path $Data 'denpa.db')) -ne $dbText) { throw 'interrupted copy: DB not copied on rerun' }
+if (Test-Path (Join-Path $Data '.move')) { throw 'interrupted copy: temporary folder left' }
+Write-Host 'PASS: interrupted copy'
 
 # wslc が無い: DB を置いたまま止まる (denpa-start.ps1 は残し、次に流したときにまた写しに行く)
 Set-Case $true $true

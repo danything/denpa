@@ -1122,6 +1122,8 @@ async function run(): Promise<number> {
     programs: 0,
   });
   let programs = 0;
+  /** 番組を書いた回があるか。列へ戻した回が書いたぶんも、周回の終わりに予約へ反映する (`settle`) */
+  let saved = false;
   try {
     /*
      * **1 台に 1 つの処理。** 種別ごとに「その種別のチューナー台数」だけ並べると、
@@ -1148,6 +1150,7 @@ async function run(): Promise<number> {
         job.whole,
         last.tune,
       );
+      if (result.programs > 0) saved = true;
       /*
        * 列へ戻る回 (空きが無かった・途中で切れた・選局をやり直す) は、読み終えたあとの処理をしない。
        * 取り込んだ番組も数えない (読み直した回に同じ番組をもう一度数える)
@@ -1215,9 +1218,11 @@ async function run(): Promise<number> {
     });
   }
 
-  if (programs > 0) {
+  if (saved) {
     settle();
     await resolveConflicts();
+  }
+  if (programs > 0) {
     console.log(
       `[epg] ${state.total} チャンネルから ${programs} 件の番組を取り込みました`,
     );

@@ -2093,6 +2093,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     place();
     const play = keepPlaying;
     keepPlaying = false;
+    // 止めている間に切れたファイルを読み直した。`play` は来ないので、「繋ぎ直しています」はここで引っ込める
+    if (remux === null && !play) resuming = false;
     // 作り直したか、接続が切れて読み直した (`recover`) ところ。観ていた位置へ戻す
     if (retryAt > 0 && video !== null) {
       // その場で流すものが開く位置をまだ入れていなければ、溜まってから入れるのに任せる

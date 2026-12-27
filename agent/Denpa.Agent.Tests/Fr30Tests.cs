@@ -150,7 +150,7 @@ public class Fr30Tests
         asm.Far(Fr30Cond.Ne, "start", R12);
         var words = asm.Words();
         // BEQ +3 語 (LDI:20 の 2 語と JMP を飛び越える)、LDI:20 #0xA0000, R12、JMP @R12
-        Assert.AreSequenceEqual(new ushort[] { 0xE203, 0x9BAC, 0x0000, 0x970C }, words[200..], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new ushort[] { 0xE203, 0x9BAC, 0x0000, 0x970C }, words[200..]);
         Assert.Throws<InvalidOperationException>(() =>
         {
             var far = new Fr30Assembler(0);

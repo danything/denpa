@@ -248,7 +248,7 @@ public class CcidTests
         });
         var link = new CcidLink("PC Twin", reader, Twin);
         link.Reset();
-        Assert.AreSequenceEqual([(byte)1, (byte)2], reader.Commands.Where(c => c.Type == CcidMessage.PowerOn).Select(c => c.Status), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual([(byte)1, (byte)2], reader.Commands.Where(c => c.Type == CcidMessage.PowerOn).Select(c => c.Status));
     }
 
     /// <summary>
@@ -357,7 +357,7 @@ public class CcidTests
         Assert.AreEqual("AABB9000", Convert.ToHexString(link.Transmit(apdu)));
         // wLevelParameter (bError の位置 = 9 バイト目) が 1 → 2 → 0x10
         var xfr = reader.Commands.Where(c => c.Type == CcidMessage.XfrBlock).ToList();
-        Assert.AreSequenceEqual([(byte)1, (byte)2, (byte)0x10], xfr.Select(c => c.Error), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual([(byte)1, (byte)2, (byte)0x10], xfr.Select(c => c.Error));
         Assert.AreEqual(10, xfr[0].Data.Length);
     }
 

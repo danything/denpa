@@ -8,14 +8,17 @@ import {
   test,
 } from "bun:test";
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
   statSync,
   writeFileSync,
+  type WriteStream,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 
 import {
   packetize,
@@ -117,6 +120,26 @@ mock.module("./tuner", () => ({
   },
 }));
 
+/** 録り終えて閉じるときに書けなくなるファイルにする */
+let lastWriteFails = false;
+const actualIo = await import("./recording-io");
+const realAppendRecording = actualIo.appendRecording;
+mock.module("./recording-io", () => ({
+  ...actualIo,
+  appendRecording: (path: string): WriteStream =>
+    lastWriteFails
+      ? (new Writable({
+          write(chunk: Uint8Array, _encoding, done) {
+            appendFileSync(path, chunk);
+            done();
+          },
+          final(done) {
+            done(new Error("ENOSPC: no space left on device, write"));
+          },
+        }) as unknown as WriteStream)
+      : realAppendRecording(path),
+}));
+
 const { config } = await import("./config");
 const dir = mkdtempSync(join(tmpdir(), "denpa-rec-drops-"));
 config.dbPath = join(dir, "denpa.db");
@@ -148,6 +171,7 @@ placeServices([{ id: SERVICE, channel: "T16" }]);
 afterEach(() => {
   feed = null;
   refuse = 0;
+  lastWriteFails = false;
 });
 
 async function until(check: () => boolean, ms = 10_000): Promise<void> {
@@ -299,6 +323,15 @@ describe("録画のドロップ", () => {
       else expect(done.drop_places).toHaveLength(count);
     },
   );
+});
+
+test("止めたあとの最後の書き込みに失敗したら、録画済みにせず失敗にする", async () => {
+  lastWriteFails = true;
+  const rec = await begin();
+  expect(recordingOf(rec.id).finished_at).toBeNull();
+  const done = await finish(rec.id);
+  expect(done.state).toBe("failed");
+  expect(done.error).toContain("ENOSPC");
 });
 
 // `/dev/full` は書くと必ず容量不足 (ENOSPC) になる。Linux にしか無い

@@ -284,36 +284,43 @@ export function shim(init: ShimInit): void {
   };
 
   /** XMLHttpRequest。中身は上の fetch (親へ渡す)。同期の呼び出しはできない (非同期で返す) */
-  function Xhr(this: Record<string, unknown>): void {
-    this["readyState"] = 0;
-    this["status"] = 0;
-    this["statusText"] = "";
-    this["response"] = null;
-    this["responseText"] = "";
-    this["responseXML"] = null;
-    this["responseType"] = "";
-    this["responseURL"] = "";
-    this["timeout"] = 0;
-    this["withCredentials"] = false;
-    this["upload"] = new EventTarget();
-    this["_target"] = new EventTarget();
-    this["_headers"] = {};
-    this["_type"] = "";
-    this["_sent"] = 0;
+  function Xhr(): Record<string, unknown> {
+    // 本物と同じく自分が EventTarget (イベントの target と、リスナーの this がこの XHR になる)
+    const xhr = Reflect.construct(EventTarget, [], new.target ?? Xhr);
+    xhr["readyState"] = 0;
+    xhr["status"] = 0;
+    xhr["statusText"] = "";
+    xhr["response"] = null;
+    xhr["responseText"] = "";
+    xhr["responseXML"] = null;
+    xhr["responseType"] = "";
+    xhr["responseURL"] = "";
+    xhr["timeout"] = 0;
+    xhr["withCredentials"] = false;
+    xhr["upload"] = new EventTarget();
+    xhr["_headers"] = {};
+    xhr["_type"] = "";
+    xhr["_sent"] = 0;
+    for (const type of [
+      "readystatechange",
+      "loadstart",
+      "load",
+      "error",
+      "abort",
+      "timeout",
+      "loadend",
+    ])
+      xhr.addEventListener(type, (event: Event) => {
+        const handler = xhr[`on${type}`];
+        if (typeof handler === "function") handler.call(xhr, event);
+      });
+    return xhr;
   }
   const proto = Xhr.prototype as Record<string, unknown>;
+  Object.setPrototypeOf(proto, EventTarget.prototype);
+  /** アプリのリスナーが例外を投げても、`dispatchEvent` は報告して続ける (load・loadend まで届く) */
   const fire = (xhr: Record<string, unknown>, type: string): void => {
-    const event = new ProgressEvent(type);
-    const handler = xhr[`on${type}`];
-    // アプリの `on*` が例外を投げても、本物の XHR と同じく報告して続ける (止めると load・loadend が届かない)
-    if (typeof handler === "function") {
-      try {
-        handler.call(xhr, event);
-      } catch (error) {
-        reportError(error);
-      }
-    }
-    (xhr["_target"] as EventTarget).dispatchEvent(event);
+    (xhr as unknown as EventTarget).dispatchEvent(new ProgressEvent(type));
   };
   const state4 = (xhr: Record<string, unknown>, ready: number): void => {
     xhr["readyState"] = ready;
@@ -324,25 +331,6 @@ export function shim(init: ShimInit): void {
     state4(xhr, 4);
     fire(xhr, type);
     fire(xhr, "loadend");
-  };
-  proto["addEventListener"] = function (
-    this: Record<string, unknown>,
-    type: string,
-    listener: EventListener,
-    options?: unknown,
-  ) {
-    (this["_target"] as EventTarget).addEventListener(
-      type,
-      listener,
-      options as AddEventListenerOptions,
-    );
-  };
-  proto["removeEventListener"] = function (
-    this: Record<string, unknown>,
-    type: string,
-    listener: EventListener,
-  ) {
-    (this["_target"] as EventTarget).removeEventListener(type, listener);
   };
   proto["open"] = function (
     this: Record<string, unknown>,

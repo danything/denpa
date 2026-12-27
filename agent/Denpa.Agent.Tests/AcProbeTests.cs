@@ -40,7 +40,7 @@ public class AcProbeTests
     [TestMethod]
     public void ParseBanks_は16進と範囲を並べ_重なりを除く()
     {
-        Assert.AreSequenceEqual(new byte[] { 0x60, 0x61, 0x62, 0x63, 0xFF }, AcProbeTarget.ParseBanks("60, 61-63,61,FF"), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x60, 0x61, 0x62, 0x63, 0xFF }, AcProbeTarget.ParseBanks("60, 61-63,61,FF"));
         Assert.AreSequenceEqual(AcProbe.DefaultBanks, AcProbeTarget.ParseBanks(""));
         Assert.Throws<FormatException>(() => AcProbeTarget.ParseBanks("63-61"));
     }
@@ -91,7 +91,7 @@ public class AcProbeTests
         Assert.IsGreaterThan(200, found[0].IntervalMs);
         Assert.IsLessThan(260, found[0].IntervalMs);
         var changing = AcAnalysis.Changing(samples).Select(c => c.Address).ToList();
-        Assert.AreSequenceEqual(new[] { 5, 9, 11 }, changing, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 5, 9, 11 }, changing);
     }
 
     [TestMethod]
@@ -168,6 +168,6 @@ public class AcProbeTests
     public void Hex_は_16_バイトずつアドレスを付けて並べる()
     {
         var lines = AcAnalysis.Hex([.. Enumerable.Range(0, 20).Select(i => (byte)i)]).ToList();
-        Assert.AreSequenceEqual(new[] { "00: 000102030405060708090A0B0C0D0E0F", "10: 10111213" }, lines, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "00: 000102030405060708090A0B0C0D0E0F", "10: 10111213" }, lines);
     }
 }

@@ -54,7 +54,7 @@ public class It930xTsTests
             "W DA75=01", "W DA7A=37",
             "W DA76=01", "W DA7B=57",
             "W DA77=01", "W DA7C=67",
-        }, usb.Log, SequenceOrder.InAnyOrder);
+        }, usb.Log);
         // 入力はまだ開けない (誤りのあるパケットを通す設定も、入力を開けるときに書く)
         Assert.DoesNotContain("W DA4C=01", usb.Log);
         Assert.DoesNotContain("W DA5A=1F", usb.Log);
@@ -81,7 +81,7 @@ public class It930xTsTests
         Assert.AreEqual(new It930xPsb(0, 2), before);
         // IT9300_initialize: 0xDA05 に 1 を書いてから 0 を書き、もう 1 度読む
         var at = usb.Log.IndexOf("W DA05=01");
-        Assert.AreSequenceEqual(new[] { "W DA05=01", "W DA05=00", "R DA99 1", "R DA98 1" }, usb.Log.Skip(at).Take(4), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "W DA05=01", "W DA05=00", "R DA99 1", "R DA98 1" }, usb.Log.Skip(at).Take(4));
     }
 
     [TestMethod]
@@ -90,7 +90,7 @@ public class It930xTsTests
         var usb = new FakeIt930x();
         var bridge = new It930xBridge(usb, _ => { });
         bridge.ConfigureTs([true, false, true, true, true]);
-        Assert.AreSequenceEqual(new[] { "W DA58=01", "W DA59=00" }, usb.Log.Where(line => line.StartsWith("W DA58", StringComparison.Ordinal) || line.StartsWith("W DA59", StringComparison.Ordinal)), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "W DA58=01", "W DA59=00" }, usb.Log.Where(line => line.StartsWith("W DA58", StringComparison.Ordinal) || line.StartsWith("W DA59", StringComparison.Ordinal)));
         Assert.Throws<ArgumentException>(() => bridge.ConfigureTs(new bool[4]));
     }
 
@@ -102,11 +102,11 @@ public class It930xTsTests
         var bridge = new It930xBridge(usb, sleeps.Add);
         bridge.EnableTsInputs();
         // IT930x_probe の「Enable TsPort」: IT9300_enableTsPort を入力ごと (p_br_reg_ts0_en + 入力) → IT9300_setIgnoreFail
-        Assert.AreSequenceEqual(new[] { "W DA4C=01", "W DA4D=01", "W DA4E=01", "W DA4F=01", "W DA50=01", "W DA5A=1F" }, usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "W DA4C=01", "W DA4D=01", "W DA4E=01", "W DA4F=01", "W DA50=01", "W DA5A=1F" }, usb.Log);
         usb.Log.Clear();
         bridge.DisableTsInputs();
         // DRV_ResetRxPort の閉じる側: IT9300_disableTsPort を入力ごと → mdelay(10) → 0xDA1D に 1、0
-        Assert.AreSequenceEqual(new[] { "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA1D=01", "W DA1D=00" }, usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA1D=01", "W DA1D=00" }, usb.Log);
         Assert.AreSequenceEqual(new[] { It930xBridge.InputsOffSettleMs }, sleeps, SequenceOrder.InAnyOrder);
         Assert.AreEqual(10, It930xBridge.InputsOffSettleMs);
     }
@@ -124,9 +124,9 @@ public class It930xTsTests
         var status = new It930xBridge(usb, _ => { }).ReadTsStatus();
         Assert.IsFalse(usb.Log.Any(line => line.StartsWith('W')));
         Assert.AreEqual(new It930xPsb(0, 1), status.Psb);
-        Assert.AreSequenceEqual(new byte[] { 0, 0, 1, 0, 0 }, status.Enabled, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0, 0, 1, 0, 0 }, status.Enabled);
         // 入力 0 は 0xDA57、入力 1〜4 は 0xDA8B から
-        Assert.AreSequenceEqual(new byte[] { 0, 0, 1, 0, 0 }, status.Overflow, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0, 0, 1, 0, 0 }, status.Overflow);
         Assert.AreEqual((ushort)0x1234, status.LostPackets);
         var text = status.Describe();
         Assert.Contains("入力の開閉 (0xDA4C〜) 0 0 1 0 0", text);
@@ -170,22 +170,22 @@ public class It930xTsTests
         var usb = new FakeIt930x();
         var bridge = new It930xBridge(usb, _ => { });
         Assert.AreEqual(512, bridge.PurgeTs());
-        Assert.AreSequenceEqual(new[] { "R DA1D 1", "W DA1D=01", "TS R 512", "TS R 0", "R DA1D 1", "W DA1D=00" }, usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "R DA1D 1", "W DA1D=01", "TS R 512", "TS R 0", "R DA1D 1", "W DA1D=00" }, usb.Log);
 
         // 1,024 バイト届けば、そこで終える
         usb.Log.Clear();
         usb.PurgeBytes = 2048;
         Assert.AreEqual(1024, bridge.PurgeTs());
-        Assert.AreSequenceEqual(new[] { "R DA1D 1", "W DA1D=01", "TS R 512", "TS R 512", "R DA1D 1", "W DA1D=00" }, usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "R DA1D 1", "W DA1D=01", "TS R 512", "TS R 512", "R DA1D 1", "W DA1D=00" }, usb.Log);
 
         // 読み出しが失敗しても 0xDA1D の bit0 は戻す
         usb.Log.Clear();
         usb.PurgeReadFails = true;
         Assert.Throws<IOException>(() => bridge.PurgeTs());
-        Assert.AreSequenceEqual(new[] { "R DA1D 1", "W DA1D=01", "R DA1D 1", "W DA1D=00" }, usb.Log, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "R DA1D 1", "W DA1D=01", "R DA1D 1", "W DA1D=00" }, usb.Log);
 
         // 512 バイトのあとは短く待つ (ふつうの場合に 2000 ms 待たない)
-        Assert.AreSequenceEqual(new[] { It930xBridge.PurgeTimeoutMs, It930xBridge.PurgeRestTimeoutMs }, usb.PurgeTimeouts.Take(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { It930xBridge.PurgeTimeoutMs, It930xBridge.PurgeRestTimeoutMs }, usb.PurgeTimeouts.Take(2));
         Assert.IsLessThanOrEqualTo(20, It930xBridge.PurgeRestTimeoutMs);
 
         // EP 0x84 のリセットは、ストールをクリアする要求 (デバイスとホストの両方)
@@ -256,7 +256,7 @@ public class It930xTsTests
         demux.Push(Mixed(10));
         for (var input = 0; input < 5; input++)
         {
-            Assert.AreSequenceEqual(Enumerable.Range(0, 10).Select(number => (input, number)).ToList(), Received(pipes[input]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(Enumerable.Range(0, 10).Select(number => (input, number)).ToList(), Received(pipes[input]));
             Assert.AreEqual(10L, demux.Packets[input]);
         }
         Assert.AreEqual(0L, demux.Skipped + demux.Unknown + demux.Lost);
@@ -276,7 +276,7 @@ public class It930xTsTests
         for (var at = 0; at < data.Length; at += size) demux.Push(data.AsSpan(at, Math.Min(size, data.Length - at)));
         for (var input = 0; input < 5; input++)
         {
-            Assert.AreSequenceEqual(Enumerable.Range(0, 10).Select(number => (input, number)).ToList(), Received(pipes[input]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(Enumerable.Range(0, 10).Select(number => (input, number)).ToList(), Received(pipes[input]));
         }
         Assert.AreEqual(0L, demux.Skipped + demux.Unknown + demux.Lost);
     }
@@ -287,7 +287,7 @@ public class It930xTsTests
         var (demux, pipes) = Demux();
         // 揃ったあとに、書き換えていないパケット (0x47) と、決めていない値 (0x99) が間に入る
         demux.Push([.. Packet(0, 0), .. Packet(0, 1), .. Packet(1, 0, 0x47), .. Packet(0, 2), .. Packet(2, 0, 0x99), .. Packet(0, 3)]);
-        Assert.AreSequenceEqual(new List<(int, int)> { (0, 0), (0, 1), (0, 2), (0, 3) }, Received(pipes[0]), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new List<(int, int)> { (0, 0), (0, 1), (0, 2), (0, 3) }, Received(pipes[0]));
         Assert.IsEmpty(Received(pipes[1]));
         Assert.AreEqual(2L, demux.Unknown);
         Assert.AreEqual(0L, demux.Skipped + demux.Lost);
@@ -316,7 +316,7 @@ public class It930xTsTests
         demux.Push([.. packets.SelectMany(packet => packet)]);
         // 4 番目は次のパケットの先頭 50 バイトまでを含めて渡る (欠けを見分けられない)。5 番目の残り 138 バイトを飛ばして、6 番目から揃え直す
         var got = Received(pipes[0]);
-        Assert.AreSequenceEqual(new[] { 0, 1, 2, 3, 4, 6, 7, 8, 9 }, got.Select(item => item.Number), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 0, 1, 2, 3, 4, 6, 7, 8, 9 }, got.Select(item => item.Number));
         Assert.AreEqual(1L, demux.Lost);
         Assert.AreEqual(138L, demux.Skipped);
     }
@@ -335,7 +335,7 @@ public class It930xTsTests
         packets[6] = [.. packets[6].Take(10), .. packets[6].Skip(60)];
         var data = packets.SelectMany(packet => packet).ToArray();
         for (var at = 0; at < data.Length; at += size) demux.Push(data.AsSpan(at, Math.Min(size, data.Length - at)));
-        Assert.AreSequenceEqual(new[] { 0, 1, 3, 4, 5, 6, 8, 9 }, Received(pipes[0]).Select(item => item.Number), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 0, 1, 3, 4, 5, 6, 8, 9 }, Received(pipes[0]).Select(item => item.Number));
         Assert.AreEqual(1L, demux.Unknown);
         Assert.AreEqual(1L, demux.Lost);
         Assert.AreEqual(138L, demux.Skipped);
@@ -352,8 +352,8 @@ public class It930xTsTests
         var old = demux.Attach(0, new It930xTsOutput(second));
         old!.Complete();
         demux.Push([.. Packet(0, 2), .. Packet(0, 3)]);
-        Assert.AreSequenceEqual(new[] { 0, 1 }, Received(first).Select(item => item.Number), SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new[] { 2, 3 }, Received(second).Select(item => item.Number), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 0, 1 }, Received(first).Select(item => item.Number));
+        Assert.AreSequenceEqual(new[] { 2, 3 }, Received(second).Select(item => item.Number));
         // 出口が無い入力も数える
         demux.Detach(0)!.Complete();
         demux.Push([.. Packet(0, 4), .. Packet(0, 5)]);
@@ -372,7 +372,7 @@ public class It930xTsTests
     {
         // TC90522 の仕様書 1.2: 受信機 0〜3 は TS 入力 1〜4 で、同期バイトは 0x17・0x27・0x37・0x47。入力 0 は使わない (0)
         var sync = It930x.Find(0x0511, 0x024A)!.SyncBytes;
-        Assert.AreSequenceEqual(new byte[] { 0x00, 0x17, 0x27, 0x37, 0x47 }, sync, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x00, 0x17, 0x27, 0x37, 0x47 }, sync);
         var demux = new It930xTsDemux(sync);
         var pipes = new Pipe[5];
         for (var input = 0; input < 5; input++)
@@ -382,10 +382,10 @@ public class It930xTsTests
         }
         // 受信機 3 (入力 4) のパケットは 0x47 のまま届く。bit7 が立った先頭 (0x97) は同期バイトとみなさない (IT930x の仕様書 6.1)
         demux.Push([.. Packet(1, 0, 0x17), .. Packet(4, 0, 0x47), .. Packet(2, 0, 0x27), .. Packet(3, 0, 0x97), .. Packet(3, 1, 0x37), .. Packet(4, 1, 0x47), .. Packet(1, 1, 0x17)]);
-        Assert.AreSequenceEqual(new[] { (1, 0), (1, 1) }, Received(pipes[1]), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { (1, 0), (1, 1) }, Received(pipes[1]));
         Assert.AreSequenceEqual(new[] { (2, 0) }, Received(pipes[2]), SequenceOrder.InAnyOrder);
         Assert.AreSequenceEqual(new[] { (3, 1) }, Received(pipes[3]), SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new[] { (4, 0), (4, 1) }, Received(pipes[4]), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { (4, 0), (4, 1) }, Received(pipes[4]));
         Assert.IsEmpty(Received(pipes[0]));
         Assert.AreEqual(1L, demux.Unknown);
     }
@@ -398,8 +398,8 @@ public class It930xTsTests
         var pipe = SmallPipe();
         demux.Attach(0, new It930xTsOutput(pipe));
         demux.Push([.. Packet(0, 0, 0x47), .. Packet(0, 1, 0x47), .. Packet(0, 2, 0x47)]);
-        Assert.AreSequenceEqual(new[] { (0, 0), (0, 1), (0, 2) }, Received(pipe), SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new byte[] { 0, 0, 0, 0, 0x47 }, It930x.Find(0x0511, 0x0052)!.SyncBytes, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { (0, 0), (0, 1), (0, 2) }, Received(pipe));
+        Assert.AreSequenceEqual(new byte[] { 0, 0, 0, 0, 0x47 }, It930x.Find(0x0511, 0x0052)!.SyncBytes);
     }
 
     // ---------------------------------------------------------------------
@@ -495,11 +495,11 @@ public class It930xTsTests
         var opened = log.IndexOf($"TS {It930xBridge.TsRequestSize} {It930xBridge.TsDepth}");
         Assert.IsGreaterThan(log.IndexOf("W DA7C=67"), opened);
         // 転送要求を出す前に、受信の始めと同じくバッファを捨てて EP 0x84 をリセットする (IT930x の仕様書 6.4)
-        Assert.AreSequenceEqual(new[] { "R DA1D 1", "W DA1D=01", "TS R 512", "TS R 0", "R DA1D 1", "W DA1D=00", "CLEAR_HALT 84" }, log.Skip(opened - 7).Take(7), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "R DA1D 1", "W DA1D=01", "TS R 512", "TS R 0", "R DA1D 1", "W DA1D=00", "CLEAR_HALT 84" }, log.Skip(opened - 7).Take(7));
         Assert.Contains("EP 0x84 から 512 バイト届きました", text);
-        Assert.AreSequenceEqual(new[] { "W DA4C=01", "W DA4D=01", "W DA4E=01", "W DA4F=01", "W DA50=01", "W DA5A=1F" }, log.Skip(opened + 1).Take(6), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "W DA4C=01", "W DA4D=01", "W DA4E=01", "W DA4F=01", "W DA50=01", "W DA5A=1F" }, log.Skip(opened + 1).Take(6));
         var closed = log.IndexOf("TS 閉じる");
-        Assert.AreSequenceEqual(new[] { "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA1D=01", "W DA1D=00" }, log.Skip(closed - 7).Take(7), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "W DA4C=00", "W DA4D=00", "W DA4E=00", "W DA4F=00", "W DA50=00", "W DA1D=01", "W DA1D=00" }, log.Skip(closed - 7).Take(7));
         Assert.IsGreaterThan(closed, log.IndexOf("REBOOT"));
         // 閉じたあとにブリッジの TS の経路の状態を出す
         Assert.Contains("ブリッジ: 残りのバッファ", text);
@@ -512,7 +512,7 @@ public class It930xTsTests
     [TestMethod]
     public void steps_は受信機の数を増えていく並びで書く()
     {
-        Assert.AreSequenceEqual(new[] { 2, 3, 5 }, It930xSteps.ParseSteps("2,3,5", 5), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 2, 3, 5 }, It930xSteps.ParseSteps("2,3,5", 5));
         Assert.AreSequenceEqual(new[] { 1 }, It930xSteps.ParseSteps("1", 1), SequenceOrder.InAnyOrder);
         Assert.IsNull(It930xSteps.ParseSteps("2,2", 5));
         Assert.IsNull(It930xSteps.ParseSteps("3,2", 5));

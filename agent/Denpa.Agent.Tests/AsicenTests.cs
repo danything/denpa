@@ -51,15 +51,15 @@ public class AsicenTests
         var enclosures = AsicenUserland.ParseDiscovery(Discovery($"{W3u3},{S3u}"), warnings.Add);
 
         Assert.IsEmpty(warnings);
-        Assert.AreSequenceEqual(new[] { "1-2 PX-W3U3 1-2.1,1-2.2", "3-1.4 PX-S3U 3-1.4" }, enclosures.Select(enclosure => $"{enclosure.Id} {enclosure.Model} {string.Join(",", enclosure.Ports)}").ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "1-2 PX-W3U3 1-2.1,1-2.2", "3-1.4 PX-S3U 3-1.4" }, enclosures.Select(enclosure => $"{enclosure.Id} {enclosure.Model} {string.Join(",", enclosure.Ports)}").ToArray());
         // 既存の設定 (asicen:1-2:1) がそのまま使える
         var specs = AsicenUserland.Specs(enclosures);
         Assert.AreSequenceEqual(new[]
         {
             "asicen:1-2:0 BS/CS", "asicen:1-2:1 GR", "asicen:1-2:2 BS/CS", "asicen:1-2:3 GR", "asicen:3-1.4:0 GR/BS/CS",
-        }, specs.Select(spec => $"{spec.Device} {string.Join("/", spec.Types)}").ToArray(), SequenceOrder.InAnyOrder);
+        }, specs.Select(spec => $"{spec.Device} {string.Join("/", spec.Types)}").ToArray());
         // 給電できるのは PX-W3U2・PX-W3U3・PX-W3U3 V2 だけ
-        Assert.AreSequenceEqual(new[] { true, false }, enclosures.Select(enclosure => AsicenUserland.PowersLnb(enclosure.Model)).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { true, false }, enclosures.Select(enclosure => AsicenUserland.PowersLnb(enclosure.Model)).ToArray());
     }
 
     [TestMethod]
@@ -70,7 +70,7 @@ public class AsicenTests
         var enclosures = AsicenUserland.ParseDiscovery(Discovery(bare), _ => { });
 
         Assert.AreEqual("PX-S3U2", enclosures[0].Model);
-        Assert.AreSequenceEqual(new[] { "BS/CS", "GR" }, enclosures[0].Receivers.Select(receiver => string.Join("/", receiver.Types)).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "BS/CS", "GR" }, enclosures[0].Receivers.Select(receiver => string.Join("/", receiver.Types)).ToArray());
     }
 
     [TestMethod]
@@ -126,10 +126,10 @@ public class AsicenTests
             Usb(root, "usb1", "1d6b", "0002");    // ルートハブ
 
             var found = AsicenUserland.Scan(new SysfsUsbHost(root.FullName));
-            Assert.AreSequenceEqual(new[] { "1-2.1 0b06:0005 False", "1-2.2 1738:5211 True", "1-5 1738:5216 True" }, found.Select(function => $"{function.Port} {function.Usb} {function.Loader}").ToArray(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "1-2.1 0b06:0005 False", "1-2.2 1738:5211 True", "1-5 1738:5216 True" }, found.Select(function => $"{function.Port} {function.Usb} {function.Loader}").ToArray());
 
             var waiting = AsicenUserland.Waiting(found);
-            Assert.AreSequenceEqual(new[] { "1-2=1-2.1,1-2.2", "1-5=1-5" }, waiting.Select(enclosure => $"{enclosure.Id}={string.Join(",", enclosure.Ports)}").ToArray(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "1-2=1-2.1,1-2.2", "1-5=1-5" }, waiting.Select(enclosure => $"{enclosure.Id}={string.Join(",", enclosure.Ports)}").ToArray());
             Assert.IsEmpty(AsicenUserland.Scan(new SysfsUsbHost(Path.Combine(root.FullName, "none"))));
         }
         finally
@@ -148,10 +148,10 @@ public class AsicenTests
             var s3u2 = new AsicenUserland.Enclosure("1-3", "PX-S3U2", ["1-3"], []);
 
             var selected = AsicenEnclosure.Hardware("1-2", firmware, () => [w3u3, s3u2], null, EmptySha256);
-            Assert.AreSequenceEqual(new[] { "--device", "usb:1-2.1,1-2.2", "--firmware", firmware, "--allow-lnb-power" }, selected.Args, SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "--device", "usb:1-2.1,1-2.2", "--firmware", firmware, "--allow-lnb-power" }, selected.Args);
             Assert.IsTrue(selected.AllowLnb);
             // PX-S3U2 は上流が給電の制御を未解明としているので許可しない
-            Assert.AreSequenceEqual(new[] { "--device", "usb:1-3", "--firmware", firmware }, AsicenEnclosure.Hardware("1-3", firmware, () => [w3u3, s3u2], null, EmptySha256).Args, SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "--device", "usb:1-3", "--firmware", firmware }, AsicenEnclosure.Hardware("1-3", firmware, () => [w3u3, s3u2], null, EmptySha256).Args);
 
             var gone = Assert.Throws<IOException>(() => AsicenEnclosure.Hardware("9-9", firmware, () => [w3u3], null, EmptySha256));
             Assert.Contains("見つかりません", gone!.Message);
@@ -189,13 +189,13 @@ public class AsicenTests
             var selection = AsicenEnclosure.Hardware("1-2", firmware, () => [w3u3], Lend, EmptySha256);
             // 複製を作るのは起動する直前。選んだだけでは作らない
             Assert.IsEmpty(lent);
-            Assert.AreSequenceEqual(new[] { "--firmware", firmware, "--allow-lnb-power" }, selection.Args, SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "--firmware", firmware, "--allow-lnb-power" }, selection.Args);
             using var fds = selection.Lend!();
-            Assert.AreSequenceEqual(new[] { "1-2.1", "1-2.2" }, lent, SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "1-2.1", "1-2.2" }, lent);
             Assert.AreEqual(2, fds.Numbers.Count);
             Assert.IsTrue(fds.Numbers.All(number => number != fd));
             var (first, second) = (fds.Numbers[0].ToString(), fds.Numbers[1].ToString());
-            Assert.AreSequenceEqual(new[] { "--fd", first, "--fd", second }, AsicenEnclosure.FdOptions(fds.Numbers), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "--fd", first, "--fd", second }, AsicenEnclosure.FdOptions(fds.Numbers));
         }
         finally
         {
@@ -220,9 +220,9 @@ public class AsicenTests
             new("1738:5211", "1-4", true),
         ], warnings.Add);
 
-        Assert.AreSequenceEqual(new[] { "1-2 PX-W3U3 1-2.1,1-2.2", "1-3 PX-S3U2 1-3" }, found.Select(enclosure => $"{enclosure.Id} {enclosure.Model} {string.Join(",", enclosure.Ports)}").ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "1-2 PX-W3U3 1-2.1,1-2.2", "1-3 PX-S3U2 1-3" }, found.Select(enclosure => $"{enclosure.Id} {enclosure.Model} {string.Join(",", enclosure.Ports)}").ToArray());
         Assert.AreEqual("BS/CS GR BS/CS GR", string.Join(" ", found[0].Receivers.Select(receiver => string.Join("/", receiver.Types))));
-        Assert.AreSequenceEqual(new[] { 0, 1 }, found[1].Receivers.Select(receiver => receiver.Index).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 0, 1 }, found[1].Receivers.Select(receiver => receiver.Index).ToArray());
         Assert.AreEqual(2, warnings.Count);
         Assert.IsTrue(warnings.Any(warning => warning.Contains("PX-W3U3 V2 (USB 2-1.1)")));
         Assert.IsTrue(warnings.Any(warning => warning.Contains("PX-W3U2 (USB 001-004 / 001-005)")));

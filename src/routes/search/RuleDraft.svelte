@@ -722,6 +722,7 @@
             <input
               type="checkbox"
               role="switch"
+              name="enabled"
               checked={draft.editing.enabled}
               onchange={(event) => event.currentTarget.form?.requestSubmit()}
               data-testid="rule-toggle"

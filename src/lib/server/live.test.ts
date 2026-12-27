@@ -847,6 +847,17 @@ describe("HTTP で流すところ (sessionStream)", () => {
     expect((await reader.read()).value).toEqual(new Uint8Array([1, 2, 3]));
     expect((await reader.read()).done).toBe(true);
   });
+
+  test("開くところで例外になったら、観ている人として数えたままにしない", async () => {
+    const open = async () => {
+      const stream = sessionStream(() => {
+        throw new Error("開けない");
+      });
+      await stream.getReader().read();
+    };
+    await expect(open()).rejects.toThrow("開けない");
+    expect(watchingNow()).toBe(false);
+  });
 });
 
 /**

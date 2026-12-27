@@ -38,17 +38,27 @@ export class Feed<T> {
 
   /**
    * 読み直した。足した続きを捨て、最初のページの続きの位置から始め直す。
-   * `keep` 件まで読み進めていたなら (条件はそのままで中身だけ変わった)、そこまで取り直す
+   * `keep` 件まで読み進めていたなら (条件はそのままで中身だけ変わった)、そこまで取り直す。
+   * 取り直す間は前の続きを出したままにし、そろってから差し替える (先に捨てると一覧が縮み、読んでいた位置が上へ戻る)
    */
   reset(next: number | null, keep = 0): Promise<void> {
     this.#generation++;
     this.#loading = false;
-    this.items = [];
-    this.next = next;
-    this.changed();
-    if (keep <= 0) return Promise.resolve();
+    if (keep <= 0) {
+      this.#replace([], next);
+      return Promise.resolve();
+    }
     return this.#guarded(async (mine) => {
-      while (this.items.length < keep && (await this.#fetch(mine)));
+      let items: T[] = [];
+      let at = next;
+      while (at !== null && items.length < keep) {
+        const page = await this.fetchPage(at);
+        if (mine !== this.#generation) return;
+        if (page === null) break;
+        items = [...items, ...page.items];
+        at = page.next;
+      }
+      this.#replace(items, at);
     });
   }
 
@@ -58,7 +68,7 @@ export class Feed<T> {
     return this.#guarded((mine) => this.#fetch(mine));
   }
 
-  async #guarded(run: (mine: number) => Promise<unknown>): Promise<void> {
+  async #guarded(run: (mine: number) => Promise<void>): Promise<void> {
     const mine = this.#generation;
     this.#loading = true;
     try {
@@ -68,14 +78,17 @@ export class Feed<T> {
     }
   }
 
-  /** 1 ページ取って足す。世代が替わっていたら捨てる。足せたら true */
-  async #fetch(mine: number): Promise<boolean> {
-    if (this.next === null) return false;
+  /** 1 ページ取って足す。世代が替わっていたら捨てる */
+  async #fetch(mine: number): Promise<void> {
+    if (this.next === null) return;
     const page = await this.fetchPage(this.next);
-    if (page === null || mine !== this.#generation) return false;
-    this.items = [...this.items, ...page.items];
-    this.next = page.next;
+    if (page === null || mine !== this.#generation) return;
+    this.#replace([...this.items, ...page.items], page.next);
+  }
+
+  #replace(items: T[], next: number | null): void {
+    this.items = items;
+    this.next = next;
     this.changed();
-    return true;
   }
 }

@@ -28,7 +28,7 @@ public class MdnsTests
     [TestMethod]
     public void TXT_はバージョンと_id_と名前だけ()
     {
-        Assert.AreSequenceEqual(new[] { "v=1", $"id={Id}", "name=居間" }, Strings(Mdns.Txt(Id, "居間")), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "v=1", $"id={Id}", "name=居間" }, Strings(Mdns.Txt(Id, "居間")));
     }
 
     /// <summary>**名前は 250 バイトまでに字の切れ目で詰める** (Windows も TXT と同じ値を渡す。Mdns.TxtName)</summary>
@@ -71,7 +71,7 @@ public class MdnsTests
         Assert.AreEqual((ushort)25252, srv.Port);
         Assert.AreEqual("tuner.local", srv.Target);
         var txt = packet.Additional.Single(record => record.Type == 16);
-        Assert.AreSequenceEqual(new[] { "v=1", $"id={Id}", "name=居間" }, Strings(txt.Data), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "v=1", $"id={Id}", "name=居間" }, Strings(txt.Data));
     }
 
     [TestMethod]
@@ -93,7 +93,7 @@ public class MdnsTests
     {
         string[] instance = ["居間 (01234567)", "_denpa-agent", "_tcp", "local"];
         Assert.AreSequenceEqual(new[] { MdnsAnswer.Srv }, AnswersTo(instance, 33), SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new[] { MdnsAnswer.Srv, MdnsAnswer.Txt }, AnswersTo(instance, 255), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { MdnsAnswer.Srv, MdnsAnswer.Txt }, AnswersTo(instance, 255));
         Assert.AreSequenceEqual(new[] { MdnsAnswer.Services }, AnswersTo(["_services", "_dns-sd", "_udp", "local"], 12), SequenceOrder.InAnyOrder);
         // 大文字と小文字は区別しない
         Assert.AreSequenceEqual(new[] { MdnsAnswer.Browse }, AnswersTo(["_DENPA-AGENT", "_TCP", "LOCAL"], 12), SequenceOrder.InAnyOrder);
@@ -116,6 +116,20 @@ public class MdnsTests
         // 名前の圧縮が自分を指す (輪)
         byte[] loop = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xc0, 12, 0, 12, 0, 1];
         Assert.IsNull(MdnsMessage.ReadQuery(loop));
+    }
+
+    [TestMethod]
+    public async Task 見直しが失敗しても次の回へ続け_止めたあとの失敗は記録しない()
+    {
+        var why = $"見直しの失敗 {Guid.NewGuid()}";
+        bool Logged() => Log.Recent.Snapshot().Any(line => line.Text.Contains(why, StringComparison.Ordinal));
+        using var stop = new CancellationTokenSource();
+        await stop.CancelAsync();
+        await MdnsResponder.Guard(() => throw new InvalidOperationException(why), stop.Token);
+        Assert.IsFalse(Logged());
+        // 例外を送出せずに戻る (送出すると、30 秒ごとの見直しのループが終わる)
+        await MdnsResponder.Guard(() => Task.FromException(new InvalidOperationException(why)), CancellationToken.None);
+        Assert.IsTrue(Logged());
     }
 
     // --- 読み書きの手伝い ---------------------------------------------------
