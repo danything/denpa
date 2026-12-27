@@ -33,8 +33,12 @@ spec:
     copyMethod: Snapshot
     retain: { daily: 7, weekly: 4, monthly: 6 }
     moverSecurityContext: { runAsUser: 0, runAsGroup: 0 }
+    # 自動字幕のモデル (/data/models の約 140 MB) が入ってから、1Gi ではその送信中に毎回 OOMKilled になった (2026-12-27)。
+    # 最大のメモリ使用量は測っていないので、下の denpa-encoded と同じ 4Gi にする
     moverResources:
-      { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 1Gi } }
+      { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 4Gi } }
+    # OOMKilled になった mover がロックを残すことがある (下の denpa-encoded の説明)。値を変えると、次の回の始めに restic unlock を 1 回だけ走らせる
+    unlock: "2026-12-27-oom"
 ---
 apiVersion: volsync.backube/v1alpha1
 kind: ReplicationSource
