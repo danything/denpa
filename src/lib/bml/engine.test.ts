@@ -414,6 +414,59 @@ describe("setInterval", () => {
     expect(inside(bml).ureg[1]).toBe("");
   });
 
+  test("sleep で待っている間に届いた画像を、待ちが終わる前に描く", async () => {
+    const { bml } = open();
+    const script = `function start() {
+              browser.Ureg[1] = "ready";
+              browser.sleep(1500);
+              browser.Ureg[1] = "done";
+            }`;
+    const body = `<object type="image/jpeg" data="/40/0001/img.jpg" style="left:0px;top:0px;width:100px;height:50px"/>`;
+    const [pmt, , page] = carousel([startup(body, script)]);
+    feedAll(bml, [
+      pmt!,
+      {
+        type: "moduleListUpdated",
+        componentId: 0x40,
+        modules: [
+          { id: 0, version: 1, size: 1 },
+          { id: 1, version: 1, size: 1 },
+        ],
+        dataEventId: 1,
+      },
+      page!,
+    ]);
+    await watch(() => inside(bml).ureg[1] === "ready");
+    // sleep に入ってからの描画だけを見る
+    const engine = inside(bml);
+    const image = engine.image.bind(engine);
+    let drawn = false;
+    engine.image = (url, type) => {
+      const source = image(url, type);
+      if (source !== null) drawn = true;
+      return source;
+    };
+    feedAll(bml, [
+      {
+        type: "moduleDownloaded",
+        componentId: 0x40,
+        moduleId: 1,
+        version: 1,
+        dataEventId: 1,
+        files: [
+          {
+            contentLocation: "img.jpg",
+            contentType: media("image", "jpeg"),
+            dataBase64: Buffer.from("jpeg", "latin1").toString("base64"),
+          },
+        ],
+      },
+    ]);
+    const { done } = await watch(() => drawn, 5_000);
+    expect(done).toBe(true);
+    expect(engine.ureg[1]).toBe("ready");
+  });
+
   test("読めない式は NaN を返して知らせる", async () => {
     const { bml, logs } = open();
     feedAll(

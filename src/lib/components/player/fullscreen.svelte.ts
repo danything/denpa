@@ -11,6 +11,7 @@ import { MediaQuery } from "svelte/reactivity";
 import { TABLETOP } from "#lib/phone-form.js";
 
 import {
+  behindStage,
   exitNative,
   fullscreenMode,
   landscapeLock,
@@ -38,6 +39,7 @@ import {
  *   重ねもの (字幕・データ放送・操作バー) は枠の大きさから測るので、そのまま付いてくる
  * - 後ろのページは**スクロールしないようにし、周りを黒に** (`html[data-stage-fullscreen]`、`app.css`)。
  *   横持ちの切り欠きの帯は Safari がページの地の色で塗るので、それも黒になる
+ * - 裏に隠れたものへは Tab でも移らない (`inert`。本物の全画面で広げている間も同じ)
  * - 出口は**同じボタン・Esc・戻る**。本物の全画面なら OS が持っている「戻る」を、
  *   こちらでは**履歴を 1 段積んで** (`page.state.fullscreen`) 作る。戻るで広げたのを
  *   元に戻し、もう一度戻るで前の画面へ。ボタン・Esc で出たときは積んだ段を戻して消す
@@ -114,6 +116,31 @@ export function stageFullscreen(
     const root = document.documentElement;
     root.setAttribute("data-stage-fullscreen", "");
     return () => root.removeAttribute("data-stage-fullscreen");
+  });
+
+  /*
+   * 広げた枠の裏へは、Tab でも読み上げでも移らせない (`behindStage`)。操作の通知 (`Toasts`) のように、
+   * 広げている間に裏へ足されるものも同じ
+   */
+  $effect(() => {
+    const stage = target();
+    if ((!pseudo && !filled) || stage === null) return;
+    const held = new Set<HTMLElement>();
+    const hold = () => {
+      for (const element of behindStage(stage)) {
+        if (element.inert) continue;
+        element.inert = true;
+        held.add(element);
+      }
+    };
+    hold();
+    const added = new MutationObserver(hold);
+    for (let at = stage.parentElement; at !== null; at = at.parentElement)
+      added.observe(at, { childList: true });
+    return () => {
+      added.disconnect();
+      for (const element of held) element.inert = false;
+    };
   });
 
   /*

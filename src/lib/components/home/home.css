@@ -480,6 +480,17 @@
   .board .t-time {
     font-size: var(--dp-text-xs);
   }
+  /*
+   * 放送日時 (まとめて表示) は時刻より長い。番組名に 4rem も残らない行だけ、番組名を次の段に送る
+   * (送らないと右のボタンに重なる)
+   */
+  .board .t-row .title-line {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .board .t-row .title-line .row-name {
+    flex: 1 1 4rem;
+  }
   .board .t-rows :is(.t-now, .group-now) {
     --now-time-size: var(--dp-text-xs);
   }

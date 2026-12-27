@@ -246,6 +246,38 @@ test.describe("PWA", () => {
     expect(cached.some((url) => url.includes("/api/"))).toBeFalsy();
   });
 
+  /*
+   * ログインが切れている間に新しいバージョンが入ると、/offline は 401 で取れない (`service-worker/index.ts` の `fillOffline`)。
+   * キャッシュから消して、取れなかったことにする
+   */
+  test("/offline をキャッシュできていなければ、次に画面を開いたときに入れる", async ({
+    page,
+  }) => {
+    await goto(page, "/");
+    await page.waitForFunction(
+      () => navigator.serviceWorker.controller !== null,
+    );
+    const held = () =>
+      page.evaluate(async () =>
+        Promise.all(
+          ["/offline", "/offline/__data.json"].map(
+            async (path) => (await caches.match(path)) !== undefined,
+          ),
+        ),
+      );
+    await expect.poll(held).toEqual([true, true]);
+    await page.evaluate(async () => {
+      for (const key of await caches.keys()) {
+        const cache = await caches.open(key);
+        await cache.delete("/offline");
+        await cache.delete("/offline/__data.json");
+      }
+    });
+    expect(await held()).toEqual([false, false]);
+    await goto(page, "/rules");
+    await expect.poll(held).toEqual([true, true]);
+  });
+
   test("狭い画面ではナビを畳んで、ページが横にはみ出さない", async ({
     page,
   }) => {

@@ -47,7 +47,7 @@ public class It930xCardTests
         var (usb, clock, card) = Rig("8-1");
         try
         {
-            Assert.AreSequenceEqual(BcasAtr, card.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, card.Reset());
             Assert.AreSequenceEqual(new[]
             {
                 // IT9300_bcasInit (機材を開いて最初の 1 回)
@@ -70,7 +70,7 @@ public class It930xCardTests
 
             // 準備が済んでいてカードがあれば、リセットし直さない
             lock (usb.Log) usb.Log.Clear();
-            Assert.AreSequenceEqual(BcasAtr, card.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, card.Reset());
             Assert.AreSequenceEqual(new[] { "W D8C9=01", "W D8C8=00", "R D8C6 1" }, CardLog(usb));
         }
         finally
@@ -89,8 +89,8 @@ public class It930xCardTests
             lock (usb.Log) usb.Log.Clear();
             // IFSC 0x7C (124) いっぱいの APDU は 128 バイトのブロック (48 + 48 + 32)
             var apdu = Enumerable.Range(0, 124).Select(i => (byte)i).ToArray();
-            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit(apdu), SequenceOrder.InAnyOrder);
-            Assert.AreSequenceEqual(T1Protocol.Block(0x00, apdu), usb.UartBlocks.Single(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit(apdu));
+            Assert.AreSequenceEqual(T1Protocol.Block(0x00, apdu), usb.UartBlocks.Single());
             Assert.AreSequenceEqual(new[]
             {
                 // APDU の前ごとにカードがあるかを見る
@@ -119,9 +119,9 @@ public class It930xCardTests
             var inf = Enumerable.Range(0, 30).Select(i => (byte)(i + 1)).Concat(new byte[] { 0x90, 0x00 }).ToArray();
             usb.CardResponder = _ => T1Protocol.Block(0x00, inf);
             lock (usb.Log) usb.Log.Clear();
-            Assert.AreSequenceEqual(inf, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(inf, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
             // ブロックは 36 バイト: 32 バイトと残りの 4 バイト
-            Assert.AreSequenceEqual(new[] { "UART R 32", "UART R 4" }, CardLog(usb).Where(line => line.StartsWith("UART R", StringComparison.Ordinal)), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new[] { "UART R 32", "UART R 4" }, CardLog(usb).Where(line => line.StartsWith("UART R", StringComparison.Ordinal)));
         }
         finally
         {
@@ -142,7 +142,7 @@ public class It930xCardTests
             usb.UartArrival = 20;
             lock (usb.Log) usb.Log.Clear();
             clock.Sleeps.Clear();
-            Assert.AreSequenceEqual(inf, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(inf, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
             Assert.AreSequenceEqual(new[]
             {
                 // 受けた数は 20・40・60・65 と増える。65 のまま変わらなくなるまで UART_READ を送らない
@@ -171,7 +171,7 @@ public class It930xCardTests
             Assert.AreEqual(255, 3 + It930xCard.Ifsd + 1);
             var inf = Enumerable.Range(0, 59).Select(i => (byte)(i + 1)).Concat(new byte[] { 0x90, 0x00 }).ToArray();
             usb.CardResponder = _ => T1Protocol.Block(0x00, inf);
-            Assert.AreSequenceEqual(inf, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(inf, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
             Assert.AreEqual(1, usb.UartBlocks.Count);
         }
         finally
@@ -187,10 +187,10 @@ public class It930xCardTests
         try
         {
             usb.CardAnswersIfs = false;
-            Assert.AreSequenceEqual(BcasAtr, card.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, card.Reset());
             // 最初の 1 回と送り直しの 3 回 (T1Protocol.NegotiateIfsd)
-            Assert.AreSequenceEqual(new byte[] { 251, 251, 251, 251 }, usb.UartIfs, SequenceOrder.InAnyOrder);
-            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new byte[] { 251, 251, 251, 251 }, usb.UartIfs);
+            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
             // 既定の 32 を超える情報欄のブロックは受け付けない
             usb.CardResponder = _ => T1Protocol.Block(0x00, new byte[33]);
             Assert.Throws<IOException>(() => card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
@@ -210,7 +210,7 @@ public class It930xCardTests
             card.Reset();
             // 時間切れのあとに遅れて届いた応答のつもり
             foreach (var b in T1Protocol.Block(0x40, [0x6F, 0x00])) usb.UartRx.Enqueue(b);
-            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
             Assert.IsEmpty(usb.UartRx);
         }
         finally
@@ -231,7 +231,7 @@ public class It930xCardTests
             Assert.IsFalse(CardLog(usb).Any(line => line.Contains("D8E3", StringComparison.Ordinal)));
 
             usb.Registers[FakeIt930x.CardDetectInput] = 0;
-            Assert.AreSequenceEqual(BcasAtr, card.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, card.Reset());
             usb.Registers[FakeIt930x.CardDetectInput] = 1;
             Assert.Throws<CardAbsentException>(() => card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
             Assert.IsEmpty(usb.UartBlocks);
@@ -275,7 +275,7 @@ public class It930xCardTests
         Assert.DoesNotContain("W D8C3=01", usb.Log);
         // カードを閉じると、誰も使っていないので電源を切る (GPIOH2 ← 0、GPIOH7 ← 1)
         card.Dispose();
-        Assert.AreSequenceEqual(new[] { "W D8B7=00", "W D8C3=01" }, usb.Log.Where(line => line.StartsWith("W D8", StringComparison.Ordinal)).TakeLast(2), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "W D8B7=00", "W D8C3=01" }, usb.Log.Where(line => line.StartsWith("W D8", StringComparison.Ordinal)).TakeLast(2));
         Assert.IsNull(card.Device);
     }
 
@@ -340,16 +340,16 @@ public class It930xCardTests
             () => It930xDevice.CloseIfIdle("8-30", TimeSpan.Zero), clock.Sleep);
         try
         {
-            Assert.AreSequenceEqual(BcasAtr, card.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, card.Reset());
             var before = card.Device!;
             port.Last.PowerLoss();
             // 準備した ATR を返す前に確かめ、開き直してからリセットし直す
-            Assert.AreSequenceEqual(BcasAtr, card.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, card.Reset());
             Assert.AreEqual(2, port.Opens);
             Assert.IsTrue(before.Lost);
             Assert.AreNotSame(before, card.Device);
             Assert.Contains("UART MODE 1", CardLog(port.Last));
-            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
 
             // APDU の途中で止まっていたら、その APDU は失敗にして機材を返し、次のリセットで開き直す
             port.Last.PowerLoss();
@@ -357,7 +357,7 @@ public class It930xCardTests
             Assert.Throws<IOException>(() => card.Transmit([0x90, 0x30, 0x00, 0x00, 0x00]));
             Assert.IsNull(card.Device);
             clock.Sleep(It930xDevice.LostReopenWindowMs);
-            Assert.AreSequenceEqual(BcasAtr, card.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, card.Reset());
             Assert.AreEqual(3, port.Opens);
         }
         finally

@@ -1238,3 +1238,22 @@ test("Android で名前を渡したエンコーダがどれも落ちれば、行
     "MediaCodec のハードウェアのエンコーダでエンコードできません。ソフトウェアでエンコードします",
   );
 });
+
+/*
+ * **一時フォルダを作れなくても、確かめ終わる。** 例外のままにすると `hwReady` を待つ録画のエンコードが全部失敗し、
+ * 起動も受け取り手の無い例外で止まりうる
+ */
+test("一時フォルダを作れなければ、デコードから GPU だけを諦めて確かめ終わる", async () => {
+  answer = i965;
+  const before = process.env["TMPDIR"];
+  process.env["TMPDIR"] = join(dir, "missing");
+  try {
+    const { probed, devices } = await probe();
+    expect(probed).toBe(true);
+    expect(devices[0]?.vaapi).toEqual(["hevc", "h264"]);
+    expect(devices[0]?.full).toEqual([]);
+  } finally {
+    if (before === undefined) delete process.env["TMPDIR"];
+    else process.env["TMPDIR"] = before;
+  }
+});

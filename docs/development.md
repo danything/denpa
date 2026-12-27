@@ -379,7 +379,7 @@ Intel (iHD) と AMD (radeonsi) の VA-API ドライバは、`intel-media` 段と
 
 本体は bun を置かず、`bun build --compile --trim` で 1 つにした実行ファイル (`/app/denpa`。Dockerfile の `compiled` 段) で動きます。
 bun のコマンドは入っていないので、イメージの中で JS を回すときは bun を差し込みます (`.github/image-smoke.sh`)。
-denpa が起動するのは ffmpeg / ffprobe だけで、シェルを通しません (denpa-aio の入口は本体の実行ファイルに入っていて、Helm の prepull は `ffmpeg -version` で終わる)。実行ファイルは直に呼べます
+denpa が起動するのは ffmpeg / ffprobe / denpa-asr だけで、シェルを通しません (denpa-aio の入口は本体の実行ファイルに入っていて、Helm の prepull は `ffmpeg -version` で終わる)。実行ファイルは直に呼べます
 (`kubectl exec deploy/denpa -- ffmpeg -hide_banner -hwaccels`、`kubectl exec deploy/tuner-agent -- denpa-agent --tune …`)。
 コンテナの中を見たいときは、シェルのあるコンテナを横に付けます (手順は [install.md](install.md#うまくいかないとき)。エージェントは `--target=tuner-agent`)。
 
@@ -387,6 +387,7 @@ denpa が起動するのは ffmpeg / ffprobe だけで、シェルを通しま�
 
 ffmpeg・SVT-AV1・Opus・x265・Intel Media Driver・gmmlib・Mesa・Rockchip MPP・Denpa Font は、どれも
 `ARG` / `ENV` にバージョン (タグかコミット) を書いてから取ってきます。同じコミットからビルドすれば同じ中身になります。
+音声を文字にする `denpa-asr` に組み込む Haas-ASR もコミットで固定します。リリースもタグも無いので Renovate では上げず、手で上げます。
 ASICEN 系の機材の子プロセスに組み込む asicen-userland は `agent/asicen/build.sh` に (Linux のイメージ・Windows・Mac・Android のアプリで同じ)、Android 向けのエージェントに入れる OpenSSL は `.github/openssl-android.sh` に、NDK は `.github/workflows/android.yml` に、Android のアプリの AGP と依存は `android/gradle/libs.versions.toml` に、アプリに入れる bun は `.github/bun-android.sh` にバージョンを書いています。
 アプリに入れる ffmpeg は Dockerfile の `ffmpeg` 段からバージョンと部品を読み、x264・dav1d・zimg のバージョンは `.github/ffmpeg-android.sh` に書いています (Mac の `ffmpeg-macos.sh` と同じ)。
 `bun-android.sh` は Dockerfile の `oven/bun` からバージョンを読みます。APK の denpa 本体もコンテナと同じ bun で動かすためで、Renovate が Dockerfile を上げれば APK の bun も上がります。

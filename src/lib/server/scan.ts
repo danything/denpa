@@ -571,6 +571,18 @@ interface Job {
   channel: string;
 }
 
+/**
+ * ロックしなかったチャンネルか。TSMF の 2 つ目からの TS (`QC30:1`) は、搬送波 (`QC30`) がロックするまで列に入らない (`tsmfJobs`) ので、
+ * 回していなければ搬送波がロックしなかったかで決める
+ */
+export function notLocked(
+  channel: string,
+  unlocked: ReadonlySet<string>,
+  seen: ReadonlySet<string>,
+): boolean {
+  return unlocked.has(seen.has(channel) ? channel : channel.split(":")[0]!);
+}
+
 /** CATV のスキャンで持つもの (`Scanner.cable`) */
 interface CableScan {
   /** 今の控えの CATV のチャンネル。ロックしなかったチャンネルを残すのに使う */
@@ -626,6 +638,11 @@ class Scanner {
    * 並びはチューナーと 1 対 1 ではない (どのチューナーで選局するかはエージェントが選ぶ) が、503 を受けるたびに 1 つ止めるので、止める数は使えないチューナーの数を超えない (推定)
    */
   private readonly retired = new Set<AgentTuner>();
+  /**
+   * 進み具合に数え終えたチャンネル (`種別:チャンネル`)。回し直しでは数え直さない。回し直しの間に NIT を読めて増えたチャンネルは、
+   * 総数に足したぶんをここで数える (`count`)
+   */
+  private readonly counted = new Set<string>();
   /** 503 を受けた種別と、そのときの理由。受けられる並びが全部止まったら `unusable` に移す (`dropUnusable`) */
   private readonly pending = new Map<ChannelType, string>();
   /** 総当たりで回す種別 (`ground`)。`dropUnusable` はこの種別だけを見る */
@@ -790,7 +807,10 @@ class Scanner {
       ...added.map((channel) => ({ type: "CATV" as const, channel })),
     );
     queue.push(...rest.map((channel) => ({ type: "CATV" as const, channel })));
-    const change = added.length + rest.length - pulled.length;
+    // 回し直しの列から抜いて戻したもの (数え終えたもの) は、総数にもう入っている
+    const uncounted = (channels: readonly string[]) =>
+      channels.filter((channel) => !this.counted.has(`CATV:${channel}`)).length;
+    const change = uncounted(added) + uncounted(rest) - uncounted(pulled);
     cable.planned += change;
     this.onProgress({
       line: `CATV: 放送の一覧から ${added.length} チャンネルを回します${
@@ -833,7 +853,7 @@ class Scanner {
       await pause(wait, this.aborter.signal);
       if (this.aborted) return;
       await this.drain(workers, jobs, false);
-      this.dropUnusable(workers, jobs, false);
+      this.dropUnusable(workers, jobs);
     }
     if (this.unusable.has("CATV") || this.aborted) return;
     if (cable.lineups.length === 0) return;
@@ -846,7 +866,7 @@ class Scanner {
       line: `CATV: 総当たりでロックしなかった ${rest.length} チャンネルを、最後にもう一度試します`,
     });
     await this.drain(workers, rest, false);
-    this.dropUnusable(workers, rest, false);
+    this.dropUnusable(workers, rest);
   }
 
   /**
@@ -861,7 +881,11 @@ class Scanner {
     const retryable = this.retryable(cable);
     for (const entry of cable.previous) {
       const key = `CATV:${entry.channel}`;
-      if (this.found.has(key) || !cable.unlocked.has(entry.channel)) continue;
+      if (
+        this.found.has(key) ||
+        !notLocked(entry.channel, cable.unlocked, cable.seen)
+      )
+        continue;
       if (cable.lineups.length > 0 && !retryable(entry.channel)) continue;
       this.found.set(key, entry);
       this.onProgress({
@@ -1049,7 +1073,7 @@ class Scanner {
         );
         // 503 で止まった並びが列に戻したチャンネルを、休ませていた並びも入れて回す
         await this.drain(workers, retry, false);
-        this.dropUnusable(workers, retry, false);
+        this.dropUnusable(workers, retry);
       }
       await this.retryCable(workers);
     }
@@ -1104,13 +1128,9 @@ class Scanner {
   /**
    * **受けられる並びが全部止まった種別は、残りのチャンネルを回さない。** 列から外して飛ばした数に入れ、エージェントが返した理由を 1 行出す。
    * 同じ機材のエラーでチャンネルを 1 つずつ落とさないため。
-   * 回し直しの列 (`first` が false で回すもの) は、1 回目に数え終えているので飛ばした数に入れない (`count` を false で渡す)
+   * 1 回目に数え終えたチャンネル (回し直しの列) は、飛ばした数に入れない (`count`)
    */
-  private dropUnusable(
-    workers: AgentTuner[],
-    queue: Job[],
-    count = true,
-  ): void {
+  private dropUnusable(workers: AgentTuner[], queue: Job[]): void {
     for (const [type, reason] of this.pending) {
       // このスキャンで回していない種別は数えない (止めた並びが受けていただけ)
       if (!this.scanning.has(type)) continue;
@@ -1118,7 +1138,7 @@ class Scanner {
         continue;
       this.pending.delete(type);
       this.unusable.set(type, reason);
-      const before = queue.length;
+      const dropped = queue.filter((job) => job.type === type);
       queue.splice(
         0,
         queue.length,
@@ -1126,9 +1146,17 @@ class Scanner {
       );
       this.onProgress({
         line: `${type}: 選局できるチューナーがありません。${reason}`,
-        ...(count ? { skipped: before - queue.length } : {}),
+        skipped: dropped.filter((job) => this.count(job).scanned === 1).length,
       });
     }
+  }
+
+  /** 回し終えたチャンネルを進み具合に数える。同じチャンネルは 1 回だけ */
+  private count({ type, channel }: Job): Pick<Progress, "scanned"> {
+    const key = `${type}:${channel}`;
+    if (this.counted.has(key)) return {};
+    this.counted.add(key);
+    return { scanned: 1 };
   }
 
   /** そのチューナーで引ける先頭の 1 件を取り出す。引けないものは飛ばして次を見る */
@@ -1143,7 +1171,7 @@ class Scanner {
    * `types` はそのチューナーが受けられる種別。地上波のチューナーは地上波の分だけ、衛星のチューナーは
    * 衛星の分だけを引くので、片方が先に終わってももう片方は止まらない。
    *
-   * first が false のときは数え直さない (同じチャンネルを 2 回数えないため)
+   * 回し直し (`first` が false) では、回し直しの列にもう入れない
    */
   private async work(
     tuner: AgentTuner,
@@ -1178,11 +1206,11 @@ class Scanner {
         /*
          * TSMF で束ねた搬送波なら、2 つ目からの TS も回す (`tsmfJobs`)。束ねた数は選局してから分かるので、
          * そのつど列の先頭に足して進み具合の分母も増やす。先頭に足すのは、列が尽きて止まったチューナーには渡らないため
-         * (ほかのチューナーがまだ動いているうちに引かせる)。回し直し (`first` が false) では足さない
+         * (ほかのチューナーがまだ動いているうちに引かせる)。1 回目にロックしなかった搬送波は、回し直しでロックしたときに足す
          */
         // ケーブル局の NIT から先に入れた TS (`QC30:1`) は入れ直さない
         const extra =
-          type === "CATV" && first
+          type === "CATV"
             ? tsmfJobs(channel, opened.tsmfStreams).filter(
                 (name) => this.cable?.seen.has(name) !== true,
               )
@@ -1225,7 +1253,7 @@ class Scanner {
               this.pending.set(kind, error.reason ?? error.message);
           return;
         }
-        const counts = first ? { scanned: 1 } : {};
+        const counts = this.count(job);
         // エージェントは最初の TS が届いてから答えるので、TS を出さない受信機に当たると選局の失敗で返る (agent.md「最初の TS が 30 秒届かなければ選局を終える」)
         if (first && /TS が( 1 パケットも)?届きません/.test(String(error))) {
           this.retry.push(job);
@@ -1239,7 +1267,7 @@ class Scanner {
 
       // TSMF から選んだ TS が分割 TLV (4K の放送) なら、TLV の表で局を読む
       if (transport === "tlv") {
-        await this.tlv(job, stream, closer, first);
+        await this.tlv(job, stream, closer);
         if (this.aborted) return;
         continue;
       }
@@ -1275,7 +1303,7 @@ class Scanner {
       const network = nit?.reader.actual;
       if (network !== undefined && network !== null)
         this.adoptCable(network, channel, queue);
-      const counts = first ? { scanned: 1 } : {};
+      const counts = this.count(job);
       if (signal) this.noteTuned(type, channel);
       // 電波が来たチャンネルは、局が揃わなくても分かったことを出す
       const observed = signal ? observer?.result() : undefined;
@@ -1339,7 +1367,6 @@ class Scanner {
     job: Job,
     stream: ReadableStream<Uint8Array>,
     closer: AbortController,
-    first: boolean,
   ): Promise<void> {
     const { type, channel } = job;
     const epg = new MmtEpgReader();
@@ -1353,7 +1380,7 @@ class Scanner {
     if (this.aborted) return;
     // TS と同じく、選局できても何も来なければロックしなかったと数える (`retryCable`・`keepUnlocked`)
     if (!result.signal) this.cable?.unlocked.add(channel);
-    const counts = first ? { scanned: 1 } : {};
+    const counts = this.count(job);
     if (result.signal) this.noteTuned(type, channel);
     const services = result.services ?? [];
     if (result.error !== null || services.length === 0) {

@@ -3,7 +3,7 @@ import { fail, redirect } from "@sveltejs/kit";
 import { parseId } from "#lib/id.js";
 import { orm } from "#lib/server/db.js";
 import { relative } from "#lib/server/paths.js";
-import { deleteRule, idOf, toggleRule } from "#lib/server/rule-actions.js";
+import { deleteRule, idOf, switchRule } from "#lib/server/rule-actions.js";
 import { listRules, ruleSummary } from "#lib/server/rule-list.js";
 import { orphanedRules, remapRule } from "#lib/server/rule-remap.js";
 import { services as serviceTable } from "#lib/server/schema.js";
@@ -80,11 +80,12 @@ export const load = (({ url }) => {
 }) satisfies PageServerLoad;
 
 export const actions = {
-  /** 有効と無効を入れ替える (行のスイッチ) */
+  /** 有効と無効を切り替える (行のスイッチ) */
   toggle: async ({ request }) => {
-    const id = idOf(await request.formData());
+    const form = await request.formData();
+    const id = idOf(form);
     if (id === null) return fail(400, { message: "ルール ID が不正です" });
-    await toggleRule(id);
+    await switchRule(id, form.has("enabled"));
     return { success: true };
   },
 

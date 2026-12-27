@@ -44,10 +44,10 @@ public class Dt295NativeCardTests
         };
         using var card = new Dt295NativeCard("DT295 カード", () => link, delay: _ => { });
 
-        Assert.AreSequenceEqual(BcasAtr, card.Reset(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(BcasAtr, card.Reset());
         var before = fake.Stores.Count;
         var controls = fake.Controls;
-        Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]));
 
         // CardUart.Send と同じ順: 受けの LRC、送りの LRC、各バイト、状態、制御、開始
         var block = blocks.Last();
@@ -151,16 +151,16 @@ public class Dt295NativeCardTests
         try
         {
             using var handle = new Dt295NativeCardHandle("DT295", Acquire);
-            Assert.AreSequenceEqual(BcasAtr, handle.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, handle.Reset());
             var first = Acquire();
             first.Release();
             Assert.IsTrue(first.Link.CardProgram);
 
             // T=1 の取り決めが済んだあと (準備した ATR をそのまま返す経路) でも、初期化に気付く
             fake.Reboot();
-            Assert.AreSequenceEqual(BcasAtr, handle.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, handle.Reset());
             Assert.IsTrue(first.Faulted);
-            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, handle.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, handle.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]));
             var second = Acquire();
             second.Release();
             Assert.AreNotSame(first, second);
@@ -169,7 +169,7 @@ public class Dt295NativeCardTests
             // 電源を入れる途中 (ATR を受ける) で気付いたときも同じ
             fake.Reboot();
             Assert.Throws<Dt295NativeLostException>(() => handle.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]));
-            Assert.AreSequenceEqual(BcasAtr, handle.Reset(), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, handle.Reset());
             var third = Acquire();
             third.Release();
             Assert.AreNotSame(second, third);
@@ -201,8 +201,8 @@ public class Dt295NativeCardTests
         {
             Assert.AreEqual(works, device.Link.CardProgram);
             using var handle = new Dt295NativeCardHandle("DT295", () => device);
-            Assert.AreSequenceEqual(BcasAtr, handle.Reset(), SequenceOrder.InAnyOrder);
-            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, handle.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+            Assert.AreSequenceEqual(BcasAtr, handle.Reset());
+            Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, handle.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]));
         }
         finally
         {
@@ -218,7 +218,7 @@ public class Dt295NativeCardTests
 
         var atr = card.Reset();
 
-        Assert.AreSequenceEqual(BcasAtr, atr, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(BcasAtr, atr);
         var uart = fake.Stores.Where(s => s.Address is >= 0xFEA000 and <= 0xFEA03F).Take(17).ToArray();
         // 仕様書 10 章の投入の表: 段ごとのアドレス。0xFEA004 の値は極性 (0xF00223 = 0) から bit3、段 7 は | 2、段 16 は | 6
         Assert.AreSequenceEqual(new uint[]
@@ -231,7 +231,7 @@ public class Dt295NativeCardTests
         Assert.AreEqual(0xEu, uart[16].Value);
         Assert.AreEqual(0x0Du, uart[14].Value);
 
-        Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]));
     }
 
     [TestMethod]
@@ -312,16 +312,16 @@ public class Dt295NativeCardTests
         var writes = fake.Stores.Count(s => s.Address is >= 0xFEA000 and <= 0xFEA03F);
         var second = card.Reset();
 
-        Assert.AreSequenceEqual(first, second, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(first, second);
         // 2 回目は UART に書かない (電源の入れ直しも、IFSD の取り決めもしない)
         Assert.AreEqual(writes, fake.Stores.Count(s => s.Address is >= 0xFEA000 and <= 0xFEA03F));
-        Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]));
 
         // 抜かれたら送受信は CardAbsentException になり、挿し直したあとの Reset は電源から入れ直す
         fake.CardInserted = false;
         Assert.Throws<CardAbsentException>(() => card.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]));
         fake.CardInserted = true;
-        Assert.AreSequenceEqual(first, card.Reset(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(first, card.Reset());
         Assert.IsGreaterThan(writes, fake.Stores.Count(s => s.Address is >= 0xFEA000 and <= 0xFEA03F));
     }
 
@@ -352,7 +352,7 @@ public class Dt295NativeCardTests
         Assert.IsGreaterThanOrEqualTo(0, device.CardReadyMs);
         var before = fake.Stores.Count(s => s.Address is >= 0xFEA000 and <= 0xFEA03F);
         using var handle = new Dt295NativeCardHandle("DT295", () => device);
-        Assert.AreSequenceEqual(BcasAtr, handle.Reset(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(BcasAtr, handle.Reset());
         Assert.AreEqual(before, fake.Stores.Count(s => s.Address is >= 0xFEA000 and <= 0xFEA03F));
         tuner.Dispose();
     }
@@ -370,7 +370,7 @@ public class Dt295NativeCardTests
         Assert.IsFalse(link.CardBusy);
 
         traces.Clear();
-        Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x00 }, card.Transmit([0x90, 0x32, 0x00, 0x00, 0x00]));
         Assert.IsFalse(link.CardBusy);
         var presentReads = traces.Where(t => t.Line.StartsWith("読む 0x00FEA01C", StringComparison.Ordinal) || t.Line.StartsWith("読む 0x00F00224", StringComparison.Ordinal)).ToList();
         Assert.IsGreaterThanOrEqualTo(2, presentReads.Count);

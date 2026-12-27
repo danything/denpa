@@ -1,5 +1,5 @@
 import { type Actions, fail } from "@sveltejs/kit";
-import { eq, not } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 import { parseId } from "#lib/id.js";
 import { tokenRefusal } from "#lib/server/auth.js";
@@ -48,7 +48,7 @@ export const actions = {
     if (id === null) return fail(400, { message: "ID が不正です" });
     orm()
       .update(webhooks)
-      .set({ enabled: not(webhooks.enabled) })
+      .set({ enabled: form.has("enabled") })
       .where(eq(webhooks.id, id))
       .run();
     return { success: true };

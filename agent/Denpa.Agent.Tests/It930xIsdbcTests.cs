@@ -233,7 +233,7 @@ public class It930xIsdbcTests
             {
                 // 231000 kHz = 0x38658、233000 kHz = 0x38E28
                 "65 U 68=0084000221001A1C588603FF01D90F2487", "65 U 68=0084000221001A1C288E03FF01D90F2487",
-            }, bus3.Log.Where(line => line.StartsWith("65 U 68=", StringComparison.Ordinal)), SequenceOrder.InAnyOrder);
+            }, bus3.Log.Where(line => line.StartsWith("65 U 68=", StringComparison.Ordinal)));
             // ロックしなかった周波数ごとに、試した順に状態を残す (常駐の記録と --tune が 1 行ずつ出す)。2 つ目の前の選局は 1 つ目
             Assert.AreSequenceEqual(new uint[] { 231000, 233000 }, tuner.IsdbcLockFailures.Select(failure => failure.Khz));
             Assert.AreEqual(231000u, tuner.IsdbcLockFailures[1].Previous!.Khz);

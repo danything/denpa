@@ -1446,6 +1446,40 @@ describe("機材の定義", () => {
     });
   }
 
+  /** 例外のまま返していた頃は、本文の無い 500 で、エージェントのログにも残らなかった */
+  test("設定を書けなければ、500 で理由を返し、ログにも出す", async () => {
+    const before = (await tuners()).map((t) => t.name);
+    // 書きかけのファイルの名前にフォルダを置いて、書けなくする (root でも書けない)
+    const blocked = [
+      `${paths().tuners}.writing`,
+      `${paths().channels}.writing`,
+    ];
+    for (const path of blocked) mkdirSync(path);
+    try {
+      const put = await request("PUT", "/denpa/tuners", {
+        tuners: [{ name: "unsaved", types: ["GR"] }],
+      });
+      expect(put.status).toBe(500);
+      const { error } = (await put.json()) as { error: string };
+      expect(error).toContain("チューナーの定義を保存できませんでした");
+      expect(await (await get("/denpa/logs")).text()).toContain(
+        "チューナーの定義を保存できませんでした",
+      );
+      expect((await tuners()).map((t) => t.name)).toEqual(before);
+
+      const channels = await request("PUT", "/denpa/channels", {
+        channels: [{ type: "GR", channel: "T16" }],
+        scanned: ["GR"],
+      });
+      expect(channels.status).toBe(500);
+      expect(((await channels.json()) as { error: string }).error).toContain(
+        "チャンネルを保存できませんでした",
+      );
+    } finally {
+      for (const path of blocked) rmSync(path, { recursive: true });
+    }
+  });
+
   test("名前の無い定義は断る", async () => {
     const res = await request("PUT", "/denpa/tuners", {
       tuners: [{ types: ["GR"] }],

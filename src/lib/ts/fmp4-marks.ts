@@ -118,6 +118,8 @@ export function fixMoof(
       // データの位置が無ければ、どこを読めばよいか分からない
       if (!(flags & TRUN_DATA_OFFSET)) continue;
       const count = view.getUint32(trun.at + 12);
+      // コマの大きさも flags も既定値だと、下の枠の長さの確認では止まらない。中身のバイト数より多いコマは無い
+      if (count > bytes.length - moof - moofSize) continue;
       let q = trun.at + 16;
       let data = moof + view.getInt32(q);
       q += 4;

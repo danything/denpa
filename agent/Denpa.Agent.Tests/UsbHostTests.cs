@@ -46,7 +46,10 @@ public class UsbHostTests
 
         public Action<string, TimeSpan>? PowerCycle => null;
 
-        public IDisposable Watch(Action changed) => new NoWatch();
+        /// <summary>抜き差しを受け取り始めるときに送出する例外。null なら何もせずに受け取り始める</summary>
+        public Exception? WatchError { get; init; }
+
+        public IDisposable Watch(Action changed) => WatchError is null ? new NoWatch() : throw WatchError;
     }
 
     private static UsbFound Device(string port, int vendor, int product, string? driver = null, string? serial = null,
@@ -113,7 +116,7 @@ public class UsbHostTests
             Device("1-2", 0x046D, 0xC077, interfaces: [(1, 0, 0x03)]));
         var found = Ccid.Find(host)!;
         // 4-11.2:1.0 は 4-11:1.1 より前 (sysfs のインターフェースの名前の順。. は : より小さい)
-        Assert.AreSequenceEqual(new[] { "CCID 08e6:3437 (usb 4-11.2)", "CCID 076b:3021 (usb 4-11:1.1)" }, found.Select(candidate => candidate.Name).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "CCID 08e6:3437 (usb 4-11.2)", "CCID 076b:3021 (usb 4-11:1.1)" }, found.Select(candidate => candidate.Name).ToArray());
         Assert.AreEqual("CCID 08e6:3437 (usb 4-11.2)", found[0].Name);
         Assert.IsEmpty(host.Opened);
         Assert.Throws<IOException>(() => found[1].Open());
@@ -130,7 +133,7 @@ public class UsbHostTests
             Device("1-2.1", 0x0B06, 0x0005),
             Device("1-2.2", 0x1738, 0x5211, driver: "something"),
             Device("1-3", 0x3275, 0x0080));
-        Assert.AreSequenceEqual(new[] { "1-2.1 0b06:0005 False", "1-2.2 1738:5211 True" }, AsicenUserland.Scan(host).Select(function => $"{function.Port} {function.Usb} {function.Loader}").ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "1-2.1 0b06:0005 False", "1-2.2 1738:5211 True" }, AsicenUserland.Scan(host).Select(function => $"{function.Port} {function.Usb} {function.Loader}").ToArray());
     }
 
     [TestMethod]
@@ -199,6 +202,26 @@ public class UsbHostTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [TestMethod]
+    public void 抜き差しを受け取り始められなければ_理由を記録に出して続ける()
+    {
+        var reason = $"inotify の上限 {Guid.NewGuid():N}";
+        using (new DeviceWatch(new FakeHost { WatchError = new IOException(reason) }, () => { }))
+        {
+            Assert.IsTrue(Log.Recent.Snapshot().Any(line => line.Text.Contains("抜き差しを受け取れません") && line.Text.Contains(reason)));
+        }
+    }
+
+    [TestMethod]
+    public void 監視が途中で失敗したら_理由を記録に出して探し直す()
+    {
+        var reason = $"通知の溢れ {Guid.NewGuid():N}";
+        var changed = 0;
+        SysfsUsbHost.Missed(new InternalBufferOverflowException(reason), () => changed++);
+        Assert.AreEqual(1, changed);
+        Assert.IsTrue(Log.Recent.Snapshot().Any(line => line.Text.Contains(reason)));
     }
 
     [TestMethod]

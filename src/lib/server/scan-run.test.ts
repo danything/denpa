@@ -3,7 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { nitSection, packetize, sdtSection } from "@danything/arib/synth";
+import {
+  cableDeliveryDescriptor,
+  nitSection,
+  packetize,
+  sdtSection,
+} from "@danything/arib/synth";
 
 import type { Agent } from "./agents";
 import type { AgentChannel, AgentTuner } from "./tuner";
@@ -57,6 +62,8 @@ function closed(bytes: Uint8Array): ReadableStream<Uint8Array> {
 interface Opened {
   stream: ReadableStream<Uint8Array>;
   transport: "ts" | "tlv";
+  /** 搬送波が束ねている TS の数 (TSMF)。省けば 1 */
+  tsmfStreams?: number;
 }
 
 /** 偽のエージェントが返すもの。テストごとに入れ替える */
@@ -112,8 +119,8 @@ mock.module("./tuner", () => ({
     attempts.set(channel, attempt);
     const opened = await fake.open(channel, attempt, signal);
     return {
-      ...opened,
       tsmfStreams: 1,
+      ...opened,
       place: { agent: AGENT.id, channel },
     };
   },
@@ -348,5 +355,65 @@ describe("ケーブルの 4K の局 (TLV)", () => {
     expect((await until((state) => state.state !== "running")).state).toBe(
       "canceled",
     );
+  });
+});
+
+describe("ケーブルの回し直しで増えたチャンネル", () => {
+  /** 1 回目の選局だけ失敗させる。TS が届かなかったと返したチャンネルは、1 周したあとすぐ回し直す */
+  const silentOnce = (attempt: number) => {
+    if (attempt === 1)
+      throw new Error("A: 30 秒待っても TS が届きませんでした");
+  };
+
+  test("回し直しで NIT を読めて増えた搬送波を、総数と回した数の両方に数える", async () => {
+    attempts.clear();
+    fake.tuners = [tuner(["CATV"])];
+    fake.previous = [];
+    const sdt = (ts: number, sid: number) =>
+      packetize(0x0011, sdtSection(ts, 0xfffe, [[sid, 0x01, "自主放送"]]));
+    // QC30 の NIT に、総当たりに無い周波数 (498 MHz) の搬送波が載っている
+    const entrance = Uint8Array.from([
+      ...packetize(
+        0x0010,
+        nitSection(0xfffe, null, [
+          [0x0001, 0xfffe, [[101, 0x01]], cableDeliveryDescriptor(267_000_000)],
+          [0x0002, 0xfffe, [[102, 0x01]], cableDeliveryDescriptor(498_000_000)],
+        ]),
+      ),
+      ...sdt(0x0001, 101),
+    ]);
+    fake.open = (channel, attempt) => {
+      if (channel === "QF498000")
+        return { stream: closed(sdt(0x0002, 102)), transport: "ts" };
+      if (channel !== "QC30") throw new Error("ロックしませんでした");
+      silentOnce(attempt);
+      return { stream: closed(entrance), transport: "ts" };
+    };
+    expect(start({ types: ["CATV"] }).started).toBe(true);
+    const state = await until((state) => state.state !== "running");
+    expect(state.state).toBe("done");
+    expect(attempts.get("QF498000")).toBe(1);
+    expect(state.total).toBe(114);
+    expect(state.scanned).toBe(114);
+    expect(state.agents[0]?.scanned).toBe(114);
+  });
+
+  test("回し直しでロックした搬送波が TSMF で束ねた TS も回す", async () => {
+    attempts.clear();
+    fake.tuners = [tuner(["CATV"])];
+    fake.previous = [];
+    fake.open = (channel, attempt) => {
+      if (channel === "QC30:1")
+        return { stream: closed(NULL_PACKET), transport: "ts" };
+      if (channel !== "QC30") throw new Error("ロックしませんでした");
+      silentOnce(attempt);
+      return { stream: closed(FOUND), transport: "ts", tsmfStreams: 2 };
+    };
+    expect(start({ types: ["CATV"] }).started).toBe(true);
+    const state = await until((state) => state.state !== "running");
+    expect(attempts.get("QC30")).toBe(2);
+    expect(attempts.get("QC30:1")).toBe(1);
+    expect(state.total).toBe(114);
+    expect(state.scanned).toBe(114);
   });
 });

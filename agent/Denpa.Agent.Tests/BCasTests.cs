@@ -146,10 +146,10 @@ public class BCasTests
         var init = card.Init();
 
         Assert.AreEqual(1, link.Resets);
-        Assert.AreSequenceEqual(new byte[] { 0x90, 0x30, 0x00, 0x00, 0x00 }, link.Sent[0], SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(new byte[] { 0x90, 0x32, 0x00, 0x00, 0x00 }, link.Sent[1], SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(SystemKey, init.SystemKey, SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(InitCbc, init.InitCbc, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x30, 0x00, 0x00, 0x00 }, link.Sent[0]);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x32, 0x00, 0x00, 0x00 }, link.Sent[1]);
+        Assert.AreSequenceEqual(SystemKey, init.SystemKey);
+        Assert.AreSequenceEqual(InitCbc, init.InitCbc);
         Assert.AreEqual(5, init.CaSystemId);
         Assert.AreEqual("reader", card.Name);
     }
@@ -171,7 +171,7 @@ public class BCasTests
         Assert.AreEqual(0x00, apdu[3]);
         Assert.AreEqual(6, apdu[4]); // 4 + 2
         Assert.AreEqual(60000, (apdu[5] << 8) | apdu[6]);
-        Assert.AreSequenceEqual(verification, apdu.AsSpan(7, 4).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(verification, apdu.AsSpan(7, 4).ToArray());
         Assert.AreEqual(0x00, apdu[^1]);
     }
 
@@ -255,7 +255,7 @@ public class BCasTests
         var link = new FakeLink("reader") { Idi = () => IdiResponse([0xff, 0xff, 0xff, 0xff, 0xff, 0xff], CardNumber) };
         using var card = BCas.Open(() => [Candidate(link)]);
 
-        Assert.AreSequenceEqual(new[] { 0xffffffffffffL, 0x000123456789L }, card.Init().Ids, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 0xffffffffffffL, 0x000123456789L }, card.Init().Ids);
     }
 
     /// <summary>APDU は <c>90 34 00 00 Lc ECM 00</c>。鍵は応答の 7 バイト目から奇数・偶数の順</summary>
@@ -268,12 +268,12 @@ public class BCasTests
 
         var apdu = link.Sent[^1];
         Assert.AreEqual(SampleEcm.Length + 6, apdu.Length);
-        Assert.AreSequenceEqual(new byte[] { 0x90, 0x34, 0x00, 0x00, (byte)SampleEcm.Length }, apdu[..5], SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(SampleEcm, apdu[5..^1], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x34, 0x00, 0x00, (byte)SampleEcm.Length }, apdu[..5]);
+        Assert.AreSequenceEqual(SampleEcm, apdu[5..^1]);
         Assert.AreEqual((byte)0x00, apdu[^1]);
 
-        Assert.AreSequenceEqual(Enumerable.Repeat((byte)0x11, 8), answer.Odd, SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(Enumerable.Repeat((byte)0x22, 8), answer.Even, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(Enumerable.Repeat((byte)0x11, 8), answer.Odd);
+        Assert.AreSequenceEqual(Enumerable.Repeat((byte)0x22, 8), answer.Even);
         Assert.AreEqual(0x0200, answer.Code);
     }
 
@@ -336,7 +336,7 @@ public class BCasTests
         Assert.AreEqual(0x0200, answer.Code);
         Assert.AreEqual(2, finds);
         Assert.IsTrue(first.Disposed);
-        Assert.AreSequenceEqual(new byte[] { 0x30, 0x32, 0x34 }, second.Sent.Select(apdu => apdu[1]), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x30, 0x32, 0x34 }, second.Sent.Select(apdu => apdu[1]));
         Assert.AreEqual("second", card.Name);
     }
 
@@ -444,7 +444,7 @@ public class BCasTests
 
         Assert.IsFalse(first.Cached);
         Assert.IsTrue(again.Cached);
-        Assert.AreSequenceEqual(first.Odd, again.Odd, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(first.Odd, again.Odd);
         Assert.AreEqual(1, EcmsSent(link));
     }
 
@@ -546,8 +546,8 @@ public class BCasTests
 
         Assert.AreEqual(0xA107, code);
         var apdu = link.Sent.Last();
-        Assert.AreSequenceEqual(new byte[] { 0x90, 0x36, 0x00, 0x00, (byte)SamplePayload.Length }, apdu[..5], SequenceOrder.InAnyOrder);
-        Assert.AreSequenceEqual(SamplePayload, apdu[5..^1], SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0x90, 0x36, 0x00, 0x00, (byte)SamplePayload.Length }, apdu[..5]);
+        Assert.AreSequenceEqual(SamplePayload, apdu[5..^1]);
         Assert.AreEqual((byte)0x00, apdu[^1]);
         Assert.AreEqual(SamplePayload.Length + 6, apdu.Length);
     }

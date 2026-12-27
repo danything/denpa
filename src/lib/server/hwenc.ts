@@ -1840,7 +1840,16 @@ const FULL_KINDS = ["vaapi", "qsv"] as const;
 async function probeFull(devices: HwDevice[]): Promise<void> {
   if (!devices.some((d) => FULL_KINDS.some((kind) => d[kind].length > 0)))
     return;
-  const dir = mkdtempSync(join(tmpdir(), "denpa-hw-"));
+  let dir: string;
+  try {
+    dir = mkdtempSync(join(tmpdir(), "denpa-hw-"));
+  } catch (error) {
+    // 一時フォルダの空きが無いなど。例外のままにすると確かめ終わらず、録画のエンコードが全部失敗する (`hwReady`)
+    console.warn(
+      `[hwenc] 一時フォルダを作れなかったので、デコードから GPU は使いません: ${error}`,
+    );
+    return;
+  }
   try {
     const sample = join(dir, "mpeg2.ts");
     const made = await run(

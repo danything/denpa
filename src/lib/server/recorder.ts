@@ -111,7 +111,8 @@ function recordingById(id: number): Recording | undefined {
   return orm().select().from(recordings).where(eq(recordings.id, id)).get();
 }
 
-function createRecording(reservation: Reservation): Recording {
+/** 予約から録画の行を作る。スケジューラは、録り始めた時刻を書くのと同じトランザクションの中で呼ぶ */
+export function createRecording(reservation: Reservation): Recording {
   const service = orm()
     .select()
     .from(services)
@@ -207,13 +208,14 @@ function createRecording(reservation: Reservation): Recording {
  * 呼び出し側 (スケジューラの tick) を塞がないようにする。
  *
  * `after` は、同じ定期チェックで止めた録画の利用者。チューナーを使うとき、エージェントはそれらを
- * もう離れたものとして選ぶ (引き継ぎ。docs/agent.md「選ぶ順の約束」)
+ * もう離れたものとして選ぶ (引き継ぎ。docs/agent.md「選ぶ順の約束」)。
+ * `recording` は、先に作ってある録画の行 (`scheduler.tick`)
  */
 export async function startRecording(
   reservation: Reservation,
   after: readonly StreamUse[] = [],
+  recording: Recording = createRecording(reservation),
 ): Promise<Recording> {
-  const recording = createRecording(reservation);
   emit("recordings");
   /*
    * **「同じ回は最初の放送だけ」のルールの予約は、録り始めに同じ回かを見直す** (`pump`)。
@@ -796,6 +798,8 @@ async function pump(
   const use = recordingUse(recording.id);
   /** ファイルに書けなくなった理由 (容量不足など) */
   let unwritable: Error | null = null;
+  /** 録画を失敗にする理由 */
+  let failure: string | null = null;
 
   try {
     // 追記で開く (再起動をまたいで再開したときに、それまでの分を消さない。`appendRecording`)
@@ -805,8 +809,7 @@ async function pump(
      * 受け取る関数を付けないと、Node の決まりで `error` がプロセスごと落とす
      */
     sink.on("error", (error: Error) => {
-      if (controller.signal.aborted) return;
-      unwritable = error;
+      unwritable ??= error;
       controller.abort();
     });
     // 実際に受け取っていた時間を測る。番組表の尺は予定でしかなく、
@@ -1055,18 +1058,20 @@ async function pump(
         saveDrops(recording.id, drops.end(stoppedAt ?? Date.now()));
       addDuration(recording.id, Date.now() - from);
       await new Promise<void>((resolve, reject) => {
-        sink.end((error?: Error | null) => (error ? reject(error) : resolve()));
+        sink.end((error?: Error | null) => {
+          if (!error) return resolve();
+          // 止めたあとの最後の書き込みの失敗は、`error` より先にここへ来ることがある
+          unwritable ??= error;
+          reject(error);
+        });
       });
       // 途中で終わっても、読めたぶんの番組表は残す
       savePrograms(epg.all(), { type: service.type });
     }
   } catch (error) {
-    // 終了時刻に達して自分で abort した場合は正常終了。それ以外だけ失敗にする
-    if (unwritable !== null || !controller.signal.aborted) {
-      announceOnce();
-      fail(recording.id, String(unwritable ?? error));
-      return;
-    }
+    // 終了時刻に達して自分で abort した場合は正常終了。それ以外と、書けなかったものは失敗にする
+    if (unwritable !== null || !controller.signal.aborted)
+      failure = String(unwritable ?? error);
   } finally {
     active.delete(recording.id);
   }
@@ -1081,6 +1086,11 @@ async function pump(
   // p/f を待っている間に終わった (取り消した・終了時刻が来た) ものも、開始は知らせる
   announceOnce();
 
+  // 行もファイルも消す録画 (同じ回・予約を移した) は、書けなくても上で終えている
+  if (failure !== null) {
+    fail(recording.id, failure);
+    return;
+  }
   /*
    * 始めから禁止だったものは失敗にする。開始マージンで前の番組のぶんを書いていても、
    * それだけを「録れた」にしない (元の TS は失敗した録画と同じく残す)

@@ -64,7 +64,7 @@ public class CardStatusTests
 
         var rows = report["readers"]!.AsArray();
         // 並びは見つけた順のまま
-        Assert.AreSequenceEqual(found.Select(candidate => candidate.Name).ToArray(), rows.Select(row => row!["name"]!.GetValue<string>()).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(found.Select(candidate => candidate.Name).ToArray(), rows.Select(row => row!["name"]!.GetValue<string>()).ToArray());
 
         var standby = rows[0]!;
         Assert.IsTrue(standby["card"]!.GetValue<bool>());
@@ -75,7 +75,7 @@ public class CardStatusTests
         var active = rows[1]!;
         Assert.IsTrue(active["active"]!.GetValue<bool>());
         Assert.AreEqual("0000001234567890", active["ids"]![0]!.GetValue<string>());
-        Assert.AreSequenceEqual(new[] { "PT3-T1", "PT3-S1" }, active["tuners"]!.AsArray().Select(name => name!.GetValue<string>()).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "PT3-T1", "PT3-S1" }, active["tuners"]!.AsArray().Select(name => name!.GetValue<string>()).ToArray());
         Assert.IsFalse(active.AsObject().ContainsKey("error"));
 
         // 挿さっていないだけなら「エラー」にしない
@@ -161,7 +161,7 @@ public class CardStatusTests
 
         Assert.IsLessThan(TimeSpan.FromSeconds(2), clock.Elapsed);
         // 使っているものは探し直しに出なくても出す
-        Assert.AreSequenceEqual(new[] { "使っている", "固まった (usb 2-1)", "予備 (usb 2-2)" }, survey.Readers.Select(reader => reader.Name).ToArray(), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "使っている", "固まった (usb 2-1)", "予備 (usb 2-2)" }, survey.Readers.Select(reader => reader.Name).ToArray());
         Assert.Contains("応答しません", survey.Readers[1].Error!);
         Assert.IsTrue(survey.Readers[2].Card);
     }

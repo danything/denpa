@@ -283,11 +283,30 @@ test.describe("観る画面でファイルの直再生が途中で切れる", ()
     );
     const server = { down: false };
     const file = Buffer.from(clipFrom(clip, 0, 60));
-    await page.route(`**/api/recordings/${id}/file?**`, (route) =>
-      server.down
-        ? route.abort()
-        : route.fulfill({ status: 200, contentType: "video/mp4", body: file }),
-    );
+    // 本物と同じく範囲で返す (返さないと、読み直した `<video>` は溜まるまで位置を動かせない)
+    await page.route(`**/api/recordings/${id}/file?**`, (route) => {
+      if (server.down) return route.abort();
+      const range = /^bytes=(\d+)-(\d*)$/.exec(
+        route.request().headers()["range"] ?? "",
+      );
+      if (range === null)
+        return route.fulfill({
+          status: 200,
+          contentType: "video/mp4",
+          body: file,
+        });
+      const from = Number(range[1]);
+      const to = range[2] ? Number(range[2]) : file.length - 1;
+      return route.fulfill({
+        status: 206,
+        contentType: "video/mp4",
+        headers: {
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes ${from}-${to}/${file.length}`,
+        },
+        body: file.subarray(from, to + 1),
+      });
+    });
     await page.route(`**/api/recordings/${id}/stream?**`, (route) => {
       const from = Number(
         new URL(route.request().url()).searchParams.get("from") ?? 0,
@@ -343,6 +362,31 @@ test.describe("観る画面でファイルの直再生が途中で切れる", ()
       .poll(() => asked.length, { timeout: 15_000 })
       .toBeGreaterThan(0);
     expect(Number(asked[0]!.searchParams.get("from"))).toBeGreaterThan(2);
+  });
+
+  test("止めている間に切れても、読み直したら「繋ぎ直しています」を引っ込め、止めたままにする", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const { id } = await recordOne(page, request);
+    await openFile(page, id);
+    const video = page.getByTestId("watch-video");
+    await video.evaluate((v) => (v as HTMLVideoElement).pause());
+    await cut(page);
+    await expect(page.getByTestId("watch-status-note")).toHaveText(
+      "繋ぎ直しています",
+    );
+    await expect(page.getByTestId("watch-status")).toHaveCount(0, {
+      timeout: 15_000,
+    });
+    // 読み直しても再生は始めず、止めた位置に戻る
+    expect(
+      await video.evaluate((v) => {
+        const { paused, currentTime } = v as HTMLVideoElement;
+        return { paused, back: currentTime > 2 };
+      }),
+    ).toEqual({ paused: true, back: true });
   });
 
   test("読み直すのを待つ間にコーデックを選ぶと、選んだものを読み直さずに観続ける", async ({

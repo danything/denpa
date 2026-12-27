@@ -28,6 +28,12 @@ import {
   videos,
 } from "#lib/offline-db.js";
 import { reach } from "#lib/reach.js";
+import {
+  CACHE_PREFIX,
+  heldIn,
+  isOfflineEntry,
+  staleCaches,
+} from "#lib/shell-cache.js";
 
 /*
  * **接頭辞 (前段のものも込み。server/paths.ts) は SvelteKit が自分の置き場から求める。**
@@ -35,7 +41,7 @@ import { reach } from "#lib/reach.js";
  * base にするので、`resolve` / `asset` がそのまま接頭辞の下を指す
  */
 
-const CACHE = `denpa-${version}`;
+const CACHE = `${CACHE_PREFIX}${version}`;
 /** 殻だけ。ロゴやサムネイルのような「増えるもの」は入れない。パスは base からの相対で来る */
 const SHELL = [
   // 組んだ JS/CSS はルートでも static でもないので型の付いた `resolve` に渡せない。接頭辞だけ借りる
@@ -87,29 +93,64 @@ const fromNetwork = reach({
 });
 worker.addEventListener("online", () => fromNetwork.reset());
 
+/** キャッシュから探す。いまのバージョンに無ければ、残してある前のバージョンから (`#lib/shell-cache.ts`) */
+const cached = (
+  request: RequestInfo,
+  options?: CacheQueryOptions,
+): Promise<Response | undefined> => heldIn(caches, CACHE, request, options);
+
+/**
+ * /offline の画面とデータを取得して、いまのバージョンのキャッシュに入れる。**片方だけでは開けないので、揃ったときだけ。**
+ * ログインが切れていて違うものが返ったときは入れない (`isOfflineEntry`)
+ */
+async function holdOffline(): Promise<void> {
+  const [page, data] = await Promise.all([
+    fetch(OFFLINE_PAGE),
+    fetch(OFFLINE_DATA),
+  ]);
+  if (!(await isOfflineEntry(page, data))) return;
+  const cache = await caches.open(CACHE);
+  await cache.put(OFFLINE_PAGE, page);
+  await cache.put(OFFLINE_DATA, data);
+}
+
+/**
+ * /offline がいまのバージョンのキャッシュに無ければ入れる。ログインが切れている間に新しいバージョンが入ると、
+ * install では取れない。ログインし直して画面を開いたときにここで揃う
+ */
+async function fillOffline(): Promise<void> {
+  const page = await caches.match(OFFLINE_PAGE, { cacheName: CACHE });
+  if (page === undefined) await holdOffline();
+}
+
 worker.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE).then(async (cache) => {
-      await cache.addAll(SHELL);
-      // 入口は無くても殻は使える。デプロイした直後などで取れなければ入れずに進める
-      await cache.add(OFFLINE_PAGE).catch(() => {});
-      await cache.add(OFFLINE_DATA).catch(() => {});
+    (async () => {
+      const before = await caches.has(CACHE);
+      const cache = await caches.open(CACHE);
+      try {
+        await cache.addAll(SHELL);
+      } catch (error) {
+        // 空のまま残すと、次の activate がこれを 1 つ前のバージョンと数える
+        if (!before) await caches.delete(CACHE);
+        throw error;
+      }
+      // 入口は無くても殻は使える。取れなければ入れずに進める (`fillOffline` があとで入れる)
+      await holdOffline().catch(() => {});
       // 組んでいない denpa もある (無ければ 404)。/offline で描けないだけなので入れずに進める
       await Promise.all(DECODER.map((url) => cache.add(url).catch(() => {})));
-    }),
+    })(),
   );
   void worker.skipWaiting();
 });
 
 worker.addEventListener("activate", (event) => {
-  // バージョンが変われば古い殻は用済み
+  // 1 つ前のバージョンは、開いたままの画面がまだ使うので残す
   event.waitUntil(
     caches
       .keys()
       .then((keys) =>
-        Promise.all(
-          keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)),
-        ),
+        Promise.all(staleCaches(keys, CACHE).map((key) => caches.delete(key))),
       )
       .then(() => worker.clients.claim()),
   );
@@ -126,7 +167,7 @@ worker.addEventListener("fetch", (event) => {
     event.respondWith(
       fromNetwork(request).catch(
         async () =>
-          (await caches.match(url.pathname, { ignoreVary: true })) ??
+          (await cached(url.pathname, { ignoreVary: true })) ??
           Response.error(),
       ),
     );
@@ -144,9 +185,15 @@ worker.addEventListener("fetch", (event) => {
    * 真っ白なエラーではなく、端末に保存した録画の一覧を出す
    */
   if (request.mode === "navigate") {
+    const answer = fromNetwork(request);
+    event.waitUntil(
+      answer
+        .then((response) => (response.ok ? fillOffline() : undefined))
+        .catch(() => {}),
+    );
     event.respondWith(
-      fromNetwork(request).catch(async () => {
-        const page = await caches.match(OFFLINE_PAGE);
+      answer.catch(async () => {
+        const page = await cached(OFFLINE_PAGE);
         if (page === undefined) return Response.error();
         /*
          * /offline へ移す (その場で /offline の HTML を返さない)。殻は開いた URL の画面として
@@ -165,7 +212,7 @@ worker.addEventListener("fetch", (event) => {
     event.respondWith(
       fromNetwork(request).catch(
         async () =>
-          (await caches.match(OFFLINE_DATA, { ignoreSearch: true })) ??
+          (await cached(OFFLINE_DATA, { ignoreSearch: true })) ??
           Response.error(),
       ),
     );
@@ -173,7 +220,7 @@ worker.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    caches.match(request).then((hit) => {
+    cached(request).then((hit) => {
       // 殻はキャッシュから。それ以外は毎回サーバに聞く
       return hit ?? fetch(request);
     }),

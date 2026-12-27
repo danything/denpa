@@ -111,6 +111,29 @@ describe("JikkyoLive", () => {
     live.closeAll();
   });
 
+  test("hub が再起動して印が替わったら、前の番号を渡さない", async () => {
+    const hub = fakeHub();
+    const live = new JikkyoLive(hub.deps);
+    await live.feed("jk1", null, null);
+    await tick();
+    hub.send(`event: state\ndata: {"nx":"up","epoch":"h1"}\n\n`);
+    hub.send(comments(42, [{ at: 999_001, text: "a", src: "nx" }]));
+    await tick();
+    hub.end();
+    await tick();
+    hub.timers.find((t) => t.ms === 1_000)?.run();
+    await tick();
+    // 新しい印だけ受けて、コメントが来ないうちにまた切れる
+    hub.send(`event: state\ndata: {"nx":"up","epoch":"h2"}\n\n`);
+    await tick();
+    hub.end();
+    await tick();
+    hub.timers.findLast((t) => t.ms === 1_000)?.run();
+    await tick();
+    expect(hub.opened[2]).toBe("/jikkyo/channels/jk1/live?epoch=h2");
+    live.closeAll();
+  });
+
   test("呼ばれなくなって 30 秒たったら閉じる", async () => {
     const hub = fakeHub();
     const live = new JikkyoLive(hub.deps);

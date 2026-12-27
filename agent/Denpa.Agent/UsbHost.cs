@@ -191,8 +191,24 @@ public sealed class SysfsUsbHost(string sysfs, string devUsb = UsbSysfs.DevUsb) 
         var files = new FileSystemWatcher(devUsb) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName };
         files.Created += (_, _) => changed();
         files.Deleted += (_, _) => changed();
-        files.EnableRaisingEvents = true;
+        files.Error += (_, error) => Missed(error.GetException(), changed);
+        try
+        {
+            files.EnableRaisingEvents = true;
+        }
+        catch
+        {
+            files.Dispose();
+            throw;
+        }
         return files;
+    }
+
+    /// <summary>監視の失敗 (inotify の上限・通知の溢れ) を記録に出す。届かなかった抜き差しがあるかもしれないので、探し直してもらう</summary>
+    internal static void Missed(Exception error, Action changed)
+    {
+        Log.Write($"USB の機材の抜き差しの一部を受け取れませんでした ({error.Message})。機材を探し直します");
+        changed();
     }
 
     /// <summary>sysfs に並ぶ USB のポート (ポートの名前の順)。sysfs が無ければ空</summary>

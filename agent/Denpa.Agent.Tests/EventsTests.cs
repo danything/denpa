@@ -62,7 +62,7 @@ public class EventsTests
         Assert.AreEqual(At, data["at"]!.GetValue<long>());
         Assert.AreEqual("溢れました", data["text"]!.GetValue<string>());
         var context = data["context"]!.AsArray().Select(line => line!["text"]!.GetValue<string>()).ToArray();
-        Assert.AreSequenceEqual(new[] { "選局 1", "選局 2" }, context, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "選局 1", "選局 2" }, context);
     }
 
     [TestMethod]

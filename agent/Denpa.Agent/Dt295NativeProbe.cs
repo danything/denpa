@@ -95,6 +95,11 @@ public static class Dt295NativeProbe
             for (var at = 0x80; at < 0xC0; at += 16) output.WriteLine($"  {at:X2}: {Convert.ToHexString(last.AsSpan(at, 16))}");
             return lockedAt is null ? 1 : 0;
         }
+        catch (Exception error) when (error is IOException or InvalidOperationException or TimeoutException)
+        {
+            output.WriteLine($"失敗: {error.Message}");
+            return 1;
+        }
         finally
         {
             closeAll();

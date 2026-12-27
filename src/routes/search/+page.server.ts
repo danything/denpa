@@ -31,7 +31,7 @@ import {
   createRule,
   deleteRule,
   idOf,
-  toggleRule,
+  switchRule,
   updateRule,
 } from "#lib/server/rule-actions.js";
 import { draftRule, originOf } from "#lib/server/rule-form.js";
@@ -340,9 +340,10 @@ export const actions = {
 
   /** 直しているルールを止める・戻す */
   toggleRule: async ({ request }) => {
-    const id = idOf(await request.formData());
+    const form = await request.formData();
+    const id = idOf(form);
     if (id === null) return fail(400, { message: "ルール ID が不正です" });
-    await toggleRule(id);
+    await switchRule(id, form.has("enabled"));
     return { toggled: true };
   },
 

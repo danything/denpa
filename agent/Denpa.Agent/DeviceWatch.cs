@@ -20,7 +20,16 @@ internal sealed class DeviceWatch : IDisposable
     {
         _changed = changed;
         _settle = new Timer(_ => Fire(), null, Timeout.Infinite, Timeout.Infinite);
-        _watch = host.Watch(Soon);
+        try
+        {
+            _watch = host.Watch(Soon);
+        }
+        catch (Exception error)
+        {
+            // inotify の上限 (fs.inotify.max_user_instances) に達しているときなど
+            Log.Write($"USB の機材の抜き差しを受け取れません ({error.Message})。いま挿さっている機材はそのまま使い、あとから挿した機材は自動では足しません");
+            _watch = new NoWatch();
+        }
     }
 
     private void Soon()

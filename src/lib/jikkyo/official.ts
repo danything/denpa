@@ -100,7 +100,8 @@ export class OfficialWriter {
     if (channel === null) return "closed";
     try {
       const res = await this.request("comments", { channel, text, style });
-      if (!res.ok) return "rejected";
+      // 本文の決まりで断られたのは 400。ほか (サーバや通信の失敗) は送れたか分からない (`feed.svelte.ts` の `postHub` と同じ)
+      if (!res.ok) return res.status === 400 ? "rejected" : "unknown";
       const result = ((await res.json()) as { result?: unknown }).result;
       if (result === "unlinked") this.state = "unlinked";
       return RESULTS.includes(result as PostResult)

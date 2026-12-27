@@ -141,7 +141,7 @@ public class TsmfTests
         // スロット 1 が相対 TS 番号 2、スロット 2 が 3 (1 バイトに 2 スロットで、上位 4 ビットが先)
         var header = TsmfHeader.Parse(TsmfFake.Header(TsmfFake.Alternate(), TsmfFake.Valid2And3, frameType: 2, tsType: 0x4000));
         Assert.AreEqual(2, header.FrameType);
-        Assert.AreSequenceEqual(new[] { 2, 3 }, header.ValidStreams, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 2, 3 }, header.ValidStreams);
         Assert.IsFalse(header.IsValid(1));
         Assert.AreEqual((byte)2, header.Slots[0]);
         Assert.AreEqual((byte)3, header.Slots[1]);
@@ -154,7 +154,7 @@ public class TsmfTests
         // バイト 9 から 4 バイトずつ、TSID と original_network_id (仕様書の推定の並び)
         Assert.AreEqual(((ushort)0x1002, (ushort)0x0004), header.Ids[1]);
         Assert.AreEqual(((ushort)0x100F, (ushort)0x0004), header.Ids[14]);
-        Assert.AreSequenceEqual(new byte[] { 0xAB, 0x00, 0x00, 0x00 }, header.Status, SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new byte[] { 0xAB, 0x00, 0x00, 0x00 }, header.Status);
         // 相対 TS 番号 15 はバイト 8 の bit1
         Assert.AreSequenceEqual(new[] { 15 }, TsmfHeader.Parse(TsmfFake.Header(TsmfFake.Alternate(), 0x0002)).ValidStreams, SequenceOrder.InAnyOrder);
     }
@@ -174,7 +174,7 @@ public class TsmfTests
         sink.Push(TsmfFake.Header(slots, TsmfFake.Valid2And3));
         Assert.AreEqual(26, sink.Out.Count);
         Assert.IsTrue(sink.Out.All(packet => TsmfFake.Pid(packet) == 0x300));
-        Assert.AreSequenceEqual(Enumerable.Range(0, 26).Select(i => 2 * i + 1), sink.Out.Select(packet => TsmfFake.Number(packet)), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(Enumerable.Range(0, 26).Select(i => 2 * i + 1), sink.Out.Select(packet => TsmfFake.Number(packet)));
         Assert.AreEqual(2, selector.Headers);
 
         // 0 本目は相対 TS 番号 2
@@ -197,7 +197,7 @@ public class TsmfTests
         Assert.AreEqual(TsmfDecision.Passthrough, selector.Decision);
         sink.Push(TsmfFake.Packet(0x100, 424));
         // 決まったパケットから、そのまま出力する
-        Assert.AreSequenceEqual(new[] { 423, 424 }, sink.Out.Select(packet => TsmfFake.Number(packet)), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { 423, 424 }, sink.Out.Select(packet => TsmfFake.Number(packet)));
         Assert.IsNull(selector.FirstHeader);
     }
 
@@ -361,7 +361,7 @@ public class TsmfTests
         Assert.AreEqual(26, sink.Out.Count);
         sink.Push(TsmfFake.Header(slots, TsmfFake.Valid2And3));
         Assert.AreEqual(52, sink.Out.Count);
-        Assert.AreSequenceEqual(Enumerable.Range(0, 26).Select(i => 100 + 2 * i), sink.Out.Skip(26).Select(packet => TsmfFake.Number(packet)), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(Enumerable.Range(0, 26).Select(i => 100 + 2 * i), sink.Out.Skip(26).Select(packet => TsmfFake.Number(packet)));
         Assert.AreEqual(1, selector.HeldFrames);
         Assert.AreEqual(0, selector.BrokenFrames);
         sink.Push(TsmfFake.Frame(slots, 2));
@@ -391,7 +391,7 @@ public class TsmfTests
         // 新しい割り当てで続ける
         sink.Push(TsmfFake.Frame(swapped, 2));
         sink.Push(TsmfFake.Header(swapped, TsmfFake.Valid2And3));
-        Assert.AreSequenceEqual(Enumerable.Range(0, 26).Select(i => 201 + 2 * i), sink.Out.Skip(26).Select(packet => TsmfFake.Number(packet)), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(Enumerable.Range(0, 26).Select(i => 201 + 2 * i), sink.Out.Skip(26).Select(packet => TsmfFake.Number(packet)));
     }
 
     [TestMethod]
@@ -409,7 +409,7 @@ public class TsmfTests
         Assert.AreEqual(1, selector.MissedHeaders);
         sink.Push(TsmfFake.Frame(slots, 1));
         sink.Push(TsmfFake.Header(slots, TsmfFake.Valid2And3));
-        Assert.AreSequenceEqual(Enumerable.Range(0, 26).Select(i => 2 * i).Concat(Enumerable.Range(0, 26).Select(i => 100 + 2 * i)), sink.Out.Select(packet => TsmfFake.Number(packet)), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(Enumerable.Range(0, 26).Select(i => 2 * i).Concat(Enumerable.Range(0, 26).Select(i => 100 + 2 * i)), sink.Out.Select(packet => TsmfFake.Number(packet)));
         Assert.AreEqual(0, selector.BrokenFrames);
     }
 

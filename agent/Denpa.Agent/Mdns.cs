@@ -144,19 +144,19 @@ public sealed class MdnsResponder : IDisposable
     public static MdnsResponder Start(MdnsService service)
     {
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        var responder = new MdnsResponder(service, socket);
         try
         {
             socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 255);
             socket.Bind(new IPEndPoint(IPAddress.Any, MdnsPort));
+            responder.Join();
         }
         catch
         {
             socket.Dispose();
             throw;
         }
-        var responder = new MdnsResponder(service, socket);
-        responder.Join();
         _ = Task.Run(responder.Receive);
         _ = Task.Run(responder.Watch);
         NetworkChange.NetworkAddressChanged += responder.OnAddressChanged;
@@ -180,12 +180,12 @@ public sealed class MdnsResponder : IDisposable
         socket.Dispose();
     }
 
-    private void OnAddressChanged(object? sender, EventArgs e) => _ = Task.Run(() => Refresh());
+    private void OnAddressChanged(object? sender, EventArgs e) => _ = Task.Run(() => Guard(Refresh));
 
     /// <summary>インターフェースを見直し、変わっていれば入り直して知らせる</summary>
     private async Task Watch()
     {
-        await Announce();
+        await Guard(Announce);
         while (!stop.IsCancellationRequested)
         {
             try
@@ -196,7 +196,25 @@ public sealed class MdnsResponder : IDisposable
             {
                 return;
             }
-            await Refresh();
+            await Guard(Refresh);
+        }
+    }
+
+    /// <summary>
+    /// 1 回ぶんの見直し。失敗しても記録だけして戻り、次の回へ続ける (インターフェースが消える途中に読むと、
+    /// <see cref="NetworkInformationException"/> などになることがある)。止めたあとの失敗は記録しない
+    /// </summary>
+    private Task Guard(Func<Task> round) => Guard(round, stop.Token);
+
+    internal static async Task Guard(Func<Task> round, CancellationToken stop)
+    {
+        try
+        {
+            await round();
+        }
+        catch (Exception error)
+        {
+            if (!stop.IsCancellationRequested) Log.Write($"LAN に知らせるインターフェースを見直せませんでした ({error.Message})。次の見直しで試し直します");
         }
     }
 

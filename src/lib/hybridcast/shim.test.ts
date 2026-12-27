@@ -25,7 +25,12 @@ interface Xhr {
   readonly status: number;
   readonly responseText: string;
   timeout: number;
+  onload: ((event: Event) => void) | null;
   onloadend: (() => void) | null;
+  addEventListener(
+    type: string,
+    listener: (this: unknown, event: Event) => void,
+  ): void;
   open(method: string, url: string): void;
   send(): void;
   getResponseHeader(name: string): string | null;
@@ -122,6 +127,28 @@ test("XMLHttpRequest を使い回して次が時間切れになったら、前�
     await second;
     expect([xhr.status, xhr.responseText]).toEqual([0, ""]);
     expect(xhr.getResponseHeader("content-type")).toBeNull();
+  } finally {
+    restore();
+  }
+});
+
+test("XMLHttpRequest のイベントの target と、リスナーの this は XHR そのもの", async () => {
+  const { xhr, reply, restore } = inject();
+  const seen: unknown[] = [];
+  try {
+    xhr.onload = (event) => seen.push(event.target);
+    xhr.addEventListener("load", function (event) {
+      seen.push(this, event.target);
+    });
+    const ended = new Promise<void>((resolve) => {
+      xhr.onloadend = () => resolve();
+    });
+    xhr.open("GET", "data.txt");
+    xhr.send();
+    reply(200, "text");
+    await ended;
+    expect(seen).toHaveLength(3);
+    for (const it of seen) expect(it === xhr).toBe(true);
   } finally {
     restore();
   }

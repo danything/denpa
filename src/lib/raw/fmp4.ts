@@ -350,6 +350,11 @@ export class Fmp4Video {
   /** 映像・音声の形式を受け取って開き直す (fMP4 の init。Matroska は Tracks から組む) */
   configure(tracks: Fmp4Track[]): void {
     this.tracks = tracks;
+    // 読めるトラックが 1 つも無い (壊れた moov・知らない形式)。待っても何も出ないので、次の方式に移らせる
+    if (tracks.length === 0) {
+      this.host.fail("再生できない形式です");
+      return;
+    }
     const video = tracks.find((t) => t.kind === "video") ?? null;
     const audio = tracks.find((t) => t.kind === "audio") ?? null;
     if (audio !== null) {

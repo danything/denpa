@@ -428,10 +428,16 @@ mac_move_from_docker() {
     as_user docker run --rm -v denpa_denpa-data:/d -v "$move:/o" alpine tar -C /d -cf /o/data.tar . \
       || die "Docker のボリューム denpa_denpa-data を読めません"
     mac_data_dir
-    # 持ち主はコンテナの中の番号のまま写さず、root にする (-o)
-    tar -xof "$move/data.tar" -C "$DATA" || die "$DATA に書けません"
-    rm -rf "$move"
-    [ -f "$db" ] || die "Docker のボリューム denpa_denpa-data に denpa.db がありません"
+    # 持ち主はコンテナの中の番号のまま写さず、root にする (-o)。
+    # denpa.db は一時フォルダに取り出し、最後に置き場へ移す。途中で止まって欠けた DB が残ると、流し直したときに写し終えたものとして使うため
+    stage="$DATA/.move"
+    rm -rf "$stage"
+    mkdir "$stage"
+    tar -xof "$move/data.tar" -C "$DATA" --exclude ./denpa.db || die "$DATA に書けません"
+    tar -xof "$move/data.tar" -C "$stage" ./denpa.db \
+      || die "denpa.db を取り出せません (Docker のボリューム denpa_denpa-data に無いか、$DATA に書けません)"
+    mv "$stage/denpa.db" "$db"
+    rm -rf "$stage" "$move"
   fi
   rm -f "$DENPA_DIR/compose.yml" "$DENPA_DIR/.compose.yml.orig"
   say "移しました。Docker のボリューム denpa_denpa-data は残してあります (要らなければ docker volume rm denpa_denpa-data)"
@@ -734,7 +740,9 @@ mac_main() {
   # 作業場所は /tmp の下に、その人も入れるように作る (sudo -u で docker を呼ぶとき、今いる場所を読めないと sh が警告を出す)
   work=$(mktemp -d /tmp/denpa-install.XXXXXX)
   chmod 755 "$work"
-  trap 'rm -rf "$work"' EXIT
+  # move は DB を写すときの一時フォルダ (mac_move_from_docker)。写し終える前に止まったら、ここで消す
+  move=""
+  trap 'rm -rf "$work" ${move:+"$move"}' EXIT
   cd "$work"
 
   ref=""
@@ -771,6 +779,12 @@ mac_main() {
   mac_register_agent
 
   if [ "$agent_only" = yes ]; then
+    # 前に本体も入れていたら外す。plist が残ると、Mac を起動し直したときに launchd が本体をまた起こす。DB と denpa.env は残す
+    if [ -f "$SERVER_PLIST" ]; then
+      rm -f "$SERVER_PLIST" "$DATA/denpa.sh" "$DATA/wake-at"
+      rm -rf "${PREFIX:?}/server"
+      say "この Mac の denpa 本体は外しました。DB と denpa.env は $DATA に残してあります"
+    fi
     mac_register_tray
     say "エージェントだけ入れました。denpa の設定の「受信」にある「エージェントを追加」に、次の URL を貼るか QR を読ませてください (#pair= の後ろは合言葉。人に見せない)。"
     say "後から出すときは、メニューバーのアイコンの「登録用の URL を表示…」を選んでください"
