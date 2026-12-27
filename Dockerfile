@@ -511,7 +511,7 @@ COPY --from=build /app/package.json /app/package.json
 # DB のマイグレーション (drizzle-kit が出した SQL)。起動時に `drizzle/` を cwd から
 # 読んで当てる (src/lib/server/db.ts)。束ねられないので SQL ファイルのまま置く
 COPY --from=build /app/drizzle /app/drizzle
-# ライブ視聴の WebSocket を受ける入口。中身の理由はファイルの頭に書いてある
+# ライブ視聴の WebSocket を受ける入口。中身の理由はファイルの冒頭に書いてある
 COPY --from=build /app/server.js /app/server.js
 # 入口が接続元を決めるのに使う (アプリと同じものを共有する。bun は .ts をそのまま読む)
 COPY --from=build /app/src/lib/server/address.ts /app/src/lib/server/address.ts

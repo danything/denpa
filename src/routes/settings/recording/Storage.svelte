@@ -49,10 +49,16 @@
   let message = $state<string | null>(null);
   /** 送っている操作 (一覧・確かめる・開始) */
   let busy = $state<"list" | "check" | "move" | null>(null);
+  /**
+   * 何回目に開いたダイアログか。待っている間に閉じて開き直したら、前の答えを新しいダイアログに出さない
+   * (外れた共有を確かめる答えは遅れて届く)
+   */
+  let turn = 0;
   /** 「切り替え」の 2 回押し。押す場所は 1 つなので `armKey` は 0 */
   const confirming = arming('[data-testid^="storage-switch"]');
 
   async function open(): Promise<void> {
+    turn += 1;
     volumes = null;
     chosen = null;
     check = null;
@@ -75,7 +81,9 @@
     message = null;
     confirming.fire();
     busy = "list";
+    const mine = turn;
     const listed = await fetchVolumes();
+    if (mine !== turn) return;
     if (typeof listed === "string") message = listed;
     else volumes = listed;
     busy = null;
@@ -111,14 +119,16 @@
     message = null;
     confirming.fire();
     busy = "check";
+    const mine = turn;
     try {
       const { ok, payload } = await post("storageCheck", fields(target));
+      if (mine !== turn) return;
       if (ok) check = payload["storage"] as StorageCheck;
       else message = String(payload["message"] ?? "確かめられませんでした");
     } catch (err) {
-      message = String(err);
+      if (mine === turn) message = String(err);
     } finally {
-      busy = null;
+      if (mine === turn) busy = null;
     }
   }
 
@@ -129,20 +139,22 @@
     if (check.needsConfirm) form.set("confirm", "1");
     confirming.fire();
     busy = "move";
+    const mine = turn;
     try {
       const { ok, payload } = await post("storageMove", form);
       if (ok) {
-        dialog?.close();
+        if (mine === turn) dialog?.close();
         await invalidateAll();
         return;
       }
+      if (mine !== turn) return;
       message = String(payload["message"] ?? "始められませんでした");
       const again = payload["storage"];
       if (again !== undefined) check = again as StorageCheck;
     } catch (err) {
-      message = String(err);
+      if (mine === turn) message = String(err);
     } finally {
-      busy = null;
+      if (mine === turn) busy = null;
     }
   }
 

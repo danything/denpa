@@ -1733,7 +1733,7 @@ UA の既定でオンになっている端末で初めて canvas で再生する
 
 VideoDecoder は **https か localhost でしか出てきません。** http で開いた LAN では
 H.264 / AV1 とも使えず、MPEG-2 で描きます。互換モードの自動は AV1 → H.264 → MPEG-2 の順です ([どの形式で流すか](#どの形式で流すか))。
-E2E (`tests/e2e/38-live-compat`) は偽 ffmpeg が本物の H.264 + AAC・AV1 + Opus の fMP4 を流し、描くところまで
+E2E (`tests/e2e/38-live-compat`・`38-chase-compat`) は偽 ffmpeg が本物の H.264 + AAC・AV1 + Opus の fMP4 を流し、描くところまで
 見ます (H.264 は走らせている Chromium の VideoDecoder がデコードできるときだけ)。
 
 #### 録画の観る画面も canvas に描く

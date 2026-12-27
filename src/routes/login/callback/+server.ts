@@ -4,6 +4,7 @@ import { config } from "#lib/server/config.js";
 import {
   complete,
   enabled,
+  loginFailed,
   readPending,
   redirectUri,
 } from "#lib/server/oidc.js";
@@ -11,18 +12,6 @@ import { publicBase, relative } from "#lib/server/paths.js";
 import { COOKIE, create, PENDING_COOKIE } from "#lib/server/session.js";
 
 import type { RequestHandler } from "./$types";
-
-function failed(message: string): Response {
-  // ここは人が見る画面。何が起きたか読めないと、設定のどこが悪いのか追えない
-  return new Response(`ログインできませんでした: ${message}`, {
-    status: 403,
-    // 本文に URL で受け取った文 (`error_description`) が入るので、HTML として読ませない (`auth.denied` と同じ)
-    headers: {
-      "content-type": "text/plain; charset=utf-8",
-      "x-content-type-options": "nosniff",
-    },
-  });
-}
 
 /**
  * IdP から戻ってくるところ。
@@ -40,20 +29,20 @@ export const GET: RequestHandler = async ({ url, cookies, request }) => {
 
   const error = url.searchParams.get("error");
   if (error !== null) {
-    return failed(
+    return loginFailed(
       `${error} ${url.searchParams.get("error_description") ?? ""}`.trim(),
     );
   }
   if (pending === null)
-    return failed(
+    return loginFailed(
       "ログインの途中経過が見つかりません。もう一度ログインしてください",
     );
 
   const state = url.searchParams.get("state");
-  if (state !== pending.state) return failed("state が合いません");
+  if (state !== pending.state) return loginFailed("state が合いません");
 
   const code = url.searchParams.get("code");
-  if (code === null) return failed("code がありません");
+  if (code === null) return loginFailed("code がありません");
 
   let who: { subject: string; name: string };
   try {
@@ -64,7 +53,7 @@ export const GET: RequestHandler = async ({ url, cookies, request }) => {
     );
   } catch (cause) {
     console.warn(`[auth] ログインを断りました: ${cause}`);
-    return failed(String(cause instanceof Error ? cause.message : cause));
+    return loginFailed(cause);
   }
 
   const session = create(who.subject, who.name);

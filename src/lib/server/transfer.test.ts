@@ -45,7 +45,7 @@ function use(where: { data: string; encoded: string; raw: string }): void {
   config.rawDir = where.raw;
 }
 
-const { orm } = await import("./db");
+const { closeDatabase, orm } = await import("./db");
 const schema = await import("./schema");
 const transfer = await import("./transfer");
 const captionIndex = await import("./caption-index");
@@ -494,6 +494,34 @@ describe("取り込む", () => {
     expect(existsSync(join(fresh.data, "transfer", "ready"))).toBe(false);
   });
 
+  test("ロゴをまだ集めていない denpa で、ロゴを置いたあとに止まっても、次の起動で取り込んだロゴが残る", async () => {
+    const fresh = machine(`fresh-${counter}`);
+    mkdirSync(join(fresh.encoded, "シリーズ"), { recursive: true });
+    writeFileSync(join(fresh.encoded, "シリーズ", "第1話.mkv"), "video");
+    use(fresh);
+    await upload(exported);
+    await transfer.check();
+    transfer.apply(false);
+    expect(existsSync(join(fresh.data, "logos"))).toBe(false);
+
+    // 今の DB を退けて新しいロゴを置いたところで止まった
+    const at = readFileSync(
+      join(fresh.data, "transfer", "ready", "stamp"),
+      "utf8",
+    );
+    closeDatabase();
+    renameSync(config.dbPath, `${config.dbPath}.before-import-${at}`);
+    renameSync(
+      join(fresh.data, "transfer", "ready", "logos"),
+      join(fresh.data, "logos"),
+    );
+
+    expect(transfer.swapAtBoot()).toBe("swapped");
+    expect(readFileSync(join(fresh.data, "logos", "1024.png"), "utf8")).toBe(
+      "png",
+    );
+  });
+
   test("更新時刻が読めないファイルは送り始めない", () => {
     use(machine(`fresh-${counter}`));
     expect(() =>
@@ -596,7 +624,6 @@ describe("取り込む", () => {
  */
 const { chooseTransferStorage } = await import("./transfer-storage");
 const storage = await import("./storage");
-const { closeDatabase } = await import("./db");
 
 describe("コピーせずに使う保存先", () => {
   /** 古い機械の目印ファイルの `id` */

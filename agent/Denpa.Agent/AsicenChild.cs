@@ -413,9 +413,19 @@ public sealed class AsicenChild
         throw new AsicenError(code, ErrorName(code));
     }
 
+    /// <summary>
+    /// 選局できなかったストリームを外す。閉じる途中で残りが無くなれば、ここで閉じ終える
+    /// (子プロセスが応答しないまま選局が時間切れになると、停止の応答も来ず、閉じ終える所がほかに無い)
+    /// </summary>
     private void Forget(AsicenChannel channel)
     {
-        lock (_gate) _channels.Remove(channel.Id);
+        bool last;
+        lock (_gate)
+        {
+            _channels.Remove(channel.Id);
+            last = _closing && _channels.Count == 0;
+        }
+        if (last) Shut();
     }
 
     /// <summary>

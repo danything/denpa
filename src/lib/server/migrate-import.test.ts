@@ -512,6 +512,8 @@ describe("ファイルの取り方", () => {
     }
     const s = status();
     expect(s.state).toBe("canceled");
+    // 止まったあとの画面に、取りかけのファイル名と進み具合を残さない
+    expect(s).toMatchObject({ current: null, currentDone: 0, currentTotal: 0 });
     expect(s.log.at(-1)).toContain("中断しました");
     // ルールは入ったまま
     expect(orm().select().from(rules).all()).toHaveLength(2);

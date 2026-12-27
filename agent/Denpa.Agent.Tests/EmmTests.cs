@@ -5,8 +5,16 @@ internal sealed class StepClock : TimeProvider
 {
     private readonly List<StepTimer> _timers = [];
 
-    public DateTimeOffset Now { get; set; } = new(2026, 11, 8, 0, 0, 0, TimeSpan.Zero);
-    public override DateTimeOffset GetUtcNow() => Now;
+    private static readonly DateTimeOffset Start = new(2026, 11, 8, 0, 0, 0, TimeSpan.Zero);
+
+    public DateTimeOffset Now { get; set; } = Start;
+
+    /// <summary>時刻を合わせてずれたぶん。経過時間 (<see cref="GetTimestamp"/>) には入らない</summary>
+    public TimeSpan Adjusted { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => Now + Adjusted;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    public override long GetTimestamp() => (Now - Start).Ticks;
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
@@ -255,6 +263,26 @@ public class EmmTests
         clock.Now += TimeSpan.FromMilliseconds(1);
         emm.Step();
         Assert.AreEqual(2, card.Sent.Count);
+    }
+
+    [TestMethod]
+    public void 時刻が戻っても_1_秒たてば次を送り_1_分たてば知らせる()
+    {
+        var card = new Card();
+        var (emm, clock) = Ready(card);
+        var emitted = 0;
+        var notice = new CardNotice(() => emitted++, clock);
+
+        emm.Section(Section(Payload(Mine, 1), Payload(Mine, 2)));
+        Tick(emm, clock);
+        notice.Accepted();
+        clock.Adjusted = TimeSpan.FromHours(-9);
+        Tick(emm, clock);
+        Assert.AreEqual(2, card.Sent.Count);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        notice.Accepted();
+        Assert.AreEqual(2, emitted);
     }
 
     [TestMethod]

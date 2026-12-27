@@ -6,7 +6,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, fakeDataBroadcast, recordOne } from "./helpers";
 
 /**
- * 録画を観る画面のテスト (22-watch・22-watch-clips・22-watch-layout・23-watch-data・23-watch-data-receive・39-watch-adapt-relay・39-watch-resume) の道具
+ * 録画を観る画面のテスト (22-watch・22-watch-clips・22-watch-layout・23-watch-data・23-watch-data-receive・39-watch-adapt・39-watch-adapt-relay・39-watch-adapt-saver・39-watch-resume・39-watch-resume-file) の道具
  */
 
 /** 使い回す録画を返す関数。初めて呼んだときに録る */
@@ -35,6 +35,22 @@ export function sharedRecording(
       shared = { id: recording.id };
     }
     return shared.id;
+  };
+}
+
+/**
+ * `sharedRecording` と同じだが、渡すたびに**続きの位置を消す**。前のテストが 15 秒より先まで観ていると、
+ * 次のテストは先頭からではなくそこから始まる (`ts/watch.ts` の `resumePoint`)。先頭から観ることを前提にするスペックが使う
+ */
+export function sharedFromStart(): Watchable {
+  const watchable = sharedRecording();
+  return async (page, request) => {
+    const id = await watchable(page, request);
+    const cleared = await request.post(`/api/recordings/${id}/resume`, {
+      data: { at: 0 },
+    });
+    expect(cleared.ok()).toBe(true);
+    return id;
   };
 }
 

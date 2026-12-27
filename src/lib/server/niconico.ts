@@ -249,16 +249,23 @@ function keyPath(): string {
   return join(config.dataDir, "niconico.key");
 }
 
-/** 鍵 (32 バイト)。無ければ作る (持ち主だけが読める) */
+/**
+ * 鍵 (32 バイト)。無ければ作る (持ち主だけが読める)。長さが違うもの (ディスクが満杯・電源断で書ききれなかった) も作り直す。
+ * 残すと、手で消すまで連携し直せない
+ */
 function storageKey(): Buffer {
   const path = keyPath();
   try {
-    writeFileSync(path, randomBytes(32), { mode: 0o600, flag: "wx" });
+    const key = readFileSync(path);
+    if (key.length === 32) return key;
+    console.warn(
+      `[niconico] ${path} が 32 バイトではないので、鍵を作り直します`,
+    );
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const key = readFileSync(path);
-  if (key.length !== 32) throw new Error(`${path} が 32 バイトではありません`);
+  const key = randomBytes(32);
+  writeFileSync(path, key, { mode: 0o600 });
   return key;
 }
 

@@ -7,6 +7,7 @@ import {
   displayName,
   enabled,
   forget,
+  safeReturn,
   verify,
 } from "./oidc";
 
@@ -330,4 +331,19 @@ describe("控えに残す名前", () => {
     ).toBe("ruk@example");
     expect(displayName(nameless)).toBe("");
   });
+});
+
+test("ログインのあとに戻る先は、自分のところの絶対パスだけ", () => {
+  for (const path of ["/", "/watch/3?t=10#a", "/a//b"])
+    expect(safeReturn(path)).toBe(path);
+  // `/\` とタブの入った `//` も、ブラウザは別のホストと読む
+  for (const path of [
+    null,
+    "watch",
+    "https://evil.example/",
+    "//evil.example",
+    "/\\evil.example",
+    "/\t/evil.example",
+  ])
+    expect(safeReturn(path)).toBe("/");
 });

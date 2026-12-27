@@ -240,6 +240,8 @@ void PrepareAsicen()
  * 定義を書いてあれば、前に探したときに無かった (いま挿された) 機材を、有効なチューナーとして末尾に書き足す
  * (Config.Additions)。抜いた機材は定義から消さない (挿し直したときに名前や「使う」の設定が戻るように)。
  * 定義を書いていなければ、見つけたもので置き換える。
+ * 定義のファイルがあるのに読めなければ (手で書き換えている途中など) 何も変えず、次に抜き差しを受け取ったときに足す。
+ * 読めないものを「書いていない」と扱うと、見つけたもので置き換わって録画が切れ、書き足しでは読めなかった 1 台が消える
  * 画面からの書き換え (PUT /denpa/tuners) と同じロックで、書き足しと書き換えが混ざらないようにする
  */
 var tunersGate = new Lock();
@@ -259,7 +261,16 @@ void Rescan()
     lock (tunersGate)
     {
         var found = DeviceProbe.Detect();
-        var written = config.LoadTuners();
+        var written = config.LoadWholeTuners();
+        if (written is null)
+        {
+            if (!pool.Detected)
+            {
+                Log.Write($"{config.TunersFile} を読めないので、挿した機材を足さず、いまのチューナーのまま続けます");
+                return;
+            }
+            written = [];
+        }
         var added = Config.Additions(written, found, seen);
         seen = [.. found.Select(tuner => tuner.Device)];
         if (written.Count == 0)
@@ -352,7 +363,12 @@ app.Use(async (HttpContext http, RequestDelegate next) =>
                 await Respond.Error(http, $"{AgentTls.PairBodyTooLarge} (上限 {AgentTls.PairBodyLimit} バイト)", 413);
                 return;
             }
-            var result = tls.Pair(peer, body);
+            AgentTls.PairResult result = default;
+            if (Respond.Save("denpa の登録", () => result = tls.Pair(peer, body)) is { } unsaved)
+            {
+                await Respond.Error(http, unsaved, 500);
+                return;
+            }
             if (result.Proof is { } proof) await Respond.Write(http, new JsonObject { ["proof"] = proof });
             else await Respond.Error(http, result.Error!, result.Status);
             return;
@@ -794,7 +810,8 @@ app.MapPost("/denpa/raw/probe", async (HttpContext http) =>
 // 組んだ denpa の登録を消す (denpa の設定でエージェントを削除したとき。AgentTls.Unpair)。ここへ来るのは組んだ相手だけ
 app.MapDelete(AgentTls.PairPath, (HttpContext http) =>
 {
-    tls.Unpair(http.Connection.ClientCertificate is { } client ? AgentTls.FingerprintOf(client) : null);
+    var peer = http.Connection.ClientCertificate is { } client ? AgentTls.FingerprintOf(client) : null;
+    if (Respond.Save("denpa の登録", () => tls.Unpair(peer)) is { } refused) return Respond.Error(http, refused, 500);
     http.Response.StatusCode = 204;
     return Task.CompletedTask;
 });

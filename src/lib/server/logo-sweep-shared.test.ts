@@ -241,4 +241,19 @@ describe("BS と CS で共通のチューナー 2 台で「ロゴをいますぐ
     ]);
     expect(logos()).toBe(STATIONS.length);
   });
+
+  test("ほぼ同時に 2 回押されても、始めるのは 1 回だけ", async () => {
+    for (const s of STATIONS)
+      rmSync(
+        join(root, "logos", `${serviceKey(s.network, s.sid, s.type)}.png`),
+      );
+    tuners = [
+      { channel: null, users: [] },
+      { channel: null, users: [] },
+    ];
+    const results = await Promise.all([sweepNow(), sweepNow()]);
+    await finished();
+    expect(results.filter((result) => result.started)).toHaveLength(1);
+    expect(logos()).toBe(STATIONS.length);
+  });
 });

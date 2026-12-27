@@ -1113,7 +1113,6 @@ export async function track(
   emit("migrate");
   try {
     await body();
-    status_.current = null;
     status_.state = "done";
   } catch (error) {
     if (signal?.aborted) {
@@ -1125,6 +1124,10 @@ export async function track(
       record(`失敗: ${status_.error}`);
     }
   }
+  // 中断・失敗でも消す。残すと、止まったあとも画面に「いまのファイル 37%」と出る
+  status_.current = null;
+  status_.currentDone = 0;
+  status_.currentTotal = 0;
   status_.finishedAt = Date.now();
   emit("migrate");
 }

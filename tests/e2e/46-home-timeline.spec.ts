@@ -444,6 +444,10 @@ test.describe("ホームの 1 本の一覧", () => {
       await expect(status).toHaveCount(1);
       await expect(status).toHaveText("競合・チューナーが足りません");
       await expect(row.getByTestId("reservation-state")).toHaveText("競合");
+      // 録れない予約は「次の録画まで」に数えない
+      await expect(page.getByTestId("timeline-now")).not.toContainText(
+        /まで [45] 時間/,
+      );
       await expect(row.locator(".title-line .tag")).toHaveCount(0);
       await expect(row.getByTestId("recording-progress")).toHaveCount(0);
     } finally {

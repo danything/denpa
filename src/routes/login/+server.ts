@@ -1,6 +1,12 @@
 import { redirect } from "@sveltejs/kit";
 
-import { enabled, redirectUri, safeReturn, start } from "#lib/server/oidc.js";
+import {
+  enabled,
+  loginFailed,
+  redirectUri,
+  safeReturn,
+  start,
+} from "#lib/server/oidc.js";
 import { publicBase } from "#lib/server/paths.js";
 import { PENDING_COOKIE, PENDING_TTL } from "#lib/server/session.js";
 
@@ -18,10 +24,18 @@ export const GET: RequestHandler = async ({ url, cookies, request }) => {
   if (!enabled())
     return new Response("OIDC が設定されていません", { status: 404 });
 
-  const { url: authorize, pending } = await start(
-    redirectUri(publicBase(url, request.headers)),
-    safeReturn(url.searchParams.get("to")),
-  );
+  let started: Awaited<ReturnType<typeof start>>;
+  try {
+    started = await start(
+      redirectUri(publicBase(url, request.headers)),
+      safeReturn(url.searchParams.get("to")),
+    );
+  } catch (cause) {
+    // IdP に繋がらない・`OIDC_ISSUER` が違う。理由の無い 500 にしない
+    console.warn(`[auth] ログインを始められません: ${cause}`);
+    return loginFailed(cause, 502);
+  }
+  const { url: authorize, pending } = started;
   cookies.set(PENDING_COOKIE, JSON.stringify(pending), {
     path: "/",
     httpOnly: true,

@@ -423,6 +423,41 @@ test.describe("番組表のマスを押す", () => {
   });
 
   /*
+   * 局のロゴをマウスでつかむと、ブラウザの画像のドラッグが始まって `pointerup` が来ず、
+   * 離したあとも表がマウスに付いて動いていた。画像のドラッグは作れないので、同じ順のイベントを自分で流す
+   */
+  test("つかんだまま取り消されたら、表はマウスに付いて動かない", async ({
+    page,
+  }) => {
+    await goto(page, "/guide?type=GR");
+    const seen = await page.getByTestId("guide-grid").evaluate((grid) => {
+      const from = { x: 200, y: 300 };
+      const fire = (type: string, y: number) =>
+        grid.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 1,
+            pointerType: "mouse",
+            isPrimary: true,
+            bubbles: true,
+            cancelable: true,
+            clientX: from.x,
+            clientY: y,
+          }),
+        );
+      const down = grid.scrollTop < 200 ? -1 : 1;
+      const before = grid.scrollTop;
+      fire("pointerdown", from.y);
+      const dragged = grid.dispatchEvent(
+        new DragEvent("dragstart", { bubbles: true, cancelable: true }),
+      );
+      fire("pointercancel", from.y);
+      fire("pointermove", from.y + down * 100);
+      return { moved: grid.scrollTop - before, dragged };
+    });
+    expect(seen).toEqual({ moved: 0, dragged: false });
+  });
+
+  /*
    * **指はブラウザに任せる。** これが実機で出ていたほう。
    *
    * 押しただけのつもりでも指は数 px ずれるので、ドラッグで動かす仕掛けが

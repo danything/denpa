@@ -29,7 +29,7 @@ internal sealed class CardShareServer(CardLanPolicy policy, int port)
     /// <summary>同じ相手を同じ理由で断ったログは、この間は繰り返さない (ECM は数秒おきに来る)</summary>
     private static readonly TimeSpan QuietFor = TimeSpan.FromMinutes(10);
 
-    private readonly ConcurrentDictionary<string, DateTime> _logged = new();
+    private readonly ConcurrentDictionary<string, long> _logged = new();
 
     public int Port => port;
 
@@ -113,8 +113,8 @@ internal sealed class CardShareServer(CardLanPolicy policy, int port)
     private void Note(IPAddress? remote, CardRefusal refusal)
     {
         var key = $"{remote}|{refusal.Rule}";
-        var now = DateTime.UtcNow;
-        if (_logged.TryGetValue(key, out var at) && now - at < QuietFor) return;
+        var now = Environment.TickCount64;
+        if (_logged.TryGetValue(key, out var at) && now - at < QuietFor.TotalMilliseconds) return;
         // 相手を変えて何度も呼ばれても溜め込まない
         if (_logged.Count > 1000) _logged.Clear();
         _logged[key] = now;

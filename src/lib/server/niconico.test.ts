@@ -258,6 +258,14 @@ describe("更新", () => {
     expect(linkState()).toMatchObject({ state: "lost" });
     rmSync(join(dir, "niconico.key"));
   });
+
+  test("鍵のファイルが書きかけ (32 バイトに足りない) なら、作り直して連携できる", async () => {
+    writeFileSync(join(dir, "niconico.key"), Buffer.alloc(0));
+    const { flow, sealed } = await link();
+    expect(await finishLink(flow, sealed, "x")).toEqual({ ok: true });
+    expect(await accessToken()).toBe("access-1");
+    expect(statSync(join(dir, "niconico.key")).size).toBe(32);
+  });
 });
 
 describe("外す", () => {

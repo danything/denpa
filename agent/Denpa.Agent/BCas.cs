@@ -78,12 +78,12 @@ public sealed class BCas : IKeySource, IDisposable
     /// カードに問い合わせるのは最初の 1 本だけで、残りはロックの外でキャッシュした鍵を使う。
     /// </para>
     /// </summary>
-    private readonly ConcurrentDictionary<string, (EcmAnswer Answer, DateTimeOffset At)> _cache = new();
+    private readonly ConcurrentDictionary<string, (EcmAnswer Answer, TimeSpan At)> _cache = new();
 
     private ICardLink? _link;
     private CardInit? _init;
     private bool _disposed;
-    private (DateTimeOffset At, IOException Error)? _failed;
+    private (TimeSpan At, IOException Error)? _failed;
 
     private BCas(Func<IReadOnlyList<CardLinkCandidate>> find, TimeProvider clock)
     {
@@ -142,7 +142,7 @@ public sealed class BCas : IKeySource, IDisposable
             }
             catch (IOException error)
             {
-                _failed = (_clock.GetUtcNow(), error);
+                _failed = (_clock.Elapsed(), error);
                 Log.Write($"{was} を使わない設定にしました。ほかに使えるカードリーダーがありません ({error.Message})");
             }
         }
@@ -213,7 +213,7 @@ public sealed class BCas : IKeySource, IDisposable
             });
 
             if (_cache.Count > 256) _cache.Clear();  // 溜め込まない。ECM は数秒で入れ替わる
-            _cache[name] = (answer, _clock.GetUtcNow());
+            _cache[name] = (answer, _clock.Elapsed());
             return answer with { WaitedMs = waited };
         }
     }
@@ -290,7 +290,7 @@ public sealed class BCas : IKeySource, IDisposable
     private static int Code(byte[] response) => BinaryPrimitives.ReadUInt16BigEndian(response.AsSpan(4));
 
     private EcmAnswer? Cached(string name) =>
-        _cache.TryGetValue(name, out var cached) && _clock.GetUtcNow() - cached.At < CacheFor ? cached.Answer : null;
+        _cache.TryGetValue(name, out var cached) && _clock.Elapsed() - cached.At < CacheFor ? cached.Answer : null;
 
     /// <summary>
     /// カードに 1 つ要求を送る。**接続が切れていたら 1 回だけ繋ぎ直して送り直す。**
@@ -338,7 +338,7 @@ public sealed class BCas : IKeySource, IDisposable
     /// <summary>探し直す。**失敗したら <see cref="RetryAfter"/> のあいだは探さずに同じ理由で断る**</summary>
     private void Reconnect()
     {
-        if (_failed is { } failed && _clock.GetUtcNow() - failed.At < RetryAfter) throw failed.Error;
+        if (_failed is { } failed && _clock.Elapsed() - failed.At < RetryAfter) throw failed.Error;
         try
         {
             Connect();
@@ -346,7 +346,7 @@ public sealed class BCas : IKeySource, IDisposable
         }
         catch (IOException error)
         {
-            _failed = (_clock.GetUtcNow(), error);
+            _failed = (_clock.Elapsed(), error);
             throw;
         }
     }

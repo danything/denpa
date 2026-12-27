@@ -127,10 +127,11 @@ export function dragScroll(node: HTMLElement) {
 
   const down = (event: PointerEvent) => {
     if (event.button !== 0) return;
+    // 表の外で離したドラッグにはクリックが来ない。残っていると次に押した 1 回を無視する
+    dragged = false;
     // 指とペンはブラウザに任せる (こちらが動かすと二重になる)
     if (event.pointerType !== "mouse") return;
     active = true;
-    dragged = false;
     startX = event.clientX;
     startY = event.clientY;
     fromLeft = node.scrollLeft;
@@ -157,6 +158,9 @@ export function dragScroll(node: HTMLElement) {
     active = false;
   };
 
+  // 局のロゴをつかむとブラウザの画像のドラッグが始まり、`pointerup` が来ない
+  const dragstart = (event: DragEvent) => event.preventDefault();
+
   // ドラッグした後のクリックで番組を開かない
   const click = (event: MouseEvent) => {
     if (!dragged) return;
@@ -168,6 +172,8 @@ export function dragScroll(node: HTMLElement) {
   node.addEventListener("pointerdown", down);
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+  node.addEventListener("dragstart", dragstart);
   node.addEventListener("click", click, true);
 
   return {
@@ -175,6 +181,8 @@ export function dragScroll(node: HTMLElement) {
       node.removeEventListener("pointerdown", down);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      node.removeEventListener("dragstart", dragstart);
       node.removeEventListener("click", click, true);
     },
   };
