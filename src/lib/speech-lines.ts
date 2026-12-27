@@ -64,7 +64,7 @@ const FORBIDDEN = 1000;
  */
 function breakCosts(chars: readonly string[]): number[] {
   segmenter ??= new Intl.Segmenter("ja", { granularity: "word" });
-  const costs = chars.map((char) =>
+  const costs = chars.map<number>((char) =>
     NOT_FIRST.test(char) ? FORBIDDEN : INSIDE,
   );
   let at = 0;
