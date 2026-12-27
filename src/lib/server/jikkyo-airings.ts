@@ -107,12 +107,15 @@ export function otherAirings(recording: Recording): OtherAiring[] {
   const own = plainEpisode(recording);
   if (own === null) return [];
   // 録り始めたあとの繰り下げは番組表にだけ入る (録画の行は終わりしか延びない)
-  const { start_at, end_at } =
-    orm()
-      .select({ start_at: programs.start_at, end_at: programs.end_at })
-      .from(programs)
-      .where(eq(programs.id, recording.program_id))
-      .get() ?? recording;
+  const listed =
+    recording.program_id === null
+      ? undefined
+      : orm()
+          .select({ start_at: programs.start_at, end_at: programs.end_at })
+          .from(programs)
+          .where(eq(programs.id, recording.program_id))
+          .get();
+  const { start_at, end_at } = listed ?? recording;
   const service = orm()
     .select({
       type: services.type,
