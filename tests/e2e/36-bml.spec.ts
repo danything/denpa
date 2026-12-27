@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from "node:fs";
+
 import type { Page } from "@playwright/test";
 
 import { FUJI, MX } from "../fake/services";
@@ -304,29 +306,30 @@ test.describe("スマホの横のデータ放送", () => {
 
   test("映像の左上の「音を出す」は、左にあるリモコンの右へ寄せて重ねない", async ({
     page,
+    stack,
   }) => {
-    // 音ありの自動再生を断る (消音なら再生できる)
-    await page.addInitScript(() => {
-      const play = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function () {
-        return this.muted
-          ? play.call(this)
-          : Promise.reject(new DOMException("blocked", "NotAllowedError"));
-      };
-    });
-    await prepare(page);
-    await openData(page);
-    await wakeControls(page, "live-frame");
-    const over = page.getByTestId("stage-remote");
-    await expect(over).toHaveAttribute("data-side", "left");
-    const unmute = page.locator("button.unmute");
-    await expect(unmute).toBeVisible({ timeout: 15_000 });
-    const box = (await over.boundingBox())!;
-    const button = (await unmute.boundingBox())!;
-    expect(button.x).toBeGreaterThanOrEqual(box.x + box.width);
-    // 右端の縦の列にも掛けない
-    const data = (await page.getByTestId("live-data-button").boundingBox())!;
-    expect(button.x + button.width).toBeLessThanOrEqual(data.x);
+    // 「音を出す」は再生できている間だけ出るので、偽 ffmpeg に再生できる fMP4 を流させる
+    writeFileSync(stack.liveFmp4File, "");
+    try {
+      await prepare(page);
+      await openData(page);
+      const over = page.getByTestId("stage-remote");
+      await expect(over).toHaveAttribute("data-side", "left");
+      const unmute = page.locator("button.unmute");
+      const sound = page.getByTestId("live-sound");
+      // 低い枠ではボタンが ⚙ に畳まれて見えないので、クリックのイベントを直に送る
+      if ((await sound.getAttribute("aria-label")) === "音を消す")
+        await sound.dispatchEvent("click");
+      await expect(unmute).toBeVisible({ timeout: 30_000 });
+      const box = (await over.boundingBox())!;
+      const button = (await unmute.boundingBox())!;
+      expect(button.x).toBeGreaterThanOrEqual(box.x + box.width);
+      // 右端の縦の列にも掛けない
+      const data = (await page.getByTestId("live-data-button").boundingBox())!;
+      expect(button.x + button.width).toBeLessThanOrEqual(data.x);
+    } finally {
+      rmSync(stack.liveFmp4File, { force: true });
+    }
   });
 });
 

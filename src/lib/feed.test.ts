@@ -77,7 +77,9 @@ describe("下端で続きを足す一覧 (`Feed`)", () => {
   test("取り直す間は前の続きを出したままにし、そろってから差し替える", async () => {
     const s = server();
     const shown: number[][] = [];
-    const feed = new Feed(10, s.fetchPage, () => shown.push(feed.items));
+    const feed: Feed<number> = new Feed(10, s.fetchPage, () =>
+      shown.push(feed.items),
+    );
     void feed.loadMore();
     await s.answer();
     void feed.loadMore();

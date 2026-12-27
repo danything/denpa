@@ -283,11 +283,30 @@ test.describe("観る画面でファイルの直再生が途中で切れる", ()
     );
     const server = { down: false };
     const file = Buffer.from(clipFrom(clip, 0, 60));
-    await page.route(`**/api/recordings/${id}/file?**`, (route) =>
-      server.down
-        ? route.abort()
-        : route.fulfill({ status: 200, contentType: "video/mp4", body: file }),
-    );
+    // 本物と同じく範囲で返す (返さないと、読み直した `<video>` は溜まるまで位置を動かせない)
+    await page.route(`**/api/recordings/${id}/file?**`, (route) => {
+      if (server.down) return route.abort();
+      const range = /^bytes=(\d+)-(\d*)$/.exec(
+        route.request().headers()["range"] ?? "",
+      );
+      if (range === null)
+        return route.fulfill({
+          status: 200,
+          contentType: "video/mp4",
+          body: file,
+        });
+      const from = Number(range[1]);
+      const to = range[2] ? Number(range[2]) : file.length - 1;
+      return route.fulfill({
+        status: 206,
+        contentType: "video/mp4",
+        headers: {
+          "Accept-Ranges": "bytes",
+          "Content-Range": `bytes ${from}-${to}/${file.length}`,
+        },
+        body: file.subarray(from, to + 1),
+      });
+    });
     await page.route(`**/api/recordings/${id}/stream?**`, (route) => {
       const from = Number(
         new URL(route.request().url()).searchParams.get("from") ?? 0,
