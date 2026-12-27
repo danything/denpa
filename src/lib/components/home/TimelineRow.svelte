@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * 時間軸の 1 行 (予約・録画・録り逃し)。どれも同じ形にする。(録れたものは) ポスター、
-   * 時刻と番組名、局と尺、右にボタン。状態を言うときだけ下に段を足す (`RowActivity`。2 段まで)。
+   * 時刻 (まとめて表示では放送日) と番組名、局と尺、右にボタン。状態を言うときだけ下に段を足す (`RowActivity`。2 段まで)。
    * 段に出すのは、いま動いているもの (録画中・エンコード中・端末に保存中) と、出さないと「録れたつもり」になるもの
    * (競合・失敗・欠ける・録画が途中で切れた・ロゴで CM を判定できなかった)
    */
@@ -37,6 +37,7 @@
     stateLabel,
     time,
     videoLossNote,
+    shortDate,
   } from "#lib/format.js";
   import { deleteWithLocal, offline } from "#lib/offline.svelte.js";
   import { type RowStatus, statusLines, toneOf } from "#lib/row-status.js";
@@ -52,6 +53,16 @@
   /** `nested` は、まとめて表示で番組の中に並ぶ行 (一段下げる) */
   let { item, nested = false }: { item: Item; nested?: boolean } = $props();
   const ctx = home();
+
+  /**
+   * まとめて表示の行に、時刻の代わりに出す放送日。日付の見出しが無く、毎週同じ時刻の番組では時刻だけだと回を見分けられない (#3983)。
+   * これからの予約には開始時刻も添える。録画中の行と日ごとの表示は null (時刻のまま)
+   */
+  const day = $derived.by(() => {
+    if (!ctx.grouped || item.zone === "now") return null;
+    const shown = shortDate(item.at, ctx.clock);
+    return item.zone === "future" ? `${shown} ${time(item.at)}` : shown;
+  });
 
   /**
    * 置き場の使用量。**主を先に出し、あるものだけ括弧に添える** (`ts_size` は主のぶんだけ。
@@ -245,6 +256,7 @@
       <RowTitle
         start={res.start_at}
         end={res.end_at}
+        {day}
         state={quietState(res.state) ? stateLabel(res.state) : undefined}
         name={res.name}
         testid="reservation-state"
@@ -335,6 +347,7 @@
       <RowTitle
         start={res.start_at}
         end={res.end_at}
+        {day}
         name={res.name}
         open={() => ctx.openMissed(res)}
       />
@@ -432,6 +445,7 @@
       <RowTitle
         start={rec.start_at}
         end={rec.end_at}
+        {day}
         state={shown.quiet ? shown.label : undefined}
         name={rec.name}
         testid="recording-state"

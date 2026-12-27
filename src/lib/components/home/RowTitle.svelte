@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * 行の 1 段目: 時刻と番組名 (行の入口)。予約・録画・録り逃しで同じ形。状態は 3 段目 (`RowActivity`)。
+   * 行の 1 段目: 時刻 (まとめて表示では放送日) と番組名 (行の入口)。予約・録画・録り逃しで同じ形。状態は 3 段目 (`RowActivity`)。
    *
    * `fresh` はまだ観ていない録画 (`unwatched`)。番組名の先頭に小さな点を置く。
    * バッジ (「NEW」など) にしないのは、番組名に入っている [新] と紛れるのと、
@@ -23,6 +23,7 @@
   let {
     start,
     end,
+    day = null,
     state,
     name,
     testid,
@@ -32,6 +33,8 @@
     /** 先頭に置く放送の時刻 (`21:30〜22:00`。狭い画面は始まりだけ) */
     start: number;
     end: number;
+    /** 時刻の代わりに出す放送日 (まとめて表示)。null なら時刻 */
+    day?: string | null;
     /** ふつうの状態 (予約済み・視聴可能)。画面には出さず、読み上げにだけ渡す。ほかの状態は 3 段目 */
     state?: string | undefined;
     name: string;
@@ -45,7 +48,9 @@
 <!-- 番組名が長ければ番組名だけを「…」で切る -->
 <div class="title-line">
   <span class="t-time num"
-    >{time(start)}<span class="t-end">〜{time(end)}</span></span
+    >{#if day !== null}{day}{:else}{time(start)}<span class="t-end"
+        >〜{time(end)}</span
+      >{/if}</span
   >
   {#if typeof open === "string"}
     <!-- 行いっぱいが押せる範囲なので、先読みは押したときだけ (一覧の上でマウスを動かすだけで何本も読み込まない) -->

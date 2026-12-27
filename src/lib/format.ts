@@ -50,6 +50,13 @@ export function fullDate(ms: number): string {
   return `${new Date(ms).getFullYear()}/${date(ms)}`;
 }
 
+/** 今年なら日付だけ、ほかの年なら西暦つき (`12/21(月)`・`2025/12/21(日)`)。日付の見出しが無い一覧の行で使う */
+export function shortDate(ms: number, now: number): string {
+  return new Date(ms).getFullYear() === new Date(now).getFullYear()
+    ? date(ms)
+    : fullDate(ms);
+}
+
 export function dateTime(ms: number): string {
   return `${date(ms)} ${time(ms)}`;
 }

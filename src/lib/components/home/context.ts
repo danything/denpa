@@ -53,6 +53,8 @@ export interface HomeControls extends ViewControls {
 }
 
 interface HomeContext {
+  /** まとめて表示か (日付の見出しが無いので、行に放送日を出す。`TimelineRow`) */
+  readonly grouped: boolean;
   /** 描いた時刻。予約の側分けと並べ方の物差し (読み直すまで変えない) */
   readonly clock: number;
   /** 分ごとに進むいまの時刻 (`#lib/minute-clock.svelte.ts`)。「いま」の時刻・あと何分か・進み具合のバーに使う。一覧は並べ直さない */

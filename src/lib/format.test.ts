@@ -21,6 +21,7 @@ import {
   dropSummary,
   MOST_DROP_PLACES,
   videoLossNote,
+  shortDate,
 } from "./format";
 
 const MIN = 60_000;
@@ -313,6 +314,21 @@ describe("西暦つきの日付", () => {
     // 月と日は前に 0 を付けない (見出しの「10/11(日)」と同じ形)
     expect(fullDate(new Date(2027, 0, 5, 12, 0).getTime())).toBe(
       "2027/1/5(火)",
+    );
+  });
+});
+
+describe("今年は西暦を省く日付", () => {
+  const now = new Date(2026, 11, 27, 12, 0).getTime();
+  test("今年は日付だけ、前の年と次の年は西暦つき", () => {
+    expect(shortDate(new Date(2026, 0, 1, 0, 0).getTime(), now)).toBe(
+      "1/1(木)",
+    );
+    expect(shortDate(new Date(2025, 11, 31, 23, 59).getTime(), now)).toBe(
+      "2025/12/31(水)",
+    );
+    expect(shortDate(new Date(2027, 0, 1, 0, 0).getTime(), now)).toBe(
+      "2027/1/1(金)",
     );
   });
 });
