@@ -26,6 +26,7 @@ import {
   startGeneratedCaptions,
   stopGeneratedCaptions,
 } from "./generated-captions";
+import { shortenDottedPaths, tryWrite } from "./db";
 import { probe } from "./hwenc";
 import { announceRestart, attend } from "./live";
 import { reconcile as logoReconcile, ride, sweep } from "./logo";
@@ -153,6 +154,7 @@ export function start(): void {
   mkdirSync(config.rawDir, { recursive: true });
   // 保存先を選んでいれば作らない。外れている間に作ると、Mac では起動ディスクに書いてしまう (`storage.ensureDir`)
   if (loadLibrary() === null) mkdirSync(config.encodedDir, { recursive: true });
+  tryWrite("[boot] 録画の場所", shortenDottedPaths);
 
   // 取り込んだ TS は、読むたびに取り込んだときのファイルかを確かめる (`recording-io` の「取り込んだ TS」)。何かを読み始める前に足す
   guardImportedOnBoot();

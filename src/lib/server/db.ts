@@ -2,7 +2,7 @@ import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { getTableColumns, getTableName, is, Table } from "drizzle-orm";
+import { eq, getTableColumns, getTableName, is, sql, Table } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 
@@ -149,6 +149,40 @@ export function tryWrite<T>(what: string, write: () => T): T | null {
   } catch (error) {
     console.warn(`${what}を書けませんでした: ${error}`);
     return null;
+  }
+}
+
+/**
+ * 絶対パスのまま残っている、`..` で始まる名前の録画を、置き場からの相対に書き直す (起動のとき。`runtime.ts`)。
+ *
+ * v2.89.0 までの `mediaPath` (schema.ts) は、番組名が `...` で始まると置き場の外とみなし、絶対パスで入れていた。
+ * 残すと、同じファイルを指す行をパスで探しても当たらず (`files.usedByOther`)、別の録画のエンコードがそのファイルを消してしまう
+ */
+export function shortenDottedPaths(): void {
+  const { recordings, captionIndex } = schema;
+  for (const [table, key, columns] of [
+    [
+      recordings,
+      recordings.id,
+      ["ts_path", "library_path", "hevc_path", "alt_path"],
+    ],
+    [captionIndex, captionIndex.recording_id, ["ts_path", "library_path"]],
+  ] as const) {
+    for (const name of columns) {
+      const column = getTableColumns(table as typeof recordings)[name];
+      const rows = orm()
+        .select({ id: key, path: column })
+        .from(table)
+        .where(sql`${column} LIKE '%/..%' OR ${column} LIKE '%\\..%'`)
+        .all();
+      // 読むと絶対パス、書くと相対になる (`mediaPath`)。置き場の外のものは絶対のまま
+      for (const { id, path } of rows)
+        orm()
+          .update(table)
+          .set({ [name]: path })
+          .where(eq(key, id))
+          .run();
+    }
   }
 }
 
