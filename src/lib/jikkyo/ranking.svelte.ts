@@ -63,9 +63,9 @@ export class JikkyoRanking {
     this.holder.set(reason, on);
   }
 
-  /** 一覧をスクロールした。止まってしばらくは並べ直さない */
+  /** 一覧をスクロールした。止まってしばらくは並べ直さない (スクロールの途中に届いた数字でも)。最初の返事は待たせない */
   scrolled(): void {
-    if (this.next !== null) this.holder.poke();
+    if (this.order !== null) this.holder.poke();
   }
 
   private apply(): void {

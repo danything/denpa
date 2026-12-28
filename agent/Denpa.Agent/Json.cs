@@ -106,3 +106,10 @@ public static class Json
     /// <summary>文字列の並びを JSON の配列に</summary>
     public static JsonArray Strings(IEnumerable<string> values) => [.. values.Select(value => (JsonNode)value)];
 }
+
+/// <summary>受け取った JSON の値の種類を見る</summary>
+public static class JsonText
+{
+    /// <summary>無いか文字列か (<c>GetValue&lt;string&gt;</c> で読んでも例外にならない)</summary>
+    public static bool IsText(JsonNode? node) => node is null || (node is JsonValue value && value.TryGetValue<string>(out _));
+}

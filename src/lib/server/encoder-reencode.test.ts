@@ -212,6 +212,26 @@ test("進み具合を DB に書けずに失敗したら、動いている ffmpeg
   }
 }, 60_000);
 
+test("エンコードしたものを録画の行に書けなければ、元の TS を消さない", async () => {
+  seed();
+  saveSettings({ codecs: ["av1"], keepOriginal: false });
+  orm().run(
+    sql`CREATE TRIGGER full BEFORE UPDATE OF encode_skip ON recordings BEGIN SELECT RAISE(ABORT, 'full'); END`,
+  );
+  try {
+    const job = await reencode();
+    expect(job.state).toBe("failed");
+    expect(existsSync(ts)).toBe(true);
+    expect(row().ts_path).toBe(ts);
+  } finally {
+    orm().run(sql`DROP TRIGGER full`);
+  }
+  // 書けるようになれば、エンコードし直して元の TS を消す
+  expect((await reencode()).state).toBe("done");
+  expect(existsSync(ts)).toBe(false);
+  expect(row().ts_path).toBeNull();
+}, 60_000);
+
 test("元の TS が見つからなければ始めず、前のものを残す", async () => {
   seed();
   rmSync(ts);

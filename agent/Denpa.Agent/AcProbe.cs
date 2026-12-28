@@ -43,8 +43,8 @@ public sealed record AcProbeTarget(string Device, string Channel)
         foreach (var part in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var range = part.Split('-', 2);
-            var first = byte.Parse(range[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            var last = range.Length == 2 ? byte.Parse(range[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture) : first;
+            var first = ParseBank(range[0]);
+            var last = range.Length == 2 ? ParseBank(range[1]) : first;
             if (last < first) throw new FormatException($"{BanksVariable} の範囲が逆です ({part})");
             for (var bank = first; bank <= last; bank++)
             {
@@ -55,6 +55,12 @@ public sealed record AcProbeTarget(string Device, string Channel)
         if (banks.Count == 0) throw new FormatException($"{BanksVariable} にバンクがありません ({value})");
         return banks;
     }
+
+    // byte.Parse は FF を超える値で OverflowException を投げ、FormatException だけを受ける呼び出し側を抜けてしまう
+    private static byte ParseBank(string text) =>
+        byte.TryParse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var bank)
+            ? bank
+            : throw new FormatException($"{BanksVariable} のバンクは 00〜FF の 16 進で書きます ({text})");
 }
 
 /// <summary>1 回読んだバンクの写し。<see cref="Ms"/> は計測を始めてからの時刻</summary>

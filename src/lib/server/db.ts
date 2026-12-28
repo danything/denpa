@@ -139,6 +139,19 @@ export function affected(query: {
     .run(...(params as SQLQueryBindings[])).changes;
 }
 
+/**
+ * DB に書く。**書けなくても (容量不足など) 例外にせず、`what` を添えてログに出し、null を返す。**
+ * 書けなかったことで、録画・ライブ・警報・認証のような元の処理を止めないため
+ */
+export function tryWrite<T>(what: string, write: () => T): T | null {
+  try {
+    return write();
+  } catch (error) {
+    console.warn(`${what}を書けませんでした: ${error}`);
+    return null;
+  }
+}
+
 export function now(): number {
   return Date.now();
 }

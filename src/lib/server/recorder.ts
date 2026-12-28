@@ -22,7 +22,7 @@ import type { Place } from "./agent-order";
 import { CAPTION_SETTLE, kickCaptionIndex } from "./caption-index";
 import { scheduleJikkyoSave } from "./jikkyo-save";
 import { config } from "./config";
-import { now, orm } from "./db";
+import { now, orm, tryWrite } from "./db";
 import {
   activeEncodeJob,
   aribServiceId,
@@ -276,7 +276,14 @@ function launch(
   active.set(recording.id, controller);
   void pump(recording, controller, after, checks).catch((error) => {
     active.delete(recording.id);
-    fail(recording.id, String(error));
+    try {
+      fail(recording.id, String(error));
+    } catch (thrown) {
+      // DB に書けない (容量不足など)。行は録画中のまま残り、書けるようになったら `failStrayRecordings` が終える
+      console.error(
+        `[recorder] 録画 ${recording.id} の終わりを書けませんでした: ${thrown} (${error})`,
+      );
+    }
   });
 }
 
@@ -667,21 +674,26 @@ function dropCounter(
 }
 
 /**
- * ドロップのか所を行に書く。**書けなくても録画は続ける。** 録る処理の中で例外を出すと選局を取り直し、本物の抜けを作る。
- * いつも配列ごと書くので、次に書けたときに追いつく
+ * 録っている間に DB へ書く (ドロップ・番組表・延長など)。**書けなくても録画は続ける** (null を返す)。
+ * 録る処理の中で例外を出すと選局を取り直し、本物の抜けを作る
  */
+function whileRecording<T>(
+  recordingId: number,
+  what: string,
+  write: () => T,
+): T | null {
+  return tryWrite(`[recorder] 録画 ${recordingId}: ${what}`, write);
+}
+
+/** ドロップのか所を行に書く。いつも配列ごと書くので、書けなかった回のぶんは次に書けたときに追いつく */
 function saveDrops(recordingId: number, places: number[] | null): void {
-  try {
+  whileRecording(recordingId, "ドロップ", () =>
     orm()
       .update(recordings)
       .set({ drop_places: places })
       .where(eq(recordings.id, recordingId))
-      .run();
-  } catch (error) {
-    console.warn(
-      `[recorder] 録画 ${recordingId}: ドロップを記録できませんでした: ${error}`,
-    );
-  }
+      .run(),
+  );
 }
 
 /**
@@ -885,11 +897,13 @@ async function pump(
                   // どのエージェントで録ったかを残す (有料の番組を復号できたとき、そのエージェントのカードを契約中にする。`contracts.noteDecoded`)
                   if (opened.place.agent !== agentId) {
                     agentId = opened.place.agent;
-                    orm()
-                      .update(recordings)
-                      .set({ agent_id: agentId })
-                      .where(eq(recordings.id, recording.id))
-                      .run();
+                    whileRecording(recording.id, "録ったエージェント", () =>
+                      orm()
+                        .update(recordings)
+                        .set({ agent_id: agentId })
+                        .where(eq(recordings.id, recording.id))
+                        .run(),
+                    );
                   }
                   return expectTransport(opened, service.transport);
                 })
@@ -949,7 +963,9 @@ async function pump(
                     `[recorder] 録画 ${recording.id}: 番組の EIT[p/f] が届かないので、番組表の情報のまま録ります`,
                   );
                 } else {
-                  refreshFromPf(recording, seen);
+                  whileRecording(recording.id, "番組の情報", () =>
+                    refreshFromPf(recording, seen),
+                  );
                   if (checks) duplicate = duplicateAtStart(recording.id);
                 }
                 /*
@@ -970,11 +986,16 @@ async function pump(
                 present.startAt !== null &&
                 present.duration !== null
               ) {
-                extendIfLonger(recording, present.startAt + present.duration);
+                const endAt = present.startAt + present.duration;
+                whileRecording(recording.id, "延長", () =>
+                  extendIfLonger(recording, endAt),
+                );
               }
               if (Date.now() - savedEpgAt >= EPG_SAVE_INTERVAL) {
                 savedEpgAt = Date.now();
-                savePrograms(epg.all(), { type: service.type });
+                whileRecording(recording.id, "番組表", () =>
+                  savePrograms(epg.all(), { type: service.type }),
+                );
               }
             }
             /*
@@ -987,7 +1008,10 @@ async function pump(
               Date.now() - judgedAt >= JUDGE_INTERVAL
             ) {
               judgedAt = Date.now();
-              const judged = judgeRetime(recording, watch);
+              const watching = watch;
+              const judged = whileRecording(recording.id, "繰り下げ", () =>
+                judgeRetime(recording, watching),
+              );
               if (judged === "done") watch = null;
               else if (judged !== null) {
                 retime = judged;
@@ -1045,8 +1069,11 @@ async function pump(
             if (measure !== null) {
               measure.feed(out);
               if (measure.head !== null) {
-                fillTsHead(recording.id, measure.head);
+                const head = measure.head;
                 measure = null;
+                whileRecording(recording.id, "先頭の放送時刻", () =>
+                  fillTsHead(recording.id, head),
+                );
               }
             }
           }
@@ -1072,7 +1099,9 @@ async function pump(
       }
       if (drops !== null)
         saveDrops(recording.id, drops.end(stoppedAt ?? Date.now()));
-      addDuration(recording.id, Date.now() - from);
+      whileRecording(recording.id, "録れた長さ", () =>
+        addDuration(recording.id, Date.now() - from),
+      );
       await new Promise<void>((resolve, reject) => {
         sink.end((error?: Error | null) => {
           if (!error) return resolve();
@@ -1082,7 +1111,9 @@ async function pump(
         });
       });
       // 途中で終わっても、読めたぶんの番組表は残す
-      savePrograms(epg.all(), { type: service.type });
+      whileRecording(recording.id, "番組表", () =>
+        savePrograms(epg.all(), { type: service.type }),
+      );
     }
   } catch (error) {
     // 終了時刻に達して自分で abort した場合は正常終了。それ以外と、書けなかったものは失敗にする

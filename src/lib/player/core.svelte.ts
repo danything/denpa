@@ -71,6 +71,8 @@ import {
   RESTARTING_MOST,
   retryAfterMs,
   servedStep,
+  type SettledStep,
+  settleStep,
   stepFields,
   STUCK_LEAST,
   videoFrozen,
@@ -383,6 +385,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
   let served = $state<Step>(0);
   /** リクエストする段。局を変えても、追っかけのシークでも持ち越す */
   let asked: Step = 0;
+  /** `asked` を答えの段に合わせた記録 (`settleStep`)。リクエストし直したら null */
+  let matched: SettledStep | null = null;
   /** サーバが入れ替えで止まると知らせてきた時刻 (`restarting`)。繋ぎ直すまで、回線が細いとして下げない (`live-adapt.holdsDown`)。来ていなければ null */
   let restartingAt: number | null = null;
   /** 切れた接続を繋ぎ直している。次の `tuned` から `HOLD_AFTER_RECONNECT` の間は下げない */
@@ -2589,6 +2593,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     stalls = 0;
     // 段を決めるのに測った値も捨てる (`forgetMeasures`)。`tuned` が来るまでは決めない
     awaiting = true;
+    matched = null;
     forgetMeasures(Date.now());
     adaptTimer ??= setInterval(adapt, ADAPT_EVERY);
     // 字幕は映した 1 枚ごとに貼り直す (`follow`)。2 度目からは何もしない
@@ -3067,10 +3072,12 @@ export function playbackCore(options: PlaybackCoreOptions) {
     }
     const step = servedStep(notice);
     // 映像の無い局の音声だけは、混んでいて下げられなかったのではない
-    if (!videoless && stepOrder(step) < stepOrder(askedNow())) {
+    if (!videoless) {
+      const next = settleStep(step, asked, askedNow(), matched);
+      asked = next.asked;
+      matched = next.settled;
       // サーバが混んでいて下げられなかった (理由は続く `notice`)。段の切り替えとして数えられないので、20 秒は同じ段を返させない
-      adapter.refused(Date.now());
-      asked = step;
+      if (next.refused) adapter.refused(Date.now());
     }
     served = step;
     // 音声だけのときは、映像のコーデックを前のまま持つ (メニューは「自動 (音声だけ)」)

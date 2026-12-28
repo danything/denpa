@@ -81,6 +81,7 @@ import {
   type Anchor,
   BroadcastClock,
   parseStart,
+  PCR_WRAP,
   stcUnixMs,
 } from "#lib/ts/clock.js";
 import { Fmp4Splitter, videoCodecOf } from "#lib/ts/fmp4.js";
@@ -1950,6 +1951,8 @@ class Session {
   private psi: PsiHead | null = null;
   /** ffmpeg が入力で 0 に寄せたぶん (秒)。`start:` から読み取る */
   private startPts = Number.NaN;
+  /** `startPts` を読み取った時刻 (unix ms)。出力の時刻がどこまで進んだかの目安にする (`clockAt`) */
+  private startAt = 0;
   /** 最後に時計を配った時刻 (`tellClock`) */
   private toldClockAt = 0;
   /**
@@ -2429,9 +2432,12 @@ class Session {
      */
     const shift = this.raw || this.passthrough ? 0 : this.startPts;
     if (anchor === null || !Number.isFinite(shift)) return null;
+    const at = anchor.pcr - shift;
+    // 追っかけは止めておけるので、出力の時刻が受け取った時刻と同じだけ進むとは限らない。そのまま配る
+    const live = !this.raw && !this.passthrough && this.source === undefined;
     return {
       type: "clock",
-      at: anchor.pcr - shift,
+      at: live ? clockAt(at, (anchor.unixMs - this.startAt) / 1000) : at,
       unixMs: anchor.unixMs,
       now: Date.now(),
     };
@@ -3955,6 +3961,7 @@ class Session {
       // 入力の見出しに出ている「0 に寄せたぶん」。時計を配るのに要る
       if (!Number.isFinite(this.startPts) && line.includes("start:")) {
         this.startPts = parseStart(line);
+        this.startAt = Date.now();
         // 起こし直したあとの新しい対応は、次の塊で配る (`CLOCK_EVERY` を待たない)
         this.toldClockAt = 0;
       }
@@ -4265,7 +4272,7 @@ class Session {
       for await (const chunk of timedInput(chunks(tuned), this.input)) {
         if (this.stopped) break;
         this.fed = true;
-        this.opening.firstByte ??= this.since();
+        if (!chase) this.opening.firstByte ??= this.since();
         if (!each(chunk)) {
           left = true;
           break;
@@ -4282,12 +4289,22 @@ class Session {
 
   /**
    * 放送そのままの経路の字幕の ffmpeg を起こす (`rawCaptionArgs`)。**字幕のパイプと見出しを汲み続ける。**
-   * 選べる字幕と「字幕が無い」もここの見出しから読み取る。**起こし直したら数え直す** (`runRaw`。番組が替わった)
+   * 選べる字幕と「字幕が無い」もここの見出しから読み取る。**起こし直したら数え直す** (`runRaw`。番組が替わった)。
+   * 起こせなければ null (字幕を出さずに映像を流し続ける)
    */
-  private captions(head: Uint8Array | null): RawCaptions {
+  private captions(head: Uint8Array | null): RawCaptions | null {
     this.list = new TrackList(this.program);
     this.noSubtitle = false;
-    const { proc, pipe } = spawnCaptioner(this.program, this.track);
+    let started: ReturnType<typeof spawnCaptioner>;
+    try {
+      started = spawnCaptioner(this.program, this.track);
+    } catch (error) {
+      console.warn(
+        `[live] ${this.id}: 字幕を写す ffmpeg を起動できないので、字幕を出しません (映像は止めません): ${error}`,
+      );
+      return null;
+    }
+    const { proc, pipe } = started;
     const list = this.list;
     void this.watch(proc)
       .then(() => {
@@ -6557,6 +6574,15 @@ export function chaseRawServed(
 ): { codec: StreamCodec; raw: boolean } {
   if (video !== "hevc" || !asked.raw) return asked;
   return { codec: "hevc", raw: false };
+}
+
+/**
+ * 放送の時計 (PCR) から `start:` を引いた値 `at` (秒) を、エンコードしたものの時刻に直す (`Session.clockNotice`)。
+ * PCR は 26.5 時間で一周して 0 に戻るが、ffmpeg の出力の時刻は増え続ける。一周ずつ足し引きして、ffmpeg が読み始めてからの
+ * 時間 `elapsed` (秒) にいちばん近い値にする。一周の直前に読み始めた ffmpeg は `start:` を負の数で出すので、引くこともある
+ */
+export function clockAt(at: number, elapsed: number): number {
+  return at + Math.round((elapsed - at) / PCR_WRAP) * PCR_WRAP;
 }
 
 /**

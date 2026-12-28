@@ -2209,10 +2209,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
 
   /** 音声を選ぶ。**選んだものだけ有効にする** (ブラウザはそれで切り替える)。その場で流しているならリクエストし直す */
   function selectAudio(index: number): void {
+    // 裏で用意しているものは前の音声でリクエストしてある。捨てて、段は次の刻みで決め直す
+    dropStep();
     const player = remux ?? canvas;
     if (player !== null) {
-      // 裏で用意しているものは前の音声でリクエストしてある。捨てて、段は次の刻みで決め直す
-      dropStep();
       player.setAudio(streamAudio(index));
       audioIndex = index;
       return;

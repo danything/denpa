@@ -1437,17 +1437,22 @@ export async function homeFilter(page: Page, id: string): Promise<void> {
  *
  * 映像は枠 (舞台) ではなく、**映像の出ている所**を測る。`media` の要素 (video か、ライブの MPEG-2 の canvas) の
  * 中で、映像の縦横比 (`videoWidth`/`width`) を `object-fit: contain` で収めた矩形。映像の大きさがまだ分からなければ
- * 要素そのもの。列の最初のものは外枠 (枠線を含む `getBoundingClientRect`)
+ * 要素そのもの。列の最初のものは外枠 (枠線を含む `getBoundingClientRect`)。
+ *
+ * **2 つは同じ 1 回の処理の中で測る。** ウィンドウの幅を変えた直後は、スマホの形の印 (`<html data-phone>`) がまだ外れて
+ * いないことがある。別々に測ると、その間にヘッダーが出て、ヘッダーのぶん (68px) ずれて見えた
  */
 export async function expectSideAligned(
   page: Page,
   media: string,
   first: string,
 ): Promise<void> {
-  const picture = await page
+  await page.locator(first).first().waitFor();
+  const [picture, head] = await page
     .locator(media)
     .first()
-    .evaluate((el) => {
+    .evaluate((el, first) => {
+      const top = document.querySelector(first)!.getBoundingClientRect().top;
       const box = el.getBoundingClientRect();
       const [w, h] =
         el instanceof HTMLVideoElement
@@ -1455,13 +1460,12 @@ export async function expectSideAligned(
           : el instanceof HTMLCanvasElement
             ? [el.width, el.height]
             : [0, 0];
-      if (w === 0 || h === 0) return box.top;
+      if (w === 0 || h === 0) return [box.top, top] as const;
       const scale = Math.min(box.width / w, box.height / h);
-      return box.top + (box.height - h * scale) / 2;
-    });
-  const head = (await page.locator(first).first().boundingBox())!;
+      return [box.top + (box.height - h * scale) / 2, top] as const;
+    }, first);
   expect(
-    Math.abs(picture - head.y),
+    Math.abs(picture - head),
     `${media} の絵と ${first} の上端`,
   ).toBeLessThanOrEqual(1);
 }
@@ -1471,20 +1475,30 @@ export async function expectSideAligned(
  * どれも `--dp-gutter` (`PlayerLayout`)。映像と列の間にも余白を足していた頃は、映像から列の字まで倍 (2rem) あった。
  *
  * 低い窓では枠が映像の形に縮んで、映像の列の真ん中に来る (`PlayerStage`)。映像の左右に同じだけ空きが足されるので、
- * 映像の左と映像から列の中身までは同じまま。列の右の余白は、映像の列 (`.main`) の左端と比べる
+ * 映像の左と映像から列の中身までは同じまま。列の右の余白は、映像の列 (`.main`) の左端と比べる。
+ * どれも同じ 1 回の処理の中で測る (理由は `expectSideAligned`)
  */
 export async function expectSideFrame(
   page: Page,
   media: string,
   first: string,
 ): Promise<void> {
-  const picture = (await page.locator(media).first().boundingBox())!;
-  const head = (await page.locator(first).first().boundingBox())!;
-  const column = (await page
-    .locator("[data-player-layout] > .main")
+  await page.locator(first).first().waitFor();
+  const { picture, head, column, width } = await page
+    .locator(media)
     .first()
-    .boundingBox())!;
-  const width = await page.evaluate(() => document.documentElement.clientWidth);
+    .evaluate((el, first) => {
+      const boxOf = (node: Element) => {
+        const { x, width } = node.getBoundingClientRect();
+        return { x, width };
+      };
+      return {
+        picture: boxOf(el),
+        head: boxOf(document.querySelector(first)!),
+        column: boxOf(document.querySelector("[data-player-layout] > .main")!),
+        width: document.documentElement.clientWidth,
+      };
+    }, first);
   const left = picture.x;
   const gap = head.x - (picture.x + picture.width);
   const right = width - (head.x + head.width);

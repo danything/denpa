@@ -43,6 +43,9 @@ public class AcProbeTests
         Assert.AreSequenceEqual(new byte[] { 0x60, 0x61, 0x62, 0x63, 0xFF }, AcProbeTarget.ParseBanks("60, 61-63,61,FF"));
         Assert.AreSequenceEqual(AcProbe.DefaultBanks, AcProbeTarget.ParseBanks(""));
         Assert.Throws<FormatException>(() => AcProbeTarget.ParseBanks("63-61"));
+        // OverflowException になり、エージェントが起動時に終了していた
+        Assert.Throws<FormatException>(() => AcProbeTarget.ParseBanks("100"));
+        Assert.Throws<FormatException>(() => AcProbeTarget.ParseBanks("60-100"));
     }
 
     [TestMethod]

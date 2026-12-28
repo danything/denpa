@@ -31,7 +31,7 @@ import {
 } from "drizzle-orm";
 
 import { normalize } from "./address";
-import { affected, now, orm } from "./db";
+import { affected, now, orm, tryWrite } from "./db";
 import { randomToken } from "./oidc";
 import { apiTokens, appCookies, deviceCodes } from "./schema";
 
@@ -339,18 +339,20 @@ export function verifyToken(token: string, at = now()): TokenOwner | null {
   return { id: row.id, name: row.name };
 }
 
-/** 最後に使った時刻を書く (`TOUCH_INTERVAL_MS` に 1 度だけ) */
+/** 最後に使った時刻を書く (`TOUCH_INTERVAL_MS` に 1 度だけ)。書けなくても、有効なアクセストークンは通す */
 function touchToken(
   row: { id: number; last_used_at: number | null },
   at: number,
 ): void {
   if (row.last_used_at !== null && at - row.last_used_at < TOUCH_INTERVAL_MS)
     return;
-  orm()
-    .update(apiTokens)
-    .set({ last_used_at: at })
-    .where(eq(apiTokens.id, row.id))
-    .run();
+  tryWrite("[auth] アクセストークンを使った時刻", () =>
+    orm()
+      .update(apiTokens)
+      .set({ last_used_at: at })
+      .where(eq(apiTokens.id, row.id))
+      .run(),
+  );
 }
 
 /** アプリの WebView に入れる Cookie の名前 (`issueAppCookie`) */
@@ -429,11 +431,13 @@ export function verifyAppCookie(value: string, at = now()): TokenOwner | null {
     .get();
   if (row === undefined) return null;
   if (at + APP_COOKIE_TTL_MS - row.expires_at >= TOUCH_INTERVAL_MS) {
-    orm()
-      .update(appCookies)
-      .set({ expires_at: at + APP_COOKIE_TTL_MS })
-      .where(eq(appCookies.id, row.cookie))
-      .run();
+    tryWrite("[auth] Cookie の期限", () =>
+      orm()
+        .update(appCookies)
+        .set({ expires_at: at + APP_COOKIE_TTL_MS })
+        .where(eq(appCookies.id, row.cookie))
+        .run(),
+    );
   }
   touchToken(row, at);
   return { id: row.id, name: row.name };

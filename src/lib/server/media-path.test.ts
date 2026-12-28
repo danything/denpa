@@ -103,6 +103,18 @@ describe("録画ファイルの場所", () => {
     }
   });
 
+  test("「..」で始まる名前も、置き場の下なら相対で持つ", () => {
+    const { db, orm } = fresh();
+    const name = "...その後/...その後 - 2026-10-03 - 0900.mkv";
+    orm
+      .insert(schema.recordings)
+      .values(row({ id: 1, library_path: `/media/encoded/${name}` }))
+      .run();
+    expect(db.query("SELECT library_path FROM recordings").get()).toEqual({
+      library_path: name,
+    });
+  });
+
   test("置き場の外のものは絶対のまま持つ", () => {
     const { db, orm } = fresh();
     orm

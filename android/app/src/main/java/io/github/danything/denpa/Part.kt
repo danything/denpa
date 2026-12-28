@@ -14,7 +14,8 @@ import kotlin.concurrent.thread
  * - **`/system/bin/sh -c 'echo $$; exec "$0" "$@"'` で起動し、最初の行で PID を受け取る。** `Process.pid()` は minSdk 29 では使えない。
  *   exec は PID を変えないので、受け取った PID に [Os.kill] で SIGTERM を送れば部品に届く
  * - 標準出力と標準エラーは logcat に流す (タグは [name])
- * - 止めるのは [terminate] (SIGTERM を 1 回)。エージェントは 1 回目で録画が終わるまで待ち、2 回目で待たずに終わる (docs/agent.md)
+ * - 止めるのは [terminate] (SIGTERM を 1 回)。エージェントは 1 回目で録画が終わるまで待ち、2 回目で待たずに終わる (docs/agent.md)。
+ *   denpa 本体は SIGTERM では何回でも録画が終わるまで待ち、SIGINT で待たずに終わる (`shutdown.ts` の `stopsAtOnce`)
  * - [directory] を渡すと、そこを作業ディレクトリにして起動する
  *
  * @param onExit 部品が終わったときに、読み出し側のスレッドから終了コードで呼ぶ

@@ -90,6 +90,9 @@ public sealed class TunerPool(
     /// </summary>
     private Task _closing = Task.CompletedTask;
 
+    /// <summary>止め始めた (<see cref="BeginStop"/>)</summary>
+    private volatile bool _stopping;
+
     /// <summary>1 台ぶんの実体。**閉じるのは定義 (名前・デバイス・LNB) が変わったときと、止めるときだけ**</summary>
     private sealed class Held(ITuneDevice device, string name, string? lnb)
     {
@@ -236,6 +239,7 @@ public sealed class TunerPool(
     {
         // 偽の選局 (適合テスト) は選局表を使わない
         if (tune.FakeTune is null && ChannelTable.Parse(channel) is null) throw new IOException(ChannelTable.NotInTable(channel));
+        if (_stopping) throw new TunerBusyException(StoppingReason);
         return Open(type, channel, priority, use, after, pin, service, []);
     }
 
@@ -479,6 +483,17 @@ public sealed class TunerPool(
             {
                 lease.Start(fake, () => OnExit(lease));
             }
+        }
+        catch (Exception) when (_stopping)
+        {
+            // 止めるために機材を閉じたので失敗した。チューナーに印を付けず、選局し直しもしない (BeginStop)
+            lock (_gate)
+            {
+                Forget(lease);
+                lease.Dismiss(StoppingReason);
+            }
+            onChange();
+            throw new TunerBusyException(StoppingReason);
         }
         catch (Exception error)
         {
@@ -778,7 +793,7 @@ public sealed class TunerPool(
                 }
             }
             // 選局が落ちた。利用者には失敗として伝える (失敗を伝えずに終わると空ファイルになる)
-            lease.Dismiss($"選局が終了しました{(lease.Error is null ? "" : $" ({lease.Error})")}");
+            lease.Dismiss(_stopping ? StoppingReason : $"選局が終了しました{(lease.Error is null ? "" : $" ({lease.Error})")}");
         }
         // 読み出しが終わった選局の TS を止める (次の選局で流し直す)
         PauseAfter(lease);
@@ -1188,6 +1203,12 @@ public sealed class TunerPool(
     {
         lock (_gate) return [.. _leases.Where(pair => pair.Value.Descrambling).OrderBy(pair => pair.Key).Select(pair => Tuners[pair.Key].Name)];
     }
+
+    /// <summary>
+    /// 止め始めたことを記録する。**IT930x の機材を閉じるより先に呼ぶ** (Program.cs)。このあとの選局は機材を開かずに <see cref="TunerBusyException"/> で断り、
+    /// 機材を閉じたために失敗した選局と読み出しの理由も <see cref="StoppingReason"/> にする。どちらも 409 で返り、denpa が受信できないの記録に数えない
+    /// </summary>
+    public void BeginStop() => _stopping = true;
 
     /// <summary>全部の選局を終える。止めるときに使う。デバイスを閉じるのは、読み出しと選局が終わってから (<see cref="Replace"/> と同じ)</summary>
     public void CloseAll()

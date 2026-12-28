@@ -355,11 +355,13 @@ export async function tunersOf(
 const lastLists = new Map<number, AgentTuner[]>();
 
 /**
- * 全部のエージェントの、最後に返した一覧。**エージェントには訊かない** (ホームを開くたびに待たせないため)。
+ * 全部のエージェントの、最後に返した一覧。**エージェントには訊かない** (ホームを開くたびに待たせないため)。登録を消したエージェントのものは入れない。
  * 一覧は、エージェントに訊いたとき (`tunerList`。予約の割り振り・振り分け・設定の「チューナー」など) に新しくなる。起動してから一度も返していなければ空
  */
 export function lastTuners(): AgentTuner[] {
-  return [...lastLists.values()].flat();
+  // まだ何も返していなければ `listAgents` を呼ばない。TUNER_AGENT_URL の書き方が誤っていると例外になり、ホームまで開けなくなる
+  if (lastLists.size === 0) return [];
+  return listAgents().flatMap((agent) => lastLists.get(agent.id) ?? []);
 }
 
 /** 1 台のエージェントに一覧を訊いた結果。返さなければ `tuners` が null */

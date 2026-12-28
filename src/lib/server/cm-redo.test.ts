@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -85,6 +91,45 @@ test("CM を切ってエンコードしたものは受けない", async () => {
   expect(job.state).toBe("failed");
   expect(job.error).toBe(CM_CUT_ALREADY);
 });
+
+test("チャプターを書き直している間に録画を消したら、動画を戻さずに中止にする", async () => {
+  seed(null);
+  orm().update(recordings).set({ finished_at: now }).run();
+  // 書き直したもの (`.post`) を書いてから、`hold` が消えるまで終わらない ffmpeg
+  const hold = join(root, "hold");
+  const slow = join(root, "ffmpeg.sh");
+  writeFileSync(hold, "");
+  writeFileSync(
+    slow,
+    `#!/bin/sh\n'${join(process.cwd(), "tests/fake/ffmpeg.sh")}' "$@" || exit 1\ncase "$*" in *.post) while [ -f '${hold}' ]; do sleep 0.05; done;; esac\n`,
+    { mode: 0o755 },
+  );
+  const { removeRecording } = await import("./files");
+  const ffmpeg = config.ffmpeg;
+  config.ffmpeg = slow;
+  try {
+    const jobId = enqueue(1, "cm");
+    pump();
+    const post = `${mkv}.${jobId}.post`;
+    const deadline = Date.now() + 30_000;
+    while (!existsSync(post)) {
+      if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+      await Bun.sleep(20);
+    }
+    expect(
+      removeRecording(orm().select().from(recordings).get()!, "手動削除"),
+    ).toBeNull();
+    rmSync(hold);
+    expect((await finished(jobId)).state).toBe("canceled");
+    expect(existsSync(mkv)).toBe(false);
+    expect(existsSync(post)).toBe(false);
+  } finally {
+    rmSync(hold, { force: true });
+    config.ffmpeg = ffmpeg;
+    // あとのテストのために戻す
+    writeFileSync(mkv, "mkv");
+  }
+}, 60_000);
 
 test("同じ録画に 2 つは積まない (エンコードするジョブがあればそれを返す)", () => {
   seed(null);

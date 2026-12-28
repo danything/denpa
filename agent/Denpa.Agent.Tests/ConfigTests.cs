@@ -192,6 +192,19 @@ public class ChannelStoreTests
     }
 
     [TestMethod]
+    public void 壊れた項目があるファイルは_その項目だけを外して読み書きする()
+    {
+        // 例外になり、PUT /denpa/channels が本文の無い 500 を返していた
+        var config = Fresh();
+        File.WriteAllText(config.ChannelsFile, """["T16", 1, null, {"type": 1, "channel": "T17"}, {"type": "BS", "channel": 2}, {"type": "BS", "channel": "BS11:18000"}]""");
+
+        Assert.AreSequenceEqual(["BS11:18000"], config.ReadChannels().Select(entry => entry!["channel"]!.GetValue<string>()));
+        var merged = config.SaveChannels(Entries(("GR", "T21")), ["GR"]);
+
+        Assert.AreSequenceEqual(["T21", "BS11:18000"], merged.Select(entry => entry!["channel"]!.GetValue<string>()));
+    }
+
+    [TestMethod]
     public void 空の結果で_その種別のチャンネルだけを消せる()
     {
         // DELETE /denpa/channels?type=CATV が使う (設定の画面の「局を削除」。スキャンし直しても消えない種別)

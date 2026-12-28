@@ -7,7 +7,7 @@
  * 音声だけ (`"audio"`) は `codec: "audio"` で、音声は段 3 と同じ 96k にする (`rung: 3`)
  */
 
-import { LAG_SPAN, type Step } from "./adapt";
+import { LAG_SPAN, type Step, stepOrder } from "./adapt";
 import { type LiveCodec, type Notice } from "./live";
 import { LOWEST_RUNG, type Rung } from "./rungs";
 
@@ -39,6 +39,43 @@ export function stepFields(
 export function servedStep(notice: Extract<Notice, { type: "tuned" }>): Step {
   if (notice.codec === "audio") return "audio";
   return notice.raw ? 0 : notice.rung;
+}
+
+/**
+ * 答え (`tuned`) の段が低いほうへ届かず、次にリクエストする段をその段に合わせた記録 (`settleStep`)。
+ * `from` は合わせる前の段、`to` は合わせた段
+ */
+export interface SettledStep {
+  from: Step;
+  to: Step;
+}
+
+/**
+ * **答えの段 (`served`) から、次にリクエストする段を決める。** `limit` はリクエストした段 (`asked` にデータセーバーの上限を掛けたもの)。
+ *
+ * - 答えのほうが画質が高ければ、サーバが混んでいて下げられなかったとみなし、答えの段に合わせる (`refused`)
+ * - 続けてリクエストすると、前のリクエストへの答えも同じ接続であとから届き、下げられなかったのと見分けられない。
+ *   そのあとの答えが、合わせる前の段まで下がっていれば、合わせた段を戻す。戻さないと、次のシークや繋ぎ直しで高い画質をリクエストする
+ */
+export function settleStep(
+  served: Step,
+  asked: Step,
+  limit: Step,
+  before: SettledStep | null,
+): { asked: Step; settled: SettledStep | null; refused: boolean } {
+  if (stepOrder(served) < stepOrder(limit))
+    return {
+      asked: served,
+      settled: { from: before?.from ?? asked, to: served },
+      refused: true,
+    };
+  if (
+    before !== null &&
+    asked === before.to &&
+    stepOrder(served) >= stepOrder(before.from)
+  )
+    return { asked: before.from, settled: null, refused: false };
+  return { asked, settled: before, refused: false };
 }
 
 /**

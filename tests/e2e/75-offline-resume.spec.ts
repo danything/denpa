@@ -57,6 +57,48 @@ async function pageOnly(page: Page): Promise<void> {
   });
 }
 
+/** 預けられるが、`part` (0〜1) まで届いたところで進まないブラウザにする */
+async function stalledFetch(page: Page, part: number): Promise<void> {
+  await page.evaluate((part) => {
+    const running = new Map<string, object>();
+    const aborted = new Set<string>();
+    Object.defineProperty(
+      ServiceWorkerRegistration.prototype,
+      "backgroundFetch",
+      {
+        value: {
+          fetch: async (
+            id: string,
+            _: unknown,
+            options: { downloadTotal?: number },
+          ) => {
+            const downloadTotal = options.downloadTotal ?? 0;
+            const made = Object.assign(new EventTarget(), {
+              id,
+              downloaded: downloadTotal * part,
+              downloadTotal,
+              result: "",
+              abort: async () => {
+                aborted.add(id);
+                return running.delete(id);
+              },
+            });
+            running.set(id, made);
+            return made;
+          },
+          get: async (id: string) => {
+            // 中止した登録には遅れて答える (押す速さによらず、前の登録を見ている間に保存し直したことにする)
+            if (aborted.has(id))
+              await new Promise((resolve) => setTimeout(resolve, 5000));
+            return running.get(id);
+          },
+          getIds: async () => [...running.keys()],
+        },
+      },
+    );
+  }, part);
+}
+
 async function saved(page: Page, id: number): Promise<number[]> {
   return page.evaluate(async (id) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -160,35 +202,7 @@ test("ブラウザに預けた保存が始まらなければ、ページで受�
   const url = `/api/recordings/${id}/file?source=encoded`;
   const whole = [...(await (await request.get(url)).body())];
   await goto(page, "/");
-  // 預けられるが、0% のまま進まないブラウザ
-  await page.evaluate(() => {
-    const running = new Map<string, object>();
-    Object.defineProperty(
-      ServiceWorkerRegistration.prototype,
-      "backgroundFetch",
-      {
-        value: {
-          fetch: async (
-            id: string,
-            _: unknown,
-            options: { downloadTotal?: number },
-          ) => {
-            const made = Object.assign(new EventTarget(), {
-              id,
-              downloaded: 0,
-              downloadTotal: options.downloadTotal ?? 0,
-              result: "",
-              abort: async () => running.delete(id),
-            });
-            running.set(id, made);
-            return made;
-          },
-          get: async (id: string) => running.get(id),
-          getIds: async () => [...running.keys()],
-        },
-      },
-    );
-  });
+  await stalledFetch(page, 0);
   const row = page.locator(
     `[data-testid="recording-row"][data-recording-id="${id}"]`,
   );
@@ -206,7 +220,37 @@ test("ブラウザに預けた保存が始まらなければ、ページで受�
   expect(await saved(page, id)).toEqual(whole);
 });
 
+test("保存を中断してすぐ保存し直しても、進み具合がすぐ出る", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(120_000);
+  await setRecording(request, {});
+  const id = Number((await recordOne(page, request)).id);
+  await goto(page, "/");
+  await stalledFetch(page, 0.5);
+  const row = page.locator(
+    `[data-testid="recording-row"][data-recording-id="${id}"]`,
+  );
+  const press = async (name: string) => {
+    await row.getByTestId("detail-button").click();
+    await page
+      .getByTestId("program-detail")
+      .getByRole("button", { name, exact: true })
+      .click();
+  };
+  await press("端末に保存");
+  await expect(row.getByText("50.0%")).toBeVisible({ timeout: 30_000 });
+  await press("保存を中断");
+  await expect(row.getByText("端末に保存中")).toHaveCount(0);
+  await press("端末に保存");
+  await expect(row.getByText("端末に保存中")).toBeVisible({ timeout: 30_000 });
+  await expect(row.getByText("50.0%")).toBeVisible({ timeout: 8000 });
+});
+
 test.describe("端末に保存した録画を canvas に描く", () => {
+  /** 置く録画の長さ (秒)。続きを覚えるのは、終わりの 30 秒より前まで観たときだけ (`resumePoint`) */
+  const LENGTH = 90;
   /** 録画を保存済みにする。`resume` は観ていた位置 (秒) */
   async function keep(
     page: Page,
@@ -216,10 +260,10 @@ test.describe("端末に保存した録画を canvas に描く", () => {
       new Uint8Array(
         readFileSync(new URL("../fake/live-av1.mp4", import.meta.url)),
       ),
-      40,
+      LENGTH,
     );
     await page.evaluate(
-      async ({ id, name, resume, base64 }) => {
+      async ({ id, name, resume, length, base64 }) => {
         const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
         const db = await new Promise<IDBDatabase>((resolve, reject) => {
           const req = indexedDB.open("denpa-offline");
@@ -233,7 +277,7 @@ test.describe("端末に保存した録画を canvas に描く", () => {
             name,
             serviceName: "BS",
             startAt: Date.now(),
-            durationMs: 40_000,
+            durationMs: length * 1000,
             source: "encoded",
             state: "ready",
             downloadedAt: Date.now(),
@@ -243,7 +287,7 @@ test.describe("端末に保存した録画を canvas に描く", () => {
             tx.objectStore("resume").put({
               id,
               at: resume,
-              length: 40,
+              length,
               updatedAt: Date.now(),
             });
           tx.oncomplete = () => resolve();
@@ -251,7 +295,7 @@ test.describe("端末に保存した録画を canvas に描く", () => {
         });
         db.close();
       },
-      { ...row, base64: Buffer.from(mkv).toString("base64") },
+      { ...row, length: LENGTH, base64: Buffer.from(mkv).toString("base64") },
     );
   }
 
@@ -288,6 +332,7 @@ test.describe("端末に保存した録画を canvas に描く", () => {
     await goto(page, "/offline");
     await keep(page, { id: 970_001, name: "途中まで観た録画", resume: 30 });
     await keep(page, { id: 970_002, name: "まだ観ていない録画", resume: null });
+    await keep(page, { id: 970_004, name: "観終えた録画", resume: LENGTH - 3 });
     await goto(page, "/offline");
 
     const at = page.getByRole("slider", { name: "再生位置" });
@@ -299,6 +344,13 @@ test.describe("端末に保存した録画を canvas に描く", () => {
     await playOf(page, "まだ観ていない録画").click();
     await expect(
       page.locator(".player-bar").getByText("まだ観ていない録画"),
+    ).toBeVisible();
+    await expect(at).toBeVisible({ timeout: 30_000 });
+    expect(await seconds()).toBeLessThan(20);
+    // 終わりまで観た録画は始めから
+    await playOf(page, "観終えた録画").click();
+    await expect(
+      page.locator(".player-bar").getByText("観終えた録画"),
     ).toBeVisible();
     await expect(at).toBeVisible({ timeout: 30_000 });
     expect(await seconds()).toBeLessThan(20);

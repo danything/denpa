@@ -122,8 +122,8 @@ function setWaiting(id: number, waiting: boolean): void {
   entries = { ...entries, [id]: { ...held, waiting } };
 }
 
-/** 進み具合を見ている最中の録画。同じものを二重に見ない */
-const polling = new Set<number>();
+/** 進み具合を見ている最中の登録。同じものを二重に見ない。録画で見分けると、中断してすぐ保存し直した分を見ない */
+const polling = new Set<string>();
 /** ページで受け取っている最中の録画 (`receiveInPage`)。取り消されたら止める */
 const inPage = new Map<number, AbortController>();
 
@@ -145,8 +145,8 @@ function watchProgress(
   reg: BackgroundFetchRegistration,
   parsed = parseFetchId(reg.id),
 ): void {
-  if (parsed === null || polling.has(parsed.id)) return;
-  polling.add(parsed.id);
+  if (parsed === null || polling.has(reg.id)) return;
+  polling.add(reg.id);
   const id = parsed.id;
 
   void (async () => {
@@ -249,7 +249,7 @@ async function follow(registration: string, id: number): Promise<void> {
       }
     }
   } finally {
-    polling.delete(id);
+    polling.delete(registration);
   }
 }
 
@@ -819,6 +819,14 @@ export async function rememberResume(
 /** いまの位置がサーバに届いた。前に送れずに覚えた古い位置を捨てる (残すと、次の `flush` がサーバの位置を古いものに戻す) */
 export async function forgetResume(id: number): Promise<void> {
   await resumeQueue.remove(id);
+}
+
+/** 前に送れずに覚えた位置があるときだけ、いまの位置に書き直す (送って届いたか分からない閉じ際。`resume.ts`) */
+export async function renewResume(
+  ...now: Parameters<typeof rememberResume>
+): Promise<void> {
+  if ((await resumeQueue.get(now[0])) !== undefined)
+    await rememberResume(...now);
 }
 
 /**

@@ -1,11 +1,54 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
 import {
   cancelAllReservations,
   expect,
   goto,
+  recordOne,
   searchRowStart,
   syncEpg,
   test,
 } from "./helpers";
+
+/**
+ * 録画に字幕「富士」を 2 枚入れる。元の TS は番組の 1 分前から録れていて、字幕はその 5 秒と 30 秒 (番組の始まりより前)。
+ * Playwright は CI では node で動くので、`bun:sqlite` は bun を 1 回起こして使う
+ */
+function captionsBeforeStart(db: string, id: string): void {
+  const version = /CAPTION_INDEX_VERSION = (\d+)/.exec(
+    readFileSync("src/lib/server/caption-index.ts", "utf8"),
+  )?.[1];
+  const done = spawnSync(
+    "bun",
+    [
+      "-e",
+      `import { Database } from 'bun:sqlite';
+       const db = new Database(process.env.SEED_DB);
+       db.exec('PRAGMA busy_timeout = 5000');
+       const id = Number(process.env.SEED_ID);
+       db.query('UPDATE recordings SET ts_head = start_at - 60000 WHERE id = ?').run(id);
+       db.query("INSERT OR REPLACE INTO caption_index (recording_id, version, state, library_path, ts_path, encode_skip, lines, updated_at) SELECT id, ?, 'done', library_path, ts_path, encode_skip, 2, ? FROM recordings WHERE id = ?")
+         .run(Number(process.env.SEED_VERSION), Date.now(), id);
+       for (const [seq, at] of [[1000, 5000], [1001, 30000]]) {
+         const line = id * 2 ** 24 + seq;
+         db.query("INSERT INTO caption_lines (id, recording_id, at_ms, text) VALUES (?, ?, ?, '富士')").run(line, id, at);
+         db.query("INSERT INTO caption_fts (rowid, grams) VALUES (?, '富士')").run(line);
+       }`,
+    ],
+    {
+      env: {
+        ...process.env,
+        SEED_DB: db,
+        SEED_ID: id,
+        SEED_VERSION: version ?? "",
+      },
+      encoding: "utf8",
+    },
+  );
+  if (done.status !== 0)
+    throw new Error(`DB に書けませんでした: ${done.stderr}`);
+}
 
 /**
  * **サイト全体の検索** (`/search?q=`)。番組表・録画・予約・ルールを 1 つの言葉で探す。
@@ -244,5 +287,26 @@ test.describe("検索", () => {
     // 置き換えなので、戻ると検索の画面より前 (番組表) へ
     await page.goBack();
     await page.waitForURL((url) => url.pathname.endsWith("/guide"));
+  });
+
+  test("番組の始まりより前の字幕が 2 か所当たっても、どちらも 0:00 で並ぶ", async ({
+    page,
+    request,
+    stack,
+  }) => {
+    test.setTimeout(120_000);
+    const { id } = await recordOne(page, request);
+    captionsBeforeStart(`${stack.root}/denpa.db`, id);
+    await goto(page, `/search?q=${encodeURIComponent("富士")}`);
+    const scenes = page
+      .locator(`[data-testid="search-caption"][data-recording-id="${id}"]`)
+      .getByTestId("search-caption-scene");
+    await expect(scenes).toHaveCount(2);
+    await expect(scenes.locator(".scene-at")).toHaveText(["0:00", "0:00"]);
+    // 重なったキーの例外は、読み込んだ画面が動き出すときに出る。動いていれば、打つと結果が変わる
+    await page.getByTestId("header-search-input").fill("テストアニメ");
+    await expect(page.getByTestId("search-summary")).toContainText(
+      "テストアニメ",
+    );
   });
 });

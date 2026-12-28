@@ -3,7 +3,8 @@ param([string]$Installer = (Join-Path $PSScriptRoot '../install.ps1'))
 # install.ps1 の Invoke-WinUsb (-WinUsb。挿さっているチューナーのドライバを WinUSB に替える) を、偽の機材と偽の wdi-simple で流す。
 # 入れずに関数だけを取り出して動かすので、Linux の pwsh でも流せる (test.yml の install-linux)。
 # 見ること: wdi-simple.exe が無ければ止まる / 機材が無ければ止まる / WinUSB の機材には何もしない / 聞いて y のときだけ替える /
-# -Yes なら聞かずに替える / 同じ USB ID は 1 回で替える / wdi-simple が失敗したら終了コードを添えて止まる (ほかの機材は続ける)
+# -Yes なら聞かずに替える / 同じ USB ID は 1 回で替える / wdi-simple が失敗したら終了コードを添えて止まる (ほかの機材は続ける) /
+# エージェントを起動し直すときに通知領域のアイコンを落とさない
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $parseErrors = $null
@@ -123,6 +124,28 @@ try {
     Assert-Throw { Invoke-WinUsb -Yes } '054c:04b2.*終了コード -12.*Zadig' 'wdi-simple fails'
     Assert-Equal ($replaced -join ',') '054c:04b2,06b8:103b' 'wdi-simple fails: replaced'
     Assert-Equal $restarted 1 'wdi-simple fails: restarted'
+
+    # エージェントを起動し直すとき (本物の Restart-Agent と Stop-Denpa)、通知領域のアイコンは落とさない。上げ直すときは落とす
+    foreach ($name in 'Restart-Agent', 'Stop-Denpa') {
+        $definition = $ast.Find({ param($node)
+                $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+            }, $true)
+        . ([scriptblock]::Create($definition.Extent.Text))
+    }
+    $TaskName = 'denpa-agent'
+    function Get-ScheduledTask { return $true }
+    function Stop-ScheduledTask { }
+    function Start-ScheduledTask { }
+    function Test-Recording { return $false }
+    function Stop-Loop { }
+    function Get-DenpaProcess([string[]]$Names, [switch]$Server) { $script:targets += $Names }
+    $script:targets = @()
+    Restart-Agent
+    Assert-Equal ($targets -contains 'denpa-agent.exe') $true 'Restart-Agent: agent'
+    Assert-Equal ($targets -contains 'denpa-tray.exe') $false 'Restart-Agent: tray'
+    $script:targets = @()
+    Stop-Denpa 'denpa-agent.exe'
+    Assert-Equal ($targets -contains 'denpa-tray.exe') $true 'Stop-Denpa: tray'
 
     'ok'
 } finally {

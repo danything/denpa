@@ -645,6 +645,47 @@ describe("移れない文書へ移ろうとしても閉じない", () => {
     expect(bml.path).toBe("/40/0000");
   });
 
+  test("移る先を待っている間にキーを離し、移る先が読めずに入口に残っても、次のキーが効く", async () => {
+    const { bml, logs } = open();
+    type Downloaded = Extract<ResponseMessage, { type: "moduleDownloaded" }>;
+    const [pmt, , entry] = carousel([
+      startup(
+        '<a id="go" href="/40/0001/none.bml" onkeydown="pressed();">x</a>',
+        'function start() { document.getElementById("go").focus(); browser.Ureg[1] = "ready"; } function pressed() { browser.Ureg[2] += "k"; }',
+      ),
+    ]);
+    const [, , other] = carousel([["a.txt", "text/plain", "x"]]);
+    feedAll(bml, [
+      PROGRAM,
+      pmt!,
+      {
+        type: "moduleListUpdated",
+        componentId: 0x40,
+        modules: [
+          { id: 0, version: 1, size: 1 },
+          { id: 1, version: 1, size: 1 },
+        ],
+        dataEventId: 1,
+      },
+      entry!,
+    ]);
+    const ready = await watch(() => inside(bml).ureg[1] === "ready");
+    expect(ready.done).toBe(true);
+    bml.key(18, true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(inside(bml).ureg[2]).toBe("k");
+    bml.key(18, false);
+    bml.feed({ ...(other as Downloaded), moduleId: 1 });
+    const failed = await watch(() =>
+      logs.some((line) => line.includes("文書が読めません")),
+    );
+    expect(failed.done).toBe(true);
+    expect(bml.path).toBe("/40/0000/startup.bml");
+    bml.key(18, true);
+    const again = await watch(() => inside(bml).ureg[2] === "kk", 1_000);
+    expect(again.done).toBe(true);
+  });
+
   /**
    * 入口は invisible のまま次の文書へ渡し、次の文書が出てくる (NHK と同じ形)。入口から出直すと
    * 入口の invisible で隠れ、データ放送が閉じたように見える
@@ -788,6 +829,32 @@ describe("移れない文書へ移ろうとしても閉じない", () => {
       expect(visible.at(-1)).toBe(true);
     });
   }
+
+  test("入口から移った通信の文書が壊れていて入口に残っても、d ボタンのハンドラが動く", async () => {
+    const target = "https://www.example.com/a.bml";
+    // 注釈が閉じていないので、要素が 1 つも読めない
+    const { ip } = relay({
+      [target]: { type: "text/X-arib-bml", body: "<!-- <bml></bml>" },
+    });
+    const { bml, logs } = open({ ip });
+    feedAll(bml, [
+      PROGRAM,
+      ...carousel([
+        startup(
+          '<bevent><beitem id="d" type="DataButtonPressed" subscribe="subscribe" onoccur="pressed();"/></bevent>',
+          `function start() { browser.launchDocument("${target}", "cut"); } function pressed() { browser.Ureg[2] = "d"; }`,
+        ),
+      ]),
+    ]);
+    const failed = await watch(() =>
+      logs.some((line) => line.includes("文書が読めません")),
+    );
+    expect(failed.done).toBe(true);
+    expect(bml.path).toBe("/40/0000/startup.bml");
+    bml.key(20, true);
+    const { done } = await watch(() => inside(bml).ureg[2] === "d", 1_000);
+    expect(done).toBe(true);
+  });
 });
 
 describe("通信の文書", () => {

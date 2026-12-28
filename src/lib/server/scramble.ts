@@ -490,8 +490,8 @@ export async function descramble(
   const from = relative(base, input).split(sep).join("/");
   const to = relative(base, output).split(sep).join("/");
   if (
-    from.startsWith("..") ||
-    to.startsWith("..") ||
+    from.startsWith("../") ||
+    to.startsWith("../") ||
     isAbsolute(from) ||
     isAbsolute(to)
   ) {

@@ -13,6 +13,7 @@
     removeEverywhere,
     removeLocal,
   } from "#lib/offline.svelte.js";
+  import { resumePoint } from "#lib/ts/watch.js";
   import { MAX_LEVEL } from "#lib/volume.js";
 
   /**
@@ -105,9 +106,10 @@
     src = URL.createObjectURL(item.video);
     poster =
       item.poster === undefined ? null : URL.createObjectURL(item.poster);
-    // 前回の続きから。オフライン中の位置は resumeQueue に覚えている
+    // 前回の続きから。オフライン中の位置は resumeQueue に覚えている。終わりまで観たものは始めから (観る画面と同じ `resumePoint`)
     startAt = resumeQueue.get(item.id).then(
-      (kept) => kept?.at ?? 0,
+      (kept) =>
+        kept === undefined ? 0 : (resumePoint(kept.at, kept.length) ?? 0),
       () => 0,
     );
     const at = await startAt;
