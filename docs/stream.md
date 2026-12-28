@@ -975,7 +975,7 @@ AV1・H.265 の VBR がどのドライバでも通るか、段を下げた変換
 - HEVC を再生できるかは、MSE で受け取れるか (`isTypeSupported`) に加えて、`mediaCapabilities.decodingInfo` に放送の値 (3840x2160・59.94 コマ・10 ビット・HLG・BT.2020) を
   渡して決めます (`#lib/hevc-4k.ts`)。受け取れると答えても 4K の 10 ビットをデコードできない端末があるためです (推定)。画面は 4K の局を初めて開くときに 1 回だけ調べます
 - 渡す codecs は `hvc1.2.4.L153.B0` (Main 10・Level 5.1) と AAC です (`#lib/live.ts` の `BROADCAST_HEVC`)。入れ物の中の名前は `hvc1` で (Safari は `hev1` を受け取らない)、VPS・SPS・PPS は `hvcC` にだけ置きます。
-  放送はコマの中にも送ってくるので、`hvcC` に入れたものと同じならサンプルから外します。違うものが来たら (番組が替わって符号化の設定が変わった、など) init から作り直します (`mp4/mmt.ts` の `parametersChanged`)。録画 (`.mmts`) は 1 本の fMP4 にするので作り直さず、違うものはサンプルに残します
+  放送はコマの中にも送ってくるので、`hvcC` に入れたものと同じ (種類と、NAL ヘッダーを除いた中身で比べる) ならサンプルから外します。違うものが来たら (番組が替わって符号化の設定が変わった、など) init から作り直します (`mp4/mmt.ts` の `parametersChanged`)。録画 (`.mmts`) は 1 本の fMP4 にするので作り直さず、違うものはサンプルに残します
 - 局の行にある伝送の形式 (`services.transport`) から決めます。画面は局の一覧の `broadcast` で知り (`live/+page.server.ts`)、サーバは選局の指示の
   `raw` を 4K の局では `hevc` に読み替えます (`live.liveForm`)。TS で送る 4K の局は局の行では分からず、PMT を読んでから決めます ([下](#ts-で送る-4k-の局))
 
@@ -1025,6 +1025,7 @@ AV1・H.265 の VBR がどのドライバでも通るか、段を下げた変換
 
 確かめたのは合成の素材 (ffmpeg で作った HEVC Main10 と AAC を `@danything/arib/synth-mmt-av` で MMT/TLV に包んだもの) だけです。
 偽エージェントはスクランブルしていない 4K の局 (QC28) でこれを流します。
+SMB400 で受けて Mirakurun を経由した復号済みの BS4K では、コマの番号 (`sample_number`) がどれも 0 だったという報告があります (MusiQ-DA さん)。そのときは NAL ユニットの並びでコマに分けます (`mmt-media.ts` の `splitAccessUnits`)。
 
 ### TS で送る 4K の局
 

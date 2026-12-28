@@ -234,6 +234,54 @@ describe("MmtFmp4 (ffmpeg の HEVC と AAC)", () => {
     expect(muxer.parametersChanged).toBe(false);
   });
 
+  test("パラメータセットは中身 (RBSP) で比べる。ヘッダーの temporal_id が違うだけなら作り直さない", () => {
+    const pictures = hevcPictures(base64Bytes(HEVC));
+    const first = pictures[0]!;
+    const pps = first.find((n) => nalType(n) === 34)!;
+    const slice = pictures[1]!.find((n) => nalType(n) < 32)!;
+    const asset: MediaAsset = {
+      kind: "video",
+      type: "hev1",
+      packetId: 0x100,
+      componentTag: null,
+    };
+    const unit = (
+      nals: Uint8Array[],
+      dts: number,
+      keyframe: boolean,
+    ): VideoUnit => ({
+      kind: "video",
+      asset,
+      mpuSequenceNumber: 1,
+      pts: dts,
+      dts,
+      duration: 3003,
+      nals,
+      keyframe,
+    });
+    const muxer2 = new MmtFmp4([asset]);
+    muxer2.push(unit(first, 0, true));
+    // ヘッダーの 2 バイト目 (temporal_id) だけが違う PPS は、同じものとしてサンプルから外す
+    const retimed = Uint8Array.from(pps);
+    retimed[1] = (retimed[1]! & 0xf8) | 0x04;
+    const out = [
+      ...muxer2.push(unit([retimed, slice], 3003, false)),
+      ...muxer2.flush(),
+    ];
+    expect(muxer2.parametersChanged).toBe(false);
+    const media = out.filter((s) => s.kind === "media");
+    expect(media.length).toBeGreaterThan(0);
+    for (const segment of media)
+      expect(
+        Buffer.from(segment.data).indexOf(Buffer.from(retimed.subarray(2))),
+      ).toBe(-1);
+    // 中身の違う PPS は「変わった」にする
+    const altered = Uint8Array.from(pps);
+    altered[altered.length - 1] = altered[altered.length - 1]! ^ 0xff;
+    muxer2.push(unit([altered, slice], 6006, false));
+    expect(muxer2.parametersChanged).toBe(true);
+  });
+
   test("SPS から 10 ビットと大きさを読む", () => {
     const sps = hevcPictures(base64Bytes(HEVC))[0]!.find(
       (n) => nalType(n) === 33,

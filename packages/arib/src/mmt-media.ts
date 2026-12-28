@@ -13,7 +13,8 @@
  * 中身の形式は次のとおり。実機で録ったものは映像・音声がスクランブルされていて中身を読めないので、どれも推定。
  *
  * - 映像 (`hev1`): データユニット 1 つが、長さ (4 バイト) を前に付けた NAL ユニット。MPU は ISO BMFF の形式なので、
- *   サンプルの中身も MP4 と同じ形式とみなしている。同じ sample_number のデータユニットが 1 つのコマ
+ *   サンプルの中身も MP4 と同じ形式とみなしている。同じ sample_number のデータユニットが 1 つのコマ。
+ *   sample_number がどれも 0 のストリームがあるので、NAL ユニットの並びでも区切る (`splitAccessUnits`)
  * - 音声 (`mp4a`): データユニット 1 つが LATM の AudioMuxElement (LOAS の同期のヘッダーは付かない)。
  *   MPT の音声コンポーネント記述子の stream_type は 0x11 (LATM/LOAS) だった (確かめた)
  * - 字幕 (`stpp`): MPU 1 つが TTML の文書 1 つ (`ttml.ts` で読む)。文書の中の画像 (PNG) は扱わない
@@ -407,16 +408,68 @@ function lengthPrefixed(data: Uint8Array): Uint8Array[] | null {
   while (at + 4 <= data.length) {
     const end = at + 4 + u32(data, at);
     if (end > data.length) return null;
-    out.push(data.subarray(at + 4, end));
+    // ヘッダー (2 バイト) に足りないものは NAL ユニットではない
+    if (end - at - 4 >= 2) out.push(data.subarray(at + 4, end));
     at = end;
   }
   return at === data.length && out.length > 0 ? out : null;
 }
 
+/** NAL ユニットの種類 */
+function nalType(nal: Uint8Array): number {
+  return (nal[0]! >> 1) & 0x3f;
+}
+
 /** NAL ユニットの種類が IRAP (16〜23) */
 function irap(nal: Uint8Array): boolean {
-  const type = (nal[0]! >> 1) & 0x3f;
+  const type = nalType(nal);
   return type >= 16 && type <= 23;
+}
+
+/** コマの最初のスライスより手前に置く NAL ユニットの種類か (VPS・SPS・PPS・AUD・前置の SEI と、予約の 41〜44・48〜55) */
+function leading(type: number): boolean {
+  return (
+    (type >= 32 && type <= 35) ||
+    type === 39 ||
+    (type >= 41 && type <= 44) ||
+    (type >= 48 && type <= 55)
+  );
+}
+
+/**
+ * NAL ユニットの並びを、H.265 の決まり (7.4.2.4.4) でアクセスユニット (コマ) に分ける。
+ * 次のコマは、最初のスライスより手前で、前のコマの最後のスライスより後ろにある、最初の `leading` から始まる。
+ * 前置の SEI は同じコマのスライスの間にも来るので、次のスライスを見てから区切る。
+ *
+ * データユニットの `sample_number` がどれも 0 のストリームでは、`sample_number` で区切ると MPU 1 つ (約 32 コマ) が 1 コマになるため。
+ * SMB400 で受けて Mirakurun を経由した、復号済みの BS4K がそうだった (MusiQ-DA さんの報告。放送の値か、途中で変わったのかは分からない)。
+ * `sample_number` で区切れていれば、もともと 1 コマなので何も変わらない
+ */
+export function splitAccessUnits(nals: Uint8Array[]): Uint8Array[][] {
+  const out: Uint8Array[][] = [];
+  /** いまのコマの始まり */
+  let start = 0;
+  /** いまのコマにスライスがあるか */
+  let sliced = false;
+  /** 最後のスライスより後ろの、最初の `leading` の位置。無ければ null */
+  let next: number | null = null;
+  for (const [at, nal] of nals.entries()) {
+    const type = nalType(nal);
+    if (type >= 32) {
+      if (sliced && next === null && leading(type)) next = at;
+      continue;
+    }
+    // スライスの先頭のビット (first_slice_segment_in_pic_flag) は、コマの最初のスライスで 1
+    if (sliced && (nal[2] ?? 0) >> 7 === 1) {
+      const cut = next ?? at;
+      out.push(nals.slice(start, cut));
+      start = cut;
+    }
+    sliced = true;
+    next = null;
+  }
+  if (start < nals.length) out.push(nals.slice(start));
+  return out;
 }
 
 /**
@@ -427,6 +480,7 @@ function irap(nal: Uint8Array): boolean {
  * - 時刻は MPT の記述子から引く。時刻がまだ分からない MPU (最初の MPT より先に来たもの) は数えて捨てる (`untimed`)
  * - パケットが欠けた (packet_sequence_number が続かない) アクセスユニットは捨てる (`dropped`)
  * - アクセスユニットは、次のアクセスユニット (か次の MPU) の始まりが来たときに返す。最後のものは `end` で返す
+ * - sample_number がどれも 0 のストリームでは、MPU がそろってからまとめて返し、パケットが欠けたら MPU ごと捨てる
  */
 export class MmtMediaReader {
   private readonly tlv = new TlvStream();
@@ -619,15 +673,16 @@ export class MmtMediaReader {
     else track.units.push(unit);
   }
 
-  /** 組み立て中のアクセスユニットを閉じて返す */
+  /** 組み立て中のものを閉じて返す。`sample_number` で区切れていないと、アクセスユニットがいくつも入っている (映像は `splitAccessUnits`、音声はデータユニットごとに分ける) */
   private *finish(track: Track): Generator<MediaUnit> {
     const { units, broken, index, mpu } = track;
     track.units = [];
     track.size = 0;
     track.broken = false;
     if ((units.length === 0 && !broken) || mpu === null) return;
-    track.index++;
     if (broken) {
+      // 欠けたものにいくつ入っていたかは分からないので、1 つと数える
+      track.index++;
       this.dropped++;
       return;
     }
@@ -637,41 +692,74 @@ export class MmtMediaReader {
      * 字幕は MPU に文書が 1 つで、時刻は MPU の最初の提示時刻 (`CaptionUnit`)。拡張タイムスタンプ記述子が無くても、
      * 提示時刻があれば使う (付くかは実機で確かめていない)
      */
-    const time =
+    const timeAt = (at: number): UnitTime | null =>
       presentation === undefined
         ? null
         : extended === undefined
           ? track.asset.kind === "caption"
             ? { pts: presentation, dts: presentation, duration: 0 }
             : null
-          : unitTime(presentation, extended, index);
-    if (time === null) {
-      this.untimed++;
-      return;
-    }
-    const base = { ...time, asset: track.asset, mpuSequenceNumber: mpu };
+          : unitTime(presentation, extended, at);
+    const base = { asset: track.asset, mpuSequenceNumber: mpu };
     switch (track.asset.kind) {
       case "video": {
         const nals = lengthPrefixed(concatBytes(units));
-        if (nals === null) break;
-        yield { ...base, kind: "video", nals, keyframe: nals.some(irap) };
+        if (nals === null) {
+          track.index++;
+          this.dropped++;
+          return;
+        }
+        const groups = splitAccessUnits(nals);
+        track.index += groups.length;
+        for (const [j, group] of groups.entries()) {
+          const time = timeAt(index + j);
+          if (time === null) {
+            this.untimed++;
+            continue;
+          }
+          yield {
+            ...time,
+            ...base,
+            kind: "video",
+            nals: group,
+            keyframe: group.some(irap),
+          };
+        }
         return;
       }
       case "audio": {
-        // データユニット 1 つが 1 フレーム。設定を覚えるために全部読み、最後のものを返す (放送では 1 つ)
-        const read = units.map((u) => track.latm.read(u)).at(-1) ?? null;
-        if (read === null) break;
-        yield { ...base, kind: "audio", ...read };
+        // データユニット 1 つが 1 フレーム。設定は前のフレームから引き継ぐので、時刻の無いものも読む
+        track.index += units.length;
+        for (const [j, unit] of units.entries()) {
+          const read = track.latm.read(unit);
+          if (read === null) {
+            this.dropped++;
+            continue;
+          }
+          const time = timeAt(index + j);
+          if (time === null) {
+            this.untimed++;
+            continue;
+          }
+          yield { ...time, ...base, kind: "audio", ...read };
+        }
         return;
       }
-      case "caption":
+      case "caption": {
+        track.index++;
+        const time = timeAt(index);
+        if (time === null) {
+          this.untimed++;
+          return;
+        }
         yield {
+          ...time,
           ...base,
           kind: "caption",
           document: mmtText(concatBytes(units)),
         };
         return;
+      }
     }
-    this.dropped++;
   }
 }

@@ -8,6 +8,7 @@ import {
   ntpToClock,
   parseMpuExtendedTimestamps,
   parseMpuTimestamps,
+  splitAccessUnits,
   unitTime,
 } from "./mmt-media.js";
 import {
@@ -399,5 +400,203 @@ describe("MmtMediaReader", () => {
     expect(
       events.map((e) => (e.kind === "assets" ? e.assets.length : null)),
     ).toEqual([3, 2]);
+  });
+
+  test("sample_number がどれも 0 の映像の MPU は、NAL の区切りでコマに分けて時刻を付ける", () => {
+    let sequence = 0;
+    const picture = (
+      mpu: number,
+      key: boolean,
+      aud: boolean,
+      whole = false,
+    ) => [
+      ...mfuPackets(
+        VIDEO,
+        mpu,
+        [
+          ...(aud ? [{ sample: 0, data: nal(35, 1) }] : []),
+          ...(key
+            ? [32, 33, 34].map((type) => ({ sample: 0, data: nal(type, 3) }))
+            : [{ sample: 0, data: nal(34, 3) }]),
+        ],
+        { aggregate: true, sequenceNumber: sequence++, rap: key },
+      ),
+      ...(whole
+        ? mfuPackets(VIDEO, mpu, [{ sample: 0, data: nal(1, 40, 0x80) }], {
+            sequenceNumber: sequence++,
+          })
+        : mfuPackets(
+            VIDEO,
+            mpu,
+            [{ sample: 0, data: nal(key ? 19 : 1, 500, 0x80) }],
+            {
+              fragment: 120,
+              sequenceNumber: (sequence += 5) - 5,
+            },
+          )),
+    ];
+    const events = read([
+      ...mpt(),
+      ...ip(picture(10, true, false)),
+      ...ip(picture(10, false, true)),
+      ...ip(picture(10, false, true, true)),
+      // 次の MPU の始まりで MPU 10 の最後のコマまで閉じる
+      ...ip(picture(11, true, false)),
+    ]);
+    const video = units(events).filter((e) => e.kind === "video");
+    expect(video.map((v) => v.mpuSequenceNumber)).toEqual([10, 10, 10]);
+    expect(video.map((v) => v.keyframe)).toEqual([true, false, false]);
+    expect(video.map((v) => v.nals.map((n) => (n[0]! >> 1) & 0x3f))).toEqual([
+      [32, 33, 34, 19],
+      [35, 34, 1],
+      [35, 34, 1],
+    ]);
+    // 記述子の 3 コマぶんの時刻が、コマごとに付く
+    const base = SECONDS * CLOCK;
+    expect(video.map((v) => [v.dts - base, v.pts - base, v.duration])).toEqual([
+      [-3000, 3000, 3000],
+      [0, 0, 3000],
+      [3000, 3000, 3000],
+    ]);
+  });
+
+  test("sample_number がどれも 0 の音声の MPU は、データユニットごとにフレームを返す", () => {
+    const asc = [0x11, 0x90];
+    const audioOnly = signalingPackets(0xff01, [
+      paMessage(
+        mptTable({
+          packageId: SERVICE,
+          assets: [
+            {
+              type: "mp4a",
+              packetId: AUDIO,
+              componentTag: 0x10,
+              descriptors: [
+                ...mpuTimestampDescriptor([[20, at(0)]]),
+                ...mpuExtendedTimestampDescriptor(48000, [
+                  {
+                    sequence: 20,
+                    decodingOffset: 0,
+                    dtsPtsOffsets: [0, 0, 0, 0],
+                    durations: [1024, 1024, 1024, 1024],
+                  },
+                ]),
+              ],
+            },
+          ],
+        }),
+      ),
+    ]).map((p) => compressedIp(CID, p));
+    const events = read([
+      ...audioOnly,
+      ...ip(
+        mfuPackets(AUDIO, 20, [
+          { sample: 0, data: latmElement([0xa0], asc) },
+          { sample: 0, data: latmElement([0xa1]) },
+          { sample: 0, data: latmElement([0xa2]) },
+          { sample: 0, data: latmElement([0xa3]) },
+        ]),
+      ),
+      // 次の MPU の始まりで閉じる
+      ...ip(
+        mfuPackets(AUDIO, 21, [{ sample: 0, data: latmElement([0xb0]) }], {
+          sequenceNumber: 4,
+        }),
+      ),
+    ]);
+    const audio = units(events).filter((e) => e.kind === "audio");
+    expect(audio.map((a) => [...a.frame])).toEqual([
+      [0xa0],
+      [0xa1],
+      [0xa2],
+      [0xa3],
+    ]);
+    const base = SECONDS * CLOCK;
+    expect(audio.map((a) => [a.dts - base, a.duration])).toEqual([
+      [0, 1920],
+      [1920, 1920],
+      [3840, 1920],
+      [5760, 1920],
+    ]);
+  });
+});
+
+describe("splitAccessUnits", () => {
+  const nalOf = (type: number, first = false) =>
+    Uint8Array.from([type << 1, 0x01, first ? 0x80 : 0x00]);
+  const types = (groups: Uint8Array[][]) =>
+    groups.map((g) => g.map((n) => (n[0]! >> 1) & 0x3f));
+
+  test("AUD と、スライスの後ろのパラメータセットと、最初のスライスで区切る", () => {
+    expect(
+      types(
+        splitAccessUnits([
+          nalOf(32),
+          nalOf(33),
+          nalOf(34),
+          nalOf(19, true),
+          nalOf(35),
+          nalOf(34),
+          nalOf(39),
+          nalOf(1, true),
+          nalOf(1, true),
+          nalOf(1),
+          nalOf(40),
+        ]),
+      ),
+    ).toEqual([
+      [32, 33, 34, 19],
+      [35, 34, 39, 1],
+      [1, 1, 40],
+    ]);
+  });
+
+  test("スライスの間に前置の SEI があっても、次が最初のスライスでなければ同じコマ", () => {
+    expect(
+      types(
+        splitAccessUnits([
+          nalOf(35),
+          nalOf(1, true),
+          nalOf(39),
+          nalOf(1),
+          nalOf(39),
+          nalOf(1, true),
+        ]),
+      ),
+    ).toEqual([
+      [35, 1, 39, 1],
+      [39, 1],
+    ]);
+  });
+
+  test("後ろにスライスの無いパラメータセットや AUD は、前のコマに残す", () => {
+    expect(
+      types(splitAccessUnits([nalOf(1, true), nalOf(34), nalOf(35)])),
+    ).toEqual([[1, 34, 35]]);
+  });
+
+  test("予約の種類 (41〜44・48〜55) も次のコマの始まりになり、後置の SEI は前のコマに残る", () => {
+    expect(
+      types(
+        splitAccessUnits([
+          nalOf(1, true),
+          nalOf(40),
+          nalOf(41),
+          nalOf(1, true),
+          nalOf(48),
+          nalOf(1, true),
+        ]),
+      ),
+    ).toEqual([
+      [1, 40],
+      [41, 1],
+      [48, 1],
+    ]);
+  });
+
+  test("1 コマだけなら、そのまま 1 つ", () => {
+    expect(
+      types(splitAccessUnits([nalOf(32), nalOf(19, true), nalOf(1)])),
+    ).toEqual([[32, 19, 1]]);
   });
 });
