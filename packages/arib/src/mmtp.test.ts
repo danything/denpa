@@ -23,7 +23,7 @@ function message(length: number, fill = 0): Uint8Array {
   return m2SectionMessage(section);
 }
 
-/** スクランブルの印の値のバイトを直接置いた MMTP のパケット (合成を通さず、実放送の並びを確かめる) */
+/** スクランブルの印の値のバイトを直接置いた MMTP のパケット (`mmtpPacket` を通さない) */
 function rawPacket(value: number): Uint8Array {
   return Uint8Array.from([
     0x02, // extension_flag
@@ -81,15 +81,15 @@ describe("parseMmtp", () => {
     expect([...mpu.data]).toEqual([1, 2, 3]);
   });
 
-  test("スクランブルの印は値のバイトのビット 4・3 にある (実放送の値)", () => {
-    // 0xF8 は受けた BS4K で確かめた。0xE0 と 0xF0 は MusiQ-DA さんが実際の放送で確かめた値
+  test("スクランブルの印は値のバイトのビット 4・3 にある", () => {
+    // 0xF8 は受けた BS4K で確かめた。0xF0 と 0xE0 は MusiQ-DA さんの報告で、0xE0 は denpa に届く前に復号されたストリームの値
     expect(parseMmtp(rawPacket(0xe0))!.scrambling).toBe("none");
     expect(parseMmtp(rawPacket(0xf0))!.scrambling).toBe("even");
     expect(parseMmtp(rawPacket(0xf8))!.scrambling).toBe("odd");
   });
 
-  test("合成したスクランブルの印は実放送の値のバイトになる", () => {
-    // 値のバイトは、ヘッダー 12 バイトと拡張の頭 8 バイトの後ろ (添字 20)
+  test("合成したスクランブルの印も同じ値のバイトになる", () => {
+    // 値のバイトは、ヘッダー 12 バイトと拡張の先頭の 8 バイトの後ろ (添字 20)
     const value = (scrambling: "none" | "even" | "odd") =>
       mmtpPacket({ packetId: 0, payloadType: 0, scrambling, payload: [] })[20];
     expect(value("none")).toBe(0xe0);
