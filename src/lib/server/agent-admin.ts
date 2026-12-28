@@ -26,7 +26,7 @@ import { type Agent, listAgents, parseAgentUrl } from "./agents";
 import { config } from "./config";
 import { orm } from "./db";
 import { sync } from "./epg";
-import { collectOnce } from "./epg-collect";
+import { collectChanged } from "./epg-collect";
 import { emit } from "./events";
 import { unwatchAgent, watchAgent } from "./runtime";
 import { agents } from "./schema";
@@ -121,7 +121,7 @@ function refresh(agent: Agent): void {
   void (async () => {
     try {
       await sync(agent);
-      await collectOnce();
+      await collectChanged();
     } catch (error) {
       console.warn(
         `[agent] ${agent.name} のチャンネルを取り込めませんでした: ${error}`,

@@ -75,11 +75,16 @@ export async function send(
     status = failure(error);
   }
 
-  orm()
-    .update(webhooks)
-    .set({ last_status: status, last_sent_at: at })
-    .where(eq(webhooks.id, webhook.id))
-    .run();
+  // `notify` は結果を待たないので、DB に書けないとき (ディスクが満杯など) も例外を外に出さない
+  try {
+    orm()
+      .update(webhooks)
+      .set({ last_status: status, last_sent_at: at })
+      .where(eq(webhooks.id, webhook.id))
+      .run();
+  } catch (error) {
+    console.warn(`[webhook] 送信の結果を保存できませんでした: ${error}`);
+  }
   if (status !== "ok")
     console.error(`[webhook] ${hostOf(webhook.url)} への送信に失敗: ${status}`);
   return status;

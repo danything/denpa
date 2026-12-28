@@ -155,8 +155,9 @@ export function skipped(rel: string): boolean {
   if (name.startsWith(MARKER_PREFIX)) return true;
   if (name.endsWith(PARTIAL)) return true;
   if (junk(name)) return true;
-  // エンコードの作業ファイル
-  if (/\.(?:encoding|post|chapters\.txt)$/i.test(name)) return true;
+  // エンコードの作業ファイル (`files.WORKING` と同じ。書いている途中のものをコピーすると、大きさが合わずに周が止まる)
+  if (/\.(?:encoding(?:\.audio-\d+-\d+\.mka)?|post|chapters\.txt)$/i.test(name))
+    return true;
   // 再エンコードの一時ファイル (`encoder.scratchPath`)
   if (/\.(?:decoded\.m2ts|remux\.mp4)$/i.test(name)) return true;
   const parts = rel.split("/");

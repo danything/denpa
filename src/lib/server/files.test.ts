@@ -560,13 +560,17 @@ describe("実体との照合", () => {
     const left = [
       put(config.encodedDir, "番組/番組 - 1.mkv.8.av1.encoding"),
       put(config.encodedDir, "番組/番組 - 1.mkv.8.av1.encoding.post"),
+      put(
+        config.encodedDir,
+        "番組/番組 - 1.mkv.8.av1.encoding.audio-273-0.mka",
+      ),
       put(config.encodedDir, "番組/番組 - 1.mkv.8.post"),
       put(config.rawDir, "番組.m2ts.8.chapters.txt"),
     ];
     // 書き終えて、同じジョブがほかのコーデックをエンコードしている間 (更新時刻は古い)
     const running = put(config.encodedDir, "番組/番組 - 1.mkv.7.av1.encoding");
 
-    expect((await reconcile()).swept).toBe(4);
+    expect((await reconcile()).swept).toBe(5);
     for (const path of left) expect(existsSync(path)).toBe(false);
     for (const path of [video, ts, running])
       expect(existsSync(path)).toBe(true);

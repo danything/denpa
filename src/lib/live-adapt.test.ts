@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { LAG_STEADY, stepOrder } from "./adapt";
 import type { Notice } from "./live";
 import {
+  answersTo,
   holdsDown,
   LAG_LATE,
   LagMeter,
@@ -327,5 +328,27 @@ describe("入れ替えの前後に下げない", () => {
     expect(holdsDown("slow", 1_000, 0, 5_000, true)).toBe(false);
     expect(holdsDown("slow", 1_000, null, 5_000, true)).toBe(false);
     expect(holdsDown("slow", 1_000, null, 5_000, false)).toBe(true);
+  });
+});
+
+/** 接続は局を替えても使い回すので、前の局への答えがあとから届くことがある (`answersTo`) */
+describe("tuned がどの局への答えか", () => {
+  test("いま開いている局への答えだけを使う。前の局と追っかけへの答えは使わない", () => {
+    expect(answersTo(tuned({ serviceId: 2 }), 2, null)).toBe(true);
+    expect(answersTo(tuned({ serviceId: 1, broadcast: "hevc" }), 2, null)).toBe(
+      false,
+    );
+    expect(
+      answersTo(tuned({ channelType: "chase", channel: "2" }), 2, null),
+    ).toBe(false);
+  });
+
+  test("追っかけ中は、その録画への答えだけを使う。直前のライブへの答えは使わない", () => {
+    const chase = tuned({ channelType: "chase", channel: "7" });
+    expect(answersTo(chase, null, 7)).toBe(true);
+    expect(answersTo(chase, null, 8)).toBe(false);
+    expect(answersTo(tuned({ channel: "7", serviceId: 1 }), null, 7)).toBe(
+      false,
+    );
   });
 });

@@ -5811,11 +5811,13 @@ export function attend(connection: Connection): void {
      */
     const idle = rung === 0 ? [] : idleWarmUses(serviceId);
     // 4K の局の段を下げたものは H.265 にしないので、詰め替えの音声を選ぶのは段 0 の `hevc` だけ
-    const now = nowPlaying(
-      serviceId,
-      audio,
-      transport === "tlv" && plain === "hevc",
-    );
+    const playing = (codec: StreamCodec, rung: Rung) =>
+      nowPlaying(
+        serviceId,
+        audio,
+        transport === "tlv" && codec === "hevc" && rung === 0,
+      );
+    let now = playing(plain, rung);
     /** そのコーデックと段の目印で、同じものがもう動いているか (`rungCodec`・`liveCodec` の `shared`) */
     const sharing = (codec: LiveCodec, rung: Rung) =>
       sharedSession({
@@ -5967,6 +5969,8 @@ export function attend(connection: Connection): void {
         refused = true;
         release = NO_SLOT;
         const kept = current;
+        // 選べる音声は送る形式で替わる (`playing`)。留まれるかは今のセッションの形式で見て、留まらなければ段 0 で開く形式で選び直す
+        if (kept !== null) now = playing(kept.asked.codec, kept.rung);
         /*
          * 音声だけからは段 0 へ戻す。その段の映像を枠なしでエンコードし始めないため。
          * 今のセッションのリクエストされた形式 (`asked`) に合わせる。送っている形式 (`codec`) は PMT を読んで替わることがあり
@@ -5989,6 +5993,7 @@ export function attend(connection: Connection): void {
         } else {
           codec = plain;
           rung = 0;
+          now = playing(codec, rung);
           same = sameAs({ codec, rung });
           decideStart();
         }
@@ -6251,7 +6256,9 @@ function openChase(
     chaseResumes.get(rec.id),
   );
 
-  const tracks = audioTracks(parseAudios(rec));
+  const all = audioTracks(parseAudios(rec));
+  // 4K の局の録画も、ライブの 4K の局と同じ音声だけ (詰め替えたものに入れる音声は 1 本)
+  const tracks = transport === "tlv" ? uhdTracks(all, copy) : all;
   const audio = pickTrack(tracks, wanted);
 
   tell({
@@ -6413,6 +6420,15 @@ interface NowPlaying {
 }
 
 /**
+ * **4K の局 (`tlv`) と、その録画で選べる音声は 1 本目だけ** (詰め替えるのは MPT の最初の音声のアセット。`mmt-media.ts`)。
+ * デュアルモノの左右は選べる (ffmpeg でエンコードするときに配り直す)。放送の HEVC を詰め替えて送るとき (`whole`) は
+ * 音声も放送のままなので、選べるものは「そのまま」1 つ
+ */
+export function uhdTracks(all: AudioTrack[], whole: boolean): AudioTrack[] {
+  return whole ? audioTracks([]) : all.filter((track) => track.stream === 0);
+}
+
+/**
  * いま流れている番組から、ffmpeg に渡す局の番号と音声を決める。**番組表と、読んであれば PMT から決める。**
  *
  * - 局の番号 … ffmpeg に名指しさせる `program_number` (`NowPlaying.program`)
@@ -6420,8 +6436,7 @@ interface NowPlaying {
  *   **古い行には `audios` が入っていない**ので、そのときは `audio_type` だけで
  *   デュアルモノかどうかを見る。どちらも無ければ「そのまま出す」1 つ
  *
- * **4K の局 (`tlv`) は 1 本目の音声だけ** (詰め替えるのは MPT の最初の音声のアセット。`mmt-media.ts`)。デュアルモノの左右は選べる
- * (ffmpeg でエンコードするときに配り直す)。放送の HEVC を詰め替えて送るとき (`whole`) は音声も放送のままなので、選べるものは「そのまま」1 つ
+ * 4K の局 (`tlv`) は 1 本目の音声だけ (`uhdTracks`)
  *
  * @param serviceId 局の内部 ID (`services.id`)。画面から届くのはこれ
  * @param wanted 画面が求めてきた音声 (`AudioTrack.id`)。無いものなら先頭
@@ -6439,12 +6454,7 @@ function nowPlaying(
   const transport = row?.transport ?? "ts";
   const decide = (program: number, audios: Audio[]): NowPlaying => {
     const all = audioTracks(audios, transport === "tlv" ? undefined : pmt);
-    const tracks =
-      transport === "tlv"
-        ? whole
-          ? audioTracks([])
-          : all.filter((track) => track.stream === 0)
-        : all;
+    const tracks = transport === "tlv" ? uhdTracks(all, whole) : all;
     const audio = pickTrack(tracks, wanted);
     return {
       program,

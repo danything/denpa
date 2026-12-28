@@ -95,8 +95,8 @@ export default defineConfig(({ command }) => ({
        * `script-src` に `'unsafe-inline'` を入れず、`script-src-attr 'none'` で属性のハンドラを止める。`eval` 系も許さない (`'unsafe-eval'` を入れない)。
        *
        * **nonce にする (hash ではなく)。** 設定の画面 (録画・受信) は load から
-       * Promise を返して後から流している (SvelteKit のストリーミング) — 流れてくる
-       * `<script>` は頭を送ったあとに組まれるので hash を頭に載せられず、hash では止まる
+       * Promise を返して後から流している (SvelteKit のストリーミング)。あとから届く
+       * `<script>` はレスポンスヘッダーを送ったあとに組まれるので、hash をヘッダーに載せられず止まる
        */
       csp: {
         mode: "nonce",

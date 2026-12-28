@@ -219,7 +219,7 @@ export interface ScanReader {
 
 /**
  * 書き出しの置き場。読み取りごとに一時フォルダを 1 つ作る (名前は他と重ならない)。
- * **パスはフィルタの引数に入る**ので、`:` `,` などを含まない一時フォルダの下に固定の名前で置く
+ * パスはフィルタの引数に入るので、`filterPath` でエスケープする
  */
 function scratch(parent: string): {
   dir: string;

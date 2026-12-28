@@ -61,6 +61,7 @@ import {
 import { msePlayable, probeAv1 } from "#lib/mse-playable.js";
 import { read, write } from "#lib/keep.js";
 import {
+  answersTo,
   holdsDown,
   LagMeter,
   PROBE_GIVE_UP,
@@ -2980,6 +2981,14 @@ export function playbackCore(options: PlaybackCoreOptions) {
     video: HTMLVideoElement,
     media: boolean,
   ): void {
+    /*
+     * 接続は局を替えても使い回すので、前の局への答えがあとから届くことがある。使わない。
+     * 使うと、前の局が 4K だったときに、いまの MPEG-2 の局を HEVC の局として扱い続ける
+     */
+    if (
+      !answersTo(notice, tuned?.serviceId ?? null, chase?.recordingId ?? null)
+    )
+      return;
     if (startup !== null) startup.tuned ??= performance.now() - startup.at;
     // 切れた接続を繋ぎ直した (入れ替えの通知 `restarting` のあとを含む)。ここからしばらくは回線が細いとして下げない (`HOLD_AFTER_RECONNECT`)
     if (
@@ -3001,12 +3010,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
      * サーバは `tuned` を次の局のデータ放送より先に送るので、閉じる前に次の局の入口へ d は届かない。
      * 自動起動の指定 (`autoStart`) も false に戻す。次の局のものは `tuned` のあとに届く。追っかけの答えには `serviceId` が無い
      */
-    if (
-      chase === null &&
-      tuned !== null &&
-      notice.serviceId === tuned.serviceId
-    ) {
-      if (tunedCloses(closing, notice.serviceId)) {
+    if (chase === null && tuned !== null) {
+      if (tunedCloses(closing, tuned.serviceId)) {
         broadcastData.show = false;
         autoStart = false;
       }
@@ -3097,21 +3102,10 @@ export function playbackCore(options: PlaybackCoreOptions) {
     }
   }
 
-  /**
-   * 放送の HEVC の詰め替えの答えなら、型をいまの局に覚える。
-   * 接続は局を替えても使い回すので、前の局への答えがあとから届くことがある。それは覚えない
-   */
-  function learnBroadcastType(
-    notice: Extract<Notice, { type: "tuned" }>,
-  ): void {
+  /** 放送の HEVC の詰め替えの答えなら、型をいまの局に覚える */
+  function learnBroadcastType(notice: TunedNotice): void {
     if (notice.codec !== "hevc" || notice.raw || servedStep(notice) !== 0)
       return;
-    const mine =
-      chase === null
-        ? notice.serviceId === tuned?.serviceId
-        : notice.channelType === "chase" &&
-          notice.channel === String(chase.recordingId);
-    if (!mine) return;
     broadcastHevc.learn(broadcastKey(), notice.codecs);
   }
 
@@ -3129,7 +3123,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     else if (remuxedHevc()) broadcastHevc.quit(type ?? broadcastType());
     else hevcGaveUp = true;
     const next = decideFormat();
-    // 前の局への答えで 8K の型をやめたときは、いまの 4K の局はそのまま H.265 で選局し直す
+    // 局を替えている間に前の局の 8K を再生できなくなったときは、いまの 4K の局はそのまま H.265 で選局し直す
     if (next !== null && next !== encoded)
       note(
         `${formatLabel(encoded)} を再生できないため、${formatLabel(next)} に切り替えました`,

@@ -671,6 +671,25 @@ export function collectOnce(): Promise<number> {
   return inflight;
 }
 
+/** 走っている回のあとに 1 回だけ回すもの。重なった呼び出しはこれに合流する */
+let following: Promise<number> | null = null;
+
+/**
+ * **局が替わったあとに取得する。** 走っている回は、始めに読んだ局の一覧で回り続ける。合流すると、
+ * 増えた局は次の周期 (`runtime.ts` の `EPG_COLLECT_INTERVAL`) まで空のままになるので、終わるのを待ってもう 1 回回す
+ * (2 回目が開くのは、番組表が薄いか、しばらく取得していないチャンネルだけ。`pickChannels`)
+ */
+export function collectChanged(): Promise<number> {
+  if (inflight === null) return collectOnce();
+  following ??= inflight
+    .catch(() => 0)
+    .then(() => {
+      following = null;
+      return collectOnce();
+    });
+  return following;
+}
+
 /**
  * **いますぐ、全チューナーで、最優先で取得する。**
  *

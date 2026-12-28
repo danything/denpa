@@ -24,6 +24,7 @@ import {
 import { SynthMmtAv } from "@danything/arib/synth-mmt-av";
 import { eq } from "drizzle-orm";
 
+import { DUAL_MONO } from "#lib/arib.js";
 import {
   CODEC_HEADER,
   OFFSET_HEADER,
@@ -794,6 +795,24 @@ describe("流す (streamResponse)", () => {
     ]);
     expect(args).toContain("-copyts");
     expect(args[args.indexOf("-vf") + 1]).toContain("tonemap");
+  });
+
+  test("4K の局の元の録画で選べる音声は 1 本目だけ。デュアルモノは選んだ側を両耳へ配る", async () => {
+    const plan = await playbackPlan({
+      ...uhdRecording(),
+      audios: [{ componentType: DUAL_MONO }, { componentType: 3 }],
+    });
+    expect(plan?.info.audios.map((audio) => audio.id)).toEqual([
+      "0:main",
+      "0:sub",
+      "0:both",
+    ]);
+    const sub = plan!.tracks[1]!;
+    for (const args of [
+      mmtsTranscodeArgs("h264", null, 0, sub),
+      audioOnlyArgs({ fmp4: sub }),
+    ])
+      expect(args[args.indexOf("-af") + 1]).toBe("pan=stereo|c0=c1|c1=c1");
   });
 
   test("変換は枠を使い、埋まっていれば 503。詰め替えは数えない", async () => {

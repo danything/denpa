@@ -42,6 +42,20 @@ export function servedStep(notice: Extract<Notice, { type: "tuned" }>): Step {
 }
 
 /**
+ * `tuned` が、いま開いている局 (`serviceId`) か追っかけの録画 (`recordingId`) への答えか。開いていないほうは null。
+ * 追っかけの答えには `serviceId` が無く、`channel` に録画の番号が入る
+ */
+export function answersTo(
+  notice: Extract<Notice, { type: "tuned" }>,
+  serviceId: number | null,
+  recordingId: number | null,
+): boolean {
+  return recordingId === null
+    ? serviceId !== null && notice.serviceId === serviceId
+    : notice.channelType === "chase" && notice.channel === String(recordingId);
+}
+
+/**
  * `restarting` を受けてから、繋ぎ直さずにこれだけたったら、また下げてよい (ms)。サーバは知らせてから 0.2 秒で止まるので、
  * 長く続くのは入れ替えが取り止められたとき。いつまでも下げないままにしない
  */

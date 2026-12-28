@@ -49,6 +49,9 @@ public class TunerPoolTests
 
         public string Path { get; }
 
+        /// <summary>開いたときの設定の LNB</summary>
+        public string? Lnb { get; init; }
+
         /// <summary>TLV なら、読み出しは TLV のヌルパケットを返す (<see cref="NullTlv"/>)</summary>
         public StreamFormat Format { get; }
 
@@ -206,6 +209,7 @@ public class TunerPoolTests
             {
                 var tuner = new FakeTuner(spec.Device!, tune, silent?.Contains(spec.Device!) == true ? TimeSpan.FromSeconds(1) : read, format, content)
                 {
+                    Lnb = spec.Lnb,
                     Deaf = deaf?.Contains(spec.Device!) == true,
                     Unusable = unusable?.Contains(spec.Device!) == true,
                     Stalled = stalled?.Contains(spec.Device!) == true,
@@ -310,6 +314,68 @@ public class TunerPoolTests
             Assert.AreEqual(0, a.ClosedWhileBusy);
             Assert.AreEqual(0, a.UsedAfterClose);
             Assert.AreEqual("チューナーの設定が変わりました", await Drain(sink, cancel));
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    /// <summary>
+    /// **LNB だけを変えたら、次の選局で開き直す。** 給電は開くときに決まるので、開いたままのデバイスを使い回すと、
+    /// エージェントを再起動するまで設定が効かなかった
+    /// </summary>
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task LNBだけを変えると_走っている選局は続き_次の選局で開き直す()
+    {
+        var cancel = TestContext.CancellationToken;
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10));
+        try
+        {
+            var running = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(running, cancel);
+
+            rig.Pool.Replace([Spec("A", "fake:a") with { Lnb = "15v" }]);
+
+            var first = rig.Opened("fake:a").Single();
+            Assert.IsFalse(first.Closed);
+            Assert.IsNull(running.FailedWith);
+            await FirstChunk(running, cancel);
+
+            var next = rig.Pool.Open("GR", "T28", 10, "epg T28");
+            await FirstChunk(next, cancel);
+            Assert.HasCount(2, rig.Opened("fake:a"));
+            Assert.AreEqual("15v", rig.Opened("fake:a")[1].Lnb);
+            Assert.IsTrue(first.Closed);
+            Assert.AreEqual(0, first.ClosedWhileBusy);
+            Assert.AreEqual(0, first.UsedAfterClose);
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 選局していないチューナーのLNBを変えると_すぐ閉じる()
+    {
+        var cancel = TestContext.CancellationToken;
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a") with { Lnb = "15v" }], TimeSpan.Zero, TimeSpan.FromMilliseconds(10), deaf: new HashSet<string> { "fake:a" });
+        try
+        {
+            // 同期しなければ選局は残らず、デバイスは開いたまま
+            Assert.ThrowsExactly<IOException>(() => rig.Pool.Open("GR", "T27", 3, "epg T27"));
+            var opened = rig.Opened("fake:a").Single();
+
+            // 同じ LNB なら開いたまま
+            rig.Pool.Replace([Spec("A", "fake:a") with { Lnb = "15v" }]);
+            Assert.IsFalse(opened.Closed);
+            rig.Pool.Replace([Spec("A", "fake:a")]);
+            Assert.IsTrue(opened.Closed);
         }
         finally
         {
