@@ -402,7 +402,7 @@ describe("MmtMediaReader", () => {
     ).toEqual([3, 2]);
   });
 
-  test("sample_number が来ない映像の MPU は、NAL の区切りでコマに分けて時刻を付ける", () => {
+  test("sample_number がどれも 0 の映像の MPU は、NAL の区切りでコマに分けて時刻を付ける", () => {
     let sequence = 0;
     const picture = (
       mpu: number,
@@ -422,13 +422,13 @@ describe("MmtMediaReader", () => {
         { aggregate: true, sequenceNumber: sequence++, rap: key },
       ),
       ...(whole
-        ? mfuPackets(VIDEO, mpu, [{ sample: 0, data: nal(1, 40) }], {
+        ? mfuPackets(VIDEO, mpu, [{ sample: 0, data: nal(1, 40, 0x80) }], {
             sequenceNumber: sequence++,
           })
         : mfuPackets(
             VIDEO,
             mpu,
-            [{ sample: 0, data: nal(key ? 19 : 1, 500) }],
+            [{ sample: 0, data: nal(key ? 19 : 1, 500, 0x80) }],
             {
               fragment: 120,
               sequenceNumber: (sequence += 5) - 5,
@@ -460,7 +460,7 @@ describe("MmtMediaReader", () => {
     ]);
   });
 
-  test("sample_number が来ない音声の MPU は、データユニットごとにフレームを返す", () => {
+  test("sample_number がどれも 0 の音声の MPU は、データユニットごとにフレームを返す", () => {
     const asc = [0x11, 0x90];
     const audioOnly = signalingPackets(0xff01, [
       paMessage(
@@ -548,6 +548,49 @@ describe("splitAccessUnits", () => {
       [32, 33, 34, 19],
       [35, 34, 39, 1],
       [1, 1, 40],
+    ]);
+  });
+
+  test("スライスの間に前置の SEI があっても、次が最初のスライスでなければ同じコマ", () => {
+    expect(
+      types(
+        splitAccessUnits([
+          nalOf(35),
+          nalOf(1, true),
+          nalOf(39),
+          nalOf(1),
+          nalOf(39),
+          nalOf(1, true),
+        ]),
+      ),
+    ).toEqual([
+      [35, 1, 39, 1],
+      [39, 1],
+    ]);
+  });
+
+  test("後ろにスライスの無いパラメータセットや AUD は、前のコマに残す", () => {
+    expect(
+      types(splitAccessUnits([nalOf(1, true), nalOf(34), nalOf(35)])),
+    ).toEqual([[1, 34, 35]]);
+  });
+
+  test("予約の種類 (41〜44・48〜55) も次のコマの始まりになり、後置の SEI は前のコマに残る", () => {
+    expect(
+      types(
+        splitAccessUnits([
+          nalOf(1, true),
+          nalOf(40),
+          nalOf(41),
+          nalOf(1, true),
+          nalOf(48),
+          nalOf(1, true),
+        ]),
+      ),
+    ).toEqual([
+      [1, 40],
+      [41, 1],
+      [48, 1],
     ]);
   });
 

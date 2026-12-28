@@ -14,7 +14,7 @@
  *
  * - 映像 (`hev1`): データユニット 1 つが、長さ (4 バイト) を前に付けた NAL ユニット。MPU は ISO BMFF の形式なので、
  *   サンプルの中身も MP4 と同じ形式とみなしている。同じ sample_number のデータユニットが 1 つのコマ。
- *   sample_number がどれも 0 で届く放送があるので、NAL ユニットの並びでも区切る (`splitAccessUnits`)
+ *   sample_number がどれも 0 のストリームがあるので、NAL ユニットの並びでも区切る (`splitAccessUnits`)
  * - 音声 (`mp4a`): データユニット 1 つが LATM の AudioMuxElement (LOAS の同期のヘッダーは付かない)。
  *   MPT の音声コンポーネント記述子の stream_type は 0x11 (LATM/LOAS) だった (確かめた)
  * - 字幕 (`stpp`): MPU 1 つが TTML の文書 1 つ (`ttml.ts` で読む)。文書の中の画像 (PNG) は扱わない
@@ -408,7 +408,8 @@ function lengthPrefixed(data: Uint8Array): Uint8Array[] | null {
   while (at + 4 <= data.length) {
     const end = at + 4 + u32(data, at);
     if (end > data.length) return null;
-    out.push(data.subarray(at + 4, end));
+    // ヘッダー (2 バイト) に足りないものは NAL ユニットではない
+    if (end - at - 4 >= 2) out.push(data.subarray(at + 4, end));
     at = end;
   }
   return at === data.length && out.length > 0 ? out : null;
@@ -425,7 +426,7 @@ function irap(nal: Uint8Array): boolean {
   return type >= 16 && type <= 23;
 }
 
-/** スライスの後ろに来たら、次のコマの始まりになる NAL ユニットの種類か (VPS・SPS・PPS・AUD・前置の SEI と、予約の 41〜44・48〜55。H.265 の 7.4.2.4.4) */
+/** コマの最初のスライスより手前に置く NAL ユニットの種類か (VPS・SPS・PPS・AUD・前置の SEI と、予約の 41〜44・48〜55) */
 function leading(type: number): boolean {
   return (
     (type >= 32 && type <= 35) ||
@@ -436,29 +437,38 @@ function leading(type: number): boolean {
 }
 
 /**
- * NAL ユニットの並びを、H.265 の決まりでアクセスユニット (コマ) に分ける。
+ * NAL ユニットの並びを、H.265 の決まり (7.4.2.4.4) でアクセスユニット (コマ) に分ける。
+ * 次のコマは、最初のスライスより手前で、前のコマの最後のスライスより後ろにある、最初の `leading` から始まる。
+ * 前置の SEI は同じコマのスライスの間にも来るので、次のスライスを見てから区切る。
  *
- * データユニットの `sample_number` がどれも 0 で届く放送があり (MusiQ-DA さんが SMB400 で受けた BS4K・BS8K で確かめた)、
- * `sample_number` だけで区切ると MPU 1 つ (約 32 コマ) が 1 コマになるため。`sample_number` で区切れていれば、もともと 1 コマなので何も変わらない
+ * データユニットの `sample_number` がどれも 0 のストリームでは、`sample_number` で区切ると MPU 1 つ (約 32 コマ) が 1 コマになるため。
+ * SMB400 で受けて Mirakurun を経由した、復号済みの BS4K がそうだった (MusiQ-DA さんの報告。放送の値か、途中で変わったのかは分からない)。
+ * `sample_number` で区切れていれば、もともと 1 コマなので何も変わらない
  */
 export function splitAccessUnits(nals: Uint8Array[]): Uint8Array[][] {
   const out: Uint8Array[][] = [];
-  let current: Uint8Array[] = [];
-  /** `current` にスライスがある */
+  /** いまのコマの始まり */
+  let start = 0;
+  /** いまのコマにスライスがあるか */
   let sliced = false;
-  for (const nal of nals) {
+  /** 最後のスライスより後ろの、最初の `leading` の位置。無ければ null */
+  let next: number | null = null;
+  for (const [at, nal] of nals.entries()) {
     const type = nalType(nal);
-    const slice = type < 32;
-    // スライスの先頭のビット (first_slice_segment_in_pic_flag) は、コマの最初のスライスで 1
-    if (sliced && (slice ? (nal[2] ?? 0) >> 7 === 1 : leading(type))) {
-      out.push(current);
-      current = [];
-      sliced = false;
+    if (type >= 32) {
+      if (sliced && next === null && leading(type)) next = at;
+      continue;
     }
-    current.push(nal);
-    if (slice) sliced = true;
+    // スライスの先頭のビット (first_slice_segment_in_pic_flag) は、コマの最初のスライスで 1
+    if (sliced && (nal[2] ?? 0) >> 7 === 1) {
+      const cut = next ?? at;
+      out.push(nals.slice(start, cut));
+      start = cut;
+    }
+    sliced = true;
+    next = null;
   }
-  if (current.length > 0) out.push(current);
+  if (start < nals.length) out.push(nals.slice(start));
   return out;
 }
 
@@ -470,6 +480,7 @@ export function splitAccessUnits(nals: Uint8Array[]): Uint8Array[][] {
  * - 時刻は MPT の記述子から引く。時刻がまだ分からない MPU (最初の MPT より先に来たもの) は数えて捨てる (`untimed`)
  * - パケットが欠けた (packet_sequence_number が続かない) アクセスユニットは捨てる (`dropped`)
  * - アクセスユニットは、次のアクセスユニット (か次の MPU) の始まりが来たときに返す。最後のものは `end` で返す
+ * - sample_number がどれも 0 のストリームでは、MPU がそろってからまとめて返し、パケットが欠けたら MPU ごと捨てる
  */
 export class MmtMediaReader {
   private readonly tlv = new TlvStream();
