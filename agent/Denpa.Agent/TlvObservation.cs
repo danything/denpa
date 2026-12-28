@@ -183,14 +183,14 @@ public sealed class TlvObservation
             var length = BinaryPrimitives.ReadUInt16BigEndian(m[(at + 2)..]);
             var items = m.Slice(at + 4, length);
             at += 4 + length;
-            // 種類 0x0000 の中に、種類・長さ・中身の並び。種類 0x0001 の先頭 2 ビットがスクランブルの印 (ARIB STD-B61。QC26 で確かめた)
+            // 種類 0x0000 の中に、種類・長さ・中身の並び。種類 0x0001 の先頭のバイトのビット 4・3 がスクランブルの印 (ARIB STD-B61。上位 3 ビットは予約の 1。QC26 は 0xF8)
             if (extensionType == 0x0000)
             {
                 for (var item = 0; item + 4 <= items.Length;)
                 {
                     var itemType = BinaryPrimitives.ReadUInt16BigEndian(items[item..]);
                     var itemLength = BinaryPrimitives.ReadUInt16BigEndian(items[(item + 2)..]);
-                    if ((itemType & 0x7FFF) == 0x0001 && itemLength > 0) scramble = items[item + 4] >> 6;
+                    if ((itemType & 0x7FFF) == 0x0001 && itemLength > 0) scramble = (items[item + 4] >> 3) & 0x03;
                     item += 4 + itemLength;
                     if ((itemType & 0x8000) != 0) break;
                 }
