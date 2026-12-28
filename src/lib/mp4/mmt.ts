@@ -137,10 +137,19 @@ export class MmtFmp4 {
        * **`hvcC` に入れたパラメータセットはサンプルから外す** (`hvc1`。`hevc.hvcC`)。違うものが来たら (番組が替わって
        * 符号化の設定が変わった、など) サンプルに残し、`parametersChanged` を立てる。デコーダはサンプルの中のもので切り替えられる。
        * ライブは init から作り直す (`server/live-mmt.ts`)。録画は 1 本の fMP4 にするので、そのまま続ける (`server/mmts.ts`)
+       *
+       * 比べるのは種類と中身で、NAL ヘッダー (2 バイト) は比べない。放送は同じ PPS でも、ヘッダーの `nuh_temporal_id_plus1` を
+       * コマの階層ごとに変えて送ってくる (MusiQ-DA さんが BS4K で確かめた)
        */
       const nals = unit.nals.filter((nal) => {
         if (!isParameterSet(nal)) return true;
-        if (this.parameterSets.some((known) => sameBytes(known, nal)))
+        if (
+          this.parameterSets.some(
+            (known) =>
+              nalType(known) === nalType(nal) &&
+              sameBytes(known.subarray(2), nal.subarray(2)),
+          )
+        )
           return false;
         this.parametersChanged = true;
         return true;
