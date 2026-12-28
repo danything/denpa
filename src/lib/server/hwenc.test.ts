@@ -12,11 +12,13 @@ import {
   hwChain,
   type HwDevice,
   type HwWay,
+  type Picture,
   lacksExtradata,
   liveHw,
   liveHwArgs,
   missingAdapter,
   nvencBusy,
+  nvencCq,
   parseMediacodecEncoders,
 } from "./hwenc";
 
@@ -410,10 +412,9 @@ describe("NVIDIA NVENC", () => {
     ]);
   });
 
-  test("録画は CPU で作ったフレームを nv12 で渡し、VBR に上限とバッファを添える", () => {
+  test("録画は CPU で作ったフレームを nv12 で渡し、画質 (-cq) で指定する", () => {
     const picture = { height: 1080, smooth: true };
-    for (const codec of ["av1", "h264"] as const) {
-      const bps = hwBitrate(codec, picture);
+    for (const codec of ["av1", "h264", "hevc"] as const) {
       const args = hwArgs(
         { device: N1.path, kind: "nvenc", gpu: 1 },
         codec,
@@ -430,15 +431,83 @@ describe("NVIDIA NVENC", () => {
         "p4",
         "-rc",
         "vbr",
+        "-cq",
+        String(nvencCq(codec, picture)),
         "-b:v",
-        String(bps),
-        "-maxrate",
-        String(bps * 2),
-        "-bufsize",
-        String(bps * 2),
+        "0",
+        // 1080p の H.265 だけ Level 4.1 Main Tier にする
+        ...(codec === "hevc" ? ["-level", "4.1"] : []),
         "-g",
         "250",
       ]);
+    }
+  });
+
+  test("-level 4.1 は 1080p の H.265 にだけ付く", () => {
+    const way = { device: N1.path, kind: "nvenc" as const, gpu: 1 };
+    // `-level` の値まで見る (付くかだけでは 4.0 に戻す壊れ方を通過する)
+    const level = (codec: "h264" | "hevc" | "av1", picture: Picture) => {
+      const args = hwArgs(way, codec, picture).encoder;
+      const at = args.indexOf("-level");
+      return at === -1 ? undefined : args[at + 1];
+    };
+    for (const smooth of [false, true]) {
+      expect(level("hevc", { height: 1080, smooth })).toBe("4.1");
+      // 721 は 720 より上なので付く
+      expect(level("hevc", { height: 721, smooth })).toBe("4.1");
+      // 720p と 480p は Level 4.0 のまま (20 Mbit/s も 12 Mbit/s も要らない)
+      expect(level("hevc", { height: 720, smooth })).toBeUndefined();
+      expect(level("hevc", { height: 480, smooth })).toBeUndefined();
+      // 高さを読めないときは 1080p として扱う (`nvencCq` と同じ判定)
+      expect(level("hevc", { height: Number.NaN, smooth })).toBe("4.1");
+      expect(level("hevc", { height: 0, smooth })).toBe("4.1");
+      // H.264・AV1 には付けない
+      expect(level("h264", { height: 1080, smooth })).toBeUndefined();
+      expect(level("av1", { height: 1080, smooth })).toBeUndefined();
+    }
+  });
+
+  test("NVENC の画質はコーデックとコマ数ごとに変わる", () => {
+    const frame = { height: 1080, smooth: false };
+    const smooth = { height: 1080, smooth: true };
+    // H.265 と AV1 は 60 コマの方が大きい。H.264 は 60 コマでスポーツが外れるため
+    // 30 コマと同じ 28 にする (cq29 は uvg-readysetgo60 で VMAF -1.99)
+    expect(nvencCq("hevc", smooth)).toBeGreaterThan(nvencCq("hevc", frame));
+    expect(nvencCq("av1", smooth)).toBeGreaterThan(nvencCq("av1", frame));
+    expect(nvencCq("h264", smooth)).toBe(nvencCq("h264", frame));
+    // 値は docs/encode.md の表 (実機で測った値)
+    expect(nvencCq("h264", frame)).toBe(28);
+    expect(nvencCq("hevc", frame)).toBe(28);
+    expect(nvencCq("av1", frame)).toBe(36);
+    // 60 コマはコーデックごとに値が違う (H.264 は cq29 でスポーツが外れる)
+    expect(nvencCq("h264", smooth)).toBe(28);
+    expect(nvencCq("hevc", smooth)).toBe(29);
+    expect(nvencCq("av1", smooth)).toBe(37);
+  });
+
+  test("720p は H.264・H.265 を 30、AV1 を 38。480p は H.264・H.265 を 26、AV1 を 34", () => {
+    // 720p は cq30 で全素材 PASS、cq31 で bbb60-720p が FAIL する (RTX 5090 で測った)
+    for (const smooth of [false, true]) {
+      // 720p は cq30 で全素材 PASS、480p は cq26 で全素材 PASS
+      expect(nvencCq("h264", { height: 720, smooth })).toBe(30);
+      expect(nvencCq("hevc", { height: 720, smooth })).toBe(30);
+      expect(nvencCq("av1", { height: 720, smooth })).toBe(38);
+      expect(nvencCq("h264", { height: 480, smooth })).toBe(26);
+      expect(nvencCq("hevc", { height: 480, smooth })).toBe(26);
+      expect(nvencCq("av1", { height: 480, smooth })).toBe(34);
+      // 境界。721 は 1080p 側、481 は 720p 側 (<= の誤りを落とす)
+      expect(nvencCq("hevc", { height: 721, smooth })).toBe(smooth ? 29 : 28);
+      expect(nvencCq("hevc", { height: 481, smooth })).toBe(30);
+      expect(nvencCq("av1", { height: 721, smooth })).toBe(smooth ? 37 : 36);
+      expect(nvencCq("av1", { height: 481, smooth })).toBe(38);
+      // 高さを読めないときと 0 以下は 1080p として扱う
+      expect(nvencCq("hevc", { height: Number.NaN, smooth })).toBe(
+        smooth ? 29 : 28,
+      );
+      expect(nvencCq("av1", { height: Number.NaN, smooth })).toBe(
+        smooth ? 37 : 36,
+      );
+      expect(nvencCq("h264", { height: 0, smooth })).toBe(28);
     }
   });
 
@@ -989,7 +1058,14 @@ describe("H.265 (GPU でだけ)", () => {
       "-preset",
       "p4",
     ]);
-    expect(nvenc.encoder).toContain(String(bps));
+    // 録画の NVENC はビットレートの表を読まない (ライブは読む)
+    expect(nvenc.encoder).not.toContain(String(bps));
+    expect(
+      liveHwArgs(
+        { way: { device: N.path, kind: "nvenc", gpu: 0 }, full: false },
+        "hevc",
+      ).encoder,
+    ).not.toContain("-cq");
     const mpp = hwArgs({ device: R.path, kind: "rkmpp" }, "hevc", picture);
     expect(mpp.encoder.slice(0, 5)).toEqual([
       "hevc_rkmpp",

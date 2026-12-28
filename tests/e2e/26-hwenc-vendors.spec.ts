@@ -99,7 +99,7 @@ test.describe("GPU でエンコードする", () => {
     const runs = encodeRuns(stack.encodeArgsFile, recordingId);
     expect(runs.map(wayOf)).toEqual(["h264_nvenc"]);
     expect(runs[0]!.join(" ")).toMatch(
-      /h264_nvenc -gpu 0 -preset p4 -rc vbr -b:v \d+ -maxrate \d+ -bufsize \d+ -g 250/,
+      /h264_nvenc -gpu 0 -preset p4 -rc vbr -cq \d+ -b:v 0 -g 250/,
     );
   });
 });
