@@ -266,7 +266,7 @@ export async function remuxMmts(
 
 /**
  * **4K の録画の字幕を、物差しの時刻で全部読む** (`api/recordings/<id>/captions.json`。エンコード済みが無い録画)。
- * 映像と音声は組まずに字幕のアセットだけを読む。字幕は第 1 言語の 1 つだけ (MPT の最初の字幕のアセット)
+ * 映像と音声は fMP4 にせず、字幕の文書だけを使う。字幕は第 1 言語の 1 つだけ (MPT の最初の字幕のアセット)
  */
 export async function mmtsCaptions(
   file: MmtsFile,

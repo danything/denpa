@@ -397,27 +397,26 @@ export function allowed(
    */
   const held = [...(claims.groups ?? []), ...(claims.roles ?? [])];
 
-  if (held.length === 0) {
-    /*
-     * **グループが多い人はここに来ます。** Entra はクレームが大きくなりすぎると
-     * `groups` の代わりに `_claim_names` を入れ、Graph から取得するよう示す。
-     * 黙って弾くと「なぜか自分だけ入れない」になるので、理由を出す
-     */
-    const overflow = claims._claim_names?.["groups"] !== undefined;
+  if (held.includes(config.oidcGroup)) return { ok: true };
+
+  /*
+   * **グループが多い人はここに来ます。** Entra はクレームが大きくなりすぎると
+   * `groups` の代わりに `_claim_names` を入れ、Graph から取得するよう示す。
+   * 黙って弾くと「なぜか自分だけ入れない」になるので、理由を出す (ほかのロールだけが載っているときも同じ)
+   */
+  if (claims._claim_names?.["groups"] !== undefined)
     return {
       ok: false,
-      reason: overflow
-        ? "グループが多すぎて ID トークンに載っていません (Entra の _claim_names)"
-        : "ID トークンに groups も roles もありません (アプリ登録の groupMembershipClaims を有効にするか、アプリロールを割り当ててください)",
+      reason:
+        "グループが多すぎて ID トークンに載っていません (Entra の _claim_names)",
     };
-  }
-  if (!held.includes(config.oidcGroup)) {
-    return {
-      ok: false,
-      reason: `${config.oidcGroup} のグループにもロールにも入っていません`,
-    };
-  }
-  return { ok: true };
+  return {
+    ok: false,
+    reason:
+      held.length === 0
+        ? "ID トークンに groups も roles もありません (アプリ登録の groupMembershipClaims を有効にするか、アプリロールを割り当ててください)"
+        : `${config.oidcGroup} のグループにもロールにも入っていません`,
+  };
 }
 
 /**

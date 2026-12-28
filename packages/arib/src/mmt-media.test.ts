@@ -553,6 +553,147 @@ describe("MmtMediaReader", () => {
       [5760, 1920],
     ]);
   });
+
+  /** 映像のコマ 1 つを 1 パケットで送る。スライスはコマの先頭のもの (`fill` が 0x80) */
+  const one = (
+    mpu: number,
+    sample: number,
+    sequenceNumber: number,
+    fill = 0x80,
+  ) =>
+    ip(
+      mfuPackets(
+        VIDEO,
+        mpu,
+        [{ sample, data: nal(sample === 0 ? 19 : 1, 10, fill) }],
+        { sequenceNumber },
+      ),
+    );
+  /** 終わりまで読んで、映像のコマの [MPU の番号, 最初の提示時刻からの DTS] を返す */
+  const videoTimes = (packets: Uint8Array[], reader: MmtMediaReader) =>
+    [...read(packets, reader), ...reader.end()]
+      .filter((e) => e.kind === "video")
+      .map((v) => [v.mpuSequenceNumber, v.dts - SECONDS * CLOCK]);
+
+  test("コマが丸ごと欠けても、同じ MPU の後ろのコマの時刻をずらさない", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    // sample 1 (通し番号 1) が丸ごと欠ける。手前の sample 0 は、欠けたのがどちらか分からないので捨てる
+    expect(
+      videoTimes([...mpt(), ...one(10, 0, 0), ...one(10, 2, 2)], reader),
+    ).toEqual([[10, 3000]]);
+    expect(reader.dropped).toBe(1);
+  });
+
+  test("MPU の先頭のコマが欠けても、残りのコマに先頭からの時刻を付けない", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...one(10, 0, 0),
+          ...one(10, 1, 1),
+          ...one(10, 2, 2),
+          // MPU 11 の sample 0 (通し番号 3) が欠ける
+          ...one(11, 1, 4),
+          ...one(11, 2, 5),
+        ],
+        reader,
+      ),
+    ).toEqual([
+      [10, -3000],
+      [10, 0],
+      [11, 90000],
+      [11, 93000],
+    ]);
+  });
+
+  test("MPU の途中から受け始めたら、何番目か分からないコマを捨てる", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    expect(
+      videoTimes([...mpt(), ...one(10, 2, 7), ...one(11, 0, 8)], reader),
+    ).toEqual([[11, 87000]]);
+    expect(reader.untimed).toBe(1);
+  });
+
+  test("sample_number がどれも 0 の MPU は、先頭が欠けたら捨て、そろっていれば欠けた直後でも返す", () => {
+    const picture = (mpu: number, sequenceNumber: number) =>
+      ip(
+        mfuPackets(VIDEO, mpu, [{ sample: 0, data: nal(1, 10, 0x80) }], {
+          sequenceNumber,
+        }),
+      );
+    const cut = new MmtMediaReader(SERVICE);
+    // MPU 10 の途中から受ける。MPU 11 の 1 コマ目 (通し番号 7) が欠ける
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...picture(10, 5),
+          ...picture(10, 6),
+          ...picture(11, 8),
+          ...picture(11, 9),
+        ],
+        cut,
+      ),
+    ).toEqual([]);
+    // MPU 10 は後ろのパケットが欠けたので 1 つと数えて捨て、MPU 11 の 2 コマは時刻が分からない
+    expect([cut.dropped, cut.untimed]).toEqual([1, 2]);
+    // 欠けたのが MPU 10 の終わりだけなら、MPU 11 は 3 コマそろっている
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...picture(10, 0),
+          ...picture(11, 3),
+          ...picture(11, 4),
+          ...picture(11, 5),
+        ],
+        new MmtMediaReader(SERVICE),
+      ),
+    ).toEqual([
+      [11, 87000],
+      [11, 90000],
+      [11, 93000],
+    ]);
+  });
+
+  test("欠けた直後のコマに先頭のスライスが無ければ捨てる", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...one(10, 0, 0),
+          // sample 0 の終わりと sample 1 の先頭のスライス (通し番号 1) が欠け、sample 1 の残りのスライスが来る
+          ...one(10, 1, 2, 0),
+          ...one(10, 2, 3),
+        ],
+        reader,
+      ),
+    ).toEqual([[10, 3000]]);
+    expect(reader.dropped).toBe(2);
+  });
+
+  test("ほかのアセットだけが変わったら、映像は MPU の途中でも組み立てを続ける", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...one(10, 0, 0),
+          ...one(10, 1, 1),
+          ...mpt({ audio: false }),
+          ...one(10, 2, 2),
+        ],
+        reader,
+      ),
+    ).toEqual([
+      [10, -3000],
+      [10, 0],
+      [10, 3000],
+    ]);
+    expect(reader.dropped).toBe(0);
+  });
 });
 
 describe("splitAccessUnits", () => {

@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 /**
  * **再エンコードは出来上がってから前のものと置き換える** (`encoder.runJob`、#3238)。偽 ffmpeg (`tests/fake/ffmpeg.sh`) で通す。
@@ -20,13 +20,15 @@ const root = mkdtempSync(join(tmpdir(), "denpa-reencode-"));
 const failFile = join(root, "fail");
 /** 置いてあれば、偽 ffmpeg は何も出さずに失敗する */
 const silentFile = join(root, "silent");
+/** 置いてあれば、偽 ffmpeg はエンコードするときに進み具合を 1 回だけ出し、自分の PID をここに書いて動き続ける */
+const hangFile = join(root, "hang");
 /*
  * 偽 ffmpeg に失敗の目印 (`FAKE_FFMPEG_FAIL_FILE`) を渡す包み。Bun.spawn は、テストの中で足した `process.env` を子に渡さない
  */
 const ffmpeg = join(root, "ffmpeg.sh");
 writeFileSync(
   ffmpeg,
-  `#!/bin/sh\n[ -f '${silentFile}' ] && exit 1\nFAKE_FFMPEG_FAIL_FILE='${failFile}' exec '${join(process.cwd(), "tests/fake/ffmpeg.sh")}' "$@"\n`,
+  `#!/bin/sh\n[ -f '${silentFile}' ] && exit 1\nif [ -f '${hangFile}' ]; then case "$*" in *.encoding*) echo $$ > '${hangFile}'; printf 'frame=1\\nprogress=continue\\n' >&3; exec sleep 600;; esac; fi\nFAKE_FFMPEG_FAIL_FILE='${failFile}' exec '${join(process.cwd(), "tests/fake/ffmpeg.sh")}' "$@"\n`,
   { mode: 0o755 },
 );
 const { config } = await import("./config");
@@ -122,6 +124,7 @@ async function reencode() {
 afterEach(() => {
   rmSync(failFile, { force: true });
   rmSync(silentFile, { force: true });
+  rmSync(hangFile, { force: true });
   saveSettings({ codecs: ["av1"], keepOriginal: true });
 }, 60_000);
 saveSettings({ codecs: ["av1"], keepOriginal: true });
@@ -188,6 +191,25 @@ test("ffmpeg が何も出さずに失敗しても、失敗の理由を空にし�
   expect(job.state).toBe("failed");
   expect(job.error).toBe("エンコードできませんでした");
   expect(readFileSync(av1, "utf8")).toBe(PREVIOUS);
+}, 60_000);
+
+test("進み具合を DB に書けずに失敗したら、動いている ffmpeg を止めてから終える", async () => {
+  seed();
+  writeFileSync(hangFile, "");
+  orm().run(
+    sql`CREATE TRIGGER full BEFORE UPDATE OF percent ON encode_jobs WHEN NEW.log LIKE 'frame:%' BEGIN SELECT RAISE(ABORT, 'full'); END`,
+  );
+  try {
+    const job = await reencode();
+    expect(job.state).toBe("failed");
+    const pid = Number(readFileSync(hangFile, "utf8"));
+    expect(pid).toBeGreaterThan(0);
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(existsSync(`${av1}.${job.id}.av1.encoding`)).toBe(false);
+    expect(readFileSync(av1, "utf8")).toBe(PREVIOUS);
+  } finally {
+    orm().run(sql`DROP TRIGGER full`);
+  }
 }, 60_000);
 
 test("元の TS が見つからなければ始めず、前のものを残す", async () => {

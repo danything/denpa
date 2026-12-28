@@ -241,11 +241,15 @@ describe("コピーと移動の一覧", () => {
     chosen();
     put(current, "番組/1.mkv", "one");
     put(current, "番組/1.mkv.1.encoding", "work");
+    put(current, "番組/1.mkv.1.encoding.audio-273-0.mka", "work");
     put(current, "clips/.work/x.avif", "work");
     put(current, "Thumbs.db", "junk");
     await startAndSettle(next);
     expect(readFileSync(join(next, "番組/1.mkv"), "utf8")).toBe("one");
     expect(existsSync(join(next, "番組/1.mkv.1.encoding"))).toBe(false);
+    expect(
+      existsSync(join(next, "番組/1.mkv.1.encoding.audio-273-0.mka")),
+    ).toBe(false);
     expect(existsSync(join(next, "clips/.work/x.avif"))).toBe(false);
     expect(existsSync(join(next, "Thumbs.db"))).toBe(false);
     const file = currentFile();

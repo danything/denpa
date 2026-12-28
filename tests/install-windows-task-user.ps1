@@ -7,7 +7,8 @@ param([string]$Installer = (Join-Path $PSScriptRoot '../install.ps1'))
 # そのユーザーに %ProgramData%\denpa と置き場とログの権限を足し直す / -User ならそのユーザーとパスワードで載せる /
 # -User SYSTEM で SYSTEM に戻す / エージェントのタスクも、人が変えた実行ユーザーのまま残す /
 # 前のバージョンの本体が書いていた起こすタスク (denpa-wake) と XML を、実行ユーザーをどちらへ替えても消す /
-# 本体を入れてあった PC に -AgentOnly で流すと、本体を止めて外し、DB と denpa.env は残す (Install-Denpa・Remove-Server)
+# 本体を入れてあった PC に -AgentOnly で流すと、本体を止めて外し、DB と denpa.env は残す (Install-Denpa・Remove-Server) /
+# プログラムは一時フォルダから移さずに写す (Install-Denpa)
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $parseErrors = $null
@@ -278,7 +279,13 @@ if (-not $failed -or $asked.Count -ne 0) { throw '-User: a non-interactive run s
 Write-Host 'PASS: -User asks for that user, and stops without a password'
 
 # -AgentOnly: 取ってくる・止める・エージェントを載せるところは偽物にして、入れ替えの流れ (Install-Denpa) を流す
-function Get-Payload([string]$Ref, [string]$Work, [switch]$Server) { New-Item -ItemType Directory -Force -Path (Join-Path $Work 'new/bin') | Out-Null }
+function Get-Payload([string]$Ref, [string]$Work, [switch]$Server) {
+    $bin = Join-Path $Work 'new/bin'
+    New-Item -ItemType Directory -Force -Path $bin | Out-Null
+    [IO.File]::WriteAllText((Join-Path $bin 'denpa-agent.exe'), 'new')
+}
+# Windows では、移したファイルに一時フォルダの権限が残る。プログラムを移さずに写すことを、呼ばれたら止まる偽物で見る
+function Move-Item { throw 'Install-Denpa: moved files out of the temporary folder (they keep its permissions)' }
 function Stop-Denpa([string]$Exe, [switch]$Server) { $script:stopped += , [bool]$Server }
 function Register-Agent { }
 function Register-Tray([switch]$AgentOnly) { }
@@ -297,6 +304,7 @@ if (($tasks.Keys -join ',') -ne 'denpa-agent') { throw "-AgentOnly: wrong tasks:
 if ($closed -notcontains 'denpa') { throw '-AgentOnly: firewall rule left' }
 foreach ($path in (Join-Path $Prefix 'server'), (Join-Path $Data 'denpa.cmd')) { if (Test-Path -LiteralPath $path) { throw "-AgentOnly: $path left" } }
 foreach ($file in 'denpa.db', 'denpa.env') { if (-not (Test-Path -LiteralPath (Join-Path $Data $file))) { throw "-AgentOnly: $file removed" } }
+if ([IO.File]::ReadAllText((Join-Path $Prefix 'bin/denpa-agent.exe')) -ne 'new') { throw '-AgentOnly: the agent was not copied' }
 Write-Host 'PASS: -AgentOnly removes the installed server and keeps the DB'
 
 # もう一度流す (本体は無い): エージェントだけを止める

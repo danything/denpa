@@ -63,7 +63,10 @@ const LAST = 3;
 
 /** 取っておく MPU の時刻の数 (アセットごと)。実機の MPT は、これから来る 3〜15 MPU ぶんを並べていた */
 const TIMINGS_MOST = 64;
-/** 組み立て中のアクセスユニットの大きさの上限。4K の I ピクチャでも数 MB */
+/**
+ * 組み立て中のものの大きさの上限。4K の I ピクチャでも数 MB。
+ * sample_number がどれも 0 のストリームでは MPU 1 つぶんになる (100 Mbps の 32 コマで約 7 MB)
+ */
 const UNIT_MOST = 16 * 1024 * 1024;
 
 /** NTP の 64 ビットの時刻 (上位 32 ビットが秒、下位 32 ビットが端数) を 90 kHz に */
@@ -396,6 +399,14 @@ interface Track {
   sequence: number | null;
   /** 組み立て中のアクセスユニットのパケットが欠けた */
   broken: boolean;
+  /** パケットが欠けたかスクランブルされていて、その後ろのデータユニットをまだ受けていない */
+  lost: boolean;
+  /** 組み立て中のアクセスユニットが、欠けたパケットのすぐ後ろから始まった。先頭が無いかもしれない */
+  headless: boolean;
+  /** MPU の最初のアクセスユニットの sample_number。まだ分からなければ null */
+  first: number | null;
+  /** 組み立て中の MPU を先頭から受けたか分からず、sample_number からも決められない */
+  unsure: boolean;
   latm: LatmReader;
 }
 
@@ -412,6 +423,10 @@ function newTrack(asset: MediaAsset): Track {
     fragment: null,
     sequence: null,
     broken: false,
+    lost: false,
+    headless: false,
+    first: null,
+    unsure: false,
     latm: new LatmReader(),
   };
 }
@@ -449,6 +464,12 @@ function nalType(nal: Uint8Array): number {
 function irap(nal: Uint8Array): boolean {
   const type = nalType(nal);
   return type >= 16 && type <= 23;
+}
+
+/** 最初のスライスが、コマの先頭のスライス (first_slice_segment_in_pic_flag が 1) か */
+function startsPicture(nals: Uint8Array[]): boolean {
+  const slice = nals.find((nal) => nalType(nal) < 32);
+  return (slice?.[2] ?? 0) >> 7 === 1;
 }
 
 /** コマの最初のスライスより手前に置く NAL ユニットの種類か (VPS・SPS・PPS・AUD・前置の SEI と、予約の 41〜44・48〜55) */
@@ -503,7 +524,9 @@ export function splitAccessUnits(nals: Uint8Array[]): Uint8Array[][] {
  * - 局 (`serviceId` = MMT_package_id) の MPT を読んで、映像・音声・字幕のそれぞれ最初のアセットを選ぶ。
  *   アセットは MPT と同じ IP の並びのもの (在りかの種類 0) だけを読む
  * - 時刻は MPT の記述子から引く。時刻がまだ分からない MPU (最初の MPT より先に来たもの) は数えて捨てる (`untimed`)
- * - パケットが欠けた (packet_sequence_number が続かない) アクセスユニットは捨てる (`dropped`)
+ * - パケットが欠けた (packet_sequence_number が続かない) アクセスユニットは捨てる (`dropped`)。
+ *   丸ごと欠けたアクセスユニットは sample_number で数え、後ろの時刻をずらさない
+ * - MPU の途中から受け、何番目のアクセスユニットか決められないものは捨てる (`untimed`)
  * - アクセスユニットは、次のアクセスユニット (か次の MPU) の始まりが来たときに返す。最後のものは `end` で返す
  * - sample_number がどれも 0 のストリームでは、MPU がそろってからまとめて返し、パケットが欠けたら MPU ごと捨てる
  */
@@ -559,12 +582,14 @@ export class MmtMediaReader {
         mmtp.sequenceNumber !== (track.sequence + 1) >>> 0
       ) {
         track.broken = true;
+        track.lost = true;
         track.fragment = null;
       }
       track.sequence = mmtp.sequenceNumber;
       if (mmtp.scrambling === "odd" || mmtp.scrambling === "even") {
         this.scrambled++;
         track.broken = true;
+        track.lost = true;
         track.fragment = null;
         continue;
       }
@@ -605,11 +630,19 @@ export class MmtMediaReader {
     const selection = JSON.stringify([flow, ...chosen.values()]);
     if (selection !== this.selection) {
       this.selection = selection;
+      const before = this.tracks;
       this.tracks = new Map(
-        [...chosen.values()].map((asset) => [
-          `${flow}/${asset.packetId}`,
-          newTrack(asset),
-        ]),
+        [...chosen.values()].map((asset) => {
+          const key = `${flow}/${asset.packetId}`;
+          const held = before.get(key);
+          // 音声だけが替わったときなど、同じアセットは組み立てを続ける。作り直すと、MPU の途中のコマに先頭からの時刻が付く
+          return [
+            key,
+            held?.asset.type === asset.type
+              ? { ...held, asset }
+              : newTrack(asset),
+          ];
+        }),
       );
       yield { kind: "assets", assets: this.assets };
     }
@@ -634,6 +667,8 @@ export class MmtMediaReader {
     if (mpu === null || mpu.fragmentType !== FRAGMENT_MFU) return;
     if (mpu.mpuSequenceNumber !== track.mpu) {
       yield* this.finish(track);
+      // 最初に受けた MPU と、欠けた後ろの MPU は、途中から受けたのかもしれない
+      track.unsure = track.mpu === null || track.lost;
       track.mpu = mpu.mpuSequenceNumber;
       track.index = 0;
       track.sample = null;
@@ -660,6 +695,21 @@ export class MmtMediaReader {
     yield* this.dataUnit(track, mpu.timed, data, mpu.fragmentation);
   }
 
+  /** MPU の最初に受けたデータユニットの sample_number から、何番目のアクセスユニットかを決める */
+  private place(track: Track, sample: number): void {
+    // 字幕は MPU に文書が 1 つ
+    if (track.asset.kind === "caption") return;
+    if (!track.unsure) {
+      track.first = sample;
+      return;
+    }
+    if (track.first !== null) track.index = Math.max(0, sample - track.first);
+    // 始まりの番号 (0 か 1) がまだ分からない。どちらでもなければ途中からで、何番目か決められない (時刻が付かない番号にする)
+    else if (sample > 1) track.index = Infinity;
+    // 0 は、番号がどれも 0 のストリームかもしれない。番号が変わるか、MPU が終わるまで決めない
+    if (sample > 0) track.unsure = false;
+  }
+
   /** データユニット (分割したものはその断片) を 1 つ受ける。ヘッダーは断片ごとに付いている */
   private *dataUnit(
     track: Track,
@@ -670,13 +720,25 @@ export class MmtMediaReader {
     // 時刻の無いもの (MPU 全体で 1 つ) は sample_number が無いので 0 とする
     const sample = timed ? u32(unit, 4) : 0;
     const body = unit.subarray(timed ? TIMED_HEADER : ITEM_HEADER);
+    const lost = track.lost;
+    track.lost = false;
+    if (track.sample === null) {
+      this.place(track, sample);
+      track.headless = lost;
+    }
     /*
      * sample_number が変わったら、途中の断片でも前のアクセスユニットを閉じる。先頭の断片が欠けたアクセスユニットも
      * 1 つと数えないと、MPU の何番目か (`index`) がずれて、その MPU の残りのコマに違う時刻が付く
      */
     if (track.sample !== null && sample !== track.sample) {
+      // 0 の後ろに別の番号が来た。番号は 0 から始まる
+      if (track.unsure) track.first = 0;
+      track.unsure = false;
       yield* this.finish(track);
       track.fragment = null;
+      track.headless = lost;
+      // 丸ごと欠けたアクセスユニットも数える
+      if (lost) track.index += Math.max(0, sample - track.sample - 1);
     }
     track.sample = sample;
     // 中身は届いたチャンクの一部を指すので、持ち越すものはコピーする (`TlvStream`)
@@ -732,6 +794,14 @@ export class MmtMediaReader {
             ? { pts: presentation, dts: presentation, duration: 0 }
             : null
           : unitTime(presentation, extended, at);
+    /*
+     * sample_number がどれも 0 の MPU を途中から受けた。先頭からの数が分からないので時刻を付けない。
+     * 記述子にある数だけそろっていれば、先頭から受けている
+     */
+    const partial = (count: number): boolean =>
+      track.unsure &&
+      extended !== undefined &&
+      count < extended.dtsPtsOffsets.length;
     const base = { asset: track.asset, mpuSequenceNumber: mpu };
     switch (track.asset.kind) {
       case "video": {
@@ -743,8 +813,14 @@ export class MmtMediaReader {
         }
         const groups = splitAccessUnits(nals);
         track.index += groups.length;
+        const cut = partial(groups.length);
         for (const [j, group] of groups.entries()) {
-          const time = timeAt(index + j);
+          // 先頭のスライスが欠けたコマ
+          if (j === 0 && track.headless && !startsPicture(group)) {
+            this.dropped++;
+            continue;
+          }
+          const time = cut ? null : timeAt(index + j);
           if (time === null) {
             this.untimed++;
             continue;
@@ -762,13 +838,14 @@ export class MmtMediaReader {
       case "audio": {
         // データユニット 1 つが 1 フレーム。設定は前のフレームから引き継ぐので、時刻の無いものも読む
         track.index += units.length;
+        const cut = partial(units.length);
         for (const [j, unit] of units.entries()) {
           const read = track.latm.read(unit);
           if (read === null) {
             this.dropped++;
             continue;
           }
-          const time = timeAt(index + j);
+          const time = cut ? null : timeAt(index + j);
           if (time === null) {
             this.untimed++;
             continue;
