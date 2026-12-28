@@ -9,6 +9,8 @@
  * - **足す・捨てる・型を替えるのは 1 つずつ。** `appendBuffer`・`remove`・`changeType` は前のものが終わる前に呼ぶと例外になるので、
  *   呼ばれた順に 1 つずつ回す。待たずに続けて呼んでもよい。開く前に渡されたものは、開いてから回す。
  *   並んだものを回し終えたら呼ぶ側の関数を呼ぶ (`settled`)
+ * - **渡された塊は 1 つずつ足し終える。** 1 MB (`APPEND_MOST`) を超える塊は分けて足すので、間に次の塊を入れると中身が混ざる。
+ *   途中でやめた塊の足しかけは `SourceBuffer.abort` で落とし、次の塊を先頭から読ませる
  * - **1 回に足すのは 1 MB まで** (`APPEND_MOST`)。溜めきれなければ (`QuotaExceededError`)、捨ててよい所 (`keepFrom`) より前を捨てて
  *   入れ直す。捨てるものが無ければ、呼ぶ側が待つ処理 (`waitRoom`) が終わってから入れ直す。待てない呼ぶ側 (ライブ) は
  *   `waitRoom` を渡さず、例外で受け取る
@@ -71,7 +73,7 @@ export interface MseSink {
   streaming(): boolean;
   /** SourceBuffer をこの型にする。まだ無ければ作り、型が違えば `changeType` で替える。替えられないブラウザなら例外を投げる */
   use(type: string, still?: Still): Promise<void>;
-  /** 足す。大きな塊は `APPEND_MOST` ずつに分ける。読めない中身なら例外を投げる */
+  /** 足す。大きな塊は `APPEND_MOST` ずつに分け、足し終えてから次の塊に移る。読めない中身なら例外を投げる */
   append(data: Uint8Array, still?: Still): Promise<void>;
   /** `from` 秒から `to` 秒までを捨てる */
   remove(from: number, to: number, still?: Still): Promise<void>;
@@ -131,6 +133,8 @@ export function mseSink(
   let tail = new Promise<void>((resolve) => {
     openNow = resolve;
   });
+  /** 最後に渡された塊 (`append`) を足し終えるか、やめる時。次の塊はこれを待ってから足し始める */
+  let appended = Promise.resolve();
   /** 並んでいる仕事と回している仕事の数 (`busy`・`settled`) */
   let queued = 0;
 
@@ -244,6 +248,29 @@ export function mseSink(
     }
   }
 
+  /** SourceBuffer に足しかけのものを落とす。末尾まで読み終えて閉じていれば何もしない */
+  function drop(still: Still): Promise<void> {
+    return exclusive(async () => {
+      if (!still() || buffer === null) return;
+      if (media.readyState === "open") buffer.abort();
+    });
+  }
+
+  /** 塊 1 つを `APPEND_MOST` ずつ足す。途中でやめたら、足しかけを落としてから戻る */
+  async function appendAll(data: Uint8Array, still: Still): Promise<void> {
+    let whole = false;
+    try {
+      let at = 0;
+      for (; at < data.length && still(); at += APPEND_MOST)
+        await appendOne(data.subarray(at, at + APPEND_MOST), still);
+      whole = at >= data.length && still();
+    } finally {
+      // 落とせなくても、足せなかった理由のほうを返す
+      if (!whole && data.length > APPEND_MOST)
+        await drop(always).catch(() => undefined);
+    }
+  }
+
   const onStreaming = (): void => options.onStreaming?.();
   media.addEventListener("startstreaming", onStreaming);
 
@@ -301,21 +328,27 @@ export function mseSink(
         bufferType = type;
       });
     },
-    async append(data: Uint8Array, still = always): Promise<void> {
-      for (let at = 0; at < data.length && still(); at += APPEND_MOST)
-        await appendOne(data.subarray(at, at + APPEND_MOST), still);
+    append(data: Uint8Array, still = always): Promise<void> {
+      // 塊の途中で手が空いても、足し終えるまでは `busy` のまま。`settled` も呼ばない
+      queued++;
+      const run = appended.then(() => appendAll(data, still));
+      void run.then(finished, finished);
+      appended = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      return run;
     },
     remove,
     trim,
-    abort: (still = always) =>
-      exclusive(async () => {
-        if (!still() || buffer === null) return;
-        if (media.readyState === "open") buffer.abort();
-      }),
+    abort: (still = always) => drop(still),
     end: (still = always) =>
-      exclusive(async () => {
-        if (still() && media.readyState === "open") media.endOfStream();
-      }),
+      // 塊を分けて足している途中で閉じると、残りが入らない
+      appended.then(() =>
+        exclusive(async () => {
+          if (still() && media.readyState === "open") media.endOfStream();
+        }),
+      ),
     destroy(): void {
       closed = true;
       media.removeEventListener("startstreaming", onStreaming);
