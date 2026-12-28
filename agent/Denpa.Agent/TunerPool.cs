@@ -90,13 +90,16 @@ public sealed class TunerPool(
     /// </summary>
     private Task _closing = Task.CompletedTask;
 
-    /// <summary>1 台ぶんの実体。**閉じるのは定義が変わったときと、止めるときだけ**</summary>
-    private sealed class Held(ITuneDevice device, string name)
+    /// <summary>1 台ぶんの実体。**閉じるのは定義 (名前・デバイス・LNB) が変わったときと、止めるときだけ**</summary>
+    private sealed class Held(ITuneDevice device, string name, string? lnb)
     {
         /// <summary>設定のチューナーの名前。記録の先頭に付ける</summary>
         public string Name { get; } = name;
 
         public ITuneDevice Device { get; } = device;
+
+        /// <summary>開いたときの設定の LNB が <paramref name="now"/> と同じか。給電は開くときに決まるので、違えば開き直す。null と空はどちらも給電しない</summary>
+        public bool SameLnb(string? now) => (lnb ?? "") == (now ?? "");
 
         /// <summary>
         /// **この 1 台を選局し直す間のロック。チューナーごとに別**なので、他のチューナーは待たない。
@@ -153,6 +156,7 @@ public sealed class TunerPool(
     /// 走っている選局は**そのまま続ける**。名前かデバイスが変わった・消えた・無効にしたチューナーのものだけ、
     /// 失敗として終え、開いているデバイスも手放す。使っているデバイスが別物になったのに流し続けると、
     /// 何が録れているのか分からなくなる。無効にしたのに使い続けると、ほかのソフトから使えない。
+    /// LNB だけが変わったチューナーは、選局していなければここで手放し、走っている選局は続けて次の選局で開き直す (<see cref="Acquire"/>)。
     /// </para>
     ///
     /// <para>
@@ -183,7 +187,7 @@ public sealed class TunerPool(
              * 別の機材になったかもしれないので、デバイスは取り直す。**選局していなくても、開いたままのデバイスは手放す。**
              * PIX-DT295 のように最初の選局で開いたまま持つ機材は、無効にしても USB を開いたままで、ほかのソフトから使えなかった
              */
-            closing = Retire(index => !Kept(index));
+            closing = Retire(index => !Kept(index) || (!_leases.ContainsKey(index) && !_held[index].SameLnb(next[index].Lnb)));
         }
         closing.Wait();
         onChange();
@@ -587,6 +591,7 @@ public sealed class TunerPool(
 
     /// <summary>
     /// 開きっぱなしの実体を取り出す。**無ければ、そのとき 1 度だけ開く。** 手放したデバイスがまだ閉じていなければ、閉じ終わるまで待ってから開く。
+    /// 開いたあとに設定の LNB が変わっていれば、手放して開き直す。
     /// <paramref name="lease"/> がもう終えられていれば開かずに null (<see cref="Open"/>)
     /// </summary>
     private Held? Acquire(int index, TunerSpec spec, Lease lease)
@@ -594,7 +599,12 @@ public sealed class TunerPool(
         Task closing;
         lock (_deviceGate)
         {
-            if (_held.TryGetValue(index, out var open)) return open;
+            if (_held.TryGetValue(index, out var open))
+            {
+                // 終えられた選局の定義は古いことがある。それと比べて、次の選局が使っているデバイスを手放さない
+                if (lease.Stopped || open.SameLnb(spec.Lnb)) return open;
+                _ = Retire(retired => retired == index);
+            }
             closing = _closing;
         }
         closing.Wait();
@@ -611,7 +621,7 @@ public sealed class TunerPool(
             // CECH-ZD1 J は、設定に 1 台だけなら挿し替えたポートに追従する (2 台以上はポートで見分ける。Zd1j.Follow)
             var device = openDevice?.Invoke(spec) ?? OpenDevice(path, spec.Lnb, followZd1j: _specs.Count(other => Zd1j.Is(other.Device)) == 1, name: spec.Name);
 
-            var held = new Held(device, spec.Name);
+            var held = new Held(device, spec.Name, spec.Lnb);
             _held[index] = held;
             Log.Write($"[{spec.Name}] {path} を確保しました");
             return held;

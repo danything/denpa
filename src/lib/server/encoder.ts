@@ -1448,7 +1448,6 @@ async function runFfmpeg(
       readStderr,
       readProgress,
     ]);
-    running.delete(proc);
     report({ percent: code === 0 ? 1 : percent, etaMs: null, log }, true);
     return {
       code,
@@ -1467,6 +1466,12 @@ async function runFfmpeg(
     };
   } finally {
     watch.stop();
+    running.delete(proc);
+    // 進み具合を DB に書けない (容量不足など) と、ffmpeg が動いたままここに来る。止めないと、作業ファイルを消したあとも書き続ける
+    if (proc.exitCode === null && proc.signalCode === null) {
+      proc.kill("SIGKILL");
+      await proc.exited;
+    }
   }
 }
 
@@ -1532,6 +1537,22 @@ function paidRecording(recording: Recording): boolean {
 function clearScratch(input: string): void {
   removeIfExists(decodedPath(input));
   removeIfExists(remuxedPath(input));
+}
+
+/**
+ * 例外で終わったジョブの中間ファイルを消す (`clearScratch`)。元の TS と同じくらいの大きさがあり、残すと再エンコードするまで消えない。
+ * 消せなくても例外にせず、ジョブを終わらせる
+ */
+function clearJobScratch(jobId: number): void {
+  try {
+    const recording = jobRecording(jobId);
+    const input = recording === undefined ? null : encodeSource(recording);
+    if (input !== null) clearScratch(input);
+  } catch (error) {
+    console.warn(
+      `[encode] ジョブ ${jobId} の中間ファイルを消せませんでした: ${error}`,
+    );
+  }
 }
 
 /**
@@ -3510,13 +3531,13 @@ export function pump(): void {
     emit("recordings");
     void (next.kind === "cm" ? runCmJob(jobId) : runJob(jobId, start))
       // 中止したあとの例外は失敗にしない (中止として終える)。保存先に繋がらなかったものは待ち行列に戻す
-      .catch((error) =>
-        canceled.has(jobId)
-          ? finishCanceled(jobId, null)
-          : error instanceof StorageUnreachable || !reachable()
-            ? requeueForStorage(jobId, error)
-            : failJob(jobId, String(error), jobName(next.kind)),
-      )
+      .catch((error) => {
+        clearJobScratch(jobId);
+        if (canceled.has(jobId)) finishCanceled(jobId, null);
+        else if (error instanceof StorageUnreachable || !reachable())
+          requeueForStorage(jobId, error);
+        else failJob(jobId, String(error), jobName(next.kind));
+      })
       .finally(() => {
         start?.held.release();
         runningJobs.delete(jobId);

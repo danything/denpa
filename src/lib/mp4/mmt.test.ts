@@ -234,6 +234,54 @@ describe("MmtFmp4 (ffmpeg の HEVC と AAC)", () => {
     expect(muxer.parametersChanged).toBe(false);
   });
 
+  test("パラメータセットは中身 (RBSP) で比べる。ヘッダーの temporal_id が違うだけなら作り直さない", () => {
+    const pictures = hevcPictures(base64Bytes(HEVC));
+    const first = pictures[0]!;
+    const pps = first.find((n) => nalType(n) === 34)!;
+    const slice = pictures[1]!.find((n) => nalType(n) < 32)!;
+    const asset: MediaAsset = {
+      kind: "video",
+      type: "hev1",
+      packetId: 0x100,
+      componentTag: null,
+    };
+    const unit = (
+      nals: Uint8Array[],
+      dts: number,
+      keyframe: boolean,
+    ): VideoUnit => ({
+      kind: "video",
+      asset,
+      mpuSequenceNumber: 1,
+      pts: dts,
+      dts,
+      duration: 3003,
+      nals,
+      keyframe,
+    });
+    const muxer2 = new MmtFmp4([asset]);
+    muxer2.push(unit(first, 0, true));
+    // ヘッダーの 2 バイト目 (temporal_id) だけが違う PPS は、同じものとしてサンプルから外す
+    const retimed = Uint8Array.from(pps);
+    retimed[1] = (retimed[1]! & 0xf8) | 0x04;
+    const out = [
+      ...muxer2.push(unit([retimed, slice], 3003, false)),
+      ...muxer2.flush(),
+    ];
+    expect(muxer2.parametersChanged).toBe(false);
+    const media = out.filter((s) => s.kind === "media");
+    expect(media.length).toBeGreaterThan(0);
+    for (const segment of media)
+      expect(
+        Buffer.from(segment.data).indexOf(Buffer.from(retimed.subarray(2))),
+      ).toBe(-1);
+    // 中身の違う PPS は「変わった」にする
+    const altered = Uint8Array.from(pps);
+    altered[altered.length - 1] = altered[altered.length - 1]! ^ 0xff;
+    muxer2.push(unit([altered, slice], 6006, false));
+    expect(muxer2.parametersChanged).toBe(true);
+  });
+
   test("SPS から 10 ビットと大きさを読む", () => {
     const sps = hevcPictures(base64Bytes(HEVC))[0]!.find(
       (n) => nalType(n) === 33,
@@ -245,6 +293,81 @@ describe("MmtFmp4 (ffmpeg の HEVC と AAC)", () => {
       bitDepthLuma: 10,
       bitDepthChroma: 10,
     });
+  });
+
+  test("8K の SPS (Main 10・Level 6.1・7680x4320) から、codecs は hvc1.2.4.L183.B0 になる", () => {
+    // SPS の RBSP をビットから組む (`parseSps` が読む範囲だけ)
+    const bits: number[] = [];
+    const put = (value: number, count: number) => {
+      for (let i = count - 1; i >= 0; i--) bits.push((value >> i) & 1);
+    };
+    const ue = (value: number) => {
+      const code = value + 1;
+      const length = Math.floor(Math.log2(code));
+      put(0, length);
+      put(code, length + 1);
+    };
+    put(0, 4); // sps_video_parameter_set_id
+    put(0, 3); // sps_max_sub_layers_minus1
+    put(1, 1); // sps_temporal_id_nesting_flag
+    put(0, 2); // general_profile_space
+    put(0, 1); // general_tier_flag
+    put(2, 5); // general_profile_idc (Main 10)
+    for (let i = 0; i < 32; i++) put(i === 2 ? 1 : 0, 1); // general_profile_compatibility_flags
+    put(0xb0, 8); // 制約の先頭 (progressive・non-packed・frame-only)
+    put(0, 40); // 制約の残り
+    put(183, 8); // general_level_idc (Level 6.1)
+    ue(0); // sps_seq_parameter_set_id
+    ue(1); // chroma_format_idc
+    ue(7680); // pic_width_in_luma_samples
+    ue(4320); // pic_height_in_luma_samples
+    put(0, 1); // conformance_window_flag
+    ue(2); // bit_depth_luma_minus8 (10 ビット)
+    ue(2); // bit_depth_chroma_minus8
+    while (bits.length % 8 !== 0) bits.push(0);
+    const rbsp = Uint8Array.from(
+      Array.from({ length: bits.length / 8 }, (_, i) =>
+        bits.slice(i * 8, i * 8 + 8).reduce((acc, bit) => acc * 2 + bit, 0),
+      ),
+    );
+    const nal = (type: number, body: readonly number[]) =>
+      Uint8Array.from([(type << 1) & 0xfe, 1, ...body]);
+    const sps = nal(33, [...rbsp]);
+    expect(parseSps(sps)).toMatchObject({
+      width: 7680,
+      height: 4320,
+      bitDepthLuma: 10,
+    });
+    const asset: MediaAsset = {
+      kind: "video",
+      type: "hev1",
+      packetId: 0x100,
+      componentTag: null,
+    };
+    const muxer = new MmtFmp4([asset]);
+    const out = [
+      ...muxer.push({
+        kind: "video",
+        asset,
+        mpuSequenceNumber: 1,
+        pts: 0,
+        dts: 0,
+        duration: 3003,
+        nals: [
+          nal(32, [0, 0]), // VPS
+          sps,
+          nal(34, [0]), // PPS
+          nal(19, [0x05]), // IDR
+        ],
+        keyframe: true,
+      }),
+      ...muxer.flush(),
+    ];
+    const tracks = readInit(out.find((s) => s.kind === "init")!.data);
+    const video = tracks.find((t) => t.kind === "video")!;
+    expect(video.codec).toBe("hvc1.2.4.L183.B0");
+    expect(video.width).toBe(7680);
+    expect(video.height).toBe(4320);
   });
 
   test("時刻 0 は最初のキーフレームの DTS で、映像の PTS・DTS は ffmpeg が付けたものと同じ", () => {

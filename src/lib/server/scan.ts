@@ -63,7 +63,7 @@ import {
 import { config } from "./config";
 import { orm } from "./db";
 import { savePrograms, settle, sync, typeRank, unlistType } from "./epg";
-import { collectOnce } from "./epg-collect";
+import { collectChanged } from "./epg-collect";
 import { emit } from "./events";
 import { knownNames, readLineup, type SatelliteType } from "./satellite";
 import { markRemoved } from "./satellite-lineup";
@@ -1571,7 +1571,7 @@ async function runScan(
       );
     }
     emit("services");
-    void collectOnce().catch(() => undefined);
+    void collectChanged().catch(() => undefined);
   } catch (error) {
     push(
       `失敗しました: ${error}`,

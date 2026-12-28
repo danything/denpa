@@ -19,7 +19,7 @@ import { startMeasuring } from "./encode-measure";
 import { markCleanStop, noteBoot } from "./encode-memory";
 import { pump, requeueOrphanedJobs } from "./encoder";
 import { readChannels, sync, syncPending, syncServicesOnly } from "./epg";
-import { collectOnce } from "./epg-collect";
+import { collectChanged, collectOnce } from "./epg-collect";
 import { emit } from "./events";
 import { pruneHistory, reconcile } from "./files";
 import {
@@ -475,7 +475,7 @@ function listenToAgent(agent: Agent): () => void {
            */
           void guard("epg", async () => {
             await sync(agent);
-            await collectOnce();
+            await collectChanged();
           });
           break;
         case "card":
@@ -526,8 +526,8 @@ function listenToAgent(agent: Agent): () => void {
      */
     () => {
       // 環境変数から足したエージェントの名前を、エージェントが名乗る名前にする (`AGENT_NAME`。画面で変えた名前は残す)
-      void adoptName(agent).then((changed) => {
-        if (changed) emit("tuners");
+      void guard("agent", async () => {
+        if (await adoptName(agent)) emit("tuners");
       });
       if (!syncPending(agent.id)) return;
       console.log(
@@ -535,7 +535,7 @@ function listenToAgent(agent: Agent): () => void {
       );
       void guard("epg", async () => {
         await sync(agent);
-        await collectOnce();
+        await collectChanged();
       });
     },
   );

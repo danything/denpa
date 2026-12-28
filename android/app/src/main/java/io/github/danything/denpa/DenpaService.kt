@@ -283,7 +283,6 @@ class DenpaService : Service() {
         }
         broker?.stop()
         broker = null
-        advertiser.stop()
         /*
          * 止めると決める前にシステムに止められたときも、部品を残さない。起動の途中の部品は、起動した側が SIGTERM を送る (Slot.start)。
          * 残すと、常駐サービスも wake lock も無いまま部品が動き、プロセスがフリーズされるか落とされたときに、PIX-DT295 に書いた設定が残る
@@ -301,6 +300,8 @@ class DenpaService : Service() {
             Log.i(TAG, "録画中に常駐サービスが止められたため、録画を待たずにエージェントを終了させます")
         }
         worker.removeCallbacksAndMessages(null)
+        // 様子を読んでいる途中の worker が、このあと LAN に知らせることがある ([poll])。取り下げるのはそれが終わってから
+        worker.post { advertiser.stop() }
         thread.quitSafely()
         if (wakeLock.isHeld) wakeLock.release()
         // SIGTERM を送ってから、エージェントが機材の設定を戻して閉じるまで、端末をスリープさせない。worker を止めたあとは部品の終了を受け取らないので、時間で切る

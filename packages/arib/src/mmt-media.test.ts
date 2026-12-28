@@ -8,12 +8,14 @@ import {
   ntpToClock,
   parseMpuExtendedTimestamps,
   parseMpuTimestamps,
+  splitAccessUnits,
   unitTime,
 } from "./mmt-media.js";
 import {
   compressedIp,
   latmElement,
   mfuPackets,
+  mmtDescriptor,
   mmtpPacket,
   mptTable,
   mpuExtendedTimestampDescriptor,
@@ -399,5 +401,377 @@ describe("MmtMediaReader", () => {
     expect(
       events.map((e) => (e.kind === "assets" ? e.assets.length : null)),
     ).toEqual([3, 2]);
+  });
+
+  /** 音声だけの MPT から選んだ音声の component_tag。`types` は音声ごとの component_type (null は MH-音声コンポーネント記述子を付けない) */
+  const audios = (...types: (number | null)[]) => {
+    const table = mptTable({
+      packageId: SERVICE,
+      assets: types.map((type, i) => ({
+        type: "mp4a",
+        packetId: AUDIO + i,
+        componentTag: 0x10 + i,
+        descriptors:
+          type === null
+            ? []
+            : mmtDescriptor(0x8014, [0xf3, type, 0, 0x10 + i, 0x11]),
+      })),
+    });
+    // 最後のパケットは次が来るまで渡されない (`TlvStream`) ので、同じ MPT を 2 回送る
+    return read(
+      ip(signalingPackets(0xff01, [paMessage(table), paMessage(table)])),
+    ).flatMap((e) =>
+      e.kind === "assets" ? e.assets.map((a) => a.componentTag) : [],
+    );
+  };
+
+  test("22.2ch の音声は、ほかの音声があれば選ばない。それだけなら選ぶ", () => {
+    expect(audios(0x11, 0x03)).toEqual([0x11]);
+    // 上の 3 ビット (ダイアログの制御など) は見ない
+    expect(audios(0x51, 0x11, 0x09)).toEqual([0x12]);
+    expect(audios(0x11)).toEqual([0x10]);
+    // 22.2ch でなければ、今までどおり最初のもの
+    expect(audios(0x09, 0x03)).toEqual([0x10]);
+    expect(audios(null, 0x03)).toEqual([0x10]);
+    expect(audios(0x11, null)).toEqual([0x11]);
+  });
+
+  test("sample_number がどれも 0 の映像の MPU は、NAL の区切りでコマに分けて時刻を付ける", () => {
+    let sequence = 0;
+    const picture = (
+      mpu: number,
+      key: boolean,
+      aud: boolean,
+      whole = false,
+    ) => [
+      ...mfuPackets(
+        VIDEO,
+        mpu,
+        [
+          ...(aud ? [{ sample: 0, data: nal(35, 1) }] : []),
+          ...(key
+            ? [32, 33, 34].map((type) => ({ sample: 0, data: nal(type, 3) }))
+            : [{ sample: 0, data: nal(34, 3) }]),
+        ],
+        { aggregate: true, sequenceNumber: sequence++, rap: key },
+      ),
+      ...(whole
+        ? mfuPackets(VIDEO, mpu, [{ sample: 0, data: nal(1, 40, 0x80) }], {
+            sequenceNumber: sequence++,
+          })
+        : mfuPackets(
+            VIDEO,
+            mpu,
+            [{ sample: 0, data: nal(key ? 19 : 1, 500, 0x80) }],
+            {
+              fragment: 120,
+              sequenceNumber: (sequence += 5) - 5,
+            },
+          )),
+    ];
+    const events = read([
+      ...mpt(),
+      ...ip(picture(10, true, false)),
+      ...ip(picture(10, false, true)),
+      ...ip(picture(10, false, true, true)),
+      // 次の MPU の始まりで MPU 10 の最後のコマまで閉じる
+      ...ip(picture(11, true, false)),
+    ]);
+    const video = units(events).filter((e) => e.kind === "video");
+    expect(video.map((v) => v.mpuSequenceNumber)).toEqual([10, 10, 10]);
+    expect(video.map((v) => v.keyframe)).toEqual([true, false, false]);
+    expect(video.map((v) => v.nals.map((n) => (n[0]! >> 1) & 0x3f))).toEqual([
+      [32, 33, 34, 19],
+      [35, 34, 1],
+      [35, 34, 1],
+    ]);
+    // 記述子の 3 コマぶんの時刻が、コマごとに付く
+    const base = SECONDS * CLOCK;
+    expect(video.map((v) => [v.dts - base, v.pts - base, v.duration])).toEqual([
+      [-3000, 3000, 3000],
+      [0, 0, 3000],
+      [3000, 3000, 3000],
+    ]);
+  });
+
+  test("sample_number がどれも 0 の音声の MPU は、データユニットごとにフレームを返す", () => {
+    const asc = [0x11, 0x90];
+    const audioOnly = signalingPackets(0xff01, [
+      paMessage(
+        mptTable({
+          packageId: SERVICE,
+          assets: [
+            {
+              type: "mp4a",
+              packetId: AUDIO,
+              componentTag: 0x10,
+              descriptors: [
+                ...mpuTimestampDescriptor([[20, at(0)]]),
+                ...mpuExtendedTimestampDescriptor(48000, [
+                  {
+                    sequence: 20,
+                    decodingOffset: 0,
+                    dtsPtsOffsets: [0, 0, 0, 0],
+                    durations: [1024, 1024, 1024, 1024],
+                  },
+                ]),
+              ],
+            },
+          ],
+        }),
+      ),
+    ]).map((p) => compressedIp(CID, p));
+    const events = read([
+      ...audioOnly,
+      ...ip(
+        mfuPackets(AUDIO, 20, [
+          { sample: 0, data: latmElement([0xa0], asc) },
+          { sample: 0, data: latmElement([0xa1]) },
+          { sample: 0, data: latmElement([0xa2]) },
+          { sample: 0, data: latmElement([0xa3]) },
+        ]),
+      ),
+      // 次の MPU の始まりで閉じる
+      ...ip(
+        mfuPackets(AUDIO, 21, [{ sample: 0, data: latmElement([0xb0]) }], {
+          sequenceNumber: 4,
+        }),
+      ),
+    ]);
+    const audio = units(events).filter((e) => e.kind === "audio");
+    expect(audio.map((a) => [...a.frame])).toEqual([
+      [0xa0],
+      [0xa1],
+      [0xa2],
+      [0xa3],
+    ]);
+    const base = SECONDS * CLOCK;
+    expect(audio.map((a) => [a.dts - base, a.duration])).toEqual([
+      [0, 1920],
+      [1920, 1920],
+      [3840, 1920],
+      [5760, 1920],
+    ]);
+  });
+
+  /** 映像のコマ 1 つを 1 パケットで送る。スライスはコマの先頭のもの (`fill` が 0x80) */
+  const one = (
+    mpu: number,
+    sample: number,
+    sequenceNumber: number,
+    fill = 0x80,
+  ) =>
+    ip(
+      mfuPackets(
+        VIDEO,
+        mpu,
+        [{ sample, data: nal(sample === 0 ? 19 : 1, 10, fill) }],
+        { sequenceNumber },
+      ),
+    );
+  /** 終わりまで読んで、映像のコマの [MPU の番号, 最初の提示時刻からの DTS] を返す */
+  const videoTimes = (packets: Uint8Array[], reader: MmtMediaReader) =>
+    [...read(packets, reader), ...reader.end()]
+      .filter((e) => e.kind === "video")
+      .map((v) => [v.mpuSequenceNumber, v.dts - SECONDS * CLOCK]);
+
+  test("コマが丸ごと欠けても、同じ MPU の後ろのコマの時刻をずらさない", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    // sample 1 (通し番号 1) が丸ごと欠ける。手前の sample 0 は、欠けたのがどちらか分からないので捨てる
+    expect(
+      videoTimes([...mpt(), ...one(10, 0, 0), ...one(10, 2, 2)], reader),
+    ).toEqual([[10, 3000]]);
+    expect(reader.dropped).toBe(1);
+  });
+
+  test("MPU の先頭のコマが欠けても、残りのコマに先頭からの時刻を付けない", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...one(10, 0, 0),
+          ...one(10, 1, 1),
+          ...one(10, 2, 2),
+          // MPU 11 の sample 0 (通し番号 3) が欠ける
+          ...one(11, 1, 4),
+          ...one(11, 2, 5),
+        ],
+        reader,
+      ),
+    ).toEqual([
+      [10, -3000],
+      [10, 0],
+      [11, 90000],
+      [11, 93000],
+    ]);
+  });
+
+  test("MPU の途中から受け始めたら、何番目か分からないコマを捨てる", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    expect(
+      videoTimes([...mpt(), ...one(10, 2, 7), ...one(11, 0, 8)], reader),
+    ).toEqual([[11, 87000]]);
+    expect(reader.untimed).toBe(1);
+  });
+
+  test("sample_number がどれも 0 の MPU は、先頭が欠けたら捨て、そろっていれば欠けた直後でも返す", () => {
+    const picture = (mpu: number, sequenceNumber: number) =>
+      ip(
+        mfuPackets(VIDEO, mpu, [{ sample: 0, data: nal(1, 10, 0x80) }], {
+          sequenceNumber,
+        }),
+      );
+    const cut = new MmtMediaReader(SERVICE);
+    // MPU 10 の途中から受ける。MPU 11 の 1 コマ目 (通し番号 7) が欠ける
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...picture(10, 5),
+          ...picture(10, 6),
+          ...picture(11, 8),
+          ...picture(11, 9),
+        ],
+        cut,
+      ),
+    ).toEqual([]);
+    // MPU 10 は後ろのパケットが欠けたので 1 つと数えて捨て、MPU 11 の 2 コマは時刻が分からない
+    expect([cut.dropped, cut.untimed]).toEqual([1, 2]);
+    // 欠けたのが MPU 10 の終わりだけなら、MPU 11 は 3 コマそろっている
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...picture(10, 0),
+          ...picture(11, 3),
+          ...picture(11, 4),
+          ...picture(11, 5),
+        ],
+        new MmtMediaReader(SERVICE),
+      ),
+    ).toEqual([
+      [11, 87000],
+      [11, 90000],
+      [11, 93000],
+    ]);
+  });
+
+  test("欠けた直後のコマに先頭のスライスが無ければ捨てる", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...one(10, 0, 0),
+          // sample 0 の終わりと sample 1 の先頭のスライス (通し番号 1) が欠け、sample 1 の残りのスライスが来る
+          ...one(10, 1, 2, 0),
+          ...one(10, 2, 3),
+        ],
+        reader,
+      ),
+    ).toEqual([[10, 3000]]);
+    expect(reader.dropped).toBe(2);
+  });
+
+  test("ほかのアセットだけが変わったら、映像は MPU の途中でも組み立てを続ける", () => {
+    const reader = new MmtMediaReader(SERVICE);
+    expect(
+      videoTimes(
+        [
+          ...mpt(),
+          ...one(10, 0, 0),
+          ...one(10, 1, 1),
+          ...mpt({ audio: false }),
+          ...one(10, 2, 2),
+        ],
+        reader,
+      ),
+    ).toEqual([
+      [10, -3000],
+      [10, 0],
+      [10, 3000],
+    ]);
+    expect(reader.dropped).toBe(0);
+  });
+});
+
+describe("splitAccessUnits", () => {
+  const nalOf = (type: number, first = false) =>
+    Uint8Array.from([type << 1, 0x01, first ? 0x80 : 0x00]);
+  const types = (groups: Uint8Array[][]) =>
+    groups.map((g) => g.map((n) => (n[0]! >> 1) & 0x3f));
+
+  test("AUD と、スライスの後ろのパラメータセットと、最初のスライスで区切る", () => {
+    expect(
+      types(
+        splitAccessUnits([
+          nalOf(32),
+          nalOf(33),
+          nalOf(34),
+          nalOf(19, true),
+          nalOf(35),
+          nalOf(34),
+          nalOf(39),
+          nalOf(1, true),
+          nalOf(1, true),
+          nalOf(1),
+          nalOf(40),
+        ]),
+      ),
+    ).toEqual([
+      [32, 33, 34, 19],
+      [35, 34, 39, 1],
+      [1, 1, 40],
+    ]);
+  });
+
+  test("スライスの間に前置の SEI があっても、次が最初のスライスでなければ同じコマ", () => {
+    expect(
+      types(
+        splitAccessUnits([
+          nalOf(35),
+          nalOf(1, true),
+          nalOf(39),
+          nalOf(1),
+          nalOf(39),
+          nalOf(1, true),
+        ]),
+      ),
+    ).toEqual([
+      [35, 1, 39, 1],
+      [39, 1],
+    ]);
+  });
+
+  test("後ろにスライスの無いパラメータセットや AUD は、前のコマに残す", () => {
+    expect(
+      types(splitAccessUnits([nalOf(1, true), nalOf(34), nalOf(35)])),
+    ).toEqual([[1, 34, 35]]);
+  });
+
+  test("予約の種類 (41〜44・48〜55) も次のコマの始まりになり、後置の SEI は前のコマに残る", () => {
+    expect(
+      types(
+        splitAccessUnits([
+          nalOf(1, true),
+          nalOf(40),
+          nalOf(41),
+          nalOf(1, true),
+          nalOf(48),
+          nalOf(1, true),
+        ]),
+      ),
+    ).toEqual([
+      [1, 40],
+      [41, 1],
+      [48, 1],
+    ]);
+  });
+
+  test("1 コマだけなら、そのまま 1 つ", () => {
+    expect(
+      types(splitAccessUnits([nalOf(32), nalOf(19, true), nalOf(1)])),
+    ).toEqual([[32, 19, 1]]);
   });
 });

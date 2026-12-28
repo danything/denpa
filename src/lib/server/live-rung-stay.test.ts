@@ -217,6 +217,36 @@ describe("段を下げる枠が空かないとき", () => {
     b.connection.finish();
   });
 
+  test("段 0 で観ている形式をやめて段も下げるとき、枠が空かなければ、やめた形式に戻さずに段 0 で開く", async () => {
+    measured = false;
+    // 枠を 1 本使っておく
+    const other = viewer();
+    other.connection.onmessage?.({
+      ...tune(1),
+      codec: "h264",
+      playable: ["h264"],
+    });
+    expect(transcodesInUse()).toBe(1);
+
+    const a = viewer();
+    a.connection.onmessage?.(tune(0));
+    expect(a.notices[0]).toMatchObject({ codec: "hevc", rung: 0 });
+    const before = a.notices.length;
+    a.connection.onmessage?.({
+      ...tune(2),
+      codec: "h264",
+      playable: ["h264"],
+    });
+    expect(a.notices[before]).toMatchObject({
+      type: "tuned",
+      codec: "h264",
+      rung: 0,
+    });
+
+    a.connection.finish();
+    other.connection.finish();
+  });
+
   test("ひとりで観ている段 0 から段を下げるときは、段 0 の変換を返してから枠を取る", async () => {
     measured = true;
     const a = viewer();

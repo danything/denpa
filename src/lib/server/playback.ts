@@ -65,7 +65,7 @@ import {
 import { encodedCodec } from "#lib/encoded-codec.js";
 import type { HwCodec } from "#lib/hw.js";
 import type { BroadcastCodec } from "#lib/live-choice.js";
-import { BROADCAST_HEVC, codecsFor, type LiveCodec } from "#lib/live.js";
+import { broadcastHevc, codecsFor, type LiveCodec } from "#lib/live.js";
 import { hvc1Stream } from "#lib/mp4/hvc1.js";
 import { LOWEST_RUNG, parseRung, type Rung } from "#lib/rungs.js";
 import { type FileSource, recordedTransport, tsPathOf } from "#lib/source.js";
@@ -128,6 +128,7 @@ import {
   type Slot,
   softwareEncodes,
   softwareFor,
+  uhdTracks,
   uhdVideoArgs,
   videoArgs,
   writesHev1,
@@ -543,14 +544,15 @@ export async function playbackPlan(
     });
   }
   /*
-   * 4K の局の元の録画は、放送の HEVC と AAC の詰め替え (ライブの 4K の局の「放送のまま」と同じ。`BROADCAST_HEVC`)。
+   * 4K の局の元の録画は、放送の HEVC と AAC の詰め替え (ライブの 4K の局の「放送のまま」と同じ。`broadcastHevc`)。
    * TS で送る 4K の局の録画は、ffmpeg で映像を写して音声を AAC にする (`tsTranscodeArgs`)
    */
   if (mmts !== null || hevcTs) {
     offers.push({
       codec: "hevc",
       way: "stream",
-      codecs: /codecs="([^"]+)"/.exec(BROADCAST_HEVC)?.[1] ?? "",
+      codecs:
+        /codecs="([^"]+)"/.exec(broadcastHevc(mmts?.video ?? null))?.[1] ?? "",
     });
   }
   for (const codec of ["h264", "av1"] as const) {
@@ -581,7 +583,9 @@ export async function playbackPlan(
     offers.push({ codec: "mpeg2", way: "raw" });
   }
 
-  const tracks = audioTracks(parseAudios(recording));
+  const all = audioTracks(parseAudios(recording));
+  // 4K の局の元の録画で選べるのは、ライブの 4K の局と同じ音声だけ (`live.uhdTracks`)
+  const tracks = mmts === null ? all : uhdTracks(all, false);
   const audios: PlayAudio[] =
     axis === "encoded"
       ? (encoded[0]?.media.audios ?? []).map((label, index) => ({
@@ -892,12 +896,13 @@ export function tsTranscodeArgs(
 /**
  * **4K の局の元の録画を変換する引数。** 入力は denpa が物差しの時刻で詰め替えた fMP4 (`mmts.mmtsFmp4`。標準入力から)。
  * `-copyts` で時刻をそのまま運ぶ。映像は縮めて SDR に直す (ライブの 4K の局と同じ `live.uhdVideoArgs`)。
- * 局は 1 つ、音声は 1 本 (MPT の最初の音声のアセット) なので名指ししない
+ * 局は 1 つ、音声は 1 本 (MPT の最初の音声のアセット) なので名指ししない。デュアルモノは選んだ側 (`audio`) を両耳へ
  */
 export function mmtsTranscodeArgs(
   codec: LiveCodec,
   hw: LiveHw | null,
   rung: Rung = 0,
+  audio: AudioTrack | null = null,
 ): string[] {
   const video = uhdVideoArgs(codec, hw, rung, false);
   return [
@@ -918,6 +923,7 @@ export function mmtsTranscodeArgs(
     // 時刻を詰め直させない (`tsTranscodeArgs` と同じ)
     "-fps_mode",
     "passthrough",
+    ...(audio === null ? [] : panArgs(audio)),
     ...audioArgs(codec, rung),
     "-avoid_negative_ts",
     "make_non_negative",
@@ -929,20 +935,23 @@ export function mmtsTranscodeArgs(
  * **音声だけの引数** (`?codec=audio`。段 3 でも回線が足りないときの最後の手)。映像は出さず、音声を AAC の 96k
  * (段を下げたときと同じ。`live.audioArgs`) にして fMP4 で流す。飛び方と時刻の運び方は映像のあるときと同じなので、
  * 映像に戻すときも同じ物差しのまま続けられる。`source` はエンコード済み (`path` と入れ物の中の何本目か)、
- * 元の TS (局と音声・`tsOffset`。TS は標準入力から)、4K の局の元の録画を詰め替えた fMP4 (`fmp4`)、
+ * 元の TS (局と音声・`tsOffset`。TS は標準入力から)、4K の局の元の録画を詰め替えた fMP4 の音声 (`fmp4`)、
  * 映像も音声も無い録画の無音 (`silent` 秒。時刻は `offset` から) のどれか
  */
 export function audioOnlyArgs(
   source:
     | { path: string; from: number; audio: number }
     | { program: number; audio: AudioTrack; offset: number }
-    | { fmp4: true }
+    | { fmp4: AudioTrack }
     | { silent: number; offset: number },
 ): string[] {
   const input =
     "fmp4" in source
       ? // 4K の局の元の録画を詰め替えた fMP4 (`mmtsTranscodeArgs` と同じ。時刻は物差しのまま)
-        ["-copyts", "-f", "mp4", "-i", "pipe:0", "-map", "0:a:0?"]
+        [
+          ...["-copyts", "-f", "mp4", "-i", "pipe:0", "-map", "0:a:0?"],
+          ...panArgs(source.fmp4),
+        ]
       : "silent" in source
         ? // 映像も音声も無い録画 (データ放送だけの局)。物差しの残りの長さの無音
           [
@@ -1500,6 +1509,7 @@ export async function streamResponse(
               plan.mmts,
               plan.program,
               from,
+              pickTrack(plan.tracks, query.get("audio") ?? undefined),
               output,
               rung,
               held,
@@ -1586,8 +1596,9 @@ async function audioResponse(
     };
   } else if (plan.mmts !== null) {
     const mmts = plan.mmts;
+    const track = pickTrack(plan.tracks, query.get("audio") ?? undefined);
     attempt = {
-      argv: [config.ffmpeg, ...audioOnlyArgs({ fmp4: true })],
+      argv: [config.ffmpeg, ...audioOnlyArgs({ fmp4: track })],
       input: () => mmtsFmp4(mmts, plan.program, mmtsOffset(mmts, from)),
     };
   } else if (plan.ts !== null) {
@@ -1783,6 +1794,7 @@ function mmtsAttempts(
   mmts: MmtsFile,
   program: number,
   from: number,
+  audio: AudioTrack,
   codec: LiveCodec,
   rung: Rung,
   slot: Slot | null = null,
@@ -1794,7 +1806,7 @@ function mmtsAttempts(
     codec,
     false,
     (hw) => ({
-      argv: [config.ffmpeg, ...mmtsTranscodeArgs(codec, hw, rung)],
+      argv: [config.ffmpeg, ...mmtsTranscodeArgs(codec, hw, rung, audio)],
       input: () => mmtsFmp4(mmts, program, offset),
     }),
     rung,

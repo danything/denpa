@@ -23,6 +23,35 @@ function message(length: number, fill = 0): Uint8Array {
   return m2SectionMessage(section);
 }
 
+/** スクランブルの印の値のバイトを直接置いた MMTP のパケット (`mmtpPacket` を通さない) */
+function rawPacket(value: number): Uint8Array {
+  return Uint8Array.from([
+    0x02, // extension_flag
+    0x00, // payload_type 0 (MPU)
+    0xf1,
+    0x00, // packet_id
+    0,
+    0,
+    0,
+    0, // delivery_timestamp
+    0,
+    0,
+    0,
+    0, // sequence_number
+    0x00,
+    0x00, // ヘッダー拡張の種類 0x0000 (種類がいくつも入るもの)
+    0x00,
+    0x05, // ヘッダー拡張の長さ
+    0x80,
+    0x01, // 中の種類 0x0001 (スクランブルの印。「これで終わり」のビット付き)
+    0x00,
+    0x01, // 中の長さ
+    value,
+    0,
+    0, // 中身 (読まない)
+  ]);
+}
+
 /** パケットを順に組み立てに通して、そろったメッセージを集める */
 function assemble(packets: Uint8Array[], assembler = new SignalingAssembler()) {
   return packets.flatMap((bytes) => assembler.feed("cid:1", parseMmtp(bytes)!));
@@ -50,6 +79,22 @@ describe("parseMmtp", () => {
     expect(mpu.timed).toBe(true);
     expect(mpu.mpuSequenceNumber).toBe(9);
     expect([...mpu.data]).toEqual([1, 2, 3]);
+  });
+
+  test("スクランブルの印は値のバイトのビット 4・3 にある", () => {
+    // 0xF8 は受けた BS4K で確かめた。0xF0 と 0xE0 は MusiQ-DA さんの報告で、0xE0 は denpa に届く前に復号されたストリームの値
+    expect(parseMmtp(rawPacket(0xe0))!.scrambling).toBe("none");
+    expect(parseMmtp(rawPacket(0xf0))!.scrambling).toBe("even");
+    expect(parseMmtp(rawPacket(0xf8))!.scrambling).toBe("odd");
+  });
+
+  test("合成したスクランブルの印も同じ値のバイトになる", () => {
+    // 値のバイトは、ヘッダー 12 バイトと拡張の先頭の 8 バイトの後ろ (添字 20)
+    const value = (scrambling: "none" | "even" | "odd") =>
+      mmtpPacket({ packetId: 0, payloadType: 0, scrambling, payload: [] })[20];
+    expect(value("none")).toBe(0xe0);
+    expect(value("even")).toBe(0xf0);
+    expect(value("odd")).toBe(0xf8);
   });
 
   test("ヘッダー拡張が無ければ、スクランブルの印は null", () => {

@@ -7,6 +7,7 @@
  *   SSE にしないのは、HTTP/1.1 の 6 本の上限・眠ったスマホの半分開きの接続・よそのサイトからの GET を避けるため (公式の受信と同じ)
  * - `epoch` はこのプロセスを作るたびに替わる。端末は替わったら番号を捨てて控えの全部を受け直す
  * - 切れたら 1 秒 → 2 秒 → … 60 秒で頭打ちで繋ぎ直す。繋ぎ直すときは hub の通し番号と `epoch` を渡して続きを受ける
+ * - hub は 15 秒ごとに `ping` を送る。45 秒なにも届かなければ、切れたことが伝わっていない接続とみなして繋ぎ直す
  * - 端末に呼ばれなくなって 30 秒たったら、hub への購読を閉じて控えも捨てる。世帯の設定で実況をオフにしたら全部閉じる (`closeAll`)
  * - hub が局を扱っていない (`unknown_channel`) と答えたら、その局は 10 分のあいだ繋ぎ直さない
  *
@@ -49,6 +50,8 @@ export const IDLE = 30_000;
 const UNKNOWN_WAIT = 10 * 60_000;
 /** 局を開いたときに、hub に繋がるのを待つ上限 (ms) */
 const CONNECT_WAIT = 3_000;
+/** 何も届かないまま、この長さ (ms) を過ぎたら繋ぎ直す。hub の `ping` (15 秒ごと) の 3 回ぶん */
+export const SILENT = 45_000;
 const RETRY_MIN = 1_000;
 const RETRY_MAX = 60_000;
 
@@ -186,6 +189,9 @@ class Channel {
     let retry = RETRY_MIN;
     const signal = this.stop.signal;
     while (!signal.aborted) {
+      const silent = new AbortController();
+      const watch = () => this.deps.setTimeout(() => silent.abort(), SILENT);
+      let watchdog = watch();
       try {
         const query = new URLSearchParams();
         if (this.hubAfter !== null) query.set("after", this.hubAfter);
@@ -193,7 +199,7 @@ class Channel {
         const q = query.toString();
         const res = await this.deps.open(
           `/jikkyo/channels/${this.channel}/live${q === "" ? "" : `?${q}`}`,
-          signal,
+          AbortSignal.any([signal, silent.signal]),
         );
         if (res.status === 400) {
           const body = (await res.json().catch(() => null)) as {
@@ -210,9 +216,15 @@ class Channel {
           throw new Error(`hub live -> ${res.status}`);
         retry = RETRY_MIN;
         this.setHub("up");
-        for await (const block of blocks(res.body)) this.read(block);
+        for await (const block of blocks(res.body)) {
+          this.deps.clearTimeout(watchdog);
+          watchdog = watch();
+          this.read(block);
+        }
       } catch {
         if (signal.aborted) return;
+      } finally {
+        this.deps.clearTimeout(watchdog);
       }
       this.setHub("down");
       // 待ち終えたら abort のリスナーを外す (繋ぎ直すたびに足さない)

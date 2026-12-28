@@ -88,7 +88,7 @@ mock.module("./tuner", () => ({
 const actualCollect = await import("./epg-collect");
 mock.module("./epg-collect", () => ({
   ...actualCollect,
-  collectOnce: async () => ++collected,
+  collectChanged: async () => ++collected,
 }));
 
 const { listAgents } = await import("./agents");

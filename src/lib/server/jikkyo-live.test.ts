@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { IDLE, JikkyoLive, type LiveDeps } from "./jikkyo-live";
+import { IDLE, JikkyoLive, type LiveDeps, SILENT } from "./jikkyo-live";
 
 /*
  * hub の購読を局ごとに 1 本だけ受けて、端末に続きを渡す。hub の SSE は偽物 (ReadableStream)
@@ -14,7 +14,7 @@ function fakeHub(status = 200) {
   const timers: { run: () => void; ms: number }[] = [];
   let now = 1_000_000;
   const deps: LiveDeps = {
-    open: async (path) => {
+    open: async (path, signal) => {
       opened.push(path);
       if (status !== 200)
         return new Response(JSON.stringify({ error: "unknown_channel" }), {
@@ -24,6 +24,8 @@ function fakeHub(status = 200) {
         new ReadableStream<Uint8Array>({
           start: (c) => {
             controller = c;
+            // 本物の fetch と同じく、止めると読み取りが失敗で終わる
+            signal.addEventListener("abort", () => c.error(signal.reason));
           },
         }),
       );
@@ -108,6 +110,28 @@ describe("JikkyoLive", () => {
     hub.timers.find((t) => t.ms === 1_000)?.run();
     await tick();
     expect(hub.opened[1]).toBe("/jikkyo/channels/jk1/live?after=42&epoch=h1");
+    live.closeAll();
+  });
+
+  test("何も届かないまま 45 秒たったら、切って続きから繋ぎ直す", async () => {
+    const hub = fakeHub();
+    const live = new JikkyoLive(hub.deps);
+    await live.feed("jk1", null, null);
+    await tick();
+    const before = hub.timers.find((t) => t.ms === SILENT);
+    hub.send(`event: ping\ndata: 1\n\n`);
+    await tick();
+    // 届いたら測り直す
+    const watchdog = hub.timers.find((t) => t.ms === SILENT);
+    expect(watchdog).toBeDefined();
+    expect(watchdog).not.toBe(before);
+    watchdog?.run();
+    await tick();
+    expect((await live.feed("jk1", null, null)).hub).toBe("down");
+    hub.timers.find((t) => t.ms === 1_000)?.run();
+    await tick();
+    expect(hub.opened).toHaveLength(2);
+    expect((await live.feed("jk1", null, null)).hub).toBe("up");
     live.closeAll();
   });
 

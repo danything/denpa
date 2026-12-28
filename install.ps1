@@ -946,7 +946,9 @@ function Install-Denpa([string]$Ref, [string]$Token, [switch]$AgentOnly, [pscred
         }
         foreach ($part in $parts) {
             if (Test-Path -LiteralPath "$Prefix\$part") { Remove-Item -Recurse -Force -LiteralPath "$Prefix\$part" }
-            Move-Item -LiteralPath "$work\new\$part" -Destination "$Prefix\$part"
+            # 移さずに写す。同じドライブの中で移したファイルには元のフォルダ (一時フォルダ) の権限が残り、
+            # 流した人が昇格せずに動かすプログラムからも、SYSTEM で動かすものを書き換えられるため。写せば Program Files の権限を継ぐ
+            Copy-Item -Recurse -LiteralPath "$work\new\$part" -Destination "$Prefix\$part"
         }
         # 前のバージョンが置いていた siano-userland と px4-userland (いまは Siano と IT930x の機材をエージェントが USB で直に動かすので要らない)
         foreach ($part in 'siano-userland', 'px4-userland') {

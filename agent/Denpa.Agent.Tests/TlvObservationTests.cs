@@ -83,6 +83,20 @@ public class TlvObservationTests
         return long.Parse(line[at..end], System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    /// <summary>印は値のバイトのビット 4・3。上位 3 ビットは予約の 1 なので、スクランブルしていなくても 0 にはならない</summary>
+    [TestMethod]
+    [DataRow((byte)0xE0, "スクランブル なし 1・偶数 0・奇数 0")]
+    [DataRow((byte)0xF0, "スクランブル なし 0・偶数 1・奇数 0")]
+    [DataRow((byte)0xF8, "スクランブル なし 0・偶数 0・奇数 1")]
+    public void スクランブルの印をヘッダー拡張から読む(byte value, string expected)
+    {
+        byte[] mmtp = [0x02, 0x00, 0xF1, 0x00, 0, 0, 0, 0, 0, 0, 0, 1, 0x00, 0x00, 0x00, 0x05, 0x80, 0x01, 0x00, 0x01, value, 0x00, 0x00];
+
+        var lines = Observe([TlvFake.Tlv(0x03, [0x00, 0x10, 0x61, .. mmtp])]).Describe().ToList();
+
+        Assert.Contains(expected, lines.Single(line => line.StartsWith("MMTP 0xF100 ", StringComparison.Ordinal)));
+    }
+
     [TestMethod]
     public void バイト列をどこで切って渡しても同じに読み_先頭の食い違いは読み飛ばす()
     {

@@ -180,6 +180,61 @@ describe("MSE を開いて足す (mseSink)", () => {
     expect(buffer().sizes).toEqual([3, 5, 7]);
   });
 
+  test("大きな塊を待たずに続けて渡しても、前の塊を足し終えてから次を足す", async () => {
+    let settled = 0;
+    const { sink, ready, media, buffer } = open({ settled: () => settled++ });
+    await ready;
+    // 閉じたときに足し終えていた数
+    const endedAt: number[] = [];
+    media.endOfStream = () => {
+      endedAt.push(buffer().sizes.length);
+    };
+    await Promise.all([
+      sink.append(new Uint8Array(APPEND_MOST + 1)),
+      sink.append(new Uint8Array(APPEND_MOST + 2)),
+      sink.end(),
+    ]);
+    expect(buffer().sizes).toEqual([APPEND_MOST, 1, APPEND_MOST, 2]);
+    // 塊の途中では呼ばない。足し終えたときと、閉じたとき
+    expect(settled).toBe(2);
+    expect(endedAt).toEqual([4]);
+    expect(buffer().aborted).toBe(0);
+  });
+
+  test("塊の途中で溜めきれなくなったら、足しかけを落としてから次の塊を足す", async () => {
+    const { sink, ready, buffer } = open({}, false, false);
+    await ready;
+    const abortedAt: number[] = [];
+    const abort = buffer().abort.bind(buffer());
+    buffer().abort = () => {
+      abortedAt.push(buffer().sizes.length);
+      buffer().capacity = Number.POSITIVE_INFINITY;
+      abort();
+    };
+    buffer().capacity = APPEND_MOST + 10;
+    const first = sink
+      .append(new Uint8Array(APPEND_MOST * 2))
+      .catch((e) => e as DOMException);
+    const second = sink.append(new Uint8Array(7));
+    expect((await first)?.name).toBe("QuotaExceededError");
+    await second;
+    expect(abortedAt).toEqual([1]);
+    expect(buffer().sizes).toEqual([APPEND_MOST, 7]);
+  });
+
+  test("塊の途中で still が false になっても、足しかけを落とす", async () => {
+    const { sink, ready, buffer } = open();
+    await ready;
+    const first = sink.append(
+      new Uint8Array(APPEND_MOST * 2),
+      () => buffer().sizes.length === 0,
+    );
+    const second = sink.append(new Uint8Array(7));
+    await Promise.all([first, second]);
+    expect(buffer().aborted).toBe(1);
+    expect(buffer().sizes).toEqual([APPEND_MOST, 7]);
+  });
+
   test("開く前に渡されたものは、開いてから順に足す", async () => {
     const { sink, media, ready } = open();
     const appended = Promise.all([
