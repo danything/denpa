@@ -1,6 +1,6 @@
 import { resolve } from "$app/paths";
 
-import { forgetResume, rememberResume } from "./offline.svelte";
+import { forgetResume, rememberResume, renewResume } from "./offline.svelte";
 import type { PlayAxis } from "./ts/playback";
 
 /**
@@ -11,6 +11,7 @@ import type { PlayAxis } from "./ts/playback";
  * - 出ていく間際 (`leaving`) は `sendBeacon` で送る。画面を閉じたあとの
  *   `fetch` はブラウザに捨てられることがあり、**最後に観たところがいちばん要る**
  * - 繋がっていないときに出ていくなら、送らずに端末に覚える。`sendBeacon` は届かなくても分からない
+ * - 端末に覚えた前の位置が残っていれば、閉じ際の位置に書き直す。残すと、次に開いたときの `flush` が古い位置を送り、続きが戻る
  * - 届かなければ端末に覚えて、オンライン復帰時にまとめて送る
  *   (`offline.svelte.ts` の resume の控え)。次に届いたら、覚えたものは捨てる
  * - 位置は観ているものの物差し (`axis`) で送る。サーバが元の TS の物差しに直して覚える
@@ -31,6 +32,7 @@ export function keepResume(
   const url = resolve(`api/recordings/${id}/resume`);
   if (leaving && navigator.sendBeacon !== undefined) {
     navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
+    void renewResume(id, at, length, axis).catch(() => undefined);
     return;
   }
   void fetch(url, {

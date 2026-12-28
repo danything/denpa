@@ -728,6 +728,7 @@ const options: Bun.ServeOptions = {
         }
         // **空なら定義を消す = 自動検出に戻す** (本物の `Config.SaveTuners`)
         detected = list.length === 0;
+        const before = TUNERS;
         TUNERS = detected
           ? plugged()
           : list.map((tuner, index) => ({
@@ -738,7 +739,21 @@ const options: Bun.ServeOptions = {
               device: tuner.device ?? null,
               lnb: tuner.lnb ?? null,
             }));
-        leases.clear();
+        /*
+         * 名前とデバイスが同じチューナーの選局は続け、ほかは利用者のストリームを閉じる (本物の `TunerPool.Replace`)。
+         * ストリームを流したまま選局だけ消すと、denpa が先回りで開いていたライブに次の視聴が入ったとき、
+         * 利用者のいないチューナーに見え続ける
+         */
+        for (const index of [...leases.keys()]) {
+          const [was, now] = [before[index], TUNERS[index]];
+          if (
+            now === undefined ||
+            now.disabled ||
+            now.name !== was?.name ||
+            now.device !== was.device
+          )
+            vacate(index);
+        }
         emit("tuners");
         return json({ tuners: tunerStatus(), detected });
       });

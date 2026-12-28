@@ -15,7 +15,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 
 import { jikkyoChannel } from "../jikkyo/channels";
 import { EEW_SECRET } from "./auth";
-import { orm } from "./db";
+import { orm, tryWrite } from "./db";
 import { sha256 } from "./device-auth";
 import { SERVICE_ORDER, SERVICE_TYPE_ORDER, watchableServices } from "./epg";
 import { emit } from "./events";
@@ -268,7 +268,8 @@ export function receiveEew(body: unknown, now = Date.now()): EewOutcome {
       : null;
   if (typeof read === "string") return bad(read);
 
-  store(RECEIVED_KEY, String(now));
+  // 書けなくても、警報は画面へ送る
+  tryWrite("[eew] 受けた時刻", () => store(RECEIVED_KEY, String(now)));
   if (read === null) return { status: 204 };
 
   const clock = performance.now();

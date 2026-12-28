@@ -423,6 +423,38 @@ describe("MmtFmp4 (ffmpeg の HEVC と AAC)", () => {
     );
   });
 
+  test("音声の構成が途中で替わったら parametersChanged を立てる。同じ構成なら立てない", () => {
+    const asset: MediaAsset = {
+      kind: "audio",
+      type: "mp4a",
+      packetId: AUDIO,
+      componentTag: null,
+    };
+    const audio = (index: number, config: number[], channels: number) =>
+      ({
+        kind: "audio",
+        asset,
+        mpuSequenceNumber: 1,
+        pts: index * 1920,
+        dts: index * 1920,
+        duration: 1920,
+        frame: Uint8Array.from([index]),
+        config: {
+          audioSpecificConfig: Uint8Array.from(config),
+          objectType: 2,
+          sampleRate: 48000,
+          channels,
+        },
+      }) satisfies AudioUnit;
+    const changing = new MmtFmp4([asset]);
+    changing.push(audio(0, [0x11, 0x90], 2));
+    changing.push(audio(1, [0x11, 0x90], 2));
+    expect(changing.parametersChanged).toBe(false);
+    // ステレオから 5.1ch へ
+    changing.push(audio(2, [0x11, 0xb0], 6));
+    expect(changing.parametersChanged).toBe(true);
+  });
+
   test("途中のコマが捨てられても、後ろのコマの時刻は変わらない", () => {
     const reader = new MmtMediaReader(SERVICE);
     const units: (VideoUnit | AudioUnit)[] = [];

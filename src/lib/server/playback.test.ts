@@ -1026,6 +1026,25 @@ describe("ffmpeg の出力を本文にする (transcodeBody)", () => {
     expect(done).toBe(1);
   });
 
+  test("次の手を始める前の確認が例外を投げたら、枠を返してから断る", async () => {
+    let done = 0;
+    const body = transcodeBody(
+      [
+        { argv: ["sh", "-c", "exit 1"] },
+        {
+          argv: ["sh", "-c", "printf ok"],
+          gate: () => {
+            throw new Error("disk I/O error");
+          },
+        },
+      ],
+      "[テスト]",
+      () => done++,
+    );
+    await expect(body.getReader().read()).rejects.toThrow("disk I/O error");
+    expect(done).toBe(1);
+  });
+
   test("標準入力へ流し込む", async () => {
     const body = transcodeBody(
       [{ argv: ["cat"], input: () => new Blob(["流し込んだもの"]).stream() }],

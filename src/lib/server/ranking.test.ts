@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 /**
  * 番組ランキングに送るもの (`ranking.ts`)。外の hub には繋がず、偽の hub で受けた本文を見る。
@@ -1262,6 +1262,23 @@ describe("録った・観た", () => {
     liveWatching(bsService, true, start);
     liveWatching(bsService, false, start + 3 * MINUTE);
     expect(kindsAt(now())).toEqual({ 803: ["live"] });
+  });
+
+  test("観た時間を書けなくても、セッションを終える側に例外を返さない", async () => {
+    await join();
+    const start = now() - HOUR;
+    program(821, start);
+    orm().run(
+      sql`CREATE TRIGGER refuse_watched BEFORE INSERT ON ranking_watched BEGIN SELECT RAISE(ABORT, '書けません'); END`,
+    );
+    try {
+      liveWatching(bsService, true, start);
+      expect(() =>
+        liveWatching(bsService, false, start + 20 * MINUTE),
+      ).not.toThrow();
+    } finally {
+      orm().run(sql`DROP TRIGGER refuse_watched`);
+    }
   });
 
   test("参加していなければ何も貯めない", () => {

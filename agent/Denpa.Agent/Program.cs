@@ -660,8 +660,8 @@ app.MapPut("/denpa/channels", async (HttpContext http) =>
     }
 
     // 文字列でない値は、読むところ (ここと Config.SaveChannels) で例外になり 500 になるので先に断る
-    if (!scanned.All(node => Respond.IsText(node))
-        || !found.All(entry => entry is null || (entry is JsonObject item && Respond.IsText(item["type"]) && Respond.IsText(item["channel"]))))
+    if (!scanned.All(node => JsonText.IsText(node))
+        || !found.All(entry => entry is null || (entry is JsonObject item && JsonText.IsText(item["type"]) && JsonText.IsText(item["channel"]))))
     {
         await Respond.Error(http, "scanned と、channels の type・channel は文字列で書きます", 400);
         return;
@@ -728,7 +728,7 @@ app.MapGet("/denpa/card", async (HttpContext http) =>
 app.MapPut("/denpa/card/readers", async (HttpContext http) =>
 {
     var body = await Respond.Read(http);
-    if (body?["disabled"] is not JsonArray list || !list.All(node => node is not null && Respond.IsText(node)))
+    if (body?["disabled"] is not JsonArray list || !list.All(node => node is not null && JsonText.IsText(node)))
     {
         await Respond.Error(http, "disabled は文字列の配列で書きます", 400);
         return;
@@ -770,7 +770,7 @@ app.MapPost("/denpa/card/confirm", async (HttpContext http) =>
     byte[]? verification = null;
     try
     {
-        if (body?["verification"] is { } node && Respond.IsText(node)) verification = Convert.FromBase64String(node.GetValue<string>());
+        if (body?["verification"] is { } node && JsonText.IsText(node)) verification = Convert.FromBase64String(node.GetValue<string>());
     }
     catch (FormatException)
     {
@@ -795,7 +795,7 @@ app.MapPost("/denpa/card/confirm", async (HttpContext http) =>
 app.MapPost("/denpa/decode", async (HttpContext http) =>
 {
     var body = await Respond.Read(http);
-    if (!Respond.IsText(body?["input"]) || !Respond.IsText(body?["output"]))
+    if (!JsonText.IsText(body?["input"]) || !JsonText.IsText(body?["output"]))
     {
         await Respond.Error(http, "input と output は文字列で書きます", 400);
         return;
@@ -915,8 +915,10 @@ app.Lifetime.ApplicationStopping.Register(() => Interlocked.Exchange(ref watch, 
  * 選局を離す処理は全部のチューナーが閉じ終えるのを時間の上限なしに待つので、その後ろに置くと、どれかが終わらないまま
  * SIGKILL で止められたときに、入力を開けたまま読み出しが止まってブリッジのバッファが溢れ、電源を抜くまで TS が届かなくなる
  * (docs/tuner-it930x.md「TS のバッファの溢れ」)。閉じたあとは開かないので、止まり際の選局や抜き差しで開き直すこともない
+ * 閉じたために失敗した選局も 409 で返すように、閉じる前に止め始めたことをプールに伝える (TunerPool.BeginStop)
  */
 app.Lifetime.ApplicationStopping.Register(() => StopSteps.Run(
+    ("新しい選局を断る", pool.BeginStop),
     ("IT930x の機材を閉じる", It930xDevice.Shutdown),
     ("選局を離す", pool.CloseAll)));
 /*
@@ -1006,9 +1008,6 @@ internal static class Respond
             return why;
         }
     }
-
-    /// <summary>無いか文字列か (<c>GetValue&lt;string&gt;</c> で読んでも例外にならない)</summary>
-    public static bool IsText(JsonNode? node) => node is null || (node is JsonValue value && value.TryGetValue<string>(out _));
 
     /// <summary>本文の JSON のオブジェクト。読めないか、オブジェクトでなければ null (配列のまま返すと、名前で引いた所で例外になり 500 になる)</summary>
     public static async Task<JsonNode?> Read(HttpContext http)

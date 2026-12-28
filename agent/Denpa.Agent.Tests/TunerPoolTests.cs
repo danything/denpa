@@ -490,6 +490,61 @@ public class TunerPoolTests
         }
     }
 
+    /// <summary>**止めるために機材を閉じて選局が失敗したら、409 になる理由で返す。** 500 で返すと、denpa が受信できないチャンネルに数える</summary>
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 止め始めたあとに選局が失敗したら_停止を理由に断り_ほかのチューナーで選局し直さない()
+    {
+        var cancel = TestContext.CancellationToken;
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a"), Spec("B", "fake:b")], TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(10), deaf: new HashSet<string> { "fake:a", "fake:b" });
+        try
+        {
+            var opening = Background(() => rig.Pool.Open("GR", "T27", 3, "epg T27"));
+            Assert.IsTrue(await Until(() => rig.Opened("fake:a").SingleOrDefault()?.Tuning.IsSet == true, cancel));
+            // 選局の途中で共有に入った利用者
+            var shared = rig.Pool.Open("GR", "T27", 3, "live");
+
+            rig.Pool.BeginStop();
+
+            var error = await Assert.ThrowsAsync<TunerPool.TunerBusyException>(() => opening.WaitAsync(TimeSpan.FromSeconds(10), cancel));
+            Assert.IsTrue(TunerPool.Withdrawn(error.Message), message: error.Message);
+            Assert.IsTrue(TunerPool.Withdrawn((await Drain(shared, cancel))!));
+            // 新しい選局は機材を開かずに断る
+            Assert.Throws<TunerPool.TunerBusyException>(() => rig.Pool.Open("GR", "T28", 3, "epg T28"));
+            Assert.IsEmpty(rig.Opened("fake:b"));
+            Assert.AreEqual(1, rig.Opened("fake:a").Single().Tunes);
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    /// <summary>**止めるために機材を閉じて読み出しが終わったときも、409 になる理由で終える**</summary>
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 止め始めたあとに読み出しが失敗したら_停止を理由に終える()
+    {
+        var cancel = TestContext.CancellationToken;
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10));
+        try
+        {
+            var sink = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(sink, cancel);
+
+            rig.Pool.BeginStop();
+            rig.Opened("fake:a").Single().ReadError = "機材を閉じました";
+
+            Assert.IsTrue(TunerPool.Withdrawn((await Drain(sink, cancel))!));
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task TLV_はデスクランブラに通さずにそのまま配り_共有に入った利用者にも同じ形式を返す()

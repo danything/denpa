@@ -112,6 +112,27 @@ describe("停止のシグナルの受け取り", () => {
     expect(process.listenerCount("SIGTERM")).toBe(1);
   });
 
+  test("2 度目からの合図は、渡したほうが受ける (引き取り直したあとも)", () => {
+    for (const signal of SIGNALS) process.removeAllListeners(signal);
+
+    const first: string[] = [];
+    const again: string[] = [];
+    const take = () =>
+      takeOverSignals(
+        (signal) => first.push(signal),
+        (signal) => again.push(signal),
+      );
+    take();
+    take();
+
+    process.emit("SIGTERM");
+    process.emit("SIGTERM");
+    process.emit("SIGINT");
+
+    expect(first).toEqual(["SIGTERM"]);
+    expect(again).toEqual(["SIGTERM", "SIGINT"]);
+  });
+
   /*
    * **起動の途中に来た合図を捨てない** (`hold-signals.ts`)。コンテナの PID 1 では
    * 誰も受け取らない SIGTERM が捨てられ、入れ替えの始まった Pod が 6 時間終了しなかった

@@ -1,9 +1,9 @@
-import { expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 /**
  * エンコードキューの毒ジョブ対策。
@@ -85,6 +85,53 @@ test("上限未満のジョブは普通に取り出す (attempts が増える)",
   pump();
   // 取り出すと attempts+1。上限の分岐で切り捨てていないことを確かめる
   expect(job(jobId).attempts).toBe(ENCODE_MAX_ATTEMPTS);
+});
+
+test("試し過ぎたジョブの中間ファイルを消せなくても失敗にし、後ろのジョブを始める", () => {
+  reset();
+  // 中間ファイルの名前がフォルダなので、消すと例外になる
+  const root = mkdtempSync(join(tmpdir(), "denpa-encpump-raw-"));
+  const rawDir = config.rawDir;
+  config.rawDir = root;
+  const ts = join(root, "a.m2ts");
+  mkdirSync(`${ts}.decoded.m2ts`);
+  orm().update(recordings).set({ ts_path: ts }).run();
+  try {
+    const stuck = seedJob(ENCODE_MAX_ATTEMPTS);
+    const next = seedJob(0);
+    pump();
+    expect(job(stuck).state).toBe("failed");
+    expect(job(next).attempts).toBe(1);
+  } finally {
+    config.rawDir = rawDir;
+  }
+});
+
+test("終わりを行に書けなかったジョブは、書けるようになったら次の周期で失敗にする", async () => {
+  reset();
+  const jobId = seedJob(0);
+  orm().run(
+    sql`CREATE TRIGGER full BEFORE UPDATE OF state ON encode_jobs WHEN NEW.state = 'failed' BEGIN SELECT RAISE(ABORT, 'full'); END`,
+  );
+  const errors = spyOn(console, "error");
+  try {
+    pump();
+    const deadline = Date.now() + 4_000;
+    while (
+      !errors.mock.calls.some(([line]) =>
+        String(line).includes("終わりを書けませんでした"),
+      )
+    ) {
+      if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+      await Bun.sleep(10);
+    }
+    expect(job(jobId).state).toBe("running");
+  } finally {
+    errors.mockRestore();
+    orm().run(sql`DROP TRIGGER full`);
+  }
+  pump();
+  expect(job(jobId).state).toBe("failed");
 });
 
 /*

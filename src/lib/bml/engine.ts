@@ -671,6 +671,9 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   /** 今の文書の残り (待っているイベント・タイマー・続き) を捨てる。文書を替える前に同期で */
   private abandon(): void {
     this.token++;
+    // 待っている途中のスクリプトも捨てる。移る先が読めずに今の文書に残ったとき、VM が前の続きを
+    // 待ったままだと、次のハンドラを始められない
+    if (this.vm?.busy) this.vm = new Vm(this.vm.realm);
     this.stopInput();
     this.entered = null;
     this.queue = [];
@@ -2222,6 +2225,9 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   // ---- キー ----
 
   key(code: number, down: boolean): void {
+    // 文書を読み込んでいる間も、離したことは覚える。移る先が読めずに今の文書に残ったとき、
+    // 押したままの扱いだと次のキーを受けない (`keyDown`)
+    if (this.preparing && !down && this.held?.code === code) this.releaseKeys();
     if (this.doc === null || this.destroyed || this.preparing) return;
     if (code === KEY.data) {
       // d は DataButtonPressed だけを起こす

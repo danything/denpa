@@ -743,8 +743,10 @@ describe("名指しのチューナーがもう無いか (ライブの名指し�
 
 describe("後から復号させる先", () => {
   /** 置き場に掛かったままの TS を置く */
-  async function scrambled(): Promise<{ input: string; output: string }> {
-    const input = join(config.rawDir, "rec.m2ts");
+  async function scrambled(
+    name = "rec.m2ts",
+  ): Promise<{ input: string; output: string }> {
+    const input = join(config.rawDir, name);
     await Bun.write(input, new Uint8Array(188));
     return { input, output: `${input}.decoded.m2ts` };
   }
@@ -801,6 +803,13 @@ describe("後から復号させる先", () => {
     const { input, output } = await scrambled();
     await descramble(input, output);
     expect([pools[0]!.probes, pools[0]!.decodes]).toEqual([0, 1]);
+  });
+
+  test("「..」で始まる名前の TS も、置き場の下なら送る", async () => {
+    startAgents(pool(localCard(CARD_X)));
+    const { input, output } = await scrambled("...その後-1.m2ts");
+    await descramble(input, output);
+    expect(pools[0]!.decodes).toBe(1);
   });
 
   /**

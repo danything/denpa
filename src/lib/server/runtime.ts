@@ -26,6 +26,7 @@ import {
   startGeneratedCaptions,
   stopGeneratedCaptions,
 } from "./generated-captions";
+import { shortenDottedPaths, tryWrite } from "./db";
 import { probe } from "./hwenc";
 import { announceRestart, attend } from "./live";
 import { reconcile as logoReconcile, ride, sweep } from "./logo";
@@ -39,6 +40,7 @@ import {
   activeRecordingIds,
   placePending,
   recoverOrphanedRecordings,
+  stopRecording,
 } from "./recorder";
 import { restoreWidths } from "./restore-width";
 import { fillSatellites } from "./satellite-lineup";
@@ -46,7 +48,12 @@ import { recheckContracts, tick } from "./scheduler";
 import { forgetRawProbe } from "./scramble";
 import { enableRelearn, reloadHeads } from "./series-heads";
 import { prune as pruneSessions } from "./session";
-import { beginDraining } from "./shutdown";
+import {
+  beginDraining,
+  cutRecordings,
+  killChildren,
+  stopsAtOnce,
+} from "./shutdown";
 import { load as loadLibrary } from "./storage";
 import { bootStorage, moveTick, storageTick } from "./storage-move";
 import { watchStorage } from "./storage-watch";
@@ -147,6 +154,7 @@ export function start(): void {
   mkdirSync(config.rawDir, { recursive: true });
   // 保存先を選んでいれば作らない。外れている間に作ると、Mac では起動ディスクに書いてしまう (`storage.ensureDir`)
   if (loadLibrary() === null) mkdirSync(config.encodedDir, { recursive: true });
+  tryWrite("[boot] 録画の場所", shortenDottedPaths);
 
   // 取り込んだ TS は、読むたびに取り込んだときのファイルかを確かめる (`recording-io` の「取り込んだ TS」)。何かを読み始める前に足す
   guardImportedOnBoot();
@@ -233,7 +241,7 @@ export function start(): void {
     return;
   }
 
-  // 番組表を取得し終えるたびに、シリーズの先頭を学び直す (`epg.settle` → `series-heads.scheduleRelearn`)
+  // いまと、番組表を取得し終えるたびに、シリーズの先頭を学び直す (`epg.settle` → `series-heads.scheduleRelearn`)
   enableRelearn();
 
   /*
@@ -595,14 +603,16 @@ function installShutdownHooks(): void {
    * catch して、使っているものだけ放して終了する
    */
   const onSignal = (signal: NodeJS.Signals) => {
+    // 録画の終わりを待っている間に来たものも受ける (Android の「すぐ終了」。`shutdown.stopsAtOnce`)
+    if (stopsAtOnce(signal)) hurry.abort();
     if (draining) return;
     draining = true;
     drain(signal).catch((error) => {
       console.warn(`[boot] 停止の途中で失敗しました: ${error}`);
-      process.exit(0);
+      exit();
     });
   };
-  const take = () => takeOverSignals(onSignal);
+  const take = () => takeOverSignals(onSignal, onSignal);
   take();
   /*
    * **もう一度、あとから引き取り直す。** adapter-bun が後始末を登録するのは
@@ -642,15 +652,21 @@ function installShutdownHooks(): void {
  *
  * **起動の途中に来た合図を受け直す。** 入口の `hold-signals.ts` が取っておいたものがあれば、
  * 引き取ったところで受けたことにする。録画があれば待ち、無ければすぐ止まる (いつもと同じ)
+ *
+ * `onAgain` を渡すと、2 度目からの合図をそちらに渡す (停止の処理をやり直すかは、受け取った側が決める)
  */
 export function takeOverSignals(
   onSignal: (signal: NodeJS.Signals) => void,
+  onAgain?: (signal: NodeJS.Signals) => void,
 ): number {
   let taken = 0;
   let draining = false;
   const receive = (signal: NodeJS.Signals) => {
-    // もう停止の処理の最中。2 度目からは受け取るだけで何もしない
-    if (draining) return;
+    // もう停止の処理の最中。2 度目からは `onAgain` に渡すだけで、停止の処理をやり直さない
+    if (draining) {
+      onAgain?.(signal);
+      return;
+    }
     draining = true;
     onSignal(signal);
   };
@@ -680,6 +696,15 @@ const DRAIN_REPORT = 60_000;
  */
 const RESTART_NOTICE_FLUSH = 200;
 
+/** 録画の終わりを待たずに止まると決まったら abort する (`shutdown.stopsAtOnce`) */
+const hurry = new AbortController();
+
+/** プロセスを終える。Android では、起動した ffmpeg などの子プロセスも終わらせる (`shutdown.killChildren`) */
+function exit(): never {
+  if (process.platform === "android") killChildren();
+  process.exit(0);
+}
+
 /**
  * 何があっても終了する。**終了できずに残ったままにしない。**
  *
@@ -701,7 +726,7 @@ function forceExitAfter(ms: number, why: string): void {
     } catch (error) {
       console.warn(`[boot] 後始末に失敗しました: ${error}`);
     }
-    setTimeout(() => process.exit(0), RESTART_NOTICE_FLUSH);
+    setTimeout(exit, RESTART_NOTICE_FLUSH);
   }, ms);
   // このタイマーのためにプロセスを残し続けない
   timer.unref?.();
@@ -719,7 +744,7 @@ async function drain(signal: string): Promise<void> {
   if (config.shutdownWait <= 0 || recordings === 0) {
     stop();
     await Bun.sleep(RESTART_NOTICE_FLUSH);
-    process.exit(0);
+    exit();
   }
 
   // ループを回す前に掛ける。**この先で何が起きても終了する**
@@ -730,8 +755,15 @@ async function drain(signal: string): Promise<void> {
 
   const until = Date.now() + config.shutdownWait;
   let reported = Date.now();
-  while (activeRecordingIds().length > 0 && Date.now() < until) {
-    await Bun.sleep(DRAIN_CHECK);
+  const hurried = new Promise<void>((resolve) =>
+    hurry.signal.addEventListener("abort", () => resolve(), { once: true }),
+  );
+  while (
+    !hurry.signal.aborted &&
+    activeRecordingIds().length > 0 &&
+    Date.now() < until
+  ) {
+    await Promise.race([Bun.sleep(DRAIN_CHECK), hurried]);
     // **待っている間もログを出力する。** 何を待っているのかが分からないと、外からは固まって見える
     if (Date.now() - reported >= DRAIN_REPORT) {
       reported = Date.now();
@@ -739,6 +771,11 @@ async function drain(signal: string): Promise<void> {
         `[boot] まだ待っています (録画 ${activeRecordingIds().length} 件)`,
       );
     }
+  }
+
+  if (hurry.signal.aborted) {
+    console.log("[boot] 録画の終わりを待たず、ここまでを残して止めます");
+    await cutRecordings(activeRecordingIds, stopRecording);
   }
 
   const left = activeRecordingIds().length;
@@ -751,5 +788,5 @@ async function drain(signal: string): Promise<void> {
   }
   stop();
   await Bun.sleep(RESTART_NOTICE_FLUSH);
-  process.exit(0);
+  exit();
 }

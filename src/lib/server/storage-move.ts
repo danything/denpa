@@ -604,6 +604,18 @@ function startPass(): Promise<boolean> {
   return task;
 }
 
+/**
+ * 移し始めの 1 周を待たずに始め、終えたら切り替えられるかを見る。`library.json` か移動の一覧を書けずに終わったら (容量不足など)、
+ * 続きは次の `moveTick` が始める
+ */
+function firstPass(): void {
+  startPass()
+    .then(maybeSwitch)
+    .catch((error) =>
+      console.warn(`[storage] 移すのを始められませんでした: ${error}`),
+    );
+}
+
 // ---- 切り替えを待つ間 ----
 
 /** 録画を待つ範囲 (ms)。これより先に始まる録画は、切り替えのあとに録る */
@@ -726,7 +738,7 @@ export function startMove(check: StorageCheck): string | null {
   }
   console.log(`[storage] ${config.encodedDir} から ${to} へ移し始めます`);
   lastPass = 0;
-  void startPass().then(maybeSwitch);
+  firstPass();
   return null;
 }
 
@@ -756,7 +768,7 @@ export function retryMove(): string | null {
   updateMove({ state: "copying", reason: null });
   clearPartials(move);
   lastPass = 0;
-  void startPass().then(maybeSwitch);
+  firstPass();
   return null;
 }
 
@@ -1517,7 +1529,7 @@ export async function bootStorage(): Promise<boolean> {
   const move = currentFile()?.move;
   if (move !== undefined && currentFile()?.cleanup === undefined) {
     clearPartials(move);
-    if (move.state === "copying") void startPass().then(maybeSwitch);
+    if (move.state === "copying") firstPass();
   }
   // UNC の前の保存先は確かめるまで繋がらないとみなすので、ここでは何もしない。照合の回 (`storageTick`。起動の直後と 5 分ごと) が確かめて消す
   cleanupPass();

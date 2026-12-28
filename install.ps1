@@ -225,12 +225,14 @@ function Stop-Loop([string[]]$Paths) {
 # 伝えられない (前のバージョンのエージェントは --stop を受け付けず、404 を返す) か、録画が無くなってから 60 秒で終わらなければ、
 # 置き場から起きたもの (前のバージョンの置き場のものも) を落とす。伝えられなかったときは、その理由を出す。
 # 聞くのに使う denpa-agent は $Exe (上げ直すときは取ってきた新しいほう。古いものは --status・--stop を受け付けない)。
-# -Server を付けなければエージェントだけ (-AgentOnly で本体を入れていないときと、-WinUsb のあと)。エンコードの途中なら、次に起きたときにやり直す
-function Stop-Denpa([string]$Exe, [switch]$Server) {
+# -Server を付けなければエージェントだけ (-AgentOnly で本体を入れていないときと、-WinUsb のあと)。エンコードの途中なら、次に起きたときにやり直す。
+# -KeepTray なら通知領域のアイコンは落とさない (ファイルを入れ替えない -WinUsb のあと。落とすと、次のサインインまで出ない)
+function Stop-Denpa([string]$Exe, [switch]$Server, [switch]$KeepTray) {
     $tasks = @($TaskName)
     # 通知領域のアイコン (denpa-tray.exe) と ASICEN 系の機材の子プロセス (asicen\denpa-asicen.exe) もエージェントと同じ bin\ にあるので、入れ替える前に落とす。
     # siano-ts.exe と px4d.exe は前のバージョンのエージェントが起動していたもの (いまは置かない)
     $names = @('conhost.exe', 'cmd.exe', 'denpa-agent.exe', 'denpa-tray.exe', 'denpa-asicen.exe', 'siano-ts.exe', 'px4d.exe', 'px4ctl.exe')
+    if ($KeepTray) { $names = @($names | Where-Object { $_ -ne 'denpa-tray.exe' }) }
     # bun.exe は前のバージョンの本体 (bun と server.js で動かしていた)
     $servers = @('denpa.exe', 'bun.exe', 'ffmpeg.exe', 'ffprobe.exe')
     if ($Server) {
@@ -638,7 +640,7 @@ function Read-Answer([string]$Prompt) { return Read-Host $Prompt }
 function Restart-Agent {
     if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) { return }
     Say 'エージェントを起動し直します'
-    Stop-Denpa "$Prefix\bin\denpa-agent.exe"
+    Stop-Denpa "$Prefix\bin\denpa-agent.exe" -KeepTray
     Start-ScheduledTask -TaskName $TaskName
 }
 

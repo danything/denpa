@@ -83,8 +83,16 @@ test.describe("ルールの一覧", () => {
     await expect(toggle).not.toBeChecked();
     await expect(page).toHaveURL(/\/rules$/);
     await expect(page.getByTestId("rule-filter-off")).toContainText(/無効\s*1/);
-    // 止めたルールの予約は引っ込む
-    await expect(anime.getByTestId("rule-reservations")).toHaveText("0");
+    /*
+     * 止めたルールの予約は引っ込む。**開き直して見る。** BS11 の番組は 5 秒ごとに替わるので、放送が始まってから録り始めるまでの間に
+     * 止めると、その 1 件は引っ込まずに録り始める (`rules.applyRules`)。録り始めれば数えないが、この画面は通知で読み直さない
+     */
+    await expect(async () => {
+      await goto(page, "/rules");
+      await expect(anime.getByTestId("rule-reservations")).toHaveText("0", {
+        timeout: 1_000,
+      });
+    }).toPass({ timeout: 30_000 });
     await toggle.click();
     await expect(toggle).toBeChecked();
 

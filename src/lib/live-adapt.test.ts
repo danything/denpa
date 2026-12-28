@@ -19,6 +19,7 @@ import {
   RESTARTING_MOST,
   retryAfterMs,
   servedStep,
+  settleStep,
   stepFields,
   Throughput,
   videoFrozen,
@@ -37,6 +38,42 @@ const tuned = (over: Partial<Tuned>): Tuned => ({
   audio: "0",
   audios: [],
   ...over,
+});
+
+/** **答えの段から、次にリクエストする段を決める** (`settleStep`) */
+describe("答えの段に合わせる", () => {
+  test("下げられなかったら、答えの段に合わせる", () => {
+    expect(settleStep(0, 2, 2, null)).toEqual({
+      asked: 0,
+      settled: { from: 2, to: 0 },
+      refused: true,
+    });
+  });
+
+  test("前のリクエストへの答えが遅れて届いても、いまのリクエストへの答えで段を戻す", () => {
+    // 段 2 をリクエストしたあとに、その前の段 0 への答え、段 2 への答えの順に届いた
+    const late = settleStep(0, 2, 2, null);
+    expect(settleStep(2, late.asked, late.asked, late.settled)).toEqual({
+      asked: 2,
+      settled: null,
+      refused: false,
+    });
+  });
+
+  test("答え直しで同じ段がもう一度届いても、合わせた段のまま", () => {
+    const refused = settleStep(0, 2, 2, null);
+    expect(
+      settleStep(0, refused.asked, refused.asked, refused.settled),
+    ).toEqual({ asked: 0, settled: refused.settled, refused: false });
+  });
+
+  test("データセーバーの上限で下がった答えは、リクエストした段を変えない", () => {
+    expect(settleStep(3, 0, 3, null)).toEqual({
+      asked: 0,
+      settled: null,
+      refused: false,
+    });
+  });
 });
 
 /** **段を変えてリクエストし直すときの指示** (`stepFields`。選局と追っかけで同じ) */

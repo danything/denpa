@@ -17,6 +17,7 @@ import {
 } from "#lib/arib.js";
 import { BROADCAST_HEVC, CHANNEL, codecsFor } from "#lib/live.js";
 import { SOURCE_GAP } from "#lib/rungs.js";
+import { PCR_WRAP } from "#lib/ts/clock.js";
 
 import type { LiveHw } from "./hwenc";
 import {
@@ -28,6 +29,7 @@ import {
   CHASE_STREAM_HOLD,
   chaseForm,
   chaseRawServed,
+  clockAt,
   copiesVideo,
   encodeArgs,
   EncodeLag,
@@ -919,6 +921,29 @@ describe("画面からの指示 (parseCommand)", () => {
       on: true,
     });
     expect(parseCommand({ type: "hold" })).toEqual({ type: "hold", on: false });
+  });
+});
+
+describe("放送の時計をエンコードしたものの時刻に直す (clockAt)", () => {
+  test("一周をまたがなければ、そのまま (始まりより少し前の負の値も)", () => {
+    expect(clockAt(12.5, 13)).toBe(12.5);
+    expect(clockAt(-0.4, 0.1)).toBe(-0.4);
+  });
+
+  test("観ている間に PCR が 0 に戻っても、出力の時刻は増え続ける", () => {
+    // 一周の 100 秒前に読み始め、一周してから 20 秒たった
+    const start = PCR_WRAP - 100;
+    expect(clockAt(20 - start, 120.5)).toBeCloseTo(120, 6);
+    // 同じ ffmpeg のまま、もう一周した
+    expect(clockAt(20 - start, PCR_WRAP + 120.5)).toBeCloseTo(
+      PCR_WRAP + 120,
+      6,
+    );
+  });
+
+  test("一周の直前に読み始めた ffmpeg の start: は負の数", () => {
+    // 一周の 30 秒前に読み始め (`start: -30`)、10 秒たった
+    expect(clockAt(PCR_WRAP - 20 + 30, 10.5)).toBeCloseTo(10, 6);
   });
 });
 

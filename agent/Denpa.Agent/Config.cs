@@ -323,7 +323,12 @@ public sealed class Config(string tunersFile, string channelsFile)
     public JsonArray ReadChannels()
     {
         // 書き込みと重ねない (Windows では、読んでいる間のファイルを置き換えられず、保存が失敗する)
-        lock (ChannelsGate) return ParseArray(ChannelsFile, null) ?? [];
+        lock (ChannelsGate)
+        {
+            var entries = ParseArray(ChannelsFile, null) ?? [];
+            // 手で書き換えて壊れた項目は、保存のときに例外になり、本文の無い 500 を返すので外す (スキャンし直せば戻る)
+            return [.. entries.OfType<JsonObject>().Where(entry => JsonText.IsText(entry["type"]) && JsonText.IsText(entry["channel"])).Select(entry => entry.DeepClone())];
+        }
     }
 
     /// <summary>

@@ -70,6 +70,7 @@ Kubernetes の `terminationGracePeriodSeconds`・docker compose の
    最初の引き取りでは外すものがまだ無い。そのままだとプロセスは生きたままポートだけ閉じます。
    入口の `server.js` が `build/index.js` を読み終えたところで、もう一度引き取らせます。
    2 度目の合図でも落ちないようにしてあります (`once` で受けていた頃は、2 回目のデプロイで録画の途中でも終わっていた)。
+   Android のアプリの「すぐ終了」だけは SIGINT を送り、そこまでの録画を残して止まります (`shutdown.ts` の `stopsAtOnce`)。
 
 2. **Kubernetes は `deletionTimestamp` が付いた Pod を Service から外す。**
    Service に `publishNotReadyAddresses: true` を付けると、止まりかけの Pod にも回ります。

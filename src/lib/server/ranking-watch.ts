@@ -14,7 +14,7 @@
 import { and, eq, gt, inArray, isNotNull, lt, lte } from "drizzle-orm";
 
 import { origin } from "../types";
-import { now, orm } from "./db";
+import { now, orm, tryWrite } from "./db";
 import {
   programs,
   rankingLink,
@@ -172,7 +172,8 @@ const watching = new Map<number, { sessions: number; since: number }>();
 
 /**
  * **ライブのセッションの、映像を観ている人の有る無しが変わった** (`live.ts` の `Session`)。
- * 局ごとに数え、0 になったら、観ていた時間を番組ごとに足す
+ * 局ごとに数え、0 になったら、観ていた時間を番組ごとに足す。DB に書けなくても (容量不足など) 例外にしない
+ * (セッションを終える途中で呼ばれるので、例外にするとチューナーも ffmpeg も止まらない)
  */
 export function liveWatching(serviceId: number, on: boolean, at = now()): void {
   const held = watching.get(serviceId);
@@ -185,7 +186,7 @@ export function liveWatching(serviceId: number, on: boolean, at = now()): void {
   held.sessions--;
   if (held.sessions > 0) return;
   watching.delete(serviceId);
-  addLive(serviceId, held.since, at);
+  tryWrite("[ranking] 観た時間", () => addLive(serviceId, held.since, at));
 }
 
 /**

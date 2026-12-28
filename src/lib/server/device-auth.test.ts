@@ -3,6 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { sql } from "drizzle-orm";
+
 const { config } = await import("./config");
 config.dbPath = join(mkdtempSync(join(tmpdir(), "denpa-device-")), "denpa.db");
 
@@ -339,6 +341,30 @@ describe("アプリの Cookie", () => {
     expect(verifyAppCookie(cookie.value, gone)).toBeNull();
     pruneDeviceAuth(gone);
     expect(expires()).toBeUndefined();
+  });
+
+  test("使った時刻と期限を書けなくても、有効なアクセストークンと Cookie は通す", () => {
+    const at = 12_500_000_000;
+    const { deviceCode, userCode } = pair("納戸", at);
+    approve(userCode, "trusted-network", at);
+    const got = poll(deviceCode, at);
+    if (!("token" in got)) throw new Error("アクセストークンが出ない");
+    const owner = verifyToken(got.token, at)!;
+    const cookie = issueAppCookie(owner.id, at);
+    for (const table of ["api_tokens", "app_cookies"])
+      orm().run(
+        sql.raw(
+          `CREATE TRIGGER refuse_${table} BEFORE UPDATE ON ${table} BEGIN SELECT RAISE(ABORT, '書けません'); END`,
+        ),
+      );
+    try {
+      const later = at + 10 * 60_000;
+      expect(verifyToken(got.token, later)).toEqual(owner);
+      expect(verifyAppCookie(cookie.value, later)).toEqual(owner);
+    } finally {
+      for (const table of ["api_tokens", "app_cookies"])
+        orm().run(sql.raw(`DROP TRIGGER refuse_${table}`));
+    }
   });
 
   test("アクセストークン 1 本が持てるのは上限まで。古いものから捨てる", () => {

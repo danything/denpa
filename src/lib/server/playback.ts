@@ -1175,6 +1175,10 @@ export function transcodeBody(
       pace?.ask(waitingSince);
       try {
         await fill(controller);
+      } catch (error) {
+        // エラーになったストリームに `cancel` は来ない。ここで枠を返し、ffmpeg を止める
+        finish();
+        throw error;
       } finally {
         waitingSince = null;
         lastRead = Date.now();
@@ -1221,13 +1225,7 @@ export function transcodeBody(
         if (finished) return;
         index++;
         attempts[index]!.started?.();
-        try {
-          proc = spawnAttempt(attempts[index]!);
-        } catch (error) {
-          finish();
-          controller.error(error);
-          return;
-        }
+        proc = spawnAttempt(attempts[index]!);
         continue;
       }
       console.warn(`${what}が止まりました (${code}): ${why}`);
