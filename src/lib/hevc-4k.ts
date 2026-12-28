@@ -26,7 +26,7 @@ export const BROADCAST_HEVC_VIDEO = {
   colorGamut: "rec2020",
 } as const;
 
-/** Level 6。これより上は 8K の値で調べる */
+/** Level 6。これ以上は 8K の値で調べる */
 const LEVEL_8K = 180;
 
 /** `decodingInfo` に渡す値。`type` は MSE に渡す型 (`broadcastHevc`) */
@@ -41,7 +41,7 @@ function broadcastVideo(type: string): BroadcastVideo {
     contentType: type.replace(",mp4a.40.2", ""),
     ...((hevcLevel(type) ?? 0) < LEVEL_8K
       ? {}
-      : // 8K の放送の量は確かめていない (約 85 Mbit/s という報告がある)。多めにする
+      : // 8K の放送の量は確かめていない。MusiQ-DA さんのフォークが使う 85 Mbit/s より多めにする
         { width: 7680, height: 4320, bitrate: 100_000_000 }),
   };
 }

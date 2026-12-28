@@ -5971,12 +5971,16 @@ export function attend(connection: Connection): void {
          * 音声だけからは段 0 へ戻す。その段の映像を枠なしでエンコードし始めないため。
          * 今のセッションのリクエストされた形式 (`asked`) に合わせる。送っている形式 (`codec`) は PMT を読んで替わることがあり
          * (`hevcTsCodec`)、そちらに合わせると目印が今のセッションと食い違い、枠なしで段を下げた新しいエンコードを始めてしまう。
-         * 段 0 からコーデックも替えるリクエストなら合わせない。再生できない形式をやめた画面 (`giveUpCodec`) に、同じ形式を返し続けるため
+         * H.265 をやめたリクエストなら、段 0 の H.265 には合わせない。再生できずにやめた画面 (`giveUpCodec`) に、同じ形式を返し続けるため
          */
         if (
           kept !== null &&
           kept.asked.codec !== "audio" &&
-          (kept.rung !== 0 || kept.asked.codec === plain) &&
+          !(
+            kept.rung === 0 &&
+            kept.asked.codec === "hevc" &&
+            plain !== "hevc"
+          ) &&
           sameAs()
         ) {
           codec = kept.asked.codec;

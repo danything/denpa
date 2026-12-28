@@ -202,7 +202,8 @@ export type Notice =
        */
       video?: false;
       /**
-       * サーバが PMT を読んで、TS に HEVC を入れて送る 4K の局と分かったときだけ `hevc`。画面はその局を開いている間、
+       * サーバが PMT を読んで、TS に HEVC を入れて送る 4K の局と分かったときと、4K の局 (MMT/TLV) の型を答え直すとき
+       * (`server/live.ts` の `Session.learnVideo`) に `hevc`。画面はその局を開いている間、
        * 「放送のまま」を HEVC の詰め替えとして扱う (`Tuned.broadcast`)。放送のままをリクエストしても、答えは `hevc` になる
        * (`server/live.ts` の `servedFormat`)
        */

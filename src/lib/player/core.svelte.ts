@@ -2153,7 +2153,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
         broadcastHevc.refused(type) &&
         !broadcastHevc.hasQuit(type)
       )
-        giveUpCodec("hevc");
+        giveUpCodec("hevc", type);
     });
   }
 
@@ -3097,26 +3097,40 @@ export function playbackCore(options: PlaybackCoreOptions) {
     }
   }
 
-  /** 放送の HEVC の詰め替えの答えなら、型をいまの局に覚える */
+  /**
+   * 放送の HEVC の詰め替えの答えなら、型をいまの局に覚える。
+   * 接続は局を替えても使い回すので、前の局への答えがあとから届くことがある。それは覚えない
+   */
   function learnBroadcastType(
     notice: Extract<Notice, { type: "tuned" }>,
   ): void {
     if (notice.codec !== "hevc" || notice.raw || servedStep(notice) !== 0)
       return;
+    const mine =
+      chase === null
+        ? notice.serviceId === tuned?.serviceId
+        : notice.channelType === "chase" &&
+          notice.channel === String(chase.recordingId);
+    if (!mine) return;
     broadcastHevc.learn(broadcastKey(), notice.codecs);
   }
 
   /**
    * その形式をやめて次の形式へ切り替え、そう言う。この画面を開いている間は、自動でもその形式を選ばない (`decideFormat`)。
-   * 次の形式が無ければ、リクエストし直した先 (`pickFormat`) が理由を出して止まる
+   * 次の形式が無ければ、リクエストし直した先 (`pickFormat`) が理由を出して止まる。
+   * `type` は放送の HEVC の詰め替えのとき、流していた型。やめるのはその型だけ
    */
-  function giveUpCodec(encoded: Exclude<LiveCodec, "h264">): void {
+  function giveUpCodec(
+    encoded: Exclude<LiveCodec, "h264">,
+    type: string | null,
+  ): void {
     if (encoded === "av1") av1GaveUp = true;
     // 8K の型をやめても、4K の局の放送のままは残す
-    else if (remuxedHevc()) broadcastHevc.quit(broadcastType());
+    else if (remuxedHevc()) broadcastHevc.quit(type ?? broadcastType());
     else hevcGaveUp = true;
     const next = decideFormat();
-    if (next !== null)
+    // 前の局への答えで 8K の型をやめたときは、いまの 4K の局はそのまま H.265 で選局し直す
+    if (next !== null && next !== encoded)
       note(
         `${formatLabel(encoded)} を再生できないため、${formatLabel(next)} に切り替えました`,
       );
@@ -3133,10 +3147,11 @@ export function playbackCore(options: PlaybackCoreOptions) {
     const failed = mseCodec;
     if (failed === null || sink === null) return;
     mseCodec = null;
+    const { type } = sink;
     sink.destroy();
     sink = null;
     feedRun++;
-    if (failed !== "h264") giveUpCodec(failed);
+    if (failed !== "h264") giveUpCodec(failed, type);
     else fail("映像を再生できませんでした。選び直すと繋ぎ直します");
   }
 
@@ -3157,7 +3172,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     const picked = refused ? null : mseFor(codecs);
     if (picked === null) {
       if (encoded !== "h264") {
-        giveUpCodec(encoded);
+        giveUpCodec(encoded, codecs);
         return;
       }
       fail("再生できない形式です");
@@ -3537,8 +3552,16 @@ export function playbackCore(options: PlaybackCoreOptions) {
           spareFailed();
           return;
         }
+        if (broadcastKind() === "hevc") learnBroadcastType(notice);
         const picked = mseFor(notice.codecs);
-        if (picked === null) {
+        if (
+          picked === null ||
+          // 再生できないと分かっている放送の HEVC (`start` と同じ)
+          (notice.codec === "hevc" &&
+            broadcastKind() === "hevc" &&
+            step === 0 &&
+            broadcastHevc.refused(notice.codecs))
+        ) {
           spareFailed();
           return;
         }
