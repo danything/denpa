@@ -243,7 +243,10 @@ export function mseSink(
           )
         )
           throw error;
-        if (!(await trim(still))) await options.waitRoom();
+        if (await trim(still)) continue;
+        // もう要らない塊が待ち続けると、後ろに並んだ新しいストリームの塊も足せない
+        if (!still()) return;
+        await options.waitRoom();
       }
     }
   }

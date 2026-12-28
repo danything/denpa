@@ -182,8 +182,13 @@ describe("MSE を開いて足す (mseSink)", () => {
 
   test("大きな塊を待たずに続けて渡しても、前の塊を足し終えてから次を足す", async () => {
     let settled = 0;
-    const { sink, ready, buffer } = open({ settled: () => settled++ });
+    const { sink, ready, media, buffer } = open({ settled: () => settled++ });
     await ready;
+    // 閉じたときに足し終えていた数
+    const endedAt: number[] = [];
+    media.endOfStream = () => {
+      endedAt.push(buffer().sizes.length);
+    };
     await Promise.all([
       sink.append(new Uint8Array(APPEND_MOST + 1)),
       sink.append(new Uint8Array(APPEND_MOST + 2)),
@@ -191,7 +196,8 @@ describe("MSE を開いて足す (mseSink)", () => {
     ]);
     expect(buffer().sizes).toEqual([APPEND_MOST, 1, APPEND_MOST, 2]);
     // 塊の途中では呼ばない。足し終えたときと、閉じたとき
-    expect(settled).toBeLessThanOrEqual(2);
+    expect(settled).toBe(2);
+    expect(endedAt).toEqual([4]);
     expect(buffer().aborted).toBe(0);
   });
 
