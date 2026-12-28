@@ -81,6 +81,7 @@ const CUT_OPEN = new Set([..."【「『<＜"]);
 const MARKS = new Set([..."▽▼◇◆■□★☆～~〜"]);
 const CLOSE = new Set(Object.values(PAIRS));
 const LATIN = /[A-Za-z0-9]/;
+const PAREN_NUMBER = /^[（(][0-9０-９]{1,3}[）)]/;
 
 /**
  * 名前を切れ端に分ける。区切りは切れ端の先頭に付く。
@@ -88,6 +89,7 @@ const LATIN = /[A-Za-z0-9]/;
  * - 全角の空白と `【「『＜<` `▽▼◇◆■□★☆～` の前で区切る。括弧の中では区切らない
  * - 全角の空白の両側が英数字なら区切らない (`ＦＮＮ　Ｌｉｖｅ　Ｎｅｗｓ`)
  * - `【「『＜<` が閉じた後ろと、先頭の枠の印 (`[見]` `将棋）`) の後ろで区切る
+ * - 丸括弧で囲んだ 1〜3 桁の数字 (`（１０５）ホリデーショップ`) の前でも区切る
  */
 export function segmentsOf(series: string): string[] {
   const chars = [...series];
@@ -108,6 +110,8 @@ export function segmentsOf(series: string): string[] {
       const cut =
         CUT_OPEN.has(c) ||
         MARKS.has(c) ||
+        ((c === "（" || c === "(") &&
+          PAREN_NUMBER.test(chars.slice(i, i + 5).join(""))) ||
         (c === "　" &&
           !(
             LATIN.test(toHalfWidth(prev)) &&
