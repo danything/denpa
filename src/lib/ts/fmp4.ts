@@ -214,6 +214,12 @@ function afterTimes(body: Uint8Array): number {
 /** trex に何も無いときの既定 */
 const NO_DEFAULTS = { duration: 0, size: 0, flags: 0 };
 
+/** init の映像のトラックの codec。init が無いか、映像が無ければ null */
+export function videoCodecOf(init: Uint8Array | undefined): string | null {
+  if (init === undefined) return null;
+  return readInit(init).find((t) => t.kind === "video")?.codec ?? null;
+}
+
 /**
  * init (`ftyp` + `moov`) を読む。**分からないトラック (字幕など) は飛ばす。**
  * moov が無ければ空

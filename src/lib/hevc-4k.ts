@@ -3,11 +3,12 @@
  *
  * MSE が受け取れるか (`isTypeSupported`) に加えて、`mediaCapabilities.decodingInfo` に放送の値 (3840x2160・59.94 コマ・
  * 10 ビット・HLG・BT.2020) を渡して決める。HEVC を受け取れると答えても、4K の 10 ビットをデコードできない端末があるため (推定)。
- * `mediaCapabilities` が無い端末は、受け取れるかだけで決める。画面は 1 回だけ調べて覚える (`player/core.svelte.ts`)。
+ * `mediaCapabilities` が無い端末は、受け取れるかだけで決める。画面は型ごとに 1 回だけ調べて覚える (`BroadcastHevcMemory`)。
+ * 8K の局 (Level 6 以上の型。`#lib/live.ts` の `broadcastHevc`) は、8K の値 (7680x4320・100 Mbit/s) を渡す。
  * テレビのアプリの `?playable=` の `hevc` も、4K の局では同じ値で確かめたものを送る (docs/api.md「形式をサーバに選ばせる」)
  */
 
-import { BROADCAST_HEVC } from "./live";
+import { BROADCAST_HEVC, hevcLevel } from "./live";
 
 /**
  * 放送の 4K の映像 (実機のケーブルの BS4K の MPT。docs/stream.md「4K の局のライブ」)。
@@ -25,12 +26,32 @@ export const BROADCAST_HEVC_VIDEO = {
   colorGamut: "rec2020",
 } as const;
 
+/** Level 6。これより上は 8K の値で調べる */
+const LEVEL_8K = 180;
+
+/** `decodingInfo` に渡す値。`type` は MSE に渡す型 (`broadcastHevc`) */
+type BroadcastVideo = Omit<
+  typeof BROADCAST_HEVC_VIDEO,
+  "contentType" | "width" | "height" | "bitrate"
+> & { contentType: string; width: number; height: number; bitrate: number };
+
+function broadcastVideo(type: string): BroadcastVideo {
+  return {
+    ...BROADCAST_HEVC_VIDEO,
+    contentType: type.replace(",mp4a.40.2", ""),
+    ...((hevcLevel(type) ?? 0) < LEVEL_8K
+      ? {}
+      : // 8K の放送の量は確かめていない (約 85 Mbit/s という報告がある)。多めにする
+        { width: 7680, height: 4320, bitrate: 100_000_000 }),
+  };
+}
+
 /** 調べるのに使うもの。ブラウザでは `MediaSource.isTypeSupported` と `navigator.mediaCapabilities.decodingInfo` */
 interface HevcProbe {
   isTypeSupported: (type: string) => boolean;
   decodingInfo?: (config: {
     type: "media-source";
-    video: typeof BROADCAST_HEVC_VIDEO;
+    video: BroadcastVideo;
   }) => Promise<{ supported: boolean }>;
 }
 
@@ -52,19 +73,78 @@ export function browserHevcProbe(
   };
 }
 
-/** 4K の局の放送の HEVC を再生できるか。`decodingInfo` が失敗したときは、再生できないとみなす */
+/** 放送の HEVC を再生できるか。`type` はサーバが答えた型。`decodingInfo` が失敗したときは、再生できないとみなす */
 export async function broadcastHevcPlayable(
   probe: HevcProbe,
+  type: string = BROADCAST_HEVC,
 ): Promise<boolean> {
-  if (!probe.isTypeSupported(BROADCAST_HEVC)) return false;
+  if (!probe.isTypeSupported(type)) return false;
   if (probe.decodingInfo === undefined) return true;
   try {
     const info = await probe.decodingInfo({
       type: "media-source",
-      video: BROADCAST_HEVC_VIDEO,
+      video: broadcastVideo(type),
     });
     return info.supported;
   } catch {
     return false;
+  }
+}
+
+/**
+ * **放送の HEVC を再生できるかを、型ごとに覚える** (`player/core.svelte.ts`)。4K と 8K で答えが違う端末があるので、
+ * 8K の局で再生できなくても、4K の局では放送のまま流す。画面を開いている間だけ覚える
+ */
+export class BroadcastHevcMemory {
+  /** 調べた結果 */
+  private readonly plays = new Map<string, boolean>();
+  /** 流してみて断られたもの。選び直せば試し直す (`retry`) */
+  private readonly quits = new Set<string>();
+  /** 局か録画ごとの、サーバが答えた型 */
+  private readonly types = new Map<string, string>();
+
+  /** その局 (か録画) の型。まだ答えを受けていなければ 4K の型 */
+  typeOf(key: string | null): string {
+    return (key === null ? undefined : this.types.get(key)) ?? BROADCAST_HEVC;
+  }
+
+  /** サーバが答えた型を覚える */
+  learn(key: string | null, type: string): void {
+    if (key !== null) this.types.set(key, type);
+  }
+
+  /** 調べた結果を覚える */
+  found(type: string, playable: boolean): void {
+    this.plays.set(type, playable);
+  }
+
+  /** もう調べたか */
+  known(type: string): boolean {
+    return this.plays.has(type);
+  }
+
+  /** 放送のままを選んでよいか。まだ調べていなければ false */
+  can(type: string): boolean {
+    return this.plays.get(type) === true && !this.quits.has(type);
+  }
+
+  /** 再生できないと分かっているか。まだ調べていなければ false */
+  refused(type: string): boolean {
+    return this.plays.get(type) === false || this.quits.has(type);
+  }
+
+  /** 流してみて断られたので、選び直すまで使わない */
+  quit(type: string): void {
+    this.quits.add(type);
+  }
+
+  /** もうやめたか */
+  hasQuit(type: string): boolean {
+    return this.quits.has(type);
+  }
+
+  /** 形式を選び直した。断られたものも試し直す (調べた結果は変わらないので残す) */
+  retry(): void {
+    this.quits.clear();
   }
 }

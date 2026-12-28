@@ -53,7 +53,11 @@ import {
   unslipper,
 } from "#lib/components/player/unslip.js";
 import { writeCookie } from "#lib/cookie.js";
-import { broadcastHevcPlayable, browserHevcProbe } from "#lib/hevc-4k.js";
+import {
+  BroadcastHevcMemory,
+  broadcastHevcPlayable,
+  browserHevcProbe,
+} from "#lib/hevc-4k.js";
 import { msePlayable, probeAv1 } from "#lib/mse-playable.js";
 import { read, write } from "#lib/keep.js";
 import {
@@ -355,7 +359,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
   let av1GaveUp = false;
   /**
    * H.265 を受け取れなかった (`start`)、またはサーバが GPU でエンコードできずに失敗した (`error`)。AV1 と同じく、
-   * **この画面を開いている間は**自動で H.265 を選ばない。選び直せば試し直す
+   * **この画面を開いている間は**自動で H.265 を選ばない。選び直せば試し直す。放送の HEVC の詰め替えは型ごとに覚える (`broadcastHevc`)
    */
   let hevcGaveUp = false;
   /**
@@ -1991,6 +1995,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     compatGaveUp = false;
     av1GaveUp = false;
     hevcGaveUp = false;
+    broadcastHevc.retry();
     rawGaveUp = false;
     rungOff.clear();
     // 手で選んだものは段を下げない (`adapt`)。下げていたら元の画質でリクエストし直す
@@ -2104,32 +2109,66 @@ export function playbackCore(options: PlaybackCoreOptions) {
   }
 
   /**
-   * 4K の局の放送の HEVC を再生できるか (`probeBroadcastHevc`)。4K の局を初めて開くとき (`begin`) か、TS で送る 4K の局と
-   * 答えで分かったとき (`checkBroadcastHevc`) に 1 回だけ調べる。調べるまでは undefined
+   * 放送の HEVC を再生できるかの控え。型 (4K・8K) ごとに、その局を開くとき (`begin`) か、答えで型が分かったとき
+   * (`checkBroadcastHevc`) に 1 回だけ調べる
    */
-  let broadcastHevc: boolean | undefined;
+  const broadcastHevc = new BroadcastHevcMemory();
 
-  /** 放送の HEVC を再生できるかを調べる (`#lib/hevc-4k.ts`) */
-  function probeBroadcastHevc(): Promise<boolean> {
-    return broadcastHevcPlayable(browserHevcProbe(pickMediaSource()?.Source));
+  /** いま開いている局か追っかけの録画。`broadcastHevc` が型を覚える鍵 */
+  function broadcastKey(): string | null {
+    if (chase !== null) return `chase:${chase.recordingId}`;
+    return tuned === null ? null : String(tuned.serviceId);
+  }
+
+  /** いまの局の放送の HEVC の型。サーバの答えを受けるまでは 4K の型 */
+  function broadcastType(): string {
+    return broadcastHevc.typeOf(broadcastKey());
+  }
+
+  /** 放送の HEVC をその型で再生できるかを調べて覚える (`#lib/hevc-4k.ts`)。もう調べていれば何もしない */
+  async function probeBroadcastHevc(type: string): Promise<void> {
+    if (broadcastHevc.known(type)) return;
+    broadcastHevc.found(
+      type,
+      await broadcastHevcPlayable(
+        browserHevcProbe(pickMediaSource()?.Source),
+        type,
+      ),
+    );
   }
 
   /**
-   * TS に HEVC を入れて送る 4K の局と、答え (`tuned` の `broadcast`) で分かったときに確かめる。
-   * 再生できなければ H.265 をやめて次の形式に移る (`giveUpCodec`)
+   * 放送が HEVC と答え (`tuned`) で分かったときと、答えの型がまだ調べていないもの (8K の局) だったときに確かめる。
+   * 再生できなければ、その型をやめて次の形式に移る (`giveUpCodec`)
    */
   function checkBroadcastHevc(): void {
-    void probeBroadcastHevc().then((playable) => {
-      broadcastHevc = playable;
-      if (!playable && codec === "hevc" && !hevcGaveUp) giveUpCodec("hevc");
+    const type = broadcastType();
+    if (broadcastHevc.known(type)) return;
+    void probeBroadcastHevc(type).then(() => {
+      // 調べている間に、局を替えたか、`start` が先にやめていれば何もしない
+      if (
+        codec === "hevc" &&
+        remuxedHevc() &&
+        broadcastType() === type &&
+        broadcastHevc.refused(type) &&
+        !broadcastHevc.hasQuit(type)
+      )
+        giveUpCodec("hevc");
     });
+  }
+
+  /** いまの `hevc` が、放送の HEVC の詰め替えか (段を下げたものはサーバがエンコードしたもの) */
+  function remuxedHevc(): boolean {
+    return broadcastKind() === "hevc" && served === 0;
   }
 
   /** H.265 を使えるか。4K の局は放送の HEVC の詰め替えを再生できるか、追っかけでない TS の局はサーバがその場でエンコードできて (`options.hevc`) 受け取れるか */
   function hevcCan(): boolean {
-    if (compat || hevcGaveUp) return false;
-    if (broadcastKind() === "hevc") return broadcastHevc === true;
-    return chase === null && options.hevc === true && mseCan("hevc");
+    if (compat) return false;
+    if (broadcastKind() === "hevc") return broadcastHevc.can(broadcastType());
+    return (
+      !hevcGaveUp && chase === null && options.hevc === true && mseCan("hevc")
+    );
   }
 
   /**
@@ -2536,10 +2575,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
     }
     // AV1 をデコードできるかを先に確かめる (1 回だけ。`#lib/mse-playable.ts`)
     await probeAv1();
-    // 4K の局なら、放送の HEVC を再生できるかを先に確かめる (1 回だけ。`#lib/hevc-4k.ts`)
-    if (broadcastKind() === "hevc" && broadcastHevc === undefined) {
-      broadcastHevc = await probeBroadcastHevc();
-    }
+    // 4K の局なら、放送の HEVC を再生できるかを先に確かめる (型ごとに 1 回だけ。`#lib/hevc-4k.ts`)
+    if (broadcastKind() === "hevc") await probeBroadcastHevc(broadcastType());
     await prepareCompat();
     // 繋ぎ直す印 (`freshSocket`) は、後から来た選局が使うので残す。流せる形式が無くて止めるなら下ろす
     if (superseded(mine)) return;
@@ -3007,7 +3044,6 @@ export function playbackCore(options: PlaybackCoreOptions) {
         if (notice.codec !== "audio") codec = notice.codec;
         tuned = { ...tuned, codec, raw: false };
       }
-      if (broadcastHevc === undefined) checkBroadcastHevc();
     } else if (
       notice.broadcast === "hevc" &&
       chase !== null &&
@@ -3023,7 +3059,6 @@ export function playbackCore(options: PlaybackCoreOptions) {
         rawChosen = false;
         if (notice.codec !== "audio") codec = notice.codec;
       }
-      if (broadcastHevc === undefined) checkBroadcastHevc();
     }
     const step = servedStep(notice);
     // 映像の無い局の音声だけは、混んでいて下げられなかったのではない
@@ -3035,6 +3070,11 @@ export function playbackCore(options: PlaybackCoreOptions) {
     served = step;
     // 音声だけのときは、映像のコーデックを前のまま持つ (メニューは「自動 (音声だけ)」)
     if (notice.codec !== "audio") codec = notice.codec;
+    if (broadcastKind() === "hevc") {
+      // 8K の局は、詰め替えた映像を読んだサーバが型を答え直す。次に開くときは、その型を再生できるかで形式を決める
+      learnBroadcastType(notice);
+      checkBroadcastHevc();
+    }
     if (!media) return;
     if (notice.raw) startRaw(video);
     // 互換モードの音声だけは、描けるコーデックを確かめずに開く (映像をデコードしない)
@@ -3057,12 +3097,23 @@ export function playbackCore(options: PlaybackCoreOptions) {
     }
   }
 
+  /** 放送の HEVC の詰め替えの答えなら、型をいまの局に覚える */
+  function learnBroadcastType(
+    notice: Extract<Notice, { type: "tuned" }>,
+  ): void {
+    if (notice.codec !== "hevc" || notice.raw || servedStep(notice) !== 0)
+      return;
+    broadcastHevc.learn(broadcastKey(), notice.codecs);
+  }
+
   /**
    * その形式をやめて次の形式へ切り替え、そう言う。この画面を開いている間は、自動でもその形式を選ばない (`decideFormat`)。
    * 次の形式が無ければ、リクエストし直した先 (`pickFormat`) が理由を出して止まる
    */
   function giveUpCodec(encoded: Exclude<LiveCodec, "h264">): void {
     if (encoded === "av1") av1GaveUp = true;
+    // 8K の型をやめても、4K の局の放送のままは残す
+    else if (remuxedHevc()) broadcastHevc.quit(broadcastType());
     else hevcGaveUp = true;
     const next = decideFormat();
     if (next !== null)
@@ -3100,7 +3151,10 @@ export function playbackCore(options: PlaybackCoreOptions) {
   ): void {
     // canvas で描いていたものからエンコードしたものへ戻るとき (打ち切った・選び直した)。canvas を破棄して <video> を出す
     stopRaw();
-    const picked = mseFor(codecs);
+    // 再生できないと分かっている放送の HEVC (TS で送る 4K の局は、開いて答えを受けるまで分からない) も、受け取れない形式と同じ扱い
+    const refused =
+      encoded === "hevc" && remuxedHevc() && broadcastHevc.refused(codecs);
+    const picked = refused ? null : mseFor(codecs);
     if (picked === null) {
       if (encoded !== "h264") {
         giveUpCodec(encoded);
@@ -3459,8 +3513,16 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (frame.kind === "notice") {
       const notice = frame.notice;
       if (notice.type === "tuned") {
-        // 1 つの接続に答えは 1 回 (裏では音声も字幕も選び直さない)。来ても MSE を作り直さない
-        if (made.tuned !== null) return;
+        /*
+         * 裏では音声も字幕も選び直さないので、答えはふつう 1 回。来ても MSE を作り直さない。
+         * 型が替わったとき (サーバが初めて開いた 8K の局) は、覚えていまの接続でリクエストし直す
+         */
+        if (made.tuned !== null) {
+          if (made.tuned.codecs === notice.codecs) return;
+          if (broadcastKind() === "hevc") learnBroadcastType(notice);
+          spareFailed();
+          return;
+        }
         const step = servedStep(notice);
         /*
          * 変換の枠が空いておらず、サーバが段を下げなかった (`server/live.ts` の `rungPlan`)。これまでどおりいまの接続で

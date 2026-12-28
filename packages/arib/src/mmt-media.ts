@@ -47,6 +47,7 @@ import { TLV_COMPRESSED_IP, TlvStream } from "./tlv.js";
 export { CLOCK };
 
 const DESC_MPU_TIMESTAMP = 0x0001;
+const DESC_AUDIO_COMPONENT = 0x8014;
 const DESC_MPU_EXTENDED_TIMESTAMP = 0x8026;
 
 /** MPU のペイロードヘッダーの fragment_type。2 は MFU (中身)。0・1 はメタデータで、放送では使わない */
@@ -186,7 +187,7 @@ export interface AacConfig {
 /** GASpecificConfig を持つ audioObjectType */
 const GA_OBJECT_TYPES = new Set([1, 2, 3, 4, 6, 7, 17, 19, 20, 21, 22, 23]);
 /** channelConfiguration → チャンネルの数 */
-const CHANNELS = [0, 1, 2, 3, 4, 5, 6, 8];
+const CHANNELS = [0, 1, 2, 3, 4, 5, 6, 8, 0, 0, 0, 7, 8, 24, 8];
 
 function objectType(bits: BitReader): number {
   const value = bits.bits(5);
@@ -296,7 +297,10 @@ export class LatmReader {
 
 export type MediaKind = "video" | "audio" | "caption";
 
-/** 取り出すアセット (MPT のアセットのうち、映像・音声・字幕のそれぞれ最初のもの) */
+/**
+ * 取り出すアセット (MPT のアセットのうち、映像・音声・字幕のそれぞれ最初のもの)。
+ * 22.2ch の音声は、ほかの音声があれば選ばない (`isWideAudio`)
+ */
 export interface MediaAsset {
   kind: MediaKind;
   /** asset_type (`hev1`・`mp4a`・`stpp`) */
@@ -312,6 +316,27 @@ const KINDS: Record<string, MediaKind | undefined> = {
   mp4a: "audio",
   stpp: "caption",
 };
+
+/** component_type の下位 5 ビットの 22.2ch */
+const AUDIO_22_2 = 17;
+
+/**
+ * 22.2ch の音声か (MH-音声コンポーネント記述子の component_type)。8K の番組にあり、再生できない端末が多いと見ている (推定)。
+ * 記述子が無ければ false
+ */
+function isWideAudio(asset: Mpt["assets"][number]): boolean {
+  if (KINDS[asset.type] !== "audio") return false;
+  for (const [tag, body] of mmtDescriptors(asset.descriptors))
+    if (tag === DESC_AUDIO_COMPONENT)
+      return ((body[1] ?? 0) & 0x1f) === AUDIO_22_2;
+  return false;
+}
+
+/** 同じ MMTP のストリームで送られているアセットの packet_id。ほかの場所にあるものは null */
+function packetIdOf(asset: Mpt["assets"][number]): number | null {
+  const location = asset.locations[0];
+  return location?.type === 0 ? location.packetId : null;
+}
 
 interface UnitBase extends UnitTime {
   asset: MediaAsset;
@@ -558,15 +583,22 @@ export class MmtMediaReader {
   /** MPT から、アセットを選び直して時刻を覚える */
   private *readMpt(flow: string, mpt: Mpt): Generator<MediaEvent> {
     const chosen = new Map<MediaKind, MediaAsset>();
+    /** 22.2ch でない音声があるか。あれば 22.2ch を選ばない */
+    const narrow = mpt.assets.some(
+      (asset) =>
+        KINDS[asset.type] === "audio" &&
+        packetIdOf(asset) !== null &&
+        !isWideAudio(asset),
+    );
     for (const asset of mpt.assets) {
       const kind = KINDS[asset.type];
-      const location = asset.locations[0];
-      if (kind === undefined || chosen.has(kind)) continue;
-      if (location?.type !== 0 || location.packetId === null) continue;
+      const packetId = packetIdOf(asset);
+      if (kind === undefined || chosen.has(kind) || packetId === null) continue;
+      if (narrow && isWideAudio(asset)) continue;
       chosen.set(kind, {
         kind,
         type: asset.type,
-        packetId: location.packetId,
+        packetId,
         componentTag: asset.componentTag,
       });
     }
