@@ -20,7 +20,10 @@ const EXTENSION_MULTI = 0x0000;
 /** ヘッダー拡張の中の、スクランブルの印の種類 */
 const EXTENSION_SCRAMBLE = 0x0001;
 
-/** スクランブルの印 (上位 2 ビット)。01 は予約 */
+/**
+ * スクランブルの印。値のバイトのビット 4・3 で、上位 3 ビットは予約 (1 が入る)。01 は予約の値。
+ * 受けた BS4K の映像と音声のバイトは、どれも 0xF8 (奇数の鍵) だった。スクランブルしていない放送にも、この拡張は 00 で付く (ARIB TR-B39)
+ */
 export type Scrambling = "none" | "even" | "odd";
 const SCRAMBLING: Record<number, Scrambling | undefined> = {
   0: "none",
@@ -79,7 +82,7 @@ function scramblingOf(body: Uint8Array): Scrambling | null {
     const type = u16(body, at);
     const length = u16(body, at + 2);
     if ((type & 0x7fff) === EXTENSION_SCRAMBLE && length >= 1)
-      return SCRAMBLING[body[at + 4]! >> 6] ?? null;
+      return SCRAMBLING[(body[at + 4]! >> 3) & 0x03] ?? null;
     at += 4 + length;
     if (type & 0x8000) break;
   }
