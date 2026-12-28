@@ -392,6 +392,8 @@ describe("何を出せるか (playbackPlan)", () => {
     ]);
     expect(plan?.ts).toBeNull();
     expect(plan?.mmts?.duration).toBeGreaterThan(3);
+    // 素材は Level 1 の小さな HEVC。4K の型に収まるので、名乗るのは 4K の型
+    expect(plan?.mmts?.video).toBe("hvc1.2.4.L30.90");
   });
 
   test("TS で送る 4K の局の元の TS だけ: PMT で見分けて、放送の HEVC を写したものと H.264・AV1 への変換。MPEG-2 は出さない", async () => {

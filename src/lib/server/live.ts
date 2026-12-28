@@ -58,6 +58,8 @@ import {
 import {
   type CaptionTrack,
   CHANNEL,
+  BROADCAST_HEVC,
+  broadcastHevc,
   codecsFor,
   type HybridcastLink,
   type LiveCodec,
@@ -81,7 +83,7 @@ import {
   parseStart,
   stcUnixMs,
 } from "#lib/ts/clock.js";
-import { Fmp4Splitter } from "#lib/ts/fmp4.js";
+import { Fmp4Splitter, videoCodecOf } from "#lib/ts/fmp4.js";
 import { KeyGate } from "#lib/ts/key-gate.js";
 import { MkvSplitter } from "#lib/ts/mkv.js";
 import { BUSY, NO_FORMAT } from "#lib/ts/playback.js";
@@ -1263,6 +1265,8 @@ interface Viewer {
  * **番組が変われば付くことがある**ので、しばらくしたら忘れる
  */
 const captionless = new Map<number, number>();
+/** 4K の型に収まらない局 (8K) の映像の codec (`Session.learnVideo`)。4K の局は入れない */
+const broadcastVideos = new Map<number, string>();
 /** `captionless`・`gpuFailed` を忘れるまで (ms)。番組の変わり目より短く採る */
 const FORGET = 15 * 60_000;
 
@@ -2230,6 +2234,8 @@ class Session {
     this.asked = { codec, raw };
     // エンコードが遅れて作り直した前のセッションから、軽くしたものを受け継ぐ (`lighten`)
     this.light = takeLight(this.id) ?? this.light;
+    if (this.passthrough && this.source === undefined)
+      this.broadcastVideo = broadcastVideos.get(serviceId) ?? null;
   }
 
   /** リクエストされた形式 (共有の目印 `id` と同じもの)。送っている形式 (`codec`・`raw`) と違うことがある (`servedFormat`) */
@@ -2330,6 +2336,12 @@ class Session {
   get passthrough(): boolean {
     return this.transport === "tlv" && this.codec === "hevc";
   }
+
+  /**
+   * 詰め替えて配る HEVC の、fMP4 から読んだ映像の codec (`passthrough`)。`tuned` の codecs に使う (`#lib/live.ts` の `broadcastHevc`)。
+   * 前にこの局を開いたときに読んだもの (`broadcastVideos`) から始め、init を配る前に確かめ直す (`learnVideo`)。無ければ null (4K の型)
+   */
+  broadcastVideo: string | null = null;
 
   /** 一覧 (`sessions`) での目印。**作ったときに決めて、終えるときも同じものを消す** */
   readonly id: string;
@@ -2621,6 +2633,7 @@ class Session {
 
   /** いま送っている形式の `tuned` (`switchFormat`。形式を替えたセッションに入る人へは `attend`) */
   tunedNotice(): Extract<Notice, { type: "tuned" }> {
+    const hevc = this.hevcVideo || this.passthrough;
     return {
       type: "tuned",
       channelType: this.channelType,
@@ -2631,13 +2644,17 @@ class Session {
           : (this.channel.split("@")[0] ?? this.channel),
       // 受けた局はライブの答えだけに載せる (追っかけには付けない)
       ...(this.source === undefined ? { serviceId: this.serviceId } : {}),
-      codecs: codecsFor(this.codec, this.hevcVideo ? "hevc" : "mpeg2"),
+      codecs: codecsFor(
+        this.codec,
+        hevc ? "hevc" : "mpeg2",
+        this.broadcastVideo,
+      ),
       codec: this.codec,
       raw: this.raw,
       rung: this.rung,
       audio: this.audio.id,
       audios: this.audios,
-      ...(this.hevcVideo ? { broadcast: "hevc" as const } : {}),
+      ...(hevc ? { broadcast: "hevc" as const } : {}),
       ...(this.video ? {} : { video: false as const }),
     };
   }
@@ -3622,11 +3639,33 @@ class Session {
   }
 
   /**
+   * **詰め替えた映像が `tuned` で答えた型に収まらなければ、init を配る前に答え直す** (8K の局。`#lib/live.ts` の `broadcastHevc`)。
+   * 答えるときはまだ映像を読んでいないので、サーバが起動してから初めて開いた 8K の局だけで起きる。次からは覚えた型で答える
+   */
+  private learnVideo(init: Uint8Array): void {
+    const video = videoCodecOf(init);
+    if (
+      video === null ||
+      broadcastHevc(video) === broadcastHevc(this.broadcastVideo)
+    )
+      return;
+    this.broadcastVideo = video;
+    if (this.source === undefined) {
+      if (broadcastHevc(video) === BROADCAST_HEVC)
+        broadcastVideos.delete(this.serviceId);
+      else broadcastVideos.set(this.serviceId, video);
+    }
+    console.log(`[live] ${this.id}: 映像は ${video} なので、答え直します`);
+    this.retell();
+  }
+
+  /**
    * fMP4 の init か media を 1 つ配る (`drain` が ffmpeg の出力を割ったもの、`runMmt` が詰め替えたもの)。
    * `current` はいまの ffmpeg (詰め替えはいつも) が出したものか。違えば開くまでの内訳と速さに数えない
    */
   private deliver(segment: Fmp4Segment, current: boolean): void {
     if (segment.kind === "init") {
+      if (this.passthrough) this.learnVideo(segment.data);
       this.init = segment.data;
       if (current) {
         this.length.init(segment.data);
@@ -5931,9 +5970,19 @@ export function attend(connection: Connection): void {
         /*
          * 音声だけからは段 0 へ戻す。その段の映像を枠なしでエンコードし始めないため。
          * 今のセッションのリクエストされた形式 (`asked`) に合わせる。送っている形式 (`codec`) は PMT を読んで替わることがあり
-         * (`hevcTsCodec`)、そちらに合わせると目印が今のセッションと食い違い、枠なしで段を下げた新しいエンコードを始めてしまう
+         * (`hevcTsCodec`)、そちらに合わせると目印が今のセッションと食い違い、枠なしで段を下げた新しいエンコードを始めてしまう。
+         * H.265 をやめたリクエストなら、段 0 の H.265 には合わせない。再生できずにやめた画面 (`giveUpCodec`) に、同じ形式を返し続けるため
          */
-        if (kept !== null && kept.asked.codec !== "audio" && sameAs()) {
+        if (
+          kept !== null &&
+          kept.asked.codec !== "audio" &&
+          !(
+            kept.rung === 0 &&
+            kept.asked.codec === "hevc" &&
+            plain !== "hevc"
+          ) &&
+          sameAs()
+        ) {
           codec = kept.asked.codec;
           rung = kept.rung;
           same = sameAs({ codec, rung });
@@ -5972,7 +6021,11 @@ export function attend(connection: Connection): void {
             channelType,
             channel,
             serviceId,
-            codecs: codecsFor(codec, broadcast),
+            codecs: codecsFor(
+              codec,
+              broadcast,
+              broadcastVideos.get(serviceId) ?? null,
+            ),
             codec,
             raw,
             rung,
@@ -6266,14 +6319,14 @@ function openChase(
     reading.stopped = true;
   });
   session.video = media.video;
+  // 答え直す `tuned` (`Session.switchFormat`・`learnVideo`) に、選べる音声も入れる
+  session.audios = tracks;
   /*
    * **録り始めたばかりで開く前に PMT を読めなかった録画を元の TS で送るときは、送る前に録画のストリームから PMT を読む**
    * (`Session.learnsBroadcast`)。TS で送る 4K の局の録画なら、画面の MPEG-2 のデコーダは HEVC をデコードできないので、
-   * 放送の HEVC を写したものに替えて答え直す。読めた答えは覚え、次に開くときはそれで形式を決める。
-   * 答え直す `tuned` (`Session.switchFormat`) には選べる音声も入れる
+   * 放送の HEVC を写したものに替えて答え直す。読めた答えは覚え、次に開くときはそれで形式を決める
    */
   if (raw && transport === "ts" && !broadcastDecided(path)) {
-    session.audios = tracks;
     session.learnsBroadcast = (found) => learnBroadcast(path, found);
   }
   session.add(viewer);

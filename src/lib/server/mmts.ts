@@ -22,6 +22,7 @@ import { ttmlPages } from "@danything/arib/ttml";
 
 import type { Fmp4Segment } from "#lib/mp4/fmp4.js";
 import { MmtFmp4 } from "#lib/mp4/mmt.js";
+import { videoCodecOf } from "#lib/ts/fmp4.js";
 
 import { keepNewest } from "./expiring";
 import { readRecording, recordingStream } from "./recording-io";
@@ -112,20 +113,22 @@ export interface MmtsFile {
   head: number;
   /** 尺 (秒)。最後の映像のコマまで。読めなければ null */
   duration: number | null;
+  /** 詰め替えた映像の codec (`hvc1.2.4.L153.B0` など)。8K の録画を 4K と名乗らないため (`#lib/live.ts` の `broadcastHevc`) */
+  video: string | null;
 }
 
 /**
  * 先頭と末尾から読む量。**頭出しできるコマと MPT が入る長さ。** MPT は 0.1 秒おき、頭出しできるコマは 0.5 秒おきに来る
- * (実機のケーブルの BS4K)。1 局で約 33 Mbps なので、8 MB は約 2 秒
+ * (実機のケーブルの BS4K)。4K は 1 局で約 33 Mbps なので約 4 秒、8K は 100 Mbps としても約 1.3 秒
  */
-const SPAN_BYTES = 8 * 1024 * 1024;
+const SPAN_BYTES = 16 * 1024 * 1024;
 
 /** 測ったものの控え。同じファイル (大きさと更新時刻) なら読み直さない */
 const probed = new Map<string, { key: string; file: MmtsFile | null }>();
 const PROBED_MOST = 32;
 
 /**
- * **4K の録画の先頭と尺を測る。** 先頭の 8 MB で最初の頭出しできるコマを、末尾の 8 MB で最後の映像のコマを読む。
+ * **4K の録画の先頭と尺を測る。** 先頭の 16 MB で最初の頭出しできるコマを、末尾の 16 MB で最後の映像のコマを読む。
  * 先頭が読めなければ null (録り始めたばかり・スクランブルされたまま)
  *
  * @param key キャッシュのキー (大きさと更新時刻)。変わっていなければ測り直さない
@@ -140,8 +143,10 @@ export async function probeMmts(
   if (held?.key === key) return held.file;
   let file: MmtsFile | null = null;
   const first = new MmtsReader(serviceId);
-  first.feed(await readRecording(path, 0, SPAN_BYTES));
-  first.end();
+  const segments = [
+    ...first.feed(await readRecording(path, 0, SPAN_BYTES)).segments,
+    ...first.end().segments,
+  ];
   const head = first.origin;
   if (head !== null) {
     const tail = new MmtMediaReader(serviceId);
@@ -162,6 +167,7 @@ export async function probeMmts(
       size,
       head,
       duration: span !== null && span > 0 ? span : null,
+      video: videoCodecOf(segments.find((s) => s.kind === "init")?.data),
     };
   }
   keepNewest(probed, path, { key, file }, PROBED_MOST);

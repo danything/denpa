@@ -15,6 +15,7 @@ import {
   compressedIp,
   latmElement,
   mfuPackets,
+  mmtDescriptor,
   mmtpPacket,
   mptTable,
   mpuExtendedTimestampDescriptor,
@@ -400,6 +401,39 @@ describe("MmtMediaReader", () => {
     expect(
       events.map((e) => (e.kind === "assets" ? e.assets.length : null)),
     ).toEqual([3, 2]);
+  });
+
+  /** 音声だけの MPT から選んだ音声の component_tag。`types` は音声ごとの component_type (null は MH-音声コンポーネント記述子を付けない) */
+  const audios = (...types: (number | null)[]) => {
+    const table = mptTable({
+      packageId: SERVICE,
+      assets: types.map((type, i) => ({
+        type: "mp4a",
+        packetId: AUDIO + i,
+        componentTag: 0x10 + i,
+        descriptors:
+          type === null
+            ? []
+            : mmtDescriptor(0x8014, [0xf3, type, 0, 0x10 + i, 0x11]),
+      })),
+    });
+    // 最後のパケットは次が来るまで渡されない (`TlvStream`) ので、同じ MPT を 2 回送る
+    return read(
+      ip(signalingPackets(0xff01, [paMessage(table), paMessage(table)])),
+    ).flatMap((e) =>
+      e.kind === "assets" ? e.assets.map((a) => a.componentTag) : [],
+    );
+  };
+
+  test("22.2ch の音声は、ほかの音声があれば選ばない。それだけなら選ぶ", () => {
+    expect(audios(0x11, 0x03)).toEqual([0x11]);
+    // 上の 3 ビット (ダイアログの制御など) は見ない
+    expect(audios(0x51, 0x11, 0x09)).toEqual([0x12]);
+    expect(audios(0x11)).toEqual([0x10]);
+    // 22.2ch でなければ、今までどおり最初のもの
+    expect(audios(0x09, 0x03)).toEqual([0x10]);
+    expect(audios(null, 0x03)).toEqual([0x10]);
+    expect(audios(0x11, null)).toEqual([0x11]);
   });
 
   test("sample_number がどれも 0 の映像の MPU は、NAL の区切りでコマに分けて時刻を付ける", () => {

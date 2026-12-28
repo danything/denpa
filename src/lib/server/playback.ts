@@ -65,7 +65,7 @@ import {
 import { encodedCodec } from "#lib/encoded-codec.js";
 import type { HwCodec } from "#lib/hw.js";
 import type { BroadcastCodec } from "#lib/live-choice.js";
-import { BROADCAST_HEVC, codecsFor, type LiveCodec } from "#lib/live.js";
+import { broadcastHevc, codecsFor, type LiveCodec } from "#lib/live.js";
 import { hvc1Stream } from "#lib/mp4/hvc1.js";
 import { LOWEST_RUNG, parseRung, type Rung } from "#lib/rungs.js";
 import { type FileSource, recordedTransport, tsPathOf } from "#lib/source.js";
@@ -543,14 +543,15 @@ export async function playbackPlan(
     });
   }
   /*
-   * 4K の局の元の録画は、放送の HEVC と AAC の詰め替え (ライブの 4K の局の「放送のまま」と同じ。`BROADCAST_HEVC`)。
+   * 4K の局の元の録画は、放送の HEVC と AAC の詰め替え (ライブの 4K の局の「放送のまま」と同じ。`broadcastHevc`)。
    * TS で送る 4K の局の録画は、ffmpeg で映像を写して音声を AAC にする (`tsTranscodeArgs`)
    */
   if (mmts !== null || hevcTs) {
     offers.push({
       codec: "hevc",
       way: "stream",
-      codecs: /codecs="([^"]+)"/.exec(BROADCAST_HEVC)?.[1] ?? "",
+      codecs:
+        /codecs="([^"]+)"/.exec(broadcastHevc(mmts?.video ?? null))?.[1] ?? "",
     });
   }
   for (const codec of ["h264", "av1"] as const) {
