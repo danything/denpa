@@ -429,7 +429,7 @@ app.MapGet("/denpa/stream", async (HttpContext http) =>
     catch (TunerUnusableException error)
     {
         /*
-         * 選んだチューナーが、電源を入れ直すまで使えない (IT930x のブリッジの溢れ)。**503 で返す。**
+         * 選んだチューナーが、電源を入れ直すまで使えない (IT930x のブリッジの溢れ) か、受信機を初期化できない。**503 で返す。**
          * スキャンはこれでそのチューナーを外し、同じ機材のエラーでチャンネルを 1 つずつ落とさない (denpa の scan.ts)
          */
         Log.Write($"{type} {channel} ({use}): {error.Message}");

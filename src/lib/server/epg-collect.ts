@@ -629,7 +629,7 @@ export function endedEarly(read: {
  * 途中で切れた回 (上限より前に終わる) は数えない。
  *
  * **チューナーが使えないと返された回 (`unusable`) も数えない。** エージェントが「選んだチューナーは電源を入れ直すまで使えない」
- * と返すのは (503。IT930x のブリッジのバッファが溢れたとき。`tuner.TunerUnusableError`)、機材の問題でチャンネルの問題ではない
+ * と返すのは (503。IT930x のブリッジのバッファが溢れたときと、受信機を初期化できなかったとき。`tuner.TunerUnusableError`)、機材の問題でチャンネルの問題ではない
  * (docs/data.md)
  */
 export function receptionFailed(read: {

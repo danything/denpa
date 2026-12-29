@@ -311,6 +311,55 @@ public class It930xDeviceTests
         }
     }
 
+    /// <summary>
+    /// **受信機を初期化できなければ、使えないチューナーとして選局を断る** (<see cref="TunerPool"/> がほかのチューナーで選局し直し、後ろに回す)。
+    /// 初期化できるようになれば、同じチューナーで受信機を開ける
+    /// </summary>
+    [TestMethod]
+    public void 受信機を初期化できなければ_使えないチューナーとして選局を断る()
+    {
+        var (usb, _, _) = Fake();
+        usb.I2cStatus = (_, _) => 0x17;
+        var clock = new FakeClock();
+        var card = Open(usb, "9-66", clock);
+        var tuner = new It930xTuner("test", 0, () => Open(usb, "9-66", clock), () => It930xDevice.CloseIfIdle("9-66", TimeSpan.Zero)) { TsProbeMs = 50 };
+        try
+        {
+            var error = Assert.Throws<TunerUnusableException>(() => tuner.Tune(ChannelTable.Parse("T27")!));
+            Assert.Contains("受信機 0 を初期化できません", error.Message);
+            Assert.IsFalse(card.Faulted);
+            usb.I2cStatus = null;
+            Assert.IsNotNull(card.Frontend(0));
+        }
+        finally
+        {
+            tuner.Dispose();
+            card.Release();
+            It930xDevice.CloseIfIdle("9-66", TimeSpan.Zero);
+        }
+    }
+
+    /// <summary>初期化の途中で USB が抜けたら、使えないチューナーとはしない (挿し直せば、次の選局で開き直して使える)</summary>
+    [TestMethod]
+    public void 初期化の途中で_USB_が抜けたら_使えないチューナーとはしない()
+    {
+        var (usb, _, _) = Fake();
+        usb.I2cStatus = (_, _) => throw new UsbGoneException("fake-it930x が抜かれました");
+        var device = Open(usb, "9-67", new FakeClock());
+        try
+        {
+            var error = Assert.Throws<IOException>(() => device.Frontend(0));
+            Assert.Contains("受信機 0 を初期化できません", error.Message);
+            Assert.IsFalse(error is TunerUnusableException);
+            Assert.IsTrue(device.Faulted);
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle("9-67", TimeSpan.Zero);
+        }
+    }
+
     [TestMethod]
     public void 初期化できた受信機があれば_ほかの受信機が応答しなくても電源とリセットに触らない()
     {
