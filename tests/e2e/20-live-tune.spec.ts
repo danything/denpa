@@ -298,6 +298,7 @@ test.describe("ライブ視聴", () => {
         __data: unknown[];
         __info: unknown[];
         __got: number;
+        __extensions: string;
       };
       seen.__data = [];
       seen.__info = [];
@@ -315,6 +316,7 @@ test.describe("ライブ視聴", () => {
             )
               return;
             seen.__got++;
+            seen.__extensions = this.extensions;
             const message = JSON.parse(
               new TextDecoder().decode(new Uint8Array(data, 9)),
             );
@@ -388,6 +390,15 @@ test.describe("ライブ視聴", () => {
       順番: ["live-video", "live-video-spare", "live-still", "live-captions"],
     });
     expect(await asked()).toEqual([{ type: "data", on: true }]);
+
+    // 圧縮を取り決めているか (`server.js` の `perMessageDeflate`)。送る側はデータ放送だけを縮める
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as unknown as { __extensions?: string }).__extensions,
+        ),
+      )
+      .toContain("permessage-deflate");
 
     /*
      * **番組を伝えているか。** 描く側は局の番号をこれで知る (`arib-dc://` の名前を解決する・
