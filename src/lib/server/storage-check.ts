@@ -176,7 +176,10 @@ function entries(dir: string): string[] | null {
 /** 選んだ場所の目印ファイルから、この denpa にとって何か */
 export type Marked = "ours" | "moving" | "other" | "unmarked" | null;
 
-/** 選んだ場所が、この denpa の何にあたるか (`GET …/storage/volumes` の `library`) */
+/**
+ * 選んだ場所が、この denpa の何にあたるか (`GET …/storage/volumes` の `library`)。
+ * 読めなければ null。例外を送出すると、1 か所が読めないだけで一覧の全部が出なくなる。選んだときに `checkPath` が理由を付けて断る
+ */
 export function marked(dir: string): Marked {
   const ids = markerIds(dir);
   const library = chosenLibrary();
@@ -184,8 +187,12 @@ export function marked(dir: string): Marked {
   if (library !== null && ids.includes(library.id)) return "ours";
   if (move !== undefined && ids.includes(move.id)) return "moving";
   if (ids.length > 0) return "other";
-  const names = entries(dir);
-  return names !== null && names.length > 0 ? "unmarked" : null;
+  try {
+    const names = entries(dir);
+    return names !== null && names.length > 0 ? "unmarked" : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

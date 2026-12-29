@@ -2,7 +2,8 @@
  * **実況のコメントを denpa-hub から受ける・hub へ書く (トークンと呼び出し)。** 端末は NX-Jikkyo にも過去ログ API にも繋がず、
  * denpa のサーバだけに繋ぐ。サーバは hub (`DENPA_HUB`) を通す。hub の作りは denpa-hub の docs/jikkyo.md
  *
- * - hub のトークンは初めて要るときに `POST /jikkyo/tokens` で受け取り、DB に置く (`jikkyo_link`)。hub が 401 を返したら 1 回だけ取り直してやり直す
+ * - hub のトークンは初めて要るときに `POST /jikkyo/tokens` で受け取り、DB に置く (`jikkyo_link`)。hub が 401 を返したら 1 回だけ取り直してやり直す。
+ *   DB に書けないとき (ディスクが満杯など) はメモリに持って使い、次に使うときに書き直す
  * - 書いた人の ID (`author`) は、`HMAC-SHA256(トークン, "denpa jikkyo author" ‖ 書いた人の鍵)` の先頭 22 文字。
  *   鍵はログインの subject (OIDC・アクセストークン)、無ければ端末の Cookie。hub には subject も Cookie も渡らない
  *
@@ -20,8 +21,28 @@ export const HUB_TIMEOUT = 25_000;
 
 let issuing: Promise<string> | null = null;
 
-function storedToken(): string | null {
-  return orm().select().from(jikkyoLink).get()?.token ?? null;
+/** 受け取ったが、まだ DB に書けていないトークン。捨てると、書けるようになるまで呼ぶたびに受け取り直し、書いた人の ID も変わる */
+let unsaved: { token: string; issued_at: number } | null = null;
+
+/** `unsaved` を DB に書く。書けなければ持ったままにする */
+function save(): void {
+  if (unsaved === null) return;
+  const row = { id: 1, ...unsaved };
+  try {
+    orm()
+      .insert(jikkyoLink)
+      .values(row)
+      .onConflictDoUpdate({ target: jikkyoLink.id, set: row })
+      .run();
+    unsaved = null;
+  } catch (error) {
+    console.warn(`[jikkyo] hub のトークンを DB に書けませんでした: ${error}`);
+  }
+}
+
+function currentToken(): string | null {
+  save();
+  return unsaved?.token ?? orm().select().from(jikkyoLink).get()?.token ?? null;
 }
 
 /** hub からトークンを受け取り、DB に置く。同時に呼ばれても受け取るのは 1 回 */
@@ -37,14 +58,9 @@ function issue(): Promise<string> {
     } | null;
     if (res.status !== 201 || typeof body?.token !== "string")
       throw new Error(`hub /jikkyo/tokens -> ${res.status}`);
-    const token = body.token;
-    const row = { id: 1, token, issued_at: Date.now() };
-    orm()
-      .insert(jikkyoLink)
-      .values(row)
-      .onConflictDoUpdate({ target: jikkyoLink.id, set: row })
-      .run();
-    return token;
+    unsaved = { token: body.token, issued_at: Date.now() };
+    save();
+    return body.token;
   })().finally(() => {
     issuing = null;
   });
@@ -53,7 +69,7 @@ function issue(): Promise<string> {
 
 /** いまのトークン (無ければ受け取る) */
 async function hubToken(): Promise<string> {
-  return storedToken() ?? issue();
+  return currentToken() ?? issue();
 }
 
 /**
@@ -83,7 +99,7 @@ export async function hubFetch(
   await res.body?.cancel();
   // hub がトークンを忘れた (30 日使わなかった・hub のデータが消えた)。取り直す
   // nosemgrep: javascript_timing_rule-possible-timing-attacks -- 自分で持つトークン同士の比べで、外から来た値ではない
-  if (storedToken() === token) await issue();
+  if (currentToken() === token) await issue();
   return send(await hubToken());
 }
 

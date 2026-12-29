@@ -572,7 +572,7 @@ function stop(): void {
 /** 入口 (`server.js`) が見る名前。あちらと揃えること */
 const TAKE_OVER = "__denpaTakeOverSignals";
 /** 入口が読む `hold-signals.ts` が、起動の途中に来た合図を置く名前。あちらと揃えること */
-const HELD = "__denpaHeldSignal";
+const HELD = "__denpaHeldSignals";
 
 /**
  * Pod の入れ替えなどで止められたときの後始末。
@@ -651,7 +651,7 @@ function installShutdownHooks(): void {
  * PID 1 (コンテナ) では、そこへ来た合図は捨てられる (`hold-signals.ts`)。
  *
  * **起動の途中に来た合図を受け直す。** 入口の `hold-signals.ts` が取っておいたものがあれば、
- * 引き取ったところで受けたことにする。録画があれば待ち、無ければすぐ止まる (いつもと同じ)
+ * 引き取ったところで来た順に受けたことにする。録画があれば待ち、無ければすぐ止まる (いつもと同じ)
  *
  * `onAgain` を渡すと、2 度目からの合図をそちらに渡す (停止の処理をやり直すかは、受け取った側が決める)
  */
@@ -677,11 +677,9 @@ export function takeOverSignals(
     taken += others.length;
   }
   const global = globalThis as Record<string, unknown>;
-  const held = global[HELD];
-  if (held === "SIGTERM" || held === "SIGINT") {
-    delete global[HELD];
-    receive(held);
-  }
+  const held = (global[HELD] ?? []) as NodeJS.Signals[];
+  delete global[HELD];
+  for (const signal of held) receive(signal);
   return taken;
 }
 

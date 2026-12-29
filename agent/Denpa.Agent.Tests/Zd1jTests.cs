@@ -178,6 +178,21 @@ public class Zd1jTests
         bridge.Write(0x50, [0x00, 0x00, 0x00]);
         var error = Assert.Throws<IOException>(bridge.Flush);
         Assert.Contains("ACK", error.Message);
+        // 応答は受けているので、ブリッジは使い続ける
+        Assert.IsFalse(bridge.Dead);
+    }
+
+    [TestMethod]
+    public void bulk_の塊の置き場を戻せなければ_使えない印を付ける()
+    {
+        var usb = new FakeBridgeUsb();
+        var bridge = Started(usb);
+        // 確認の塊が 1 個目なので、15 個目で置き場を戻す
+        for (var i = 0; i < 14; i++) bridge.WriteRead(Dib8096.DemodAddress, [0x03, 0x80], new byte[2]);
+        Assert.IsFalse(bridge.Dead);
+        usb.FailWriteAt = 0xFD8508;
+        Assert.Throws<IOException>(() => bridge.WriteRead(Dib8096.DemodAddress, [0x03, 0x80], new byte[2]));
+        Assert.IsTrue(bridge.Dead);
     }
 
     [TestMethod]
@@ -444,6 +459,32 @@ public class Zd1jTests
 
             var tuner = new Zd1jTuner("test", () => Zd1jBoard.Acquire(port, opened.Dequeue), () => Zd1jBoard.CloseIfIdle(port));
             tuner.Tune(ChannelTable.Parse("T27")!);
+            Assert.IsTrue(tuner.Tuned);
+            Assert.IsTrue(before.Disposed);
+            Assert.AreSame(after, tuner.Board!.Usb);
+            tuner.Dispose();
+        }
+        finally
+        {
+            Zd1jBoard.CloseIfIdle(port);
+        }
+    }
+
+    [TestMethod]
+    public void bulk_の塊を送れなくなったら_ボードを開き直してその選局で受ける()
+    {
+        const string port = "9-20";
+        try
+        {
+            var before = new FakeBridgeUsb();
+            var after = new FakeBridgeUsb();
+            var opened = new Queue<FakeBridgeUsb>([before, after]);
+            var tuner = new Zd1jTuner("test", () => Zd1jBoard.Acquire(port, opened.Dequeue), () => Zd1jBoard.CloseIfIdle(port));
+            tuner.Tune(ChannelTable.Parse("T27")!);
+
+            // USB は抜けていないので、前は同じボードを使い続けて、選局のたびに失敗していた
+            before.BulkWriteFails = true;
+            tuner.Tune(ChannelTable.Parse("T21")!);
             Assert.IsTrue(tuner.Tuned);
             Assert.IsTrue(before.Disposed);
             Assert.AreSame(after, tuner.Board!.Usb);

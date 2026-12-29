@@ -125,6 +125,26 @@ public class TunerSpecTests
     }
 
     [TestMethod]
+    public void 挿した機材を保存できなければ_次に探したときに足す()
+    {
+        static TunerSpec Spec(string device) => new(device, ["GR"], false, device);
+        // 置き場の親がファイルなので、書けない
+        var file = Path.GetTempFileName();
+        var broken = new Config(Path.Combine(file, "tuners.json"), Path.Combine(file, "channels.json"));
+        var written = new[] { Spec("dt295:2-1") };
+        var found = new[] { Spec("dt295:2-1"), Spec("siano:1-1") };
+        HashSet<string?> seen = ["dt295:2-1"];
+
+        Assert.Throws<IOException>(() => broken.SaveAdditions(written, found, ref seen));
+
+        var config = Fresh();
+        Assert.AreEqual("siano:1-1", config.SaveAdditions(written, found, ref seen).Single().Device);
+        Assert.AreSequenceEqual(["dt295:2-1", "siano:1-1"], config.LoadTuners().Select(tuner => tuner.Device!));
+        // 足し終えたら、定義から消しても、挿したままの間は戻さない
+        Assert.IsEmpty(config.SaveAdditions(written, found, ref seen));
+    }
+
+    [TestMethod]
     public void 形式の違うファイルは空として扱う()
     {
         var config = Fresh();

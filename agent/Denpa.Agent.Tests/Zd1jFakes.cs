@@ -140,6 +140,12 @@ internal sealed class FakeBridgeUsb : IUsbDevice
     /// <summary>コア 1 が bulk の塊に応答する状態を再現する</summary>
     public bool Core1Bulk { get; set; } = true;
 
+    /// <summary>bulk の塊を送れない状態を再現する (USB は抜けていない)</summary>
+    public bool BulkWriteFails { get; set; }
+
+    /// <summary>このアドレスへのメモリ要求の書き込みを、1 回だけ失敗させる (0 なら失敗させない)</summary>
+    public uint FailWriteAt { get; set; }
+
     public List<byte[]> Packets { get; } = [];
 
     /// <summary>USB がつながり直して、前のハンドルが使えなくなった状態を再現する</summary>
@@ -186,6 +192,11 @@ internal sealed class FakeBridgeUsb : IUsbDevice
     {
         Alive();
         var address = Address(value, index);
+        if (FailWriteAt != 0 && address == FailWriteAt)
+        {
+            FailWriteAt = 0;
+            throw new IOException($"{Name}: 書けません (時間切れ)");
+        }
         for (var at = 0; at < data.Length; at += 4)
         {
             var word = BinaryPrimitives.ReadUInt32BigEndian(data[at..]);
@@ -206,6 +217,7 @@ internal sealed class FakeBridgeUsb : IUsbDevice
     public void BulkWrite(byte endpoint, ReadOnlySpan<byte> data, int timeoutMs)
     {
         Alive();
+        if (BulkWriteFails) throw new IOException($"{Name}: EP 0x{endpoint:X2} に送れません (時間切れ)");
         Log.Add($"B {endpoint:X2} {data.Length}");
         Packets.Add(data.ToArray());
     }

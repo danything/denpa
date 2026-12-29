@@ -927,6 +927,28 @@ describe("実体との照合", () => {
     expect(rowOf(25).deleted).not.toBeNull();
   });
 
+  test("エンコードのジョブが走っている間は、消した録画の置いたばかりの動画を見つけても戻さない", async () => {
+    fresh();
+    const { av1 } = placedRecording(27, ["av1"]);
+    orm()
+      .update(recordings)
+      .set({ deleted_at: now, library_path: null, alt_path: null })
+      .where(eq(recordings.id, 27))
+      .run();
+    orm().delete(encodeJobs).run();
+    orm()
+      .insert(encodeJobs)
+      .values({ id: 27, recording_id: 27, state: "running", created_at: now })
+      .run();
+    try {
+      expect((await reconcile()).restored).toBe(0);
+      expect(rowOf(27).deleted).not.toBeNull();
+      expect(existsSync(av1)).toBe(true);
+    } finally {
+      orm().delete(encodeJobs).run();
+    }
+  });
+
   test("裏で消している途中に落ちて残ったものは、同じ名前の動画があっても消し、録画は戻さない", async () => {
     fresh();
     const { av1 } = placedRecording(26, ["av1"]);

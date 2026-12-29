@@ -238,7 +238,7 @@ void PrepareAsicen()
 /*
  * **挿した機材を、そのまま使えるようにする** (DeviceWatch が抜き差しを受け取ったら呼ぶ)。
  * 定義を書いてあれば、前に探したときに無かった (いま挿された) 機材を、有効なチューナーとして末尾に書き足す
- * (Config.Additions)。抜いた機材は定義から消さない (挿し直したときに名前や「使う」の設定が戻るように)。
+ * (Config.SaveAdditions)。抜いた機材は定義から消さない (挿し直したときに名前や「使う」の設定が戻るように)。
  * 定義を書いていなければ、見つけたもので置き換える。
  * 定義のファイルがあるのに読めなければ (手で書き換えている途中など) 何も変えず、次に抜き差しを受け取ったときに足す。
  * 読めないものを「書いていない」と扱うと、見つけたもので置き換わって録画が切れ、書き足しでは読めなかった 1 台が消える
@@ -271,10 +271,9 @@ void Rescan()
             }
             written = [];
         }
-        var added = Config.Additions(written, found, seen);
-        seen = [.. found.Select(tuner => tuner.Device)];
         if (written.Count == 0)
         {
+            seen = [.. found.Select(tuner => tuner.Device)];
             found = Config.KeepOrder(pool.Tuners, found);
             if (found.Select(tuner => tuner.Device).SequenceEqual(pool.Tuners.Select(tuner => tuner.Device))) return;
             Log.Write($"挿さっている機材が変わりました ({found.Count} 台)");
@@ -282,9 +281,9 @@ void Rescan()
         }
         else
         {
+            var added = config.SaveAdditions(written, found, ref seen);
             if (added.Count == 0) return;
             foreach (var tuner in added) Log.Write($"挿した機材を定義に足しました: {tuner.Name} [{string.Join(", ", tuner.Types)}] {tuner.Device}");
-            config.SaveTuners([.. written, .. added]);
             ReloadTuners();
         }
     }

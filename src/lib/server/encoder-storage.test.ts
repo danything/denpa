@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -81,6 +81,22 @@ test("繋がっていれば、落ちたジョブは失敗になる", async () =>
   const after = await settled();
   expect(after.state).toBe("failed");
   expect(after.attempts).toBe(1);
+});
+
+test("ジョブの途中で録画が消されたら、失敗にせず中止で終え、通知しない", async () => {
+  const notify = spyOn(await import("./webhook"), "notify");
+  try {
+    pump();
+    expect(job().state).toBe("running");
+    // 取り出したあと、GPU を確かめ終わるのを待っている間に消される
+    orm().update(recordings).set({ deleted_at: now, ts_path: null }).run();
+    const after = await settled();
+    expect(after.state).toBe("canceled");
+    expect(after.error).toBeNull();
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    notify.mockRestore();
+  }
 });
 
 test("ジョブの途中で保存先が外れたら、失敗にせず待ち行列に戻し、取り出した回数も戻す", async () => {

@@ -31,6 +31,8 @@ async function requestDelete(id: number): Promise<string | null> {
     response = await fetch(`${resolve("/")}?/delete`, {
       method: "POST",
       body,
+      // 一覧へ戻った直後にタブやアプリを閉じても送り終える
+      keepalive: true,
       headers: { accept: "application/json", "x-sveltekit-action": "true" },
     });
   } catch {
