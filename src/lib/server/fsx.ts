@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
-import { existsSync, rmdirSync, statSync, unlinkSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import {
+  existsSync,
+  renameSync,
+  rmdirSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
+import { stat, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 import { config } from "./config";
@@ -8,6 +14,58 @@ import { config } from "./config";
 export function removeIfExists(path: string | null | undefined): void {
   if (path == null || path === "" || !existsSync(path)) return;
   unlinkSync(path);
+}
+
+/** 裏で消すファイルに付ける接尾辞 (`removeInBackground`) */
+export const DELETING = ".deleting";
+
+/** 裏で消すのを待っているファイル (接尾辞を付けた名前) */
+const waiting = new Set<string>();
+let queue: Promise<void> = Promise.resolve();
+
+/**
+ * **大きなファイルを裏で消す。** 先に名前を変えるので、戻った時点で元の名前では見えない。
+ * 実体は 1 つずつ非同期で消す。大きなファイルや応答の遅い保存先を同期で消すと、その間ほかの返事とライブまで止まる。
+ *
+ * 名前を変えるのは、消し終わる前に落ちても、照合 (`files.restoreFound`) が削除済みの録画のファイルとみて一覧へ戻さないため。
+ * 残ったものは照合が片付ける (`files.sweepLeftovers`)。名前を変えられなければ (長すぎる名前など) その場で消す
+ */
+export function removeInBackground(path: string | null | undefined): void {
+  if (path == null || path === "" || !existsSync(path)) return;
+  const away = `${path}${DELETING}`;
+  try {
+    renameSync(path, away);
+  } catch {
+    unlinkSync(path);
+    pruneEmptyDirs(path);
+    return;
+  }
+  finishRemoval(away);
+}
+
+/** 名前を変え終えたファイルを、裏で消す順番に入れる。もう入っていれば何もせず偽を返す */
+export function finishRemoval(away: string): boolean {
+  if (waiting.has(away)) return false;
+  waiting.add(away);
+  queue = queue.then(async () => {
+    try {
+      await unlink(away);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        console.warn(
+          `[files] 消せませんでした。次の照合で消します: ${away}`,
+          error,
+        );
+    }
+    waiting.delete(away);
+    pruneEmptyDirs(away);
+  });
+  return true;
+}
+
+/** 裏で消しているものが片付くまで待つ (テスト用) */
+export function removalsDone(): Promise<void> {
+  return queue;
 }
 
 /**

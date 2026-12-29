@@ -25,7 +25,15 @@ import { dropCaptionIndex, pruneCaptionIndex } from "./caption-index";
 import { config } from "./config";
 import { affected, now, orm } from "./db";
 import { emit } from "./events";
-import { type Presence, presence, pruneEmptyDirs, removeIfExists } from "./fsx";
+import {
+  DELETING,
+  finishRemoval,
+  type Presence,
+  presence,
+  pruneEmptyDirs,
+  removeIfExists,
+  removeInBackground,
+} from "./fsx";
 import { encodedCandidates, encodedPaths, libraryCandidates } from "./library";
 import { measureDir } from "./measure-material";
 import { removeSidecars, SIDECAR_SUFFIXES } from "./metadata";
@@ -61,19 +69,23 @@ const SIDECAR_ORPHAN = new RegExp(
  * 消されることもあるので、DB と実体を突き合わせて消えたものを一覧から落とす仕組みも持つ。
  */
 
+/**
+ * 録画のファイルを消し、行を削除済みにする。**動画と元の TS の実体は裏で消す** (`fsx.removeInBackground`)。
+ * 戻った時点で元の名前では見えず、行も削除済みになっている
+ */
 export function deleteRecordingFiles(
   recording: Recording,
   reason: string,
 ): void {
   // いくつものコーデックでエンコードしていれば最大 3 本ある。どれもサイドカーごと消す
   for (const path of encodedPaths(recording)) {
-    removeIfExists(path);
+    removeInBackground(path);
     // サイドカー (サムネイル・データ放送・字幕) も一緒に。取り残すと片付かないゴミになる
     removeSidecars(path);
     pruneEmptyDirs(path);
   }
   // 取り込んだ TS はユーザーのファイルなので消さない (`source.ownsTs`)。行の `ts_path` だけ外す
-  if (ownsTs(recording)) removeIfExists(recording.ts_path);
+  if (ownsTs(recording)) removeInBackground(recording.ts_path);
   markDeleted(recording.id, reason);
 }
 
@@ -574,6 +586,11 @@ async function sweepLeftovers(): Promise<{
     }
     for (const path of files) {
       if (videos.has(path)) continue;
+      // 裏で消している途中に落ちて残ったもの (`fsx.removeInBackground`)。同じ名前の動画が置き直されていても消す
+      if (path.endsWith(DELETING)) {
+        if (finishRemoval(path)) swept++;
+        continue;
+      }
       const owner = ownerOf(path);
       if (owner === null) continue;
       if (Array.isArray(owner) && owner.some((video) => videos.has(video)))

@@ -34,6 +34,7 @@ const {
   reservations,
 } = await import("./schema");
 const { pruneHistory, reconcile, removeRecording } = await import("./files");
+const { removalsDone } = await import("./fsx");
 const { subscribe } = await import("./events");
 const { encodedCandidates } = await import("./library");
 const {
@@ -924,6 +925,28 @@ describe("実体との照合", () => {
     expect(removeRecording(row, "削除")).toBeNull();
     expect((await reconcile()).restored).toBe(0);
     expect(rowOf(25).deleted).not.toBeNull();
+  });
+
+  test("裏で消している途中に落ちて残ったものは、同じ名前の動画があっても消し、録画は戻さない", async () => {
+    fresh();
+    const { av1 } = placedRecording(26, ["av1"]);
+    // 消す前に落ちたのと同じ: 名前だけ変わり、行は削除済み
+    writeFileSync(`${av1}.deleting`, "前の録画");
+    const left = await reconcile();
+    await removalsDone();
+    expect(left.swept).toBe(1);
+    expect(existsSync(`${av1}.deleting`)).toBe(false);
+    expect(existsSync(av1)).toBe(true);
+
+    renameSync(av1, `${av1}.deleting`);
+    orm()
+      .update(recordings)
+      .set({ deleted_at: now, library_path: null })
+      .where(eq(recordings.id, 26))
+      .run();
+    expect((await reconcile()).restored).toBe(0);
+    await removalsDone();
+    expect(existsSync(`${av1}.deleting`)).toBe(false);
   });
 
   /*
