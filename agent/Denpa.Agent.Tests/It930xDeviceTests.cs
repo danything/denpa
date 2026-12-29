@@ -378,6 +378,8 @@ public class It930xDeviceTests
         Assert.Contains("応答 0x67", lines[At("開くときの手順で電源を入れる") + 3]);
         Assert.Contains("応答 なし", lines[At("開くときの手順で電源を入れる") + 1]);
         Assert.AreEqual("W D8C3=01", PowerLines(usb)[^1]);
+        Assert.AreEqual(It930xBridge.I2cSpeed, usb.Registers[It930xBridge.OneCycleCounterTuner]);
+        Assert.AreEqual((byte)0, usb.Registers[It930xBridge.GpioOutput(3) + 1]);
         lock (usb.Log) Assert.IsFalse(usb.Log.Contains("W D8D3=01"));
     }
 

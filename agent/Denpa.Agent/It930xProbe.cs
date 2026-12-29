@@ -369,13 +369,13 @@ public static class It930xProbe
                 bridge.Gpio(2, true);
                 sleep(200);
             });
-            Scan("電源を入れ、GPIOH2 は 0 のまま", () =>
+            Scan("電源を入れ、GPIOH2 は 0 のまま (リセット中)", () =>
             {
                 Off();
                 bridge.Gpio(power, false);
                 sleep(500);
             });
-            Scan($"GPIOH{power} を 1 のまま、GPIOH2 を 1", () =>
+            Scan($"電源を切ったまま (GPIOH{power} は 1)、GPIOH2 を 1", () =>
             {
                 Off();
                 bridge.Gpio(2, true);
@@ -408,14 +408,15 @@ public static class It930xProbe
         {
             try
             {
-                Speed(It930xBridge.I2cSpeed);
-                bridge.GpioRelease(3);
+                // 途中で失敗しても電源は切れているように、先に切る
                 It930xDevice.Power(bridge, model, false, sleep);
                 output.WriteLine("電源: 切りました");
+                Speed(It930xBridge.I2cSpeed);
+                bridge.GpioRelease(3);
             }
             catch (IOException error)
             {
-                output.WriteLine($"電源: 切れませんでした ({UsbDevices.Reason(error)})");
+                output.WriteLine($"片付けられませんでした ({UsbDevices.Reason(error)})");
             }
         }
     }
