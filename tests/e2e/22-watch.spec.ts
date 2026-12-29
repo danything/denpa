@@ -103,13 +103,20 @@ test.describe("録画を観る", () => {
     await page.getByTestId("detail-badges").click();
     await expect(page.getByTestId("watch-delete-confirm")).toHaveCount(0);
 
-    // 右の列は映像から離れた間に引っ込んでいる。起こしてから押す
+    // 右の列は映像から離れた間に引っ込んでいる。起こしてから押す。全画面からでも一覧へ戻る
+    await wakeControls(page, "watch-stage");
+    await page.getByTestId("watch-full").click();
+    await expect(page.getByTestId("watch-stage")).toHaveAttribute(
+      "data-filled",
+      "",
+    );
     await wakeControls(page, "watch-stage");
     await page.getByTestId("watch-delete").click();
     await page.getByTestId("watch-delete-confirm").click();
 
     // 押したらすぐ一覧へ戻り、消すのは一覧で裏で待つ (`background-delete.svelte.ts`)。消し終われば行が消える
     await expect(page).toHaveURL(/\/$/);
+    expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
     await expect(page.locator(`[data-recording-id="${id}"]`)).toHaveCount(0);
   });
 

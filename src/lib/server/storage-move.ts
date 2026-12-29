@@ -24,6 +24,7 @@ import { config } from "./config";
 import { now, orm } from "./db";
 import { emit } from "./events";
 import { retireMissing } from "./files";
+import { DELETING } from "./fsx";
 import type { LibraryCleanup, LibraryFile, LibraryMove } from "./library-file";
 import { watchingNow } from "./live";
 import { status as migrateStatus } from "./migrate";
@@ -154,6 +155,8 @@ export function skipped(rel: string): boolean {
   const name = basename(rel);
   if (name.startsWith(MARKER_PREFIX)) return true;
   if (name.endsWith(PARTIAL)) return true;
+  // 裏で消している途中の録画 (`fsx.removeInBackground`)
+  if (name.endsWith(DELETING)) return true;
   if (junk(name)) return true;
   // エンコードの作業ファイル (`files.WORKING` と同じ。書いている途中のものをコピーすると、大きさが合わずに周が止まる)
   if (/\.(?:encoding(?:\.audio-\d+-\d+\.mka)?|post|chapters\.txt)$/i.test(name))
