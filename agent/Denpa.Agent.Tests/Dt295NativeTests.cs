@@ -668,6 +668,23 @@ public class Dt295NativeTests
     }
 
     [TestMethod]
+    public void 衛星の受信の確認は_C5_の_bit1_が立たなければ_TSID_が合っていても受かったとしない()
+    {
+        var fake = Rig();
+        var port = $"test-{Guid.NewGuid():N}";
+        var device = Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000);
+        device.Frontend.TuneSatellite(1318000);
+
+        fake.Satellite.Regs[0xC5] = 0;
+        Assert.IsFalse(device.Frontend.WaitSatelliteLock(TimeSpan.FromMilliseconds(50), 0x4010));
+        fake.Satellite.Regs[0xC5] = 0x02;
+        Assert.IsTrue(device.Frontend.WaitSatelliteLock(TimeSpan.FromSeconds(5), 0x4010));
+
+        device.Release();
+        Dt295NativeDevice.CloseIfIdle(port);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void ロックの試験は_くり返した回数と成功の割合と時間を出し_全部成功なら_0_を返す(bool reopen)

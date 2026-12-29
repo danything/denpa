@@ -9,7 +9,7 @@
  * 3. トークンは暗号化して DB に置く (`schema.ts` の `niconicoLink`)。**端末には渡さない**
  * 4. アクセストークンは使う直前に期限を見て、切れかけていたら hub の `/niconico/token` で更新する (`accessToken`)。
  *    更新のたびに更新に使うトークンも替わる (古いものは使えなくなる) ので、**更新はこのプロセスの中で 1 本だけ**走らせ、
- *    受けた新しいトークンはすぐ DB に書く
+ *    受けた新しいトークンはすぐ DB に書く。書けなければ (ディスクが満杯など) メモリに持って使い、次に使うときに書き直す
  * 5. 外す (`unlink`): 手元のトークンを消すだけ。ニコニコに失効のエンドポイントが無いので、ニコニコの側の許可は
  *    利用者がニコニコのアカウント設定から取り消す
  *
@@ -316,6 +316,7 @@ const UNREADABLE = "保存したトークンを開けません (niconico.key が
 
 /** 更新できなくなった。トークンを消して、切れた印を付ける (同じ連携のままなら) */
 function markLost(linkedAt: number, reason: string): void {
+  unsaved = null;
   const link = row();
   if (link === undefined || link.linked_at !== linkedAt) return;
   orm()
@@ -333,6 +334,35 @@ export function warnShape(message: string): void {
   console.warn(`[niconico] ${message}`);
 }
 
+/**
+ * 更新で受けたが、まだ DB に書けていないトークン。DB にある更新用のトークンはもう使えないので、捨てると次の更新が断られ、連携が切れる
+ */
+let unsaved: {
+  linkedAt: number;
+  access: string;
+  refresh: string;
+  expiresAt: number;
+} | null = null;
+
+/** `unsaved` を DB に書く。書けなければ持ったままにする。待っている間に外された・連携し直されたなら捨てる (今の行を古いトークンで上書きしない) */
+function save(): void {
+  if (unsaved === null) return;
+  try {
+    if (row()?.linked_at === unsaved.linkedAt)
+      orm()
+        .update(niconicoLink)
+        .set({
+          access_token: seal(unsaved.access, "access_token"),
+          refresh_token: seal(unsaved.refresh, "refresh_token"),
+          access_expires_at: unsaved.expiresAt,
+        })
+        .run();
+    unsaved = null;
+  } catch (error) {
+    console.warn(`[niconico] トークンを DB に書けませんでした: ${error}`);
+  }
+}
+
 /** 走っている更新。同時に何か所から呼ばれても 1 本だけ */
 let refreshing: Promise<string | null> | null = null;
 
@@ -341,6 +371,11 @@ let refreshing: Promise<string | null> | null = null;
  * hub に届かないときは例外を送出する (連携はそのまま。次に使うときにまた試す)
  */
 export async function accessToken(): Promise<string | null> {
+  save();
+  if (unsaved !== null)
+    return unsaved.expiresAt - now() > REFRESH_BEFORE
+      ? unsaved.access
+      : renew();
   const link = row();
   if (link === undefined || link.lost_at !== null || link.access_token === null)
     return null;
@@ -366,6 +401,7 @@ export function renew(): Promise<string | null> {
 }
 
 async function refresh(): Promise<string | null> {
+  save();
   const link = row();
   if (
     link === undefined ||
@@ -373,9 +409,9 @@ async function refresh(): Promise<string | null> {
     link.refresh_token === null
   )
     return null;
-  let current: string;
+  let current = unsaved?.refresh ?? null;
   try {
-    current = unseal(link.refresh_token, "refresh_token");
+    current ??= unseal(link.refresh_token, "refresh_token");
   } catch {
     markLost(link.linked_at, UNREADABLE);
     return null;
@@ -406,21 +442,16 @@ async function refresh(): Promise<string | null> {
     );
   }
   const tokens = readTokens(body, warnShape);
-  // 待っている間に外された・連携し直された。受けたものは捨てる (今の行を古いトークンで上書きしない)
-  const still = row();
-  if (still === undefined || still.linked_at !== link.linked_at) return null;
-  const at = now();
-  orm()
-    .update(niconicoLink)
-    .set({
-      access_token: seal(tokens.access, "access_token"),
-      // 新しいものが来なかったら前のものを使い続ける (来るのが決まりだが、形式が変わっても止めない)
-      ...(tokens.refresh === null
-        ? {}
-        : { refresh_token: seal(tokens.refresh, "refresh_token") }),
-      access_expires_at: at + tokens.expiresIn * 1000,
-    })
-    .run();
+  unsaved = {
+    linkedAt: link.linked_at,
+    access: tokens.access,
+    // 新しいものが来なかったら前のものを使い続ける (来るのが決まりだが、形式が変わっても止めない)
+    refresh: tokens.refresh ?? current,
+    expiresAt: now() + tokens.expiresIn * 1000,
+  };
+  save();
+  // 待っている間に外された・連携し直された
+  if (row()?.linked_at !== link.linked_at) return null;
   if (tokens.refresh === null)
     warnShape(
       "更新の応答に新しい更新用のトークンがありません。ニコニコの応答の形式が変わったかもしれません",

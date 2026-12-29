@@ -748,6 +748,60 @@ test.describe("ライブ視聴", () => {
   });
 
   /*
+   * **繋ぎ直しを待っている間に局を選んだら、待ちはやめる。**
+   *
+   * 残していた頃は、選んだ局が映ったあとで待ちが明け、同じ局をもう一度リクエストして映像が止まっていた。
+   * サーバの代わりに `lost` (チューナーから外された) を返して、待っている間に 2 つ目の局を選ぶ
+   */
+  test("繋ぎ直しを待っている間に局を選んだら、選局は 1 回だけ", async ({
+    page,
+  }) => {
+    const tunes: (number | undefined)[] = [];
+    let lose: () => void = () => undefined;
+    await page.routeWebSocket(/\/api\/live\/socket/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        if (typeof message === "string") {
+          const command = JSON.parse(message) as {
+            type: string;
+            serviceId?: number;
+          };
+          if (command.type === "tune") tunes.push(command.serviceId);
+        }
+        server.send(message);
+      });
+      lose = () => {
+        // 0x40 が制御。中身は 9 バイト目から JSON (stream.md#websocket-プロトコル)
+        const body = Buffer.from(
+          JSON.stringify({ type: "lost", recording: null }),
+        );
+        const frame = Buffer.alloc(9 + body.length);
+        frame[0] = 0x40;
+        body.copy(frame, 9);
+        ws.send(frame);
+      };
+    });
+
+    await goto(page, "/live");
+    const channels = page.getByTestId("live-channel");
+    await expect(channels.first()).toBeVisible();
+    if ((await channels.count()) < 2) test.skip();
+    const second = Number(await channels.nth(1).getAttribute("data-service"));
+
+    await channels.nth(0).click();
+    await expect.poll(() => tunes.length).toBeGreaterThan(0);
+    lose();
+    await expect(page.getByTestId("live-status")).toContainText(
+      "繋ぎ直しています",
+    );
+    await channels.nth(1).click();
+    await expect.poll(() => tunes.includes(second)).toBe(true);
+    // 最初の待ちは 1 秒 (`retryWait`)。明けるはずの時刻を過ぎても、もう一度リクエストしない
+    await page.waitForTimeout(1500);
+    expect(tunes.filter((id) => id === second)).toHaveLength(1);
+  });
+
+  /*
    * **渡す前に 1 局へ絞る。**
    *
    * ffmpeg は名指しした局を `-probesize` のぶん読む間に見つけられなければ、

@@ -466,10 +466,13 @@ async function syncPass(pass: Pass): Promise<void> {
       );
     }
     const free = freeAndTotal(pass.to).free;
-    if (free - source.size < reserve)
+    if (free - source.size < reserve) {
+      // 外れた保存先の空きは 0 と読める (`freeAndTotal`)。空きの不足と言う前に、繋がっているかを確かめ直す
+      checkTo();
       throw new MoveStop(
         `空きが足りません (残りの空き ${size(free)}・次のファイル ${size(source.size)})`,
       );
+    }
     appendList({
       rel,
       size: source.size,

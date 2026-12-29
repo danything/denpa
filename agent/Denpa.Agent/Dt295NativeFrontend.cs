@@ -597,15 +597,16 @@ public sealed class Dt295NativeFrontend(Dt295NativeI2c i2c, Action<int> sleep, D
             }
             if (selected is { } want)
             {
-                // 段 3: 0xC5 の bit1
+                // 段 3: 0xC5 の bit1。立たないまま時間切れになったら、段 4 へ進まない
+                var ready = false;
                 while (clock.Elapsed <= timeout)
                 {
-                    bool ready;
                     lock (_gate) ready = (DemodRead(Satellite, 0xC5, 1)[0] & 0x02) != 0;
                     if (ready) break;
                     sleep(SatellitePollMs);
                     waited += SatellitePollMs;
                 }
+                if (!ready) break;
                 // 段 4: 0xE6 の TSID が選んだものと同じなら受かった
                 byte[] now;
                 lock (_gate) now = DemodRead(Satellite, 0xE6, 2);

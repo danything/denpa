@@ -42,9 +42,11 @@ export function keepsOnReturn(route: string | null): boolean {
  * - 戻る・進む (`popstate`) は替えない。読み込みに替えると履歴に 1 つ余分に積まれる
  * - ページを離れる移動 (`willUnload`。外のサイト・ブラウザの再読み込み) は、もともと読み込み直す
  * - ニコニコとの連携の戻り先から移るときは替えない。戻り先を履歴から消して移る (`replaceState`) が、読み込みに替えると履歴に残る
+ * - 観る画面から消した録画の返事を待っている間 (`deleting`。`background-delete.svelte.ts`) は替えない。読み込み直すと、
+ *   断られた理由を出せず、端末に保存したコピーも残る。次の移動で替わる
  */
-export function loadsFully(move: Move): boolean {
-  if (move.willUnload || move.to === null) return false;
+export function loadsFully(move: Move, deleting = false): boolean {
+  if (deleting || move.willUnload || move.to === null) return false;
   if (move.type !== "link" && move.type !== "goto") return false;
   if (move.from?.route.id === RETURN_PATH) return false;
   return move.to.url.pathname !== move.from?.url.pathname;

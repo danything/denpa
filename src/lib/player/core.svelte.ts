@@ -2570,6 +2570,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
     left = false;
     // リクエストし直すのはこれ。観終えるのを待っていたなら、もう待たない (`resumeChase`)
     stopResuming();
+    // 繋ぎ直しを待っている間に選び直した。残すと、待ちが明けたときに映っている局をもう一度リクエストして映像が止まる
+    retry.cancel();
     /*
      * **MPEG-2 になりうるなら、デコードできるかを先に確かめる** (1 回だけ。`raw/support.ts`)。
      * MPEG-2 を選んでいる・自動で家の中から開いた (`needsRawCheck`)。デコードできない端末では最初から
@@ -3008,6 +3010,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
     audios = notice.audios;
     audio = notice.audio;
     awaiting = false;
+    // 接続が切れずにリクエストし直した (`lost`) ときは `onopen` が来ない。待ちの長さは戻さず、続けて来たら延ばす (`restart`)
+    reconnecting = false;
     // 映像の無い局・録画は音声だけ。段を動かさない (`adapt`)
     videoless = notice.video === false;
     /*

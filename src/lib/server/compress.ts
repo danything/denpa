@@ -118,7 +118,8 @@ export function compressStream(request: Request, response: Response): Response {
       zip.resume();
     },
     cancel(reason) {
-      void reader.cancel(reason);
+      // 元がもう失敗していれば、cancel もその理由で失敗する。返す相手はいないので捨てる
+      reader.cancel(reason).catch(() => {});
       zip.destroy();
     },
   });

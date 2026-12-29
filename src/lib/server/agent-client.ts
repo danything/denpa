@@ -74,10 +74,17 @@ function loadIdentity(dir: string): Identity {
 
 // --- 組む ---------------------------------------------------------------------
 
-/** 相手の証明書を、確かめずに取得する (このあと合言葉で確かめる) */
-function peerCertificate(
+/** 相手の証明書を取得するまで待つ上限 (ms) */
+const PEER_WAIT = 10_000;
+
+/**
+ * 相手の証明書を、確かめずに取得する (このあと合言葉で確かめる)。
+ * `wait` は始めてから終わるまでの上限。無通信の時間 (`setTimeout`) で数えると、TLS の途中で少しずつ送ってくる相手を待ち続ける
+ */
+export function peerCertificate(
   origin: string,
   identity: Identity,
+  wait = PEER_WAIT,
 ): Promise<Uint8Array> {
   const url = new URL(origin);
   return new Promise((resolve, reject) => {
@@ -96,15 +103,23 @@ function peerCertificate(
       },
       () => {
         const raw = socket.getPeerCertificate(true)?.raw;
+        clearTimeout(timer);
         socket.end();
         if (raw) resolve(new Uint8Array(raw));
         else reject(new Error("エージェントが証明書を出しませんでした"));
       },
     );
-    socket.setTimeout(10_000, () =>
-      socket.destroy(new Error("エージェントに繋がりません (10 秒)")),
-    );
-    socket.on("error", reject);
+    const fail = (error: Error) => {
+      clearTimeout(timer);
+      reject(error);
+    };
+    const timer = setTimeout(() => {
+      fail(new Error(`エージェントに繋がりません (${wait / 1000} 秒)`));
+      socket.destroy();
+    }, wait);
+    socket.on("error", fail);
+    // 証明書を受ける前に、エラーなしで閉じられた (受けたあとなら、もう返しているので何も起きない)
+    socket.on("close", () => fail(new Error("エージェントが接続を閉じました")));
   });
 }
 

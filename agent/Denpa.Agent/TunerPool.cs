@@ -227,7 +227,7 @@ public sealed class TunerPool(
     /// **同期しなければ、同じ組の空いている別のチューナーで選局し直してから答える** (<see cref="SyncTries"/>。docs/agent.md「同期しなかったら別のチューナーで選局し直す」)。
     /// どれでも同期しなければ、同期しなかったチューナーの名前を「・」で並べ、1 台のときと同じ文言の <see cref="IOException"/> を送出する。
     /// その受信機だけ TS が届かなかったとき (<see cref="TunerStalledException"/>) も、同じ組の空いている別のチューナーで選局し直す。
-    /// 電源を入れ直すまで使えないチューナーで終わったときは <see cref="TunerUnusableException"/> を送出する
+    /// 電源を入れ直すまで使えないか、受信機を初期化できないチューナーで終わったときは <see cref="TunerUnusableException"/> を送出する
     /// </para>
     ///
     /// <para>
@@ -263,7 +263,7 @@ public sealed class TunerPool(
         _unsynced.TryGetValue((index, type, channel), out var at) && Environment.TickCount64 - at < (long)UnsyncedFor.TotalMilliseconds;
 
     /// <summary>
-    /// 電源を入れ直すまで使えないと答えたチューナー (<see cref="TunerUnusableException"/>) と、その時刻 (<see cref="Environment.TickCount64"/>)。
+    /// 電源を入れ直すまで使えないか、受信機を初期化できないと答えたチューナー (<see cref="TunerUnusableException"/>) と、その時刻 (<see cref="Environment.TickCount64"/>)。
     /// <see cref="UnsyncedFor"/> の間、どのチャンネルでも組の後ろに回す。<see cref="_gate"/> の中で読み書きする
     /// </summary>
     private readonly Dictionary<int, long> _unusable = [];
@@ -274,7 +274,7 @@ public sealed class TunerPool(
     /// </summary>
     private readonly ConcurrentDictionary<int, long> _silent = [];
 
-    /// <summary>このチューナーが <see cref="UnsyncedFor"/> の間に、電源を入れ直すまで使えないと答えたか、最初の TS が届かなかったか</summary>
+    /// <summary>このチューナーが <see cref="UnsyncedFor"/> の間に、使えないと答えたか (<see cref="TunerUnusableException"/>)、最初の TS が届かなかったか</summary>
     private bool Unusable(int index)
     {
         bool Recent(long at) => Environment.TickCount64 - at < (long)UnsyncedFor.TotalMilliseconds;
@@ -513,7 +513,7 @@ public sealed class TunerPool(
             /*
              * **同期しなければ、別のチューナーで選局し直す。** 名指し (pin) はほかへ振り替えない。スキャンは放送の無いチャンネルを
              * 選局するのが普通で、選局し直すとスキャンの一周がそのぶん延びるので選局し直さない。
-             * **電源を入れ直すまで使えないチューナーは、試した数 (SyncTries) に入れずに選局し直す。** チューナーは、最初の 1 回はロックしてから TS を 1 秒待ち、受信をやり直してもう 1 秒待って断り、そのあとは機材に触る前に断るので、待ちは短い。
+             * **電源を入れ直すまで使えないか、受信機を初期化できないチューナー (TunerUnusableException) は、試した数 (SyncTries) に入れずに選局し直す。** ブリッジの溢れなら、最初の 1 回はロックしてから TS を 1 秒待ち、受信をやり直してもう 1 秒待って断り、そのあとは機材に触る前に断るので、待ちは短い。
              * 数に入れると、使えるチューナーを試す前に断ってしまう。選局し直す先は、そのチューナーが無かったものとして選ぶ (Pick は使えないものを外す。
              * 同期しなかったあとなら、同じ組の中で選ぶ)
              * **その受信機だけ TS が届かなかったチューナー (TunerStalledException) も、試した数に入れずに選局し直す。** ロックしてから TS を 1 秒 (受信をやり直したときは 2 秒) 待って失敗するので待ちは短く、
@@ -923,7 +923,7 @@ public sealed class TunerPool(
     /// 実測 0.6〜0.8 秒の選局し直しが 10 ms になる) → ほかの余韻 (1 人の視聴で 2 台塞がない) → 空いているもの →
     /// 取り合いでいちばん後に回る相手が使っているもの、の順 (docs/agent.md「取り合いの決まり」)。
     /// どの段でも、このチャンネルで同期しなかったチューナー (<see cref="UnsyncedFor"/> の間) は組の後ろに回す。
-    /// 電源を入れ直すまで使えないと答えたか、最初の TS が届かなかったチューナー (<see cref="Unusable"/>) は、ほかに選べるチューナーが無いときだけ選ぶ
+    /// 使えないと答えたか、最初の TS が届かなかったチューナー (<see cref="Unusable"/>) は、ほかに選べるチューナーが無いときだけ選ぶ
     /// (組を決めるときも、使っているチューナーと同じく数えない)
     /// </para>
     ///
@@ -962,7 +962,7 @@ public sealed class TunerPool(
         }
         // 同期しなかったチューナーを後ろに回す (OrderBy は安定なので、ほかの並びは変わらない)
         group = [.. group.OrderBy(index => Unsynced(index, type, channel))];
-        // 電源を入れ直すまで使えないチューナーは、組にほかが無いときだけ選ぶ (空いていても、後に回る利用者がいるほかのチューナーを先にする)
+        // 使えないと答えたチューナーは、組にほかが無いときだけ選ぶ (空いていても、後に回る利用者がいるほかのチューナーを先にする)
         if (group.Any(index => !Unusable(index))) group = [.. group.Where(index => !Unusable(index))];
 
         foreach (var index in group)

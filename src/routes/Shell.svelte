@@ -15,6 +15,7 @@
   import Tv from "~icons/lucide/tv";
 
   import { keepsOnReturn, loadsFully } from "#lib/app-update.js";
+  import { backgroundDelete } from "#lib/background-delete.svelte.js";
   import type { ChannelNotice as NoticeKind } from "#lib/channel-notice.js";
   import ChannelAlert from "#lib/components/ChannelAlert.svelte";
   import ChannelAlertDot from "#lib/components/ChannelAlertDot.svelte";
@@ -227,6 +228,7 @@
    * - 映像の画面は再生が始めからになるので替えない。ほかに替えない画面は `keepsOnReturn`
    * - 開いてから入力した画面 (`edited`) は打ったものが消えるので替えない
    * - ダイアログ (番組の詳細・登録など) を開いている間は閉じてしまうので替えない。どのダイアログも `showModal` で開く (開いている間だけ `open` が付く)
+   * - 観る画面から消した録画の返事を待っている間は、断られた理由を出せなくなるので替えない
    *
    * どれも、次に別の画面へ移るときに替わる (`beforeNavigate`)。
    */
@@ -234,6 +236,7 @@
   const replaceable = () =>
     !edited &&
     !video &&
+    backgroundDelete.deleting.size === 0 &&
     !keepsOnReturn(page.route.id) &&
     document.querySelector("dialog[open]") === null;
   onMount(() => {
@@ -247,7 +250,8 @@
     if (from?.url.pathname !== to?.url.pathname) edited = false;
   });
   beforeNavigate((move) => {
-    if (!updated.current || move.to === null || !loadsFully(move)) return;
+    if (!updated.current || move.to === null) return;
+    if (!loadsFully(move, backgroundDelete.deleting.size > 0)) return;
     move.cancel();
     location.href = move.to.url.href;
   });

@@ -764,6 +764,25 @@ describe("周を止める", () => {
     expect(existsSync(join(next, "a.mkv"))).toBe(false);
   });
 
+  test("周の途中で新しい保存先が外れたら、空きの不足ではなく、繋がらないことを理由に出す", async () => {
+    chosen();
+    put(current, "a.mkv", "aaa");
+    // 外れた保存先の空きは 0 と読める (`freeAndTotal`)
+    const free = spyOn(
+      await import("./storage-volumes"),
+      "freeAndTotal",
+    ).mockImplementationOnce((dir) => {
+      rmSync(dir, { recursive: true });
+      return { free: 0, total: 0 };
+    });
+    try {
+      await startAndSettle(next);
+      expect(currentFile()?.move?.reason).toBe("新しい保存先に繋がりません");
+    } finally {
+      free.mockRestore();
+    }
+  });
+
   test("追いつく周の途中で中断したら、切り替えずに選ぶ前へ戻す", async () => {
     chosen();
     for (let i = 0; i < 20; i++) put(current, `${i}.mkv`, "x".repeat(4096));

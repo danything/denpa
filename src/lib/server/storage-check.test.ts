@@ -23,7 +23,8 @@ config.diskLowThreshold = 0;
 const { orm } = await import("./db");
 const { recordings } = await import("./schema");
 const { libraryFile, load, markerName, saveFile } = await import("./storage");
-const { checkPath, countFound, marked } = await import("./storage-check");
+const { checkPath, countFound, marked, volumeViews } =
+  await import("./storage-check");
 
 const ID = "0123456789abcdef0123456789abcdef";
 const OTHER = "ffffffffffffffffffffffffffffffff";
@@ -323,5 +324,32 @@ describe("一覧の印", async () => {
     expect(marked(dir("e"))).toBeNull();
     expect(marked(target("none"))).toBeNull();
     expect(await countFound(config.encodedDir)).toEqual({ found: 1, total: 1 });
+  });
+
+  test("保存先になる所がフォルダではなくて読めないボリュームがあっても、ほかのボリュームを並べる", async () => {
+    const volume = (name: string) => ({
+      volume: name,
+      label: name,
+      fs: "",
+      free: 1,
+      total: 2,
+      root: target(name),
+      reason: null,
+    });
+    const broken = volume("broken");
+    writeFileSync(broken.root, "");
+    const fine = volume("fine");
+    mkdirSync(fine.root);
+    writeFileSync(join(fine.root, "x.mkv"), "");
+    const views = await volumeViews([broken, fine]);
+    expect(views.map((view) => [view.volume, view.library])).toEqual([
+      ["default", null],
+      ["broken", null],
+      ["fine", "unmarked"],
+    ]);
+    // 選んだときは理由を付けて断る
+    const check = await checkPath(broken.root, options);
+    expect(check.ok).toBe(false);
+    expect(check.message).toContain("を読めません");
   });
 });

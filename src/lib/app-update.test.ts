@@ -46,6 +46,12 @@ describe("loadsFully", () => {
     expect(loadsFully(move({ to: null }))).toBe(false);
   });
 
+  test("録画を裏で消している間は替えない (断られた理由と端末のコピーの片付けを失わない)", () => {
+    const back = move({ type: "goto", from: at("/watch/1"), to: at("/") });
+    expect(loadsFully(back)).toBe(true);
+    expect(loadsFully(back, true)).toBe(false);
+  });
+
   test("開いた直後 (前の画面が無い) の goto は替える", () => {
     expect(loadsFully(move({ type: "goto", from: null }))).toBe(true);
   });

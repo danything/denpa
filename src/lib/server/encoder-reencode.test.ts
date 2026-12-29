@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -230,6 +230,55 @@ test("エンコードしたものを録画の行に書けなければ、元の T
   expect((await reencode()).state).toBe("done");
   expect(existsSync(ts)).toBe(false);
   expect(row().ts_path).toBeNull();
+}, 60_000);
+
+test("復号している間に録画が消されたら、復号した TS を残さずに中止で終える", async () => {
+  seed();
+  // 掛かったままの TS (transport_scrambling_control を立てる)
+  const scrambled = readFileSync(ts);
+  for (let i = 3; i < scrambled.length; i += 188) scrambled[i] = 0xd0;
+  writeFileSync(ts, scrambled);
+  const descramble = spyOn(
+    await import("./scramble"),
+    "descramble",
+  ).mockImplementationOnce(async (input, output) => {
+    writeFileSync(output, "復号した TS");
+    rmSync(input);
+    orm().update(recordings).set({ deleted_at: now, ts_path: null }).run();
+    return { ok: true, error: "" };
+  });
+  try {
+    expect((await reencode()).state).toBe("canceled");
+    expect(descramble).toHaveBeenCalledTimes(1);
+    expect(existsSync(ts)).toBe(false);
+    expect(existsSync(`${ts}.decoded.m2ts`)).toBe(false);
+  } finally {
+    descramble.mockRestore();
+  }
+}, 60_000);
+
+test("エンコードしている間に録画が消されたら、エンコードしたものを置かずに中止で終える", async () => {
+  seed();
+  // 削除は前のエンコード済みも消す
+  rmSync(av1);
+  // エンコードする ffmpeg が進み具合を出したところで、録画の行を削除済みにする
+  orm().run(
+    sql`CREATE TRIGGER gone AFTER UPDATE OF percent ON encode_jobs WHEN NEW.log LIKE 'frame:%' BEGIN UPDATE recordings SET deleted_at = 1, ts_path = NULL, library_path = NULL; END`,
+  );
+  // 置いたあとの処理。置いていなければ呼ばれない
+  const saveBml = spyOn(await import("./recorded-bml"), "saveRecordedBml");
+  try {
+    const job = await reencode();
+    expect(job.state).toBe("canceled");
+    expect(row().deleted_at).toBe(1);
+    expect(row().library_path).toBeNull();
+    expect(saveBml).not.toHaveBeenCalled();
+    expect(existsSync(av1)).toBe(false);
+    expect(existsSync(`${av1}.${job.id}.av1.encoding`)).toBe(false);
+  } finally {
+    saveBml.mockRestore();
+    orm().run(sql`DROP TRIGGER gone`);
+  }
 }, 60_000);
 
 test("元の TS が見つからなければ始めず、前のものを残す", async () => {

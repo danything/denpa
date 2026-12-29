@@ -17,13 +17,14 @@
  */
 
 /** `runtime.ts` が見る名前。あちらと揃えること */
-const HELD = "__denpaHeldSignal";
+const HELD = "__denpaHeldSignals";
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
     const global = globalThis as Record<string, unknown>;
-    // 先に来たほうを覚える。2 度目からは何もしない
-    global[HELD] ??= signal;
+    // 来た順に全部覚える。2 つ目が Android の「すぐ終了」(SIGINT) のことがある (`shutdown.stopsAtOnce`)
+    const held = (global[HELD] ??= []) as NodeJS.Signals[];
+    held.push(signal);
     console.log(
       `[boot] 起動の途中で ${signal} を受けました。起動を終えてから止まります`,
     );

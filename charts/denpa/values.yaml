@@ -107,6 +107,7 @@ agent:
   # 挿し直しで増えるデバイスのノードを開くには privileged が要る)
   privileged: true
   # ホストのデバイス。/dev/bus (USB) と /dev/dvb (DVB 型のチューナー)
+  # ホストに無いパスを並べると、Pod が ContainerCreating のまま起動しない (type: Directory)。DVB 型のチューナーが無く /dev/dvb も無いノードでは dev-dvb を外す
   hostDevices:
     - name: dev-bus
       path: /dev/bus

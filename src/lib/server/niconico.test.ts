@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { sql } from "drizzle-orm";
+
 import { idTokenFor, sealForDenpa } from "../../../tests/fake/niconico-seal";
 
 const dir = mkdtempSync(join(tmpdir(), "denpa-niconico-"));
@@ -240,6 +242,43 @@ describe("更新", () => {
         expires_in: 3600,
       });
     expect(await accessToken()).toBe("back");
+  });
+
+  test("更新したトークンを DB に書けなければ、持ったまま使い、書けるようになったら書く", async () => {
+    await linkExpiring();
+    orm().run(
+      sql`CREATE TRIGGER full BEFORE UPDATE ON niconico_link BEGIN SELECT RAISE(ABORT, 'full'); END`,
+    );
+    try {
+      expect(await accessToken()).toBe("refresh-1-access");
+      // 前の更新用のトークンはもう使えない。受けた新しいもので更新する
+      expect(await renew()).toBe("refresh-1+-access");
+      expect(refreshCalls).toEqual(["refresh-1", "refresh-1+"]);
+    } finally {
+      orm().run(sql`DROP TRIGGER full`);
+    }
+    const before = orm().select().from(niconicoLink).get()!;
+    expect(before.access_expires_at).toBeLessThan(Date.now() + 5 * 60_000);
+    expect(await accessToken()).toBe("refresh-1+-access");
+    const after = orm().select().from(niconicoLink).get()!;
+    expect(after.access_expires_at).toBeGreaterThan(Date.now() + 5 * 60_000);
+    expect(refreshCalls.length).toBe(2);
+  });
+
+  test("書けていないトークンの更新を断られたら、連携が切れた状態のままにする", async () => {
+    await linkExpiring();
+    orm().run(
+      sql`CREATE TRIGGER full BEFORE UPDATE OF access_expires_at ON niconico_link BEGIN SELECT RAISE(ABORT, 'full'); END`,
+    );
+    try {
+      await accessToken();
+      reply = () => json({ error: "invalid_grant" }, 400);
+      expect(await renew()).toBeNull();
+    } finally {
+      orm().run(sql`DROP TRIGGER full`);
+    }
+    expect(await accessToken()).toBeNull();
+    expect(linkState()).toMatchObject({ state: "lost" });
   });
 
   test("更新の途中で外したら、受けたトークンで連携を戻さない", async () => {

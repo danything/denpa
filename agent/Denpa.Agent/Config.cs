@@ -271,6 +271,18 @@ public sealed class Config(string tunersFile, string channelsFile)
     }
 
     /// <summary>
+    /// 挿した機材 (<see cref="Additions"/>) を定義の末尾に足して保存し、足したものを返す。<paramref name="seen"/> は見つけた機材で置き換える。
+    /// **保存できなければ例外のまま送出し、<paramref name="seen"/> は前のまま残す。** 置き換えると、次に探したときに挿したままの機材とみなして、挿し直すまで足さない
+    /// </summary>
+    public List<TunerSpec> SaveAdditions(IReadOnlyList<TunerSpec> written, IReadOnlyList<TunerSpec> found, ref HashSet<string?> seen)
+    {
+        var added = Additions(written, found, seen);
+        if (added.Count > 0) SaveTuners([.. written, .. added]);
+        seen = [.. found.Select(tuner => tuner.Device)];
+        return added;
+    }
+
+    /// <summary>
     /// 定義を書いていないときに探し直した機材の並び。**いまある機材の順を保ち、増えた機材は末尾に足す。**
     /// チューナーは番号で見分ける (<see cref="TunerPool.Replace"/>) ので、見つけた順のまま渡すと、
     /// 挿した機材が前に入ったときに、後ろの機材の番号がずれて録画が切れる

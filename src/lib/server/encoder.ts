@@ -1732,7 +1732,9 @@ function markFailed(jobId: number, reason: string): void {
  *
  * **録画の行には何も書かない。** 落ちたのは再エンコードのほうで、元の録画は無事なので、
  * 録画そのものを「失敗」にすると観られるはずのものが観られなくなる。
- * 理由はジョブが持ち、一覧は最新のジョブを見て出す
+ * 理由はジョブが持ち、一覧は最新のジョブを見て出す。
+ *
+ * **エンコードしている間に録画が消されていたら、失敗ではなく中止にする。** 元の TS が無くなって落ちただけなので、通知しない
  */
 function fail(
   jobId: number,
@@ -1740,6 +1742,7 @@ function fail(
   reason: string,
   what = "エンコード",
 ): void {
+  if (recordingGone(recording.id)) return finishCanceled(jobId, null);
   markFailed(jobId, reason);
   emit("recordings");
   // エンコードを待たなくなったので、字幕は元の TS から読める (`caption-index.ts`)
@@ -1988,6 +1991,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     setPhase(jobId, "descramble", "スクランブルを復号しています");
     const target = decodedPath(input);
     const result = await descramble(input, target, signal);
+    // 復号している間に録画が消されていたら置かない。元の TS と置き換えると、消した録画の TS が、どの行も指さないまま残る
+    if (recordingGone(recording.id)) return finishCanceled(jobId, target);
     if (!result.ok && !canceled.has(jobId) && !scrambledBody(input)) {
       /*
        * **掛かっているのが先頭だけなら、復号できなくても元の TS をエンコードする。** エージェントが鍵をそろえる前に流した
@@ -2720,8 +2725,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     .map((task) => (task.status === "fulfilled" ? task.value : null))
     .filter((m): m is Made => m !== null);
 
-  // 出来かけを捨てるだけ。元のファイルには触らない
-  if (canceled.has(jobId)) {
+  // 出来かけを捨てるだけ。元のファイルには触らない。録画が消されていたときも、置かずにここで終える
+  if (canceled.has(jobId) || recordingGone(recording.id)) {
     cleanup();
     return finishCanceled(jobId, null);
   }
@@ -2914,7 +2919,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     ? probed * 1000
     : primary.outTimeUs / 1000;
   /*
-   * **エンコードしている間に録画が消されていたら、置いたものを消して中止にする。** 削除 (`files.deleteRecordingFiles`。
+   * **置いてからここまでの間に録画が消されていたら、置いたものを消して中止にする。** 削除 (`files.deleteRecordingFiles`。
    * 端末の削除の再送も来る) は走っているジョブを待たないので、ここで行に書き戻すと、消した行に置き場のパスが入り、
    * どの片付け (`reconcile` は消していない行だけを見る) も消さないファイルが残る。ここから行を書くまで await を挟まない
    */

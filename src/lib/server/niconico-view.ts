@@ -175,7 +175,7 @@ export interface PastChats {
  * - 新しいセグメントから古いほうへ読み、`from` まで届かなければ前をまとめたものを、いちばん古いコメントが `from` より前になるまで遡る。
  *   番組の始まりまで来たら止める。読めるのは view の番組 (その日の 4:00 から) の中だけ。読めた区間は、実際に読んだいちばん古いところから
  * - セグメントは 1 秒・2 秒あけて 3 回まで試す。読めないものがあれば、そこで止めて、読めた新しい側だけを `failed` を付けて返す
- * - 遡るのは、いちばん古いコメントが `from` より前になるまで。古いほうへ進まないまとまりが来たら止める。全体で `PAST_DEADLINE` を過ぎたら止める (`timedOut`)
+ * - 遡るのは、いちばん古いコメントが `from` より前になるまで。コメントの無いまとまりは飛ばし、古いほうへ進まないまとまりが来たら止める。全体で `PAST_DEADLINE` を過ぎたら止める (`timedOut`)
  * - view を読めない・いちばん新しいセグメントから読めなければ null (呼ぶ側が試し直す)
  * - コメントは読んだ場で `readMessage` で読み (投稿者の ID は捨てる)、ID で重なりを除き、読めた区間の外は捨てる
  */
@@ -304,13 +304,16 @@ export async function readPast(
     entries.backward !== undefined
   ) {
     let uri = entries.backward;
+    const read = new Set<string>();
     for (;;) {
       if (uri === null) {
         // 番組の始まりまで来た。読めた区間は実際に読んだところまで (始まりの時刻は決めつけない)
         start = true;
         break;
       }
-      if (!allowedHttp(uri)) break;
+      // 同じものへ戻ってきたら止める
+      if (!allowedHttp(uri) || read.has(uri)) break;
+      read.add(uri);
       const target = uri;
       const got: { body: Uint8Array | null } = { body: null };
       const ok = await tries(async (abort) => {
@@ -340,10 +343,13 @@ export async function readPast(
         const at = collect(message);
         if (at !== null) oldest = Math.min(oldest, at);
       }
-      // 古いほうへ進まなければ (空・同じものの繰り返し) 止める
-      if (oldest >= low) break;
-      low = oldest;
-      if (low <= from) break;
+      // コメントが 1 つも無いまとまりは飛ばして、その前へ進む
+      if (oldest !== Number.POSITIVE_INFINITY) {
+        // 古いほうへ進まなければ (同じ中身の繰り返し) 止める
+        if (oldest >= low) break;
+        low = oldest;
+        if (low <= from) break;
+      }
       uri = page.next;
     }
   }

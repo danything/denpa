@@ -3,7 +3,7 @@ import { X509Certificate } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-import { fetchAgent } from "./agent-client";
+import { fetchAgent, peerCertificate } from "./agent-client";
 import { createIdentity, pairProof } from "./agent-identity";
 import {
   agentCert,
@@ -108,6 +108,36 @@ const savedCert = () => agentCert(primaryAgent().id);
 
 /** 並びの先頭のエージェントを呼ぶ。先頭を決めるのも呼んだあと (エージェントが無ければ reject) */
 const toPrimary = async (path: string) => fetchAgent(primaryAgent(), path);
+
+describe("相手の証明書の取得", () => {
+  test("TLS の途中で少しずつ送り続ける相手を、上限で打ち切る", async () => {
+    const timers: ReturnType<typeof setInterval>[] = [];
+    const server = Bun.listen({
+      hostname: "127.0.0.1",
+      port: 0,
+      socket: {
+        data() {},
+        open(socket) {
+          // ハンドシェイクの長いレコードの始まり。残りを 1 バイトずつ送り、そろえない
+          socket.write(new Uint8Array([22, 3, 3, 64, 0]));
+          timers.push(setInterval(() => socket.write(new Uint8Array(1)), 20));
+        },
+      },
+    });
+    try {
+      await expect(
+        peerCertificate(
+          `https://127.0.0.1:${server.port}`,
+          createIdentity("denpa"),
+          200,
+        ),
+      ).rejects.toThrow("0.2 秒");
+    } finally {
+      for (const timer of timers) clearInterval(timer);
+      server.stop(true);
+    }
+  });
+});
 
 describe("fetchAgent", () => {
   test("初めは合言葉で組み、相手の証明書を DB の行に保存してから呼ぶ", async () => {
