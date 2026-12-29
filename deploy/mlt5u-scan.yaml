@@ -1,5 +1,5 @@
-# **一回だけ流す診断。** PX-MLT5U のサンプル (USB のポート 3-14) で、応答する I2C のアドレスを調べる (docs/tuner-it930x.md の `--chips`)。
-# 結果を記録から読んだら、このファイルごと消す。サンプルの受信機は設定で無効にしてあるので、常駐のエージェントとは取り合わない
+# **1 回だけ流す診断。** PX-MLT5U のサンプル (USB のポート 3-14) で、応答する I2C のアドレスを調べる (docs/tuner-it930x.md の `--chips`)。
+# 結果をログから読んだら、このファイルごと消す。サンプルの受信機は設定で無効にしてあるので、常駐のエージェントとは取り合わない
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -21,7 +21,7 @@ spec:
           command:
             - sh
             - -c
-            - cd /sys/bus/usb/devices/3-14 && for f in bMaxPower bmAttributes speed version bcdDevice manufacturer product bNumInterfaces; do echo "$f $(cat $f)"; done; true
+            - cd /sys/bus/usb/devices/3-14 || exit 0; for f in bMaxPower bmAttributes speed version bcdDevice manufacturer product bNumInterfaces; do echo "$f $(cat $f)"; done
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
@@ -35,7 +35,14 @@ spec:
         - name: scan
           image: ghcr.io/danything/denpa-agent:develop
           imagePullPolicy: Always
-          command: ["/usr/local/bin/denpa-agent", "--it930x-probe", "--port", "3-14", "--chips"]
+          command:
+            [
+              "/usr/local/bin/denpa-agent",
+              "--it930x-probe",
+              "--port",
+              "3-14",
+              "--chips",
+            ]
           securityContext:
             privileged: true
             readOnlyRootFilesystem: true
