@@ -16,6 +16,8 @@
 
 import type { ServerWebSocket, WebSocketHandler } from "bun";
 
+import { CHANNEL } from "#lib/live.js";
+
 /** 入口が見る名前。`server.js` と揃えること */
 const LIVE = "__denpaLive";
 
@@ -52,6 +54,9 @@ export class Connection {
    * 時刻は受け側の物差し (エンコードの経路は mp4 の 0 起点、放送そのままの経路は放送の PTS)。運ぶのは
    * 字幕だけで、映像・データ放送・制御は 0 を渡す。字幕を映像と同じ物差しに乗せるため。
    *
+   * **縮めるのはデータ放送だけ** (permessage-deflate)。JSON に base64 の画像と BML が入っていて、送る量が半分以下になる。
+   * 映像と音声はエンコードで縮んでいるので、そのまま送る。縮めるのを受け取れない端末には bun が縮めずに送る。
+   *
    * @param droppable 詰まっているときに捨ててよいか。fMP4 の中身 (init は除く) とライブの元の TS だけ true (追っかけの元の TS は捨てずに読むのを止める)
    */
   send(
@@ -68,7 +73,7 @@ export class Connection {
     out[0] = kind;
     new DataView(out.buffer).setBigUint64(1, pts);
     out.set(payload, 9);
-    this.ws.sendBinary(out);
+    this.ws.sendBinary(out, kind === CHANNEL.data);
   }
 
   /**

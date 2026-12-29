@@ -112,6 +112,8 @@ const websocket = {
   // serve 直下は 0 のままで、録画のファイルや SSE はこの値に掛からない。
   idleTimeout: 120,
   sendPings: true,
+  // 圧縮を受け取れる端末と取り決めるだけ。縮めるのは、送るときに指定したものだけ (`src/lib/server/ws.ts` の `send`)
+  perMessageDeflate: true,
   open(ws) {
     live()?.websocket.open(ws);
   },
