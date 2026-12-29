@@ -23,6 +23,7 @@ namespace Denpa.Agent;
 /// <para>
 /// <c>--chips</c> を付けると、起動したあと受信機の電源を入れ、TC90522 の機種のチップを読んで見分ける (TC90522 の仕様書 12 の 2〜5)。
 /// 復調器のアドレスが応答するか、中継の先にある R850 の種類と水晶の駆動の強さ、RT710 か RT720 かを出し、終わったら電源を切る。
+/// CXD2856ER の機種では、電源・リセット・I2C の速さを変えながら、応答する I2C のアドレスを並べる (<see cref="ScanChips"/>)。
 /// 選局はしない (<c>--tune it930x:…</c> で確かめる)
 /// </para>
 ///
@@ -281,7 +282,7 @@ public static class It930xProbe
     {
         if (model.Demod == It930xDemod.Cxd2856)
         {
-            output.WriteLine("チップ: CXD2856ER の機種は --chips で読むものがありません (--tune it930x:<ポート>:<受信機> で確かめます)");
+            ScanChips(bridge, model, output, sleep);
             return;
         }
         var valid = bridge.ConfigureReceivers(model.Receivers);
@@ -323,6 +324,126 @@ public static class It930xProbe
                 output.WriteLine($"電源: 切れませんでした ({UsbDevices.Reason(error)})");
             }
         }
+    }
+
+    /// <summary>
+    /// CXD2856ER の機種で、**電源・リセット・待ち・I2C の速さを変えながら、I2C のどのアドレスが応答するかを読む。** 受信機を初期化できない機材で、
+    /// チップに電源が入っていないのか、アドレスか手順が違うのかを分けるため。チップのレジスタの値は変えない (読むレジスタの番号を書いて、1 バイト読むだけ)。
+    /// LNB の給電 (GPIOH11) は切ったまま。終わったら電源を切り、I2C の速さと GPIOH3 を元に戻す。
+    /// </summary>
+    internal static void ScanChips(It930xBridge bridge, It930xModel model, TextWriter output, Action<int> sleep)
+    {
+        var valid = bridge.ConfigureReceivers(model.Receivers);
+        output.WriteLine($"次の段の I2C: 設定しました。EEPROM の有効の印 0x{valid:X2}");
+        output.WriteLine("復調器のアドレス: " + string.Join("、", model.Receivers.Select(item => $"受信機 {item.Index} はバス {item.I2cBus} の 0x{item.DemodAddress:X2} と 0x{item.DemodAddress + 2:X2}")));
+        var power = model.PowerPin;
+        void Off()
+        {
+            It930xDevice.Power(bridge, model, false, sleep);
+            sleep(200);
+        }
+        void Speed(byte value)
+        {
+            bridge.WriteRegister(It930xBridge.Lnk2OfdmData, value);
+            bridge.WriteRegister(It930xBridge.OneCycleCounterTuner, value);
+        }
+        void Scan(string label, Action prepare)
+        {
+            prepare();
+            // 出力にしたピンも、入力の値を読めば実際のレベルが分かる
+            var pins = string.Join(" ", new[] { 2, 3, 6, 7, 10, 11, 14 }.Select(pin => $"{pin}={bridge.ReadRegister(It930xBridge.GpioInput(pin))}"));
+            output.WriteLine($"{label} (GPIOH の入力の値: {pins})");
+            for (byte bus = 1; bus <= 3; bus++) output.WriteLine($"  バス {bus}: {ScanBus(bridge, bus)}");
+        }
+
+        It930xDevice.SetupGpio(bridge, model, sleep);
+        try
+        {
+            Scan("電源を切ったまま", () => sleep(200));
+            Scan("開くときの手順で電源を入れる", () => It930xDevice.Power(bridge, model, true, sleep));
+            Scan("そのまま 3 秒待つ", () => sleep(3000));
+            Scan("リセットのパルス (GPIOH2 を 200 ms だけ 0)", () =>
+            {
+                bridge.Gpio(2, false);
+                sleep(200);
+                bridge.Gpio(2, true);
+                sleep(200);
+            });
+            Scan("電源を入れ、GPIOH2 は 0 のまま", () =>
+            {
+                Off();
+                bridge.Gpio(power, false);
+                sleep(500);
+            });
+            Scan($"GPIOH{power} を 1 のまま、GPIOH2 を 1", () =>
+            {
+                Off();
+                bridge.Gpio(2, true);
+                sleep(500);
+            });
+            foreach (var speed in new byte[] { 0x0E, 0x1C, 0x38 })
+            {
+                Scan($"電源を入れ、I2C の速さの値を 0x{speed:X2} (ふだんは 0x{It930xBridge.I2cSpeed:X2})", () =>
+                {
+                    Off();
+                    Speed(speed);
+                    It930xDevice.Power(bridge, model, true, sleep);
+                    sleep(200);
+                });
+            }
+            Speed(It930xBridge.I2cSpeed);
+            // GPIOH3 は、受信機が 1 つの機種の電源 (IT930x の仕様書 7.3)
+            foreach (var level in new[] { false, true })
+            {
+                Scan($"電源を入れ、GPIOH3 を {(level ? 1 : 0)}", () =>
+                {
+                    Off();
+                    bridge.GpioSetup(3, level);
+                    It930xDevice.Power(bridge, model, true, sleep);
+                    sleep(200);
+                });
+            }
+        }
+        finally
+        {
+            try
+            {
+                Speed(It930xBridge.I2cSpeed);
+                bridge.GpioRelease(3);
+                It930xDevice.Power(bridge, model, false, sleep);
+                output.WriteLine("電源: 切りました");
+            }
+            catch (IOException error)
+            {
+                output.WriteLine($"電源: 切れませんでした ({UsbDevices.Reason(error)})");
+            }
+        }
+    }
+
+    /// <summary>バスの 0x08〜0x77 に、読むレジスタの番号 (0x00) を書いてから 1 バイト読み、応答したアドレスと、応答しなかったアドレスが返した失敗の内訳を返す。時間切れが 3 回続いたらやめる</summary>
+    private static string ScanBus(It930xBridge bridge, byte bus)
+    {
+        var answered = new List<string>();
+        var failures = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var timeouts = 0;
+        for (byte address = 0x08; address <= 0x77 && timeouts < 3; address++)
+        {
+            try
+            {
+                bridge.I2cWrite(bus, address, [0x00]);
+                answered.Add($"0x{address:X2} (0x{bridge.I2cRead(bus, address, 1)[0]:X2})");
+                timeouts = 0;
+            }
+            catch (It930xException error)
+            {
+                var reason = error.Failure == It930xFailure.Status ? $"状態 0x{error.Status:X2}" : error.Message;
+                failures[reason] = failures.GetValueOrDefault(reason) + 1;
+                timeouts = error.Failure == It930xFailure.Status ? 0 : timeouts + 1;
+            }
+        }
+        return $"応答 {(answered.Count == 0 ? "なし" : string.Join(" ", answered))}"
+            + (failures.Count == 0 ? "" : $"。ほかは {string.Join("、", failures.Select(item => $"{item.Key} が {item.Value} 個"))}")
+            + (timeouts < 3 ? "" : "。応答が無いので途中でやめました");
     }
 
     /// <summary>復調器のアドレスが応答するか (TC90522 の仕様書 12 の 3)。読めた値か、読めなかった理由を出す</summary>

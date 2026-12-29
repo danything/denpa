@@ -360,6 +360,27 @@ public class It930xDeviceTests
         }
     }
 
+    /// <summary>**--chips は、条件ごとに応答した I2C のアドレスを並べる。** 電源が入るまで応答しない機材では、入れた条件にだけ並ぶ。終わりに電源を切り、LNB の給電は入れない</summary>
+    [TestMethod]
+    public void CXD2856_の機種の_chips_は_条件ごとに応答したアドレスを並べて電源を切る()
+    {
+        var (usb, _, _) = Fake();
+        var powered = false;
+        usb.OnNote = line => powered = line switch { "W D8C3=00" => true, "W D8C3=01" => false, _ => powered };
+        usb.I2cStatus = (bus, address) => powered && bus == 3 && address == 0x67 ? (byte)0 : (byte)0x17;
+        var output = new StringWriter();
+
+        It930xProbe.ScanChips(new It930xBridge(usb, _ => { }), It930x.Family.First(model => model.Product == 0x084E), output, _ => { });
+
+        var lines = output.ToString().ReplaceLineEndings("\n").Split('\n');
+        int At(string label) => Array.FindIndex(lines, line => line.StartsWith(label, StringComparison.Ordinal));
+        Assert.Contains("応答 なし。ほかは 状態 0x17 が 112 個", lines[At("電源を切ったまま") + 3]);
+        Assert.Contains("応答 0x67", lines[At("開くときの手順で電源を入れる") + 3]);
+        Assert.Contains("応答 なし", lines[At("開くときの手順で電源を入れる") + 1]);
+        Assert.AreEqual("W D8C3=01", PowerLines(usb)[^1]);
+        lock (usb.Log) Assert.IsFalse(usb.Log.Contains("W D8D3=01"));
+    }
+
     [TestMethod]
     public void 初期化できた受信機があれば_ほかの受信機が応答しなくても電源とリセットに触らない()
     {
