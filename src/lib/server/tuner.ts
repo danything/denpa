@@ -555,7 +555,7 @@ export class TuneError extends Error {
 }
 
 /**
- * **エージェントが「選んだチューナーは電源を入れ直すまで使えない」と返した** (503。IT930x のブリッジの溢れ。docs/agent.md)。
+ * **エージェントが「選んだチューナーは電源を入れ直すまで使えない」と返した** (503。IT930x のブリッジの溢れと、受信機の初期化の失敗。docs/agent.md)。
  * チャンネルではなく機材の問題なので、スキャンはこのチャンネルを落とさず、そのチューナーぶんの並びを止める (`scan.ts`)
  */
 export class TunerUnusableError extends TuneError {}

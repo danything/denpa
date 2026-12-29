@@ -120,10 +120,11 @@ public interface ITuneDevice : IDisposable
 }
 
 /// <summary>
-/// **機材の電源を入れ直すまで、どのチャンネルを選局しても TS が届かないと分かっているときの失敗** (IT930x のブリッジの溢れ。<see cref="It930xDevice.Jammed"/>)。
+/// **どのチャンネルを選局しても受信できないと分かっているときの失敗。** IT930x のブリッジの溢れ (<see cref="It930xDevice.Jammed"/>。機材の電源を入れ直すまで TS が届かない) と、
+/// 受信機を初期化できなかったとき (<see cref="It930xDevice.Frontend"/>)。
 /// <see cref="TunerPool"/> は、このチューナーをどのチャンネルでも組の後ろに回し、同じ組の空いているチューナーで選局し直す
 /// </summary>
-public sealed class TunerUnusableException(string message) : IOException(message);
+public sealed class TunerUnusableException(string message, Exception? inner = null) : IOException(message, inner);
 
 /// <summary>
 /// **ロックしたのに、この受信機だけ TS が届かなかったときの失敗** (IT930x のブリッジの全体の溢れが立ったままで、並べて選局したほかの受信機には TS が届いている。<see cref="It930xTuner.TsMissing"/>)。
