@@ -367,16 +367,16 @@ public class It930xDeviceTests
         var (usb, _, _) = Fake();
         var powered = false;
         usb.OnNote = line => powered = line switch { "W D8C3=00" => true, "W D8C3=01" => false, _ => powered };
-        usb.I2cStatus = (bus, address) => powered && bus == 3 && address == 0x67 ? (byte)0 : (byte)0x17;
+        usb.I2cStatus = (bus, address) => !powered ? (byte)0x17 : bus == 3 && address == 0x67 ? (byte)0 : (byte)0x15;
         var output = new StringWriter();
 
         It930xProbe.ScanChips(new It930xBridge(usb, _ => { }), It930x.Family.First(model => model.Product == 0x084E), output, _ => { });
 
         var lines = output.ToString().ReplaceLineEndings("\n").Split('\n');
         int At(string label) => Array.FindIndex(lines, line => line.StartsWith(label, StringComparison.Ordinal));
-        Assert.Contains("応答 なし。ほかは 状態 0x17 が 112 個", lines[At("電源を切ったまま") + 3]);
+        Assert.Contains("応答 なし。ほかは 状態 0x17 が 3 個。バスが動いていないとみて途中でやめました", lines[At("電源を切ったまま") + 3]);
         Assert.Contains("応答 0x67", lines[At("開くときの手順で電源を入れる") + 3]);
-        Assert.Contains("応答 なし", lines[At("開くときの手順で電源を入れる") + 1]);
+        Assert.Contains("応答 なし。ほかは 状態 0x15 が 112 個", lines[At("開くときの手順で電源を入れる") + 1]);
         Assert.AreEqual("W D8C3=01", PowerLines(usb)[^1]);
         Assert.AreEqual(It930xBridge.I2cSpeed, usb.Registers[It930xBridge.OneCycleCounterTuner]);
         Assert.AreEqual((byte)0, usb.Registers[It930xBridge.GpioOutput(3) + 1]);
