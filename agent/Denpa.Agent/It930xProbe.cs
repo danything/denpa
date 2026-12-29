@@ -421,30 +421,37 @@ public static class It930xProbe
         }
     }
 
-    /// <summary>バスの 0x08〜0x77 に、読むレジスタの番号 (0x00) を書いてから 1 バイト読み、応答したアドレスと、応答しなかったアドレスが返した失敗の内訳を返す。時間切れが 3 回続いたらやめる</summary>
+    /// <summary>
+    /// バスの I2C が動いていないとみる状態。PX-MLT5U のサンプルで、受信機のバス 1・3 はどのアドレスでも約 0.3 秒かかってこの状態を返し、
+    /// EEPROM (0x50) が応答するバス 2 の、チップの無いアドレスは約 16 ms で 0x15 を返した (意味は資料で確かめていない)
+    /// </summary>
+    private const byte BusStuck = 0x17;
+
+    /// <summary>バスの 0x08〜0x77 に、読むレジスタの番号 (0x00) を書いてから 1 バイト読み、応答したアドレスと、応答しなかったアドレスが返した失敗の内訳を返す。
+    /// 時間切れか状態 0x17 (<see cref="BusStuck"/>) が 3 回続いたらやめる</summary>
     private static string ScanBus(It930xBridge bridge, byte bus)
     {
         var answered = new List<string>();
         var failures = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        var timeouts = 0;
-        for (byte address = 0x08; address <= 0x77 && timeouts < 3; address++)
+        var stuck = 0;
+        for (byte address = 0x08; address <= 0x77 && stuck < 3; address++)
         {
             try
             {
                 bridge.I2cWrite(bus, address, [0x00]);
                 answered.Add($"0x{address:X2} (0x{bridge.I2cRead(bus, address, 1)[0]:X2})");
-                timeouts = 0;
+                stuck = 0;
             }
             catch (It930xException error)
             {
                 var reason = error.Failure == It930xFailure.Status ? $"状態 0x{error.Status:X2}" : error.Message;
                 failures[reason] = failures.GetValueOrDefault(reason) + 1;
-                timeouts = error.Failure == It930xFailure.Status ? 0 : timeouts + 1;
+                stuck = error.Failure == It930xFailure.Status && error.Status != BusStuck ? 0 : stuck + 1;
             }
         }
         return $"応答 {(answered.Count == 0 ? "なし" : string.Join(" ", answered))}"
             + (failures.Count == 0 ? "" : $"。ほかは {string.Join("、", failures.Select(item => $"{item.Key} が {item.Value} 個"))}")
-            + (timeouts < 3 ? "" : "。応答が無いので途中でやめました");
+            + (stuck < 3 ? "" : "。バスが動いていないとみて途中でやめました");
     }
 
     /// <summary>復調器のアドレスが応答するか (TC90522 の仕様書 12 の 3)。読めた値か、読めなかった理由を出す</summary>
