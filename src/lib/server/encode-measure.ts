@@ -232,7 +232,7 @@ function recordCandidate(
     },
     reference: (m) => [
       ...encodeSteps(m.smooth, squarePixels(m.size)),
-      "format=yuv420p",
+      ...COMPARED,
     ],
   };
 }
@@ -267,7 +267,7 @@ function liveCandidate(
      * ライブは引き伸ばさず、60 コマで出す (`live.videoArgs`)。デコードから GPU で通す方式 (`hw.full`) も段 0 はフィールドごとに 1 コマ
      * (`rate=field`) で出すので、コマは元と 1 対 1 で並ぶ。XPSNR には GPU のインタレ解除と bwdif の違いも入る
      */
-    reference: () => [deinterlace(true), "format=yuv420p"],
+    reference: () => [deinterlace(true), ...COMPARED],
   };
 }
 
@@ -561,6 +561,13 @@ async function encodeOnce(
   };
 }
 
+/**
+ * 比べる 2 つの映像の両方の最後に通すフィルタ。**時刻をコマの番号に替えて、同じ番号のコマどうしを比べる。**
+ * xpsnr は時刻で組にするので、替えないと、Matroska がミリ秒に丸めた時刻のために 1 つ前のコマと比べることがあり、値が低く出る。
+ * `settb` が無いと、入力ごとに時刻の単位が違って番号がそろわない
+ */
+const COMPARED = ["format=yuv420p", "settb=1/1", "setpts=N"];
+
 /** 出力と元を xpsnr で比べる。元にはエンコードと同じ前処理を通す */
 async function compare(
   candidate: Candidate,
@@ -580,7 +587,7 @@ async function compare(
       "-i",
       output,
       "-filter_complex",
-      `[0:v:0]${candidate.reference(material).join(",")}[r];[1:v:0]format=yuv420p[d];[r][d]xpsnr`,
+      `[0:v:0]${candidate.reference(material).join(",")}[r];[1:v:0]${COMPARED.join(",")}[d];[r][d]xpsnr`,
       "-f",
       "null",
       "-",
