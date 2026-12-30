@@ -9,7 +9,7 @@ irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1 | iex
 ```
 
 引数を渡すときは `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1))) -Uninstall`
-のようにします (`-NoOpen` ブラウザを開かない / `-Uninstall` 止めて外す / `-AgentOnly` エージェントだけ / `-WinUsb` [チューナーのドライバを WinUSB に替える](#チューナーのドライバを-winusb-に替える) / `-User <ユーザー>` [本体のタスクをそのユーザーで動かす](#本体のタスクの実行ユーザー))。
+のようにします (`-NoOpen` ブラウザを開かない / `-Uninstall` [止めて外す](#アンインストール) / `-AgentOnly` エージェントだけ / `-WinUsb` [チューナーのドライバを WinUSB に替える](#チューナーのドライバを-winusb-に替える) / `-User <ユーザー>` [本体のタスクをそのユーザーで動かす](#本体のタスクの実行ユーザー))。
 
 **Windows 10 1809・Windows Server 2019 (ビルド 17763) 以降で動きます。** 本体の bun が 1809 より前の Windows を受けず、
 install.ps1 が使う `curl.exe`・`tar.exe` も 1803 / Server 2019 より前の Windows には無いためです。Windows Server 2016 では install.ps1 が止まります。
@@ -267,6 +267,23 @@ SYSTEM は SMB の共有にこの PC のコンピューターのアカウント�
 ([migrate.md](migrate.md#別の機械へ移す))。
 録画が外付けの HDD (ドライブの直下の `denpa`) にあり、新しい機械も Windows か Mac なら、HDD を新しい機械に挿し、
 取り込む前に保存先に選べば写さずに済みます ([migrate.md](migrate.md#hdd-を挿して保存先に選ぶ))。
+
+## アンインストール
+
+スタートボタンを右クリックして「ターミナル (管理者)」を開き、次を流します。
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1))) -Uninstall
+```
+
+denpa 本体とエージェントを止めて、プログラム・タスク・ファイアウォールの規則を外します。録画中なら、録画の終わりを待ってから外します。
+
+次のものは残ります。もう一度入れると、続きから使えます。要らなければ手で消してください。
+
+- DB と `denpa.env`: `%ProgramData%\denpa`
+- エージェントの設定とログ: `~/denpa`
+- 録画: `~/Videos/denpa`。設定の「保存先」を変えていれば、その場所にもあります
+- WinUSB に替えたドライバと証明書。戻し方は「[チューナーのドライバを WinUSB に替える](#チューナーのドライバを-winusb-に替える)」にあります
 
 ## コード署名
 
