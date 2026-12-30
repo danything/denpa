@@ -292,6 +292,9 @@ test.describe("検索", () => {
     // 開き直すなら、返事が届いたとき
     await page.waitForTimeout(1_000);
     await expect(suggest).toBeHidden();
+    // 前の言葉「テスト」の候補でも開かない
+    await field.press("ArrowDown");
+    await expect(suggest).toBeHidden();
   });
 
   test("結果の画面では打つそばから結果が変わり、履歴は積まない", async ({

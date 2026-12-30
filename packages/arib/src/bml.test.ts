@@ -878,6 +878,19 @@ describe("イベントメッセージ (ストリーム記述子)", () => {
     ]);
   });
 
+  test("NPT 参照を運ぶ ES が PMT から消えたら、NPT を無くす", () => {
+    const out = decode(
+      ...eventHead(),
+      pcrPacket(VIDEO_PID, 12),
+      nptSection(nptReferenceDescriptor(10 * 90_000, 0)),
+      ...head,
+    );
+    expect(npts(out).map((m) => [m.reference === null, m.stc])).toEqual([
+      [false, 10 * 90_000],
+      [true, 12 * 90_000],
+    ]);
+  });
+
   test("PCR が少し途切れただけ (10 秒まで) なら、NPT を無くさない", () => {
     const out = decode(
       ...eventHead(),

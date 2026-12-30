@@ -445,16 +445,26 @@ export class BmlDecoder {
 
     /*
      * **PMT から消えた ES と、部品タグの替わった ES は、覚えたものを捨てる。** 受け側は、PMT から消えた部品の
-     * モジュールを捨てる。配り終えた印を残すと、同じ PID で戻ったときに配り直さず、受け側が待ち続ける
+     * モジュールを捨てる。配り終えた印を残すと、同じ PID で戻ったときに配り直さず、受け側が待ち続ける。
+     * その ES の NPT 参照を使っていたら、無くなったと送る (送らないと、受け側は前の番組の NPT を進め続ける)
      */
-    for (const [pid, held] of this.components)
+    for (const [pid, held] of this.components) {
       if (
-        !components.some(
+        components.some(
           (component) =>
             component.pid === pid && component.componentId === held.componentId,
         )
       )
-        this.components.delete(pid);
+        continue;
+      this.components.delete(pid);
+      if (held.npt !== null && this.stc !== null)
+        this.send({
+          type: "nptUpdated",
+          componentId: held.componentId,
+          reference: null,
+          stc: this.stc,
+        });
+    }
 
     for (const component of components) {
       /*

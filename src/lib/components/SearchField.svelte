@@ -76,9 +76,14 @@
     controller = null;
   }
 
+  /** 閉じる。欄の言葉と違う言葉の候補は捨てる (↓ や選び直しで開いたときに、前の言葉の候補を出さない) */
   function close(): void {
     open = false;
     active = -1;
+    if (answered !== typed.trim()) {
+      groups = [];
+      answered = "";
+    }
   }
 
   /** 候補を問い合わせる。言葉が変わったら前の問い合わせは止める */
@@ -126,8 +131,6 @@
       return;
     }
     if (q === "") {
-      groups = [];
-      answered = "";
       close();
       return;
     }
