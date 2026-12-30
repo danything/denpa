@@ -39,6 +39,8 @@ import {
   readInputPos,
   rereadArgs,
   squareSize,
+  wayOrder,
+  wayStages,
 } from "./encoder";
 import { hwBitrate, type HwWay } from "./hwenc";
 import { remuxMmts } from "./mmts";
@@ -478,12 +480,75 @@ describe("4K の局の録画 (詰め替えた MP4 が入力)", () => {
     expect(vf).not.toContain("bwdif");
   });
 
-  test("H.265 は GPU で、縮めて SDR に直してから GPU へ上げる。ビットレートは 1080p の値", () => {
+  test("縮めない方式の H.265 は 2160p・10 ビット・HLG のまま GPU へ上げる。qp は 1080p と同じ", () => {
+    const args = uhd("hevc", {
+      device: "/dev/dri/renderD128",
+      kind: "vaapi",
+      uhd: true,
+    });
+    expect(argValue(args, "-vf")).toBe(`${HLG_PARAMS},format=p010le,hwupload`);
+    expect(argValue(args, "-profile:v")).toBe("main10");
+    expect(argValue(args, "-qp")).toBe("24");
+  });
+
+  test("1080p の方式の H.265 は、縮めて SDR に直してから GPU へ上げる", () => {
     const args = uhd("hevc", { device: "/dev/dri/renderD128", kind: "vaapi" });
     const vf = argValue(args, "-vf")!;
     expect(vf.startsWith("scale=-2:1080,")).toBe(true);
     expect(vf.endsWith("format=nv12,hwupload")).toBe(true);
     expect(args).toContain("hevc_vaapi");
+  });
+});
+
+describe("4K の局の録画の H.265 を試す順", () => {
+  const A: HwWay = { device: "/dev/dri/renderD128", kind: "vaapi" };
+  const B: HwWay = { device: "/dev/nvidia0", kind: "nvenc", gpu: 0 };
+  const M: HwWay = { device: "amf0", kind: "amf", gpu: 0 };
+  const order = (
+    stages: ReturnType<typeof wayStages>,
+    full: readonly string[] = [],
+  ) =>
+    [
+      ...wayOrder(
+        stages,
+        (way) => way === undefined || !full.includes(way.device),
+      ),
+    ].map((way) =>
+      way === undefined ? "software" : `${way.device}${way.uhd ? " 4K" : ""}`,
+    );
+
+  test("縮めない 4K を全部の GPU で試してから 1080p。上限に達した GPU があっても段は混ぜない", () => {
+    expect(order(wayStages([A, B], "hevc", true), [B.device])).toEqual([
+      `${A.device} 4K`,
+      `${B.device} 4K`,
+      A.device,
+      B.device,
+    ]);
+  });
+
+  test("ビットレートで指定する方式は 1080p だけ", () => {
+    expect(order(wayStages([M, A], "hevc", true))).toEqual([
+      `${A.device} 4K`,
+      M.device,
+      A.device,
+    ]);
+    expect(order(wayStages([M], "hevc", true))).toEqual([M.device]);
+  });
+
+  test("H.264・AV1 と 4K でない録画は 1 段のまま", () => {
+    expect(wayStages([A, undefined], "h264", true)).toEqual([[A, undefined]]);
+    expect(wayStages([undefined], "av1", true)).toEqual([[undefined]]);
+    expect(wayStages([A, B], "hevc", false)).toEqual([[A, B]]);
+  });
+
+  test("段の中では、上限より下の方式を先に試す。始める方式は替えない", () => {
+    const stages = [[A, B, undefined]];
+    expect(order(stages, [A.device, B.device])).toEqual([
+      A.device,
+      "software",
+      B.device,
+    ]);
+    expect(order(stages)).toEqual([A.device, B.device, "software"]);
   });
 });
 
@@ -550,7 +615,7 @@ describe("TS で送る 4K の局の録画 (元の TS が入力)", () => {
     expect(args).toContain("libsvtav1");
   });
 
-  test("H.264・H.265 は 1080p・8 ビットの SDR に縮めて直す。インタレ解除はしない", () => {
+  test("H.264 と、1080p の方式の H.265 は 1080p・8 ビットの SDR に縮めて直す。インタレ解除はしない", () => {
     const vf = argValue(uhd("h264"), "-vf")!;
     expect(vf.startsWith("scale=-2:1080,setparams=")).toBe(true);
     expect(vf).not.toContain("bwdif");

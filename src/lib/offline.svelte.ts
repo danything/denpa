@@ -31,9 +31,10 @@ import {
   storeResponse,
   videos,
 } from "./offline-db";
+import { uhdCodec, uhdDecodable } from "./hevc-4k";
 import { chunkRanges, inFetchOrder, videoBegun } from "./offline-chunks";
 import { GoneError, receiveVideo } from "./offline-receive";
-import type { PlayAxis } from "./ts/playback";
+import type { EncodedSource, PlayAxis, PlaybackInfo } from "./ts/playback";
 
 /** 画面に映すぶんだけ。blob はここに持たない (要るときに IndexedDB から) */
 interface OfflineEntry {
@@ -344,16 +345,41 @@ const HEVC = 'video/mp4; codecs="hvc1.1.6.L120.90"';
  * - AV1 … デコードできるか。AV1 の Matroska は WebM としても読める (Safari もそれで読む)
  * - H.265 … デコードできて、**しかも Matroska のまま読めるか** (`canPlayType`)。保存するのは Matroska で、
  *   WebM に H.265 は入れられないので、デコーダがあっても入れ物を読めない端末 (Safari など) がある
+ * - 4K の録画 (`uhd` が中身の codec。無ければ null) … デコードできるかは、4K の値で問う (`uhdDecodable`)
  */
-async function playable(codec: "av1" | "hevc" | "h264"): Promise<boolean> {
+async function playable(
+  codec: "av1" | "hevc" | "h264",
+  uhd: string | null,
+): Promise<boolean> {
   if (codec === "h264") return true;
-  if (codec === "av1") return canDecode(AV1);
+  const decodes =
+    (uhd === null ? null : await uhdDecodable(uhd)) ??
+    (await canDecode(codec === "av1" ? AV1 : HEVC));
+  if (codec === "av1" || !decodes) return decodes;
   return (
-    (await canDecode(HEVC)) &&
     document
       .createElement("video")
-      .canPlayType('video/x-matroska; codecs="hvc1.1.6.L120.90"') !== ""
+      .canPlayType(
+        `video/x-matroska; codecs="${uhd ?? "hvc1.1.6.L120.90"}"`,
+      ) !== ""
   );
+}
+
+/** エンコード済みのファイルのうち 4K のものの、中身の codec (`uhdCodec`)。サーバに聞けなければ空 */
+async function uhdFiles(id: number): Promise<Map<EncodedSource, string>> {
+  const found = new Map<EncodedSource, string>();
+  try {
+    const res = await fetch(`${resolve("")}api/recordings/${id}/playback`);
+    if (!res.ok) return found;
+    for (const offer of ((await res.json()) as PlaybackInfo).offers) {
+      const codec = offer.way === "file" ? uhdCodec(offer.codecs ?? "") : null;
+      if (codec !== null && offer.source !== undefined)
+        found.set(offer.source, codec);
+    }
+  } catch {
+    // 聞けなければ、1080p の値で決める
+  }
+  return found;
 }
 
 /** 保存に使ってよい残り容量。測れないブラウザでは Infinity (入らなければ保存のところで失敗する) */
@@ -494,7 +520,10 @@ async function startSave(
   before: OfflineVideo | undefined,
   onStored: () => void,
 ): Promise<"background" | "page"> {
-  const source = await offlineSource(rec, playable);
+  const uhd = await uhdFiles(rec.id);
+  const source = await offlineSource(rec, (codec, file) =>
+    playable(codec, uhd.get(file) ?? null),
+  );
   const reg = await navigator.serviceWorker.ready;
   /** 前に失敗したときに受け取れていたぶん。あれば続きから受け取る */
   const kept =

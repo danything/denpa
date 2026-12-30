@@ -5,6 +5,7 @@
  * 10 ビット・HLG・BT.2020) を渡して決める。HEVC を受け取れると答えても、4K の 10 ビットをデコードできない端末があるため (推定)。
  * `mediaCapabilities` が無い端末は、受け取れるかだけで決める。画面は型ごとに 1 回だけ調べて覚える (`BroadcastHevcMemory`)。
  * 8K の局 (Level 6 以上の型。`#lib/live.ts` の `broadcastHevc`) は、8K の値 (7680x4320・100 Mbit/s) を渡す。
+ * エンコード済みの 4K の録画も同じ値で決める (`uhdDecodable`)。
  * テレビのアプリの `?playable=` の `hevc` も、4K の局では同じ値で確かめたものを送る (docs/api.md「形式をサーバに選ばせる」)
  */
 
@@ -46,13 +47,23 @@ function broadcastVideo(type: string): BroadcastVideo {
   };
 }
 
+/** `navigator.mediaCapabilities.decodingInfo` */
+type DecodingInfo = (config: {
+  type: "file" | "media-source";
+  video: BroadcastVideo;
+}) => Promise<{ supported: boolean }>;
+
+/** ブラウザの `decodingInfo`。無ければ undefined */
+function browserDecodingInfo(): DecodingInfo | undefined {
+  return typeof navigator.mediaCapabilities?.decodingInfo === "function"
+    ? (config) => navigator.mediaCapabilities.decodingInfo(config)
+    : undefined;
+}
+
 /** 調べるのに使うもの。ブラウザでは `MediaSource.isTypeSupported` と `navigator.mediaCapabilities.decodingInfo` */
 interface HevcProbe {
   isTypeSupported: (type: string) => boolean;
-  decodingInfo?: (config: {
-    type: "media-source";
-    video: BroadcastVideo;
-  }) => Promise<{ supported: boolean }>;
+  decodingInfo?: DecodingInfo;
 }
 
 /**
@@ -62,14 +73,10 @@ interface HevcProbe {
 export function browserHevcProbe(
   source: { isTypeSupported(type: string): boolean } | undefined,
 ): HevcProbe {
+  const decodingInfo = browserDecodingInfo();
   return {
     isTypeSupported: (type) => source?.isTypeSupported(type) ?? false,
-    ...(typeof navigator.mediaCapabilities?.decodingInfo === "function"
-      ? {
-          decodingInfo: (config) =>
-            navigator.mediaCapabilities.decodingInfo(config),
-        }
-      : {}),
+    ...(decodingInfo === undefined ? {} : { decodingInfo }),
   };
 }
 
@@ -88,6 +95,41 @@ export async function broadcastHevcPlayable(
     return info.supported;
   } catch {
     return false;
+  }
+}
+
+/**
+ * **エンコード済みの 4K の録画の映像の codec** (`encoder.ts`。放送と同じ 2160p・10 ビット・HLG)。`codecs` は
+ * `playback` の `offers` のもの (`hvc1.2.4.L153.90,opus`)。H.265 は Main 10、AV1 は 10 ビットで、どちらも Level 5 以上
+ * (AV1 の 12)。ほかは null
+ */
+export function uhdCodec(codecs: string): string | null {
+  const video = codecs.split(",")[0] ?? "";
+  const av1 = /^av01\.0\.(\d+)[MH]\.10/.exec(video);
+  const uhd =
+    av1 !== null
+      ? Number(av1[1]) >= 12
+      : video.startsWith("hvc1.2.") && (hevcLevel(video) ?? 0) >= 150;
+  return uhd ? video : null;
+}
+
+/**
+ * エンコード済みの 4K の映像 (`uhdCodec`) を、この端末でデコードできるか。放送と同じ値を渡して決める。
+ * 問い合わせられない・失敗したときは null (`canPlayType` と `isTypeSupported` の答えだけで決める)
+ */
+export async function uhdDecodable(
+  codec: string,
+  decodingInfo = browserDecodingInfo(),
+): Promise<boolean | null> {
+  if (decodingInfo === undefined) return null;
+  try {
+    const info = await decodingInfo({
+      type: "file",
+      video: broadcastVideo(`video/mp4; codecs="${codec}"`),
+    });
+    return info.supported;
+  } catch {
+    return null;
   }
 }
 

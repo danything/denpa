@@ -83,6 +83,15 @@ describe("どれを落とすか (offlineSource)", () => {
     expect(await offlineSource(all, can("h264"))).toBe("alt");
   });
 
+  test("観られるかは、ファイルごとに聞く (4K かどうかがファイルで違う)", async () => {
+    const asked: string[] = [];
+    await offlineSource(all, async (codec, source) => {
+      asked.push(`${codec} ${source}`);
+      return codec === "h264";
+    });
+    expect(asked).toEqual(["av1 encoded", "hevc hevc", "h264 alt"]);
+  });
+
   test("H.265 が主 (AV1 を選ばなかった) なら主が H.265", async () => {
     const rec = {
       library_path: "/m/番組/番組 [H265].mkv",

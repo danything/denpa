@@ -4,6 +4,8 @@ import {
   BROADCAST_HEVC_VIDEO,
   BroadcastHevcMemory,
   broadcastHevcPlayable,
+  uhdCodec,
+  uhdDecodable,
 } from "./hevc-4k";
 import { BROADCAST_HEVC, broadcastHevc, hevcLevel } from "./live";
 
@@ -94,6 +96,46 @@ describe("8K の局の型", () => {
         bitrate: 100_000_000,
       },
     ]);
+  });
+});
+
+describe("エンコード済みの 4K の録画", () => {
+  test("10 ビットの Level 5 以上の H.265 と AV1 だけを 4K とみなす", () => {
+    expect(uhdCodec("hvc1.2.4.L153.90,opus")).toBe("hvc1.2.4.L153.90");
+    expect(uhdCodec("av01.0.13M.10,opus")).toBe("av01.0.13M.10");
+    // 1080p にエンコードした録画
+    expect(uhdCodec("hvc1.1.6.L123.90,opus")).toBeNull();
+    expect(uhdCodec("hvc1.2.4.L123.90,opus")).toBeNull();
+    expect(uhdCodec("av01.0.09M.08,opus")).toBeNull();
+    expect(uhdCodec("av01.0.09M.10,opus")).toBeNull();
+    expect(uhdCodec("avc1.640028,opus")).toBeNull();
+    expect(uhdCodec("")).toBeNull();
+  });
+
+  test("放送と同じ値で decodingInfo に問い合わせ、答えが無ければ null", async () => {
+    const asked: unknown[] = [];
+    for (const codec of ["hvc1.2.4.L153.90", "av01.0.13M.10"])
+      expect(
+        await uhdDecodable(codec, async (config) => {
+          asked.push(config);
+          return { supported: false };
+        }),
+      ).toBe(false);
+    expect(asked).toEqual(
+      ["hvc1.2.4.L153.90", "av01.0.13M.10"].map((codec) => ({
+        type: "file",
+        video: {
+          ...BROADCAST_HEVC_VIDEO,
+          contentType: `video/mp4; codecs="${codec}"`,
+        },
+      })),
+    );
+    expect(await uhdDecodable("av01.0.13M.10")).toBeNull();
+    expect(
+      await uhdDecodable("av01.0.13M.10", () =>
+        Promise.reject(new Error("decodingInfo が失敗した")),
+      ),
+    ).toBeNull();
   });
 });
 

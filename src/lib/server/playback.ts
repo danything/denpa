@@ -162,7 +162,7 @@ interface MediaFile {
   /** 映像のコマ数 (毎秒)。段を下げた変換で、30 コマ以下ならそのままのコマ数で縮める (`live.videoArgs`)。読めなければ null */
   fps: number | null;
   /**
-   * HLG (4K の局の録画を AV1 にエンコードしたもの。`encoder.ts`) か。変換するときは縮めて SDR に直す
+   * HLG (4K の局の録画を AV1・H.265 にエンコードしたもの。`encoder.ts`) か。変換するときは縮めて SDR に直す
    * (`live.uhdVideoArgs`。ライブの 4K の局と同じ)
    */
   hlg: boolean;
@@ -766,7 +766,7 @@ export function fileTranscodeArgs(
   hlg = false,
   anywhere = false,
 ): string[] {
-  // HLG (4K の局の録画を AV1 にしたもの) は、縮めて SDR に直す (ライブの 4K の局と同じ)
+  // HLG (4K の局の録画を AV1・H.265 にしたもの) は、縮めて SDR に直す (ライブの 4K の局と同じ)
   const video = hlg
     ? uhdVideoArgs(codec, hw, rung, false)
     : videoArgs(codec, hw, false, rung, fps);
