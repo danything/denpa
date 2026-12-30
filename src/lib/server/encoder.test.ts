@@ -40,7 +40,7 @@ import {
   rereadArgs,
   squareSize,
 } from "./encoder";
-import { hwBitrate, nvencCq, type HwWay } from "./hwenc";
+import { hwBitrate, type HwWay } from "./hwenc";
 import { remuxMmts } from "./mmts";
 import { tsProbe } from "./ts-probe";
 import { HLG_PARAMS } from "./uhd";
@@ -267,7 +267,7 @@ describe("エンコードの引数 (入れ物・コーデック・字幕・先�
     );
   });
 
-  test("NVENC はデバイスを開けず GPU の番号で選び、映像のコマ数で画質 (-cq) を決める", () => {
+  test("NVENC はデバイスを開けず GPU の番号で選び、映像の高さとコマ数で画質 (-cq) を決める", () => {
     for (const codec of ["av1", "h264"] as const) {
       const args = buildArgs("/in.m2ts", "/out.mkv", 1, null, codec, {
         hardware: { device: "/dev/nvidia1", kind: "nvenc", gpu: 1 },
@@ -282,9 +282,7 @@ describe("エンコードの引数 (入れ物・コーデック・字幕・先�
       expect(args).not.toContain("-global_quality:v");
       // ビットレートではなく画質で指定する。平均は目指さない (-b:v 0)
       expect(argValue(args, "-rc")).toBe("vbr");
-      expect(argValue(args, "-cq")).toBe(
-        String(nvencCq(codec, { height: 720, smooth: false })),
-      );
+      expect(argValue(args, "-cq")).toBe(codec === "av1" ? "38" : "30");
       expect(argValue(args, "-b:v")).toBe("0");
       expect(argValue(args, "-vf")).toBe(
         "bwdif=mode=send_frame:deint=interlaced,scale=1280:720,setsar=1,format=nv12",

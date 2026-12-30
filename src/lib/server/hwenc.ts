@@ -317,21 +317,10 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  *
  * ## NVENC は画質で指定する
  *
- * NVENC は `-global_quality` (ICQ) を受けない (FFmpeg の nvenc.c が断る) が、**`-cq` (画質で指定する VBR) は受ける。**
- * 録画は `-rc vbr -cq <値> -b:v 0` で渡す (`NVENC_CQ`。値の決め方は docs/encode.md「NVIDIA でエンコードする」)。
- * 平均のビットレートを渡すと、必要な量が素材で 3.4 倍違うために軽い素材で大きく、重い素材で画質が落ちる。
- * **ライブは今までどおりビットレートを渡す** (`liveHwArgs` の `vbrRate`)。低遅延の設定で `-cq` を測っておらず、
- * 回線に合わせて段を下げたときは上限 (`-maxrate`) を段の値で止める必要がある。
- * GPU は番号 (`-gpu`) で選び、デバイスは開かない。CPU で作ったフレームを nv12 で渡す。`-g 250` は x264 の既定の
- * キーフレームの間隔に合わせたもの。`-preset p4` は 7 段 (p1〜p7) の真ん中。遅い段は録画の時間が延びるので、
- * p7 などへ変えるなら実機で測ってから別の変更にする。
- *
- * **cq の表は RTX 5090 だけで測った** (VMAF で判定した)。RTX 30 (Ampere) と RTX 40 (Ada) で測ったのは
- * XPSNR の頃の値で、この表には使っていない。
- * **720p と 480p は値が違う** (`NVENC_CQ` の `p720`・`p480`)。720p は 1080p の値では過剰品質なので上げ、
- * 480p 以下は 1080p の値では重い素材で目標を外れるので下げる。
- * **どちらもコマ数に関係なく同じ値にする** (60 コマの 1080p の値では大きく外れた)。
- * **60 コマの値は、測った中でいちばん厳しい素材に合わせている** (`NVENC_CQ`)
+ * NVENC は `-global_quality` (ICQ) を受けない (FFmpeg の nvenc.c が断る) が、`-cq` は受ける。録画は `-rc vbr -cq <値> -b:v 0` で渡す
+ * (`nvencQuality`)。**ライブはビットレートのまま** (`liveHwArgs`。低遅延の設定では `-cq` を測っていない)。
+ * GPU は番号 (`-gpu`) で選び、デバイスは開かない。CPU で作ったフレームを nv12 で渡すのも、`-g 250` も MPP と同じ。
+ * `-preset p4` は 7 段 (p1〜p7) の真ん中。遅い段は録画の時間が延びるので、p7 などへ変えるなら実機で測ってから別の変更にする
  *
  * ## Windows の Intel (QSV) は ICQ で指定する
  *
@@ -612,7 +601,7 @@ function vaapiQuality(
  * 出す映像の大きさとコマ数。Rockchip MPP・AMF・VideoToolbox・MediaCodec・V4L2 M2M のビットレート (`hwBitrate`) と、
  * NVENC の画質 (`NVENC_CQ`) を決める。VA-API・QSV は画質の値を決め打ちで渡すので見ない
  */
-export interface Picture {
+interface Picture {
   /** 出す映像の高さ (画素を正方形に直したあと) */
   height: number;
   /** 60 コマで出す (`encoder.measureSmoothMotion`)。false なら 30 コマ */
@@ -629,8 +618,7 @@ const LARGEST: Picture = { height: 1080, smooth: true };
 /**
  * **Rockchip MPP・AMF・VideoToolbox・MediaCodec・V4L2 M2M に渡すビットレート (bit/s)。** H.264 は、今の CPU の H.264 (libx264 medium crf 23) と
  * 同じくらいの画質になる値を、放送を使わずに公開のテスト映像で測って決めた。測り方と測った値は
- * docs/encode.md「画質はビットレートで決める」。**実機の h264_rkmpp・h264_nvenc では測っていない。**
- * **録画の NVENC はビットレートではなく画質 (`NVENC_CQ` の `-cq`) で指定するので、ここを読まない** (ライブは読む)。
+ * docs/encode.md「画質はビットレートで決める」。**実機の h264_rkmpp では測っていない。** NVENC はライブだけがここを読む。
  *
  * AV1 は `AV1_KBPS`、H.265 (hevc_rkmpp) は `HEVC_KBPS`
  */
@@ -652,8 +640,7 @@ const H264_KBPS = [
 /**
  * **AV1 と H.265 の高さごとの kbit/s。いまは H.264 と同じ値で、どちらも何も測っていない。**
  * 表はいちばん重い素材で決めていて、下げる根拠が無いため (docs/encode.md「NVIDIA でエンコードする」)。
- * ファイルは H.264 とほぼ同じ大きさになり、浮くぶんは画質に回る。小さくしたいなら、実機で測ってからここを下げる。
- * **録画の NVENC はこの表を使わず、画質 (`NVENC_CQ`) で指定する** (ライブの NVENC と Rockchip MPP はこの表)
+ * ファイルは H.264 とほぼ同じ大きさになり、浮くぶんは画質に回る。小さくしたいなら、実機で測ってからここを下げる
  */
 const AV1_KBPS = H264_KBPS;
 const HEVC_KBPS = H264_KBPS;
@@ -707,20 +694,8 @@ function nvencGpu(way: HwWay): string[] {
 }
 
 /**
- * 録画の NVENC に渡す `-cq` の値 (1〜51)。決め方は `hwArgs` の説明。
- * `frame` は 30 コマ以下 (`smooth` が false)、`smooth` は 60 コマ。`p720` は 720p、`p480` は 480p 以下。
- *
- * 値は **VMAF の 4 指標 (平均・下位 1%・NEG 平均・NEG 下位 1%) が基準 (平均 −1.0・下位 1% −2.0・
- * NEG 平均 −1.0・NEG 下位 1% −2.0) を全素材で満たす最大の値** (RTX 5090 で測った。docs/encode.md)。
- *
- * **60 コマはコーデックごとに値が違う。** H.264 は `cq29` でスポーツ (`uvg-readysetgo60`) が
- * VMAF −1.99 で外れるので 28。H.265 は `cq29` で全素材 PASS (最厳 `readysetgo` で −0.07)。
- * AV1 は `cq37` で全素材 PASS (同 −0.13)。
- *
- * **720p は `cq30`/`cq30`/`cq38`。** `cq31` で `bbb60-720p` が外れるので 30 が上限。
- * AV1 は `cq39` でも通るが `tos24-720p` の CAMBI が悪化するので 38 で止める。旧値の 26/26/30 は過剰品質だった。
- * **480p 以下は `cq26`/`cq26`/`cq34`。** `cq26` で全素材 PASS (`tos24-480i` で H.264 +1.74、H.265 +1.70)。
- * `cq27` と AV1 の `cq36` は測っていない。
+ * 録画の NVENC に渡す `-cq` の値 (1〜51)。`frame` は 1080p の 30 コマ以下、`smooth` は 1080p の 60 コマ。
+ * RTX 5090 で、VMAF が x264 crf 23 とほぼ同じか上になる値を選んだ。基準と測った値は docs/encode.md「録画の `-cq` の値」
  */
 const NVENC_CQ: Record<
   HwCodec,
@@ -731,62 +706,35 @@ const NVENC_CQ: Record<
   av1: { frame: 36, smooth: 37, p720: 38, p480: 34 },
 };
 
-/** 720p 以下の大きさと見なす高さ。`hwBitrate` の表の 720 と同じ */
-const NVENC_SMALL_HEIGHT = 720;
-
-/** 480p 以下の大きさと見なす高さ。480p と 720p を分けるため (`NVENC_CQ` の `p480`・`p720`) */
-const NVENC_SD_HEIGHT = 480;
-
-/**
- * 高さが 720 以下か。**高さを読めないとき (`NaN`) と 0 以下は 1080p として扱う**
- * (放送でいちばん重い 1080 に寄せる。`hwBitrate` の `LARGEST` と同じ考え)。
- * `nvencCq` と `nvencQuality` の `-level` の判定で同じ値を使う
- */
-function isSmall(picture: Picture): boolean {
-  return picture.height > 0 && picture.height <= NVENC_SMALL_HEIGHT;
-}
-
-export function nvencCq(codec: HwCodec, picture: Picture): number {
-  const row = NVENC_CQ[codec];
-  if (isSmall(picture))
-    return picture.height <= NVENC_SD_HEIGHT ? row.p480 : row.p720;
-  return picture.smooth ? row.smooth : row.frame;
+/** `NVENC_CQ` のどの列を使うか。高さを読めないとき (`NaN` と 0 以下) は 1080p として扱う */
+function nvencColumn({
+  height,
+  smooth,
+}: Picture): keyof (typeof NVENC_CQ)["h264"] {
+  if (height > 0 && height <= 480) return "p480";
+  if (height > 0 && height <= 720) return "p720";
+  return smooth ? "smooth" : "frame";
 }
 
 /**
- * 録画の NVENC のレート制御の引数。**画質で指定する VBR。** `-b:v 0` を添えると、平均のビットレートを目指さずに
- * `-cq` の画質で出す (`-b:v` を渡すと、その量に寄せるために画質を動かす)
+ * 録画の NVENC のレート制御の引数。`-b:v 0` は、平均のビットレートに寄せずに `-cq` の画質で出す指定。
  *
- * **1080p の H.265 にだけ `-level 4.1` を渡す。** Level は HEVC が扱える上限 (解像度・コマ数・ビットレート)
- * を宣言する値で、4.0 は Main Tier の 12 Mbit/s、4.1 は Main Tier の 20 Mbit/s まで。FFmpeg は `-level` を
- * 渡さないと映像から Level を選ぶので 1080p 30 コマは 4.0 になり、低い `-cq` では 12 Mbit/s で頭打ちになる
- * (`tos24-1080i` の cq10 で 9714 kbit/s・Level 4.0 と 16192 kbit/s・Level 4.1。採用値の cq28 ではどちらも 3451 kbit/s)。
- * 激しい素材で `-cq` を下げても Level 4.0 で止まらないように 4.1 にする。
- *
- * **`-level 4.1` と `-maxrate` は同時に渡せない。** 渡すと `invalid param (8): Invalid Level.` で落ちる。
- *
- * **`-maxrate` は渡さない。** 渡すと出力ストリームの Level と Tier が意図と逆に動く。`-maxrate 50M` を付けると
- * HEVC は 480p でも High Tier (`general_tier_flag=1`)・Level 4.1 になり、AV1 は 1080p/720p が Level 5.0
- * High Tier (`seq_level_idx=12`)、480p が `seq_level_idx=31` (Level 指定なし) になる。渡さなければ HEVC 1080p は
- * Main Tier・Level 4.0、AV1 1080p は Level 4.0 Main Tier のまま (RTX 5090 の出力を `trace_headers` で確認)。
- * Main Tier にしか対応していないデコーダでは High Tier の映像を再生できないので、渡さない方が安全。渡さなくても推奨 `-cq` では
- * 頭打ちは起きない (1080p 60 コマは NVENC が自動で Level 4.1 Main 20 Mbit/s を選ぶ)
+ * **1080p の H.265 には `-level 4.1` を添える。** 渡さないと 30 コマは Level 4.0 になり、激しい場面が Main Tier の上限の 12 Mbit/s で
+ * 頭打ちになる (4.1 は 20 Mbit/s)。**`-maxrate` は渡さない。** 50M を渡すと High Tier になり、Main Tier だけのデコーダで再生できない。
+ * `-level 4.1` と一緒に渡すとエンコーダも開けなかった (RTX 5090)
  */
 function nvencQuality(codec: HwCodec, picture: Picture): string[] {
-  const args = [
+  const column = nvencColumn(picture);
+  const hd = column === "frame" || column === "smooth";
+  return [
     "-rc",
     "vbr",
     "-cq",
-    String(nvencCq(codec, picture)),
+    String(NVENC_CQ[codec][column]),
     "-b:v",
     "0",
+    ...(codec === "hevc" && hd ? ["-level", "4.1"] : []),
   ];
-  // 1080p の H.265 だけ Level 4.1 Main Tier (20 Mbit/s) にする。
-  // 高さを読めないときも 1080p として扱う (`isSmall`。`nvencCq` と同じ判定)
-  if (codec === "hevc" && !isSmall(picture)) {
-    args.push("-level", "4.1");
-  }
-  return args;
 }
 
 /** QSV の ICQ の値 (1〜51)。決め方は `hwArgs` の説明。測っていない */
