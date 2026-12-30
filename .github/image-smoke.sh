@@ -122,7 +122,7 @@ denpa)
         grep -qF "$want" <<< "$bench" || { echo "-benchmark の行がありません: $want" >&2; echo "$bench" >&2; exit 1; }
     done
     xpsnr=$(run /usr/local/bin/ffmpeg -hide_banner -nostdin -nostats -i in.ts -i measure.mkv \
-        -filter_complex "[0:v:0]bwdif,format=yuv420p[r];[1:v:0]format=yuv420p[d];[r][d]xpsnr" -f null - 2>&1) || { echo "xpsnr で比べられませんでした" >&2; echo "$xpsnr" >&2; exit 1; }
+        -filter_complex "[0:v:0]bwdif,format=yuv420p,settb=1/1,setpts=N[r];[1:v:0]format=yuv420p,settb=1/1,setpts=N[d];[r][d]xpsnr" -f null - 2>&1) || { echo "xpsnr で比べられませんでした" >&2; echo "$xpsnr" >&2; exit 1; }
     grep -qE "XPSNR +y: *[0-9]" <<< "$xpsnr" || { echo "xpsnr の値がありません" >&2; echo "$xpsnr" >&2; exit 1; }
     # ライブと録画の変換 (live.ts・playback.ts)。fMP4、主音声だけ、H.264 の mkv の変換、音声だけ
     ff -i in.ts -vf bwdif=mode=send_frame -af "pan=stereo|c0=c0|c1=c0" -c:v libx264 -preset ultrafast -g 60 \
