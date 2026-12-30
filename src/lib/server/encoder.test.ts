@@ -488,6 +488,7 @@ describe("4K の局の録画 (詰め替えた MP4 が入力)", () => {
     });
     expect(argValue(args, "-vf")).toBe(`${HLG_PARAMS},format=p010le,hwupload`);
     expect(argValue(args, "-profile:v")).toBe("main10");
+    expect(argValue(args, "-level:v")).toBe("5.1");
     expect(argValue(args, "-qp")).toBe("24");
   });
 
