@@ -4808,7 +4808,8 @@ export function chaseStream(
         release,
       ),
     ),
-    codec: served,
+    // 映像の無い録画は音声だけの fMP4 になる (ライブの `liveServed` と同じ)
+    codec: video ? served : "audio",
   };
 }
 

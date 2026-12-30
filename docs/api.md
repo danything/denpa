@@ -392,6 +392,7 @@ PMT に N 本目の音声が無ければ、音声無しでエンコードしま�
 
 どれも中身の形式を応答ヘッダ `X-Denpa-Codec` (`h264` / `av1` / `raw`。段を下げたとき (`?rung=`) は `hevc` もあり、音声だけなら `audio`) で返します。
 `av1` は、ライブと同じくサーバが出せないか CPU に残りが無ければ `h264` で返します (H.264 を再生できない端末は `?playable=av1` を付ける)。
+映像の無い録画 (ラジオなど) は、`h264` / `av1` をリクエストしても音声だけ (`audio/mp4`、`X-Denpa-Codec: audio`) で返します。`raw` は元の TS のままです。
 
 **4K の局の録画** (1 局に絞った TLV の `.mmts`) は、ライブの 4K の局と同じく `hevc` と `raw` の中身が違います ([上記](#ライブ-get-apiservicesidlive))。
 `codec=hevc` は放送の HEVC と AAC の詰め替え (`X-Denpa-Codec: hevc`。エンコードしないので枠を使わない)、`raw` は 1 局に絞った TLV

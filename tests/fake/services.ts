@@ -165,7 +165,7 @@ const TEST_SERVICES: FakeService[] = [
    * - QC26 … BS4K の再送信 (TLV。ネットワーク ID 0x000B、tlv_stream_id 0xB111。実機の QC26 と同じ値)。CA_system_id は B-CAS と同じ 0x0005 でも
    *   ACAS が要るので、denpa は復号できない局として扱う。番組表 (MH-EIT) は読めるので、番組表に「観られません」で出る
    * - QC28 … スクランブルしていない 4K の自主放送 (TLV。作り物)。偽の放送は本物の HEVC と AAC と字幕を流す (`broadcast.broadcastTlv`)。
-   *   denpa は復号できる局として扱い、ライブで観られる (録画はまだ無い)
+   *   denpa は復号できる局として扱い、ライブで観られて録画もできる
    * - QC30 … TSMF で TS を 2 つ束ねた搬送波 (`X-Denpa-Tsmf-Streams: 2`)。0 番目が地上波の再送信、1 番目 (`QC30:1`) が自主放送
    * - QC40 … B-CAS 以外の CA_system_id (0x0006) だけでスクランブルした自主放送。番組表もスクランブルしているので、denpa は番組表にも出さない
    * 局の ID は `(0x10000 + network_id) * 100000 + service_id` (`server/tuner.ts`)。自主放送のネットワーク ID は作り物

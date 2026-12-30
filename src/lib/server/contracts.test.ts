@@ -10,6 +10,7 @@ import {
   programMap,
   stream,
 } from "@danything/arib/synth";
+import { eq } from "drizzle-orm";
 
 import type { ContractStatus } from "./contract-status";
 
@@ -836,6 +837,53 @@ describe("確かめていない局の復号をまとめて確かめる (testDeco
 });
 
 describe("まとめて確かめるときの失敗と重なり", () => {
+  test("前のチャンネルを確かめている間に無料の番組へ変わった局は、選局せずに断る", async () => {
+    const streams: string[] = [];
+    const server = serveFakeAgent((req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/denpa/card") return Response.json(ONE_CARD);
+      const channel = url.searchParams.get("channel") ?? "";
+      streams.push(channel);
+      // 1 つ目を選局した時点で、2 つ目の局の番組が無料に変わる
+      orm()
+        .update(programs)
+        .set({ is_free: true })
+        .where(eq(programs.service_id, 2))
+        .run();
+      return new Response(
+        channelStream(channel === "BS05" ? 103 : 104, 100, "clear"),
+      );
+    });
+    config.agentUrl = fakeAgentUrl(server.port ?? 0);
+    for (const [id, arib, channel] of [
+      [1, 103, "BS05"],
+      [2, 104, "BS07"],
+    ] as const) {
+      orm()
+        .insert(services)
+        .values({
+          id,
+          service_id: arib,
+          network_id: 4,
+          name: `局${id}`,
+          type: "BS",
+          updated_at: Date.now(),
+        })
+        .run();
+      placeServices([{ id, channel }]);
+      airing(id);
+    }
+    try {
+      const res = await testDecodeUnverified();
+      if (!res.ok) throw new Error(res.error);
+      expect(streams).toEqual(["BS05"]);
+      expect(res.results.get(1)).toEqual({ ok: true, decodeOk: true });
+      expect(res.results.get(2)?.ok).toBe(false);
+    } finally {
+      server.stop();
+    }
+  });
+
   test("動いている間にもう一度呼ばれたら断る", async () => {
     const server = serveFakeAgent(async () => Response.json(ONE_CARD));
     try {
@@ -894,6 +942,57 @@ describe("まとめて確かめるときの失敗と重なり", () => {
 });
 
 describe("checkContracts エッジケース・異常系", () => {
+  test("カードに聞いている間に復号できたと書かれた局を、前の結果で未契約に戻さない", async () => {
+    for (const [id, verification] of [
+      [1, "AQIDBAU="],
+      [2, null],
+    ] as const) {
+      orm()
+        .insert(services)
+        .values({
+          id,
+          service_id: id,
+          network_id: 7,
+          name: `CS${id}`,
+          type: "CS",
+          updated_at: Date.now(),
+        })
+        .run();
+      orm()
+        .insert(programs)
+        .values({
+          id,
+          service_id: id,
+          network_id: 7,
+          event_id: id,
+          // 新しい番組の局から確かめるので、カードに聞く 1 が先になる
+          start_at: Date.now() - id * 60_000,
+          end_at: Date.now() + 3600_000,
+          name: "有料の番組",
+          is_free: false,
+          contract_verification: verification,
+          updated_at: Date.now(),
+        })
+        .run();
+    }
+    const server = serveFakeAgent(async (req) => {
+      if (new URL(req.url).pathname === "/denpa/card")
+        return Response.json(ONE_CARD);
+      // カードが 1 に答える間に、2 の録画を復号できた
+      await noteDecoded(2);
+      return Response.json({ ok: true, code: 0x0800 });
+    });
+    try {
+      config.agentUrl = fakeAgentUrl(server.port ?? 0);
+      const rows = await checkContracts();
+      expect(rows.find((row) => row.serviceId === 2)?.status).toBe(
+        "subscribed",
+      );
+    } finally {
+      server.stop();
+    }
+  });
+
   test("有料番組が 0 件のときは空配列を返す", async () => {
     const server = serveFakeAgent(async (req) => {
       const url = new URL(req.url);

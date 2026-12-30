@@ -175,9 +175,9 @@ export async function scheduleWakeWindows(
   now: number,
   getTimer: () => Promise<WindowsWake | null> = windowsWake,
 ): Promise<void> {
-  if (at === written) return;
   // 起こす録画が無ければ、起こせない理由も消す (次の録画で設定するときに、また確かめる)
   if (at === null) problem = null;
+  if (at === written) return;
   // 一度も設定していなければ、取り消すものは無い
   if (at === null && written === undefined) {
     written = null;
@@ -249,12 +249,14 @@ export function forgetWake(): void {
  */
 async function scheduleWakeMac(at: number | null, now: number): Promise<void> {
   const target = at === null ? null : wakeSecond(at);
+  // 起こす録画が無ければ、起こせない理由も消す (Windows と同じ)
+  if (target === null) problem = null;
   if (target === written) return;
   // 起こす時刻を過ぎていれば置かない (Windows と同じ)
   if (target !== null && target <= now) return;
   const power = await macPower();
   if (power === null) {
-    fail("IOKit を読めません (理由はログにあります)");
+    if (target !== null) fail("IOKit を読めません (理由はログにあります)");
     return;
   }
   mac = power;
@@ -263,7 +265,6 @@ async function scheduleWakeMac(at: number | null, now: number): Promise<void> {
   written = null;
   if (target === null) {
     rmSync(wakeFile(), { force: true });
-    problem = null;
     return;
   }
   const code = power.schedule(target, WAKE_BY);

@@ -157,7 +157,8 @@ export const config = {
   dbPath,
   /**
    * DB と並べて置くもの。局ロゴと CM 検出のために覚えたロゴ (`logos/`)、別の機械へ移すときの作業場所 (`transfer/`)、ニコニコとの連携の鍵 (`niconico.key`)、
-   * エージェントと組むための鍵と証明書 (`tls/`)、正常に止まった印 (`clean-stop`。encode-memory.ts)、Mac をスリープから起こす予約の時刻 (`wake-at`。power.ts)
+   * エージェントと組むための鍵と証明書 (`tls/`)、正常に止まった印 (`clean-stop`。encode-memory.ts)、Mac をスリープから起こす予約の時刻 (`wake-at`。power.ts)、
+   * 設定から選んだ保存先と移動の一覧 (`library.json`・`library-move.jsonl`)、自動の字幕のモデル (`models/`。asr.ts)
    */
   dataDir,
   /** 元の TS の置き場。エンコード後は (元の TS を残す設定でなければ) 消える作業領域 */

@@ -59,7 +59,7 @@ export const load = (({ url, cookies }) => {
     type,
     start,
     hours: WINDOW_HOURS,
-    /** 今日の放送日の 4:00。日付の並びの先頭 */
+    /** 今日の放送日の 4:00 */
     today,
     /** 日付の並び (`daysOf`)。索引を引くだけ */
     days: daysOf(type, today),

@@ -516,15 +516,26 @@
   ]);
 
   function snapshot(): void {
+    // 録画に譲っている間に映しているのは、その録画の追っかけ (局を選んでいないので、ライブとしては保存できない)
+    const recording =
+      player.tuned === null ? player.yielded?.recording : undefined;
     void shooter.take(
       () => (player.canvas ? grabbedFrame(player.grab()) : videoFrame(video)),
       player.captions && player.hasCaptions ? overlay : null,
-      current?.now?.name ?? current?.name ?? "ライブ",
-      () => ({
-        place: "live",
-        service: player.tuned?.serviceId ?? 0,
-        aired: player.airTime(),
-      }),
+      recording?.title ?? current?.now?.name ?? current?.name ?? "ライブ",
+      () =>
+        recording === undefined
+          ? {
+              place: "live",
+              service: player.tuned?.serviceId ?? 0,
+              aired: player.airTime(),
+            }
+          : {
+              place: "chase",
+              recording: recording.id,
+              at: player.chasePosition,
+              source: "ts",
+            },
       player.captions ? captionWords(player.shownCaption) : "",
     );
   }

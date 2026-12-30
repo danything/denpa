@@ -155,6 +155,21 @@ describe("取り出した字幕を入れる行にする", () => {
     ]);
   });
 
+  test("番組が始まる前と同じ文字が続いていても、始まってからの最初の 1 枚は入れる", () => {
+    const lines = captionLinesOf(
+      recording,
+      {
+        v: 1,
+        pages: [
+          { at: 59, page: page("こんばんは") },
+          { at: 61, page: page("こんばんは") },
+        ],
+      },
+      false,
+    );
+    expect(lines).toEqual([{ at_ms: 61_000, language: 1, text: "こんばんは" }]);
+  });
+
   test("エンコード済みから読んだら、捨てた先頭のぶん足す。第 2 言語も入れる", () => {
     const lines = captionLinesOf(
       recording,

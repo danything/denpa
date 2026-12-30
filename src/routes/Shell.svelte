@@ -416,7 +416,7 @@
    */
   const fresh = $derived(data.update !== null);
   /**
-   * タブを出すのはナビの画面と検索 (設定はその下の節も) と、観る画面・追っかけ。ログインとペアリングには出さない。
+   * タブを出すのはナビの画面と検索 (設定はその下の節も) と、観る画面・追っかけ。ログイン・ペアリング・`/offline` には出さない。
    * **観る画面・追っかけにも出す。** スマホの形ではタブがある画面だけヘッダーを隠すので、出さなかった頃は
    * この 2 つだけ上にヘッダーが出ていた。どのタブにも印は付けない (ナビの画面ではない)
    */
@@ -868,7 +868,7 @@
     }
   }
   /*
-   * ヘッダー。スマホの形で下のタブの無い画面 (ログイン・ペアリング) では地の上の 1 行 (高さちょうど 3.5rem)。
+   * ヘッダー。スマホの形で下のタブの無い画面 (ログイン・ペアリング・`/offline`) では地の上の 1 行 (高さは 3.5rem と上の安全域)。
    * 広い形では操作の層として中身の上に浮かせる (下の「広い形」)
    */
   .navbar {
@@ -878,8 +878,9 @@
     display: flex;
     align-items: center;
     gap: var(--dp-space-2);
-    min-height: 3.5rem;
-    padding: var(--dp-space-2) var(--dp-space-3);
+    min-height: calc(3.5rem + env(safe-area-inset-top));
+    padding: calc(var(--dp-space-2) + env(safe-area-inset-top))
+      var(--dp-space-3) var(--dp-space-2);
     background: var(--dp-bg);
   }
   .brand {
@@ -1258,15 +1259,15 @@
    * 面は `--dp-float` (メニューの面を 92% 残した半透明。ぼかさない)。中身はヘッダーの下から始め (`--dp-header-space`)、スクロールすると下を流れる。
    * 角は入れ子でそろえる: 外 (`--dp-bar-radius` 0.875rem) = 中の欄 (`--dp-radius` 0.5rem) + 間の余白 (`--dp-bar-pad` 0.375rem)
    *
-   * `--dp-header-bottom` はヘッダーの下端。スクロールしても上に残す操作の 1 行は、ここから `--dp-bar-gap` 離した同じ形の面に乗せて貼り付ける
+   * `--dp-header-bottom` はヘッダーの下端 (ホーム画面から開いた iPad はステータスバーの裏まで描くので、上の安全域を足す)。スクロールしても上に残す操作の 1 行は、ここから `--dp-bar-gap` 離した同じ形の面に乗せて貼り付ける
    * (`app.css` の `dp-bar-float`)。その 1 行がある間はヘッダーも近い影 (`--navbar-shadow`) にそろえ、遠い影が下の 1 行に掛からないようにする
    */
   :global(:where(html:not([data-phone]))) {
-    --dp-header-bottom: 3.75rem;
+    --dp-header-bottom: calc(3.75rem + env(safe-area-inset-top));
     /* 中身の先頭はヘッダーの下端から、操作の 1 行どうしと同じ隙間 (`--dp-bar-gap`) だけ離す */
     --dp-header-space: calc(var(--dp-header-bottom) + var(--dp-bar-gap));
     /* 自分でスクロールする画面 (映像・番組表) の箱の先頭。番組表は表をヘッダーの裏まで伸ばし、操作の 1 行の面をヘッダーの下 `--dp-bar-gap` に置く (`app.css` の `.guide-bar`) */
-    --dp-fill-top: 4.25rem;
+    --dp-fill-top: calc(4.25rem + env(safe-area-inset-top));
   }
   :global(:where(html:not([data-phone]))) main {
     --dp-page-top: var(--dp-header-space);
@@ -1290,7 +1291,7 @@
   }
   :global(:where(html:not([data-phone]))) .navbar {
     position: fixed;
-    top: 0.5rem;
+    top: calc(0.5rem + env(safe-area-inset-top));
     inset-inline: var(--dp-bar-inset);
     min-height: 3.25rem;
     padding: var(--dp-bar-pad) var(--dp-bar-pad) var(--dp-bar-pad)

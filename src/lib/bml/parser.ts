@@ -74,29 +74,29 @@ const ASSIGN_OPS = new Set([
 ]);
 
 /** 二項演算子の優先順位 (大きいほど先に結ぶ) */
-const BINARY: Record<string, number> = {
-  "|": 1,
-  "^": 2,
-  "&": 3,
-  "==": 4,
-  "!=": 4,
-  "===": 4,
-  "!==": 4,
-  "<": 5,
-  ">": 5,
-  "<=": 5,
-  ">=": 5,
-  instanceof: 5,
-  in: 5,
-  "<<": 6,
-  ">>": 6,
-  ">>>": 6,
-  "+": 7,
-  "-": 7,
-  "*": 8,
-  "/": 8,
-  "%": 8,
-};
+const BINARY: ReadonlyMap<string, number> = new Map([
+  ["|", 1],
+  ["^", 2],
+  ["&", 3],
+  ["==", 4],
+  ["!=", 4],
+  ["===", 4],
+  ["!==", 4],
+  ["<", 5],
+  [">", 5],
+  ["<=", 5],
+  [">=", 5],
+  ["instanceof", 5],
+  ["in", 5],
+  ["<<", 6],
+  [">>", 6],
+  [">>>", 6],
+  ["+", 7],
+  ["-", 7],
+  ["*", 8],
+  ["/", 8],
+  ["%", 8],
+]);
 
 const RESERVED = new Set([
   "var",
@@ -430,7 +430,7 @@ class Parser {
     for (;;) {
       const token = this.peek;
       if (token.type !== "punct" && token.type !== "name") return left;
-      const strength = BINARY[token.value];
+      const strength = BINARY.get(token.value);
       if (
         strength === undefined ||
         strength < level ||
@@ -448,7 +448,7 @@ class Parser {
       const token = this.peek;
       const next =
         token.type === "punct" || token.type === "name"
-          ? BINARY[token.value]
+          ? BINARY.get(token.value)
           : undefined;
       if (
         next === undefined ||

@@ -111,5 +111,11 @@ describe("Windows の起こすタイマーの設定し直し", () => {
     await scheduleWakeWindows(null, now + 80_000, get);
     expect(calls.at(-1)).toBe("cancel");
     expect(wakeState(now + 80_000)).toEqual({ at: null, problem: null });
+
+    // 取り消したあとの設定に失敗し、その録画も無くなったときも理由を消す
+    await scheduleWakeWindows(now + 200_000, now + 90_000, get);
+    expect(wakeState(now + 90_000).problem).toBe(refuse);
+    await scheduleWakeWindows(null, now + 100_000, get);
+    expect(wakeState(now + 100_000)).toEqual({ at: null, problem: null });
   });
 });

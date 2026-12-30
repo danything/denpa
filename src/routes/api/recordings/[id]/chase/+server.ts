@@ -52,11 +52,11 @@ export const GET: RequestHandler = ({ params, url }) => {
   if (opened === "busy") error(503, BUSY);
   return new Response(opened.stream, {
     headers: {
-      // 4K の局の録画の raw は 1 局に絞った TLV (ライブの 4K の局の `codec=raw` と同じ)
+      // 実際に流す形式で決める。4K の局の録画の raw は 1 局に絞った TLV (ライブの 4K の局の `codec=raw` と同じ)
       "Content-Type":
-        codec === "audio"
+        opened.codec === "audio"
           ? "audio/mp4"
-          : codec !== "raw"
+          : opened.codec !== "raw"
             ? "video/mp4"
             : transport === "tlv"
               ? TLV_TYPE
@@ -64,7 +64,7 @@ export const GET: RequestHandler = ({ params, url }) => {
       "Cache-Control": "no-store",
       // CPU に残りが無いなどで AV1 を H.264 に替えたら、替えたほうを返す (`live.liveCodec`)
       [CODEC_HEADER]: opened.codec,
-      ...(codec === "raw" ? {} : { [RUNG_HEADER]: String(rung) }),
+      ...(opened.codec === "raw" ? {} : { [RUNG_HEADER]: String(rung) }),
     },
   });
 };

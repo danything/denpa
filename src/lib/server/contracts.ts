@@ -185,31 +185,10 @@ async function checkCard(
   agent: Agent,
   serviceVerifications: ReadonlyMap<number, string | null>,
 ): Promise<void> {
-  const serviceIds = [...serviceVerifications.keys()];
-
-  // 前に復号を確かめた結果 (番組表に契約の情報が無い局は、これで決める)
-  const existingContracts = orm()
-    .select({
-      serviceId: cardContracts.service_id,
-      decodeOk: cardContracts.decode_ok,
-      decodedAt: cardContracts.decoded_at,
-    })
-    .from(cardContracts)
-    .where(
-      and(
-        eq(cardContracts.card_id, cardId),
-        inArray(cardContracts.service_id, serviceIds),
-      ),
-    )
-    .all();
-  const existingMap = new Map(existingContracts.map((c) => [c.serviceId, c]));
-
   const nowMs = Date.now();
   const todayMjd = toMjd(new Date(nowMs));
 
   for (const [serviceId, verification] of serviceVerifications) {
-    const existing = existingMap.get(serviceId);
-
     let state: ContractState = "unsubscribed";
     let code: number | null = null;
     let validUntil: number | null = null;
@@ -256,6 +235,20 @@ async function checkCard(
     } else {
       // 放送波 (EIT) に CA 契約情報記述子 (0xCB) が載っていない局 (多くの CS 月額局など)。
       // 復号テストで 31 日以内に復号できていれば契約中とみなす (`DECODE_VALID_MS`)
+      // 結果は書く直前に読む。ほかの局をカードに聞いている間に復号テストや録画が書いた結果を、古い結果で上書きしないため
+      const existing = orm()
+        .select({
+          decodeOk: cardContracts.decode_ok,
+          decodedAt: cardContracts.decoded_at,
+        })
+        .from(cardContracts)
+        .where(
+          and(
+            eq(cardContracts.card_id, cardId),
+            eq(cardContracts.service_id, serviceId),
+          ),
+        )
+        .get();
       state =
         existing?.decodeOk === true && freshDecode(existing.decodedAt, nowMs)
           ? "subscribed"
@@ -503,27 +496,29 @@ async function decodeUnverified(agent?: number): Promise<DecodeAll> {
   const card = await decodeCard(agent);
   if (card === null) return { ok: false, error: NO_CARD };
 
-  const now = Date.now();
   const unverified = new Set(
-    getContractRows(card.card, now)
+    getContractRows(card.card)
       .filter((row) => row.status === "unverified")
       .map((row) => row.serviceId),
   );
   const results = new Map<number, DecodeResult>();
   if (unverified.size === 0) return { ok: true, results };
-  const targets: DecodeTarget[] = [];
-  for (const target of orm()
+  const found: DecodeTarget[] = orm()
     .select(DECODE_TARGET)
     .from(services)
     .where(inArray(services.id, [...unverified]))
-    .all()) {
-    const notPaid = notPaidNow(target.id, now);
-    if (notPaid === null) targets.push(target);
-    else results.set(target.id, { ok: false, decodeOk: false, error: notPaid });
-  }
-  for (const group of groupByChannel(targets))
-    for (const [id, result] of await decodeOnChannel(card, group))
+    .all();
+  for (const group of groupByChannel(found)) {
+    // 有料の番組かは選局の直前に見る。前のチャンネルを確かめている間に、無料の番組に変わることがある
+    const targets = group.filter((target) => {
+      const notPaid = notPaidNow(target.id, Date.now());
+      if (notPaid !== null)
+        results.set(target.id, { ok: false, decodeOk: false, error: notPaid });
+      return notPaid === null;
+    });
+    for (const [id, result] of await decodeOnChannel(card, targets))
       results.set(id, result);
+  }
   return { ok: true, results };
 }
 

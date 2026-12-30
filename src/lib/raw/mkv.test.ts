@@ -102,6 +102,42 @@ describe("MkvInput", () => {
     }
   });
 
+  /*
+   * 放送が途切れた録画をエンコードしたものは、欠けた所が時刻の隙間になる (Matroska は可変のコマ数で書く)。
+   * コマの中身は続いているので、隙間のあとも捨てられずに渡ること
+   */
+  test("欠けた所の時刻の隙間があっても、受け取る側に捨てられない", () => {
+    const { video, input } = receiver();
+    // 2 つ目から後ろの Cluster を 0.5 秒後ろへずらす (ID 4 バイト・大きさ 8 バイトのあとの Timestamp。どれも `mkv-clip.ts` が 8 バイトで書く)
+    const gapped = av1.slice();
+    const view = new DataView(gapped.buffer);
+    let clusters = 0;
+    for (let at = 0; at + 29 <= gapped.length; at++) {
+      if (view.getUint32(at) !== 0x1f43b675 || gapped[at + 12] !== 0xe7)
+        continue;
+      if (clusters++ > 0)
+        view.setUint32(at + 25, view.getUint32(at + 25) + 500);
+    }
+    input.feed(gapped);
+    input.finish();
+    expect(video.length).toBe(videoAt.length);
+    expect(video.some((s, i) => i > 0 && s.pts - video[i - 1]!.pts > 400)).toBe(
+      true,
+    );
+    const ticks = (ms: number) => Math.round(ms * 90);
+    for (const [i, sample] of video.entries()) {
+      if (i === 0) continue;
+      const before = video[i - 1]!;
+      expect(
+        jumped(
+          ticks(before.dts + before.duration),
+          ticks(sample.dts),
+          ticks(sample.duration),
+        ),
+      ).toBe(false);
+    }
+  });
+
   test("飛んだら (reset) 待たせていたものは捨てる", () => {
     const { video, input } = receiver();
     input.feed(av1);

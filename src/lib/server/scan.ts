@@ -631,8 +631,6 @@ class Scanner {
    * エージェントは TS が届かなかったチューナーを後ろに回すので (agent.md「最初の TS が 30 秒届かなければ選局を終える」)、減らせば TS の届くチューナーに当たる
    */
   private readonly silent = new Set<AgentTuner>();
-  /** 放送の一覧を読めた衛星の種別。読めなかった種別は控えを書き換えない (`runScan`) */
-  readonly lineups = new Set<SatelliteType>();
   /**
    * エージェントが「電源を入れ直すまで使えない」と返した並び (`work`)。止めて、残りの並びで回す。
    * 並びはチューナーと 1 対 1 ではない (どのチューナーで選局するかはエージェントが選ぶ) が、503 を受けるたびに 1 つ止めるので、止める数は使えないチューナーの数を超えない (推定)
@@ -942,7 +940,7 @@ class Scanner {
   }
 
   /**
-   * **衛星の一覧を放送の NIT から作る** (`satellite.readLineup`)。読めなかったら控えはそのまま (`lineups` に入れない)。
+   * **衛星の一覧を放送の NIT から作る** (`satellite.readLineup`)。読めなかったら控えはそのまま (`runScan`)。
    * 進み具合は 1 種別で 1 つと数える
    */
   private async satellite(
@@ -981,7 +979,6 @@ class Scanner {
     }
     for (const entry of lineup.channels)
       this.found.set(`${type}:${entry.channel}`, entry);
-    this.lineups.add(type);
     const services = lineup.channels.reduce(
       (sum, entry) => sum + entry.services.length,
       0,
@@ -1419,7 +1416,7 @@ interface ScanOptions {
 
 /**
  * **エージェントごとに回し、結果もそのエージェントに預ける** (アンテナに何が映るかはエージェントごとに違うため)。
- * 全部のエージェントを同時に回し、台数はそれぞれのチューナーの数。1 台で 1 件も見つからなければ、そのエージェントの控えは書き換えない。
+ * 全部のエージェントを同時に回し、台数はそれぞれのチューナーの数。1 件も見つからなかった種別は、そのエージェントの控えを書き換えない。
  * どのエージェントでも 1 件も見つからなければ失敗にする。
  * 一部のエージェントの控えに書けなかったときは、書けたエージェントの局を取り込んだうえで、書けなかった理由を出して失敗にする
  */
@@ -1499,12 +1496,10 @@ async function runScan(
         );
         continue;
       }
-      // 放送の一覧を読めなかった衛星の種別は置き換えない (今のチャンネルを消さない)
+      // 1 件も見つからなかった種別は置き換えない (今のチャンネルを消さない)。対応するチューナーが無かった種別・放送の一覧を読めなかった衛星の種別も同じ
       const replaced = targets
         .map(([type]) => type)
-        .filter((type) => !isSatellite(type) || scanner.lineups.has(type))
-        // 選局できるチューナーが無くなった種別も置き換えない (回し終えていない)
-        .filter((type) => !scanner.unusable.has(type));
+        .filter((type) => found.some((entry) => entry.type === type));
       // 預ける先はスキャンを回したエージェント。1 台に書けなくても、ほかのエージェントの結果は書く
       try {
         await putChannels(found, replaced, scanner.agent);
