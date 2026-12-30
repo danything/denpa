@@ -335,7 +335,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * ## Windows の AMD (AMF) はビットレートで指定する
  *
  * h264_amf・hevc_amf・av1_amf にも CQP と QVBR (画質で指定) はあるが、値と画質の対応を実機で測れていないので、
- * NVENC と同じ表のビットレートを渡す。**`-usage high_quality`** (高画質の変換向け)・**`-quality high_quality`** (画質のプリセット)・
+ * Rockchip MPP と同じ表のビットレートを渡す。**`-usage high_quality`** (高画質の変換向け)・**`-quality high_quality`** (画質のプリセット)・
  * **`-rc vbr_peak`** (ピークを抑えた VBR。目標は平均、上限は目標の 2 倍)。GPU の世代で落ちうる指定 (`hqvbr`・先読み) は渡さない。
  *
  * **高画質の指定が通らない世代には、古い世代向けの指定 `-usage transcoding -quality quality` を渡す** (`HwWay.amfTranscoding`)。
@@ -351,7 +351,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * ## Mac (VideoToolbox) もビットレートで指定する
  *
  * VideoToolbox にも画質での指定 (`-q:v`。Apple Silicon の constant quality) はあるが、値と画質の対応を測れていないので、
- * AMF と同じく NVENC と同じ表のビットレートを渡す (`vtRate`。平均を表の値に、上限を 2 倍に)。
+ * AMF と同じく Rockchip MPP と同じ表のビットレートを渡す (`vtRate`。平均を表の値に、上限を 2 倍に)。
  * **`-prio_speed 0`** (速さより画質を取る。macOS 13 から) を付ける。H.264 は **`-profile:v high`**
  * (B フレームと CABAC を使える段。渡さないと何を選ぶかはエンコーダ任せ)。**`-bf 2`** で B フレームを使わせる
  * (同じビットレートで画質が上がる。FFmpeg は枚数を渡さず、使うかどうかだけを VideoToolbox に渡す。既定の 0 では使わない)。
@@ -364,7 +364,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * ## Android (MediaCodec) もビットレートで指定する
  *
  * MediaCodec にも画質での指定 (`-bitrate_mode cq`) はあるが、持つかどうかが端末で違い、値と画質の対応も測れていないので、
- * NVENC と同じ表のビットレートを **VBR** (`-bitrate_mode vbr`) で渡す。MediaCodec に上限の指定は無い (FFmpeg の mediacodecenc.c が
+ * Rockchip MPP と同じ表のビットレートを **VBR** (`-bitrate_mode vbr`) で渡す。MediaCodec に上限の指定は無い (FFmpeg の mediacodecenc.c が
  * `-maxrate` を渡さない) ので、平均だけ。
  *
  * - **エンコーダは名前で指定する** (`-codec_name`。`HwWay.codecName`)。FFmpeg は名前が無ければ MIME の種類で選び、
@@ -382,7 +382,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  *
  * FFmpeg の v4l2m2m のエンコーダ (v4l2_m2m_enc.c) がドライバに渡すのは、ビットレート (`-b:v`)・キーフレームの間隔 (`-g`)・
  * H.264 のプロファイル・qp の上下限・コマ数だけで、画質での指定もレート制御の方式 (VBR・CBR) も上限も渡さない。
- * そこで NVENC と同じ表のビットレートを平均として渡し、方式はドライバの既定に任せる。
+ * そこで Rockchip MPP と同じ表のビットレートを平均として渡し、方式はドライバの既定に任せる。
  *
  * - **`-b:v` は必ず渡す。** 渡さないと libavcodec の既定の 200 kbit/s がそのままドライバに渡る
  * - **フレームは yuv420p で渡す** (`format=yuv420p`)。FFmpeg はドライバが受ける形式のうち、こちらが渡す形式と同じものを選び、
@@ -720,7 +720,7 @@ function nvencColumn({
  * 録画の NVENC のレート制御の引数。`-b:v 0` は、平均のビットレートに寄せずに `-cq` の画質で出す指定。
  *
  * **1080p の H.265 には `-level 4.1` を添える。** 渡さないと 30 コマは Level 4.0 になり、激しい場面が Main Tier の上限の 12 Mbit/s で
- * 頭打ちになる (4.1 は 20 Mbit/s)。**`-maxrate` は渡さない。** 50M を渡すと High Tier になり、Main Tier だけのデコーダで再生できない。
+ * 頭打ちになることがある (4.1 は 20 Mbit/s)。**`-maxrate` は渡さない。** 50M を渡すと High Tier になり、Main Tier だけのデコーダで再生できない。
  * `-level 4.1` と一緒に渡すとエンコーダも開けなかった (RTX 5090)
  */
 function nvencQuality(codec: HwCodec, picture: Picture): string[] {

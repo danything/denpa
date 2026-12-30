@@ -349,7 +349,7 @@ export function videoArgs(
     /*
      * **GPU (VA-API・NVENC・QSV・AMF・VideoToolbox・MediaCodec・Rockchip MPP・V4L2 M2M)。** インタレ解除も引き伸ばしも CPU のフィルタで
      * 済ませ、エンコードするところだけ GPU に渡す。引数と画質の決め方は hwenc.hwArgs
-     * (Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M は出す高さとコマ数でビットレートを決める)。
+     * (Rockchip MPP・AMF・VideoToolbox・MediaCodec・V4L2 M2M は出す高さとコマ数でビットレートを、NVENC は画質を決める)。
      * 使うかどうかは `encode-choice.recordSteps` (起動時の試しのエンコード・設定・測った結果)。**落ちたら次の方式か
      * ソフトウェアで再エンコードする** (runJob) ので、ここで保険はかけない
      */
@@ -468,7 +468,7 @@ interface EncodeOptions {
   displaySize?: { width: number; height: number };
   /**
    * 映像の高さ (`probeVideo`。引き伸ばすのは横だけなので、出すものも同じ高さ)。
-   * Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M のビットレートを決めるのに使う (`hwenc.hwBitrate`)。測れなければ 1080 の値
+   * Rockchip MPP・AMF・VideoToolbox・MediaCodec・V4L2 M2M のビットレートと NVENC の画質を決めるのに使う (`hwenc.hwBitrate`)。測れなければ 1080 の値
    */
   height?: number;
   /** 音声トラックの名前。**番組表と同じ言い方** (`arib.audioTitles`) */
