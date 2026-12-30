@@ -1468,7 +1468,7 @@ async function runFfmpeg(
       bench: parseBenchmark(bench.join("\n")),
       /**
        * SIGKILL で終わった。出力が増えなくなって止めたか、外から止められた (メモリが足りなくなった OS が止めたときなど)。
-       * どちらも同じ録画で起こし直すと同じことになりやすいので、ほかの方式では試さない (`encodeWays`)
+       * どちらも同じ録画で起こし直すと同じことになりやすいので、ほかの方式では試さない (`encodeWays`。縮めない 4K だけは 1080p に移る)
        */
       killed: watch.stalled || proc.signalCode === "SIGKILL",
     };
@@ -1906,20 +1906,29 @@ export function wayStages(
 }
 
 /**
- * **方式を試す順に 1 つずつ返す。** 先頭は始める前に決めた方式。次からは、上限より下の方式 (`room`) を同じ段の中で先に返し、
- * 無ければ上限に達した GPU も返す (許した GPU を全部試す)
+ * **ffmpeg を起動する順に 1 つずつ返す** (方式ごとに `encodeAttempts` の 2 回)。最初の段が始める前に決めた方式 (`placed`) から始まるなら、
+ * それを先頭にする。ほかは、上限より下の方式 (`room`) を同じ段の中で先に返し、無ければ上限に達した GPU も返す (許した GPU を全部試す)。
+ * `killed` は、縮めない 4K の ffmpeg が SIGKILL で終わったか。終わっていれば、残りの 4K を試さずに 1080p の段へ移る
  */
-export function* wayOrder(
+export function* encodeTries(
   stages: readonly (readonly (HwWay | undefined)[])[],
+  placed: HwWay | undefined,
   room: (way: HwWay | undefined) => boolean,
-): Generator<HwWay | undefined> {
+  killed: () => boolean,
+): Generator<ReturnType<typeof encodeAttempts>[number]> {
+  const skipped = (way: HwWay | undefined) => way?.uhd === true && killed();
   let first = true;
   for (const stage of stages) {
     const remaining = [...stage];
-    while (remaining.length > 0) {
-      const at = first ? 0 : Math.max(0, remaining.findIndex(room));
+    while (remaining.length > 0 && !skipped(remaining[0])) {
+      const at =
+        first && sameWay(remaining[0], placed)
+          ? 0
+          : Math.max(0, remaining.findIndex(room));
       first = false;
-      yield remaining.splice(at, 1)[0];
+      const way = remaining.splice(at, 1)[0];
+      for (const attempt of encodeAttempts([way]))
+        if (!skipped(way)) yield attempt;
     }
   }
 }
@@ -2354,17 +2363,14 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
               .flatMap((s) => s.ways)
               .filter((way) => !sameWay(way, placed.way)),
           ];
-    /*
-     * 方式ごとに 2 回。順は `wayOrder`。数えたデバイスは替えた先へ移す (上限を超えてもよい)
-     */
-    const attempts = (function* () {
-      for (const way of wayOrder(wayStages(ways, codec, uhd), (w) =>
-        underCap(w, manual),
-      )) {
-        placed.held.move(placeOfWay(way));
-        yield* encodeAttempts([way]);
-      }
-    })();
+    /** 縮めない 4K の ffmpeg が SIGKILL で終わった。1080p なら使うメモリが少ないと見て (推定)、4K だけをやめる */
+    let killed4k = false;
+    const attempts = encodeTries(
+      wayStages(ways, codec, uhd),
+      placed.way,
+      (way) => underCap(way, manual),
+      () => killed4k,
+    );
     /** 縮めない 4K でエンコードできなかった方式と理由を残す (1080p で出来ると、ジョブは成功になり理由が残らない) */
     const logUhd = (way: HwWay | undefined, reason: string): void => {
       if (way?.uhd === true)
@@ -2405,6 +2411,9 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
           );
         }
       }
+      // 数えたデバイスは替えた先へ移す (上限を超えてもよい)
+      if (i === 0 || attempt.hardware !== before)
+        placed.held.move(placeOfWay(attempt.hardware));
       before = attempt.hardware;
       skip = inputSkip(attempt.seek, encodeOptions.videoStart);
       hardware = attempt.hardware;
@@ -2450,16 +2459,20 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       }
       // 落ちた回の書き出しは捨てる (一時ファイルを片付けるだけ)
       reader?.result(result.code, "");
-      // 止めた・止められた ffmpeg (`killed`) は、先頭を捨てても方式を替えても同じになりやすい。起こし直さずに落ちたことにする (#3618)
-      if (result.killed) break;
+      // 止めた・止められた ffmpeg (`killed`) は、先頭を捨てても方式を替えても同じになりやすい。起こし直さずに落ちたことにする (#3618)。
+      // 縮めない 4K なら、1080p の段へ移る
+      if (result.killed) {
+        if (attempt.hardware?.uhd !== true) break;
+        killed4k = true;
+      }
     }
     /** 映像まで読めたか。探さずに再エンコードしたら音だけ読み直す */
     let video = true;
     // 探さずにエンコードし直すのはソフトウェアで。録画の H.265 はソフトウェアでエンコードしないので、いちばん先の GPU で
-    // (4K の局の録画なら、縮めない 4K、1080p の順)
+    // (4K の局の録画なら、縮めない 4K、1080p の順。4K が SIGKILL で終わっていれば 1080p だけ)
     const plains = software
       ? [undefined]
-      : wayStages(ways.slice(0, 1), codec, uhd).flat();
+      : wayStages(ways.slice(0, 1), codec, uhd && !killed4k).flat();
     if (
       result.code !== 0 &&
       extra.analysis &&
@@ -2484,7 +2497,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
           codec,
           { ...encodeOptions, hardware: plain },
         );
-        if (result.code === 0 || result.killed || canceled.has(jobId)) break;
+        if (result.code === 0 || canceled.has(jobId)) break;
+        if (result.killed && plain?.uhd !== true) break;
         logUhd(plain, result.stderrTail);
       }
       if (result.code === 0 && !canceled.has(jobId)) {

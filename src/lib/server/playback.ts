@@ -1701,7 +1701,7 @@ export function withFallback(
  *
  * - `owner` (録画と観る画面。`?viewer=`) が同じ前の変換は、先に止めて枠を譲らせる (`transcode.yieldTranscodes`)。
  *   観る画面は飛ぶたびにリクエストし直すので、前の変換は要らない。止めないと、シークを続けて押したぶん枠が埋まる
- * - 変換できない (H.265 をエンコードできる GPU が無い。エンコード済みの録画はプログレッシブなので、ソフトウェアの x265 は使わない) なら `"encoder"`、変換の枠が埋まっていれば `"busy"`。
+ * - 変換できない (HLG の H.265 は、縮めて H.265 にする変換が無い (`live.uhdVideoArgs`)。または H.265 をエンコードできる GPU が無い。エンコード済みの録画はプログレッシブなので、ソフトウェアの x265 は使わない) なら `"encoder"`、変換の枠が埋まっていれば `"busy"`。
  *   呼ぶ側は詰め替える (`?clean=1` なら `FAR` 秒手前までの始めてよいキーフレームから)。
  *   Chrome・Edge は印の付いた P のコマからでも始められ、断ると (503) そちらも観られなくなるため
  */
@@ -1714,6 +1714,7 @@ function missingStart(
   label: string,
   owner: string | null,
 ): Response | "encoder" | "busy" {
+  if (codec === "hevc" && file.media.hlg) return "encoder";
   // 見るだけなので GPU の振り分けの順は進めない (`live.liveHwAvailable`。進めると、変換するときに同じ GPU に寄る)
   if (
     !softwareEncodes(codec, 0, false) &&
@@ -1737,9 +1738,19 @@ function missingStart(
     held.release();
     opened.close();
   };
+  let attempts: Attempt[];
+  try {
+    attempts = fileAttempts(file, decodeFrom, audio, codec, 0, true, held, [
+      codec,
+    ]);
+  } catch (failure) {
+    // 引数を組めなかった。取った枠は返す
+    release();
+    throw failure;
+  }
   return new Response(
     transcodeBody(
-      fileAttempts(file, decodeFrom, audio, codec, 0, true, held, [codec]),
+      attempts,
       `${label} の変換`,
       release,
       undefined,

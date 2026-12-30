@@ -66,6 +66,7 @@ writeFileSync(
     'case "$last" in',
     `  *h264*) echo '{"streams":[{"codec_type":"video","codec_name":"h264","profile":"High","level":40},{"codec_type":"audio","codec_name":"opus","tags":{"title":"主音声"}},{"codec_type":"audio","codec_name":"opus","tags":{"title":"副音声"}}],"format":{"duration":"1790.5"}}' ;;`,
     `  *av1*) echo '{"streams":[{"codec_type":"video","codec_name":"av1","profile":"Main","level":8,"pix_fmt":"yuv420p"},{"codec_type":"audio","codec_name":"opus","tags":{"title":"主音声"}}],"format":{"duration":"1790.5"}}' ;;`,
+    `  *hlg-hevc*) echo '{"streams":[{"codec_type":"video","codec_name":"hevc","profile":"Main 10","level":153,"color_transfer":"arib-std-b67"},{"codec_type":"audio","codec_name":"opus","tags":{"title":"主音声"}}],"format":{"duration":"1790.5"}}' ;;`,
     `  *hevc*) echo '{"streams":[{"codec_type":"video","codec_name":"hevc","profile":"Main","level":123},{"codec_type":"audio","codec_name":"opus","tags":{"title":"主音声"}}],"format":{"duration":"1790.5"}}' ;;`,
     "  *) exit 1 ;;",
     "esac",
@@ -74,6 +75,7 @@ writeFileSync(
 chmodSync(PROBE, 0o755);
 config.ffprobe = PROBE;
 
+const { hwEncode } = await import("./hwenc");
 const { orm } = await import("./db");
 const { recordings, services } = await import("./schema");
 const { transcodesInUse } = await import("./device-use");
@@ -963,6 +965,50 @@ describe("流す (streamResponse)", () => {
       await second.body?.cancel();
       release();
       expect(transcodesInUse()).toBe(0);
+    });
+
+    test("HLG の H.265 は GPU があっても変換せず、枠を取らずに詰め替える。段を下げるなら H.264", async () => {
+      rmSync(log, { force: true });
+      config.ffmpeg = fake;
+      hwEncode().devices.push({
+        path: "/dev/dri/renderD128",
+        label: "A",
+        vaapi: ["h264", "hevc"],
+        rkmpp: [],
+        nvenc: [],
+        qsv: [],
+        amf: [],
+        videotoolbox: [],
+        mediacodec: [],
+        v4l2m2m: [],
+        cqp: [],
+        amfTranscoding: [],
+        qsvSystem: [],
+        bDepth1: [],
+        lowPower: [],
+        fullPlain: [],
+        full: [],
+      });
+      try {
+        // 中身は H.264 だが、偽 ffprobe は名前で HLG の H.265 と答える
+        const path = join(media, "long-hlg-hevc.mkv");
+        writeFileSync(path, readFileSync(longH264));
+        const rec = seed({ library_path: path });
+        const copied = await ask(rec, { codec: "hevc", from: "70" });
+        expect(await argv(1)).toContain("-c:v copy");
+        expect(transcodesInUse()).toBe(0);
+        await copied.body?.cancel();
+        const lowered = await ask(rec, {
+          codec: "hevc",
+          rung: "1",
+          playable: "hevc,h264",
+        });
+        expect(lowered.headers.get(CODEC_HEADER)).toBe("h264");
+        await lowered.body?.cancel();
+        expect(transcodesInUse()).toBe(0);
+      } finally {
+        hwEncode().devices.splice(0);
+      }
     });
 
     test("枠が埋まっていて clean=1 なら、50 秒手前までの始めてよいキーフレームから詰め替える。それも無ければ 503", async () => {

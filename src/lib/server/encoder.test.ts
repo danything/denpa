@@ -30,6 +30,7 @@ import {
   encodeInput,
   encodeOrder,
   encodeProgress,
+  encodeTries,
   expectedFrames,
   failureReason,
   findInputFd,
@@ -39,7 +40,6 @@ import {
   readInputPos,
   rereadArgs,
   squareSize,
-  wayOrder,
   wayStages,
 } from "./encoder";
 import { hwBitrate, type HwWay } from "./hwenc";
@@ -504,18 +504,30 @@ describe("4K の局の録画の H.265 を試す順", () => {
   const A: HwWay = { device: "/dev/dri/renderD128", kind: "vaapi" };
   const B: HwWay = { device: "/dev/nvidia0", kind: "nvenc", gpu: 0 };
   const M: HwWay = { device: "amf0", kind: "amf", gpu: 0 };
+  /** 起こす順。同じ方式の 2 回は 1 つにまとめる。`kill` の方式は 1 回目が SIGKILL で終わったことにする */
   const order = (
     stages: ReturnType<typeof wayStages>,
     full: readonly string[] = [],
-  ) =>
-    [
-      ...wayOrder(
-        stages,
-        (way) => way === undefined || !full.includes(way.device),
-      ),
-    ].map((way) =>
-      way === undefined ? "software" : `${way.device}${way.uhd ? " 4K" : ""}`,
-    );
+    kill?: string,
+  ) => {
+    const names: string[] = [];
+    let killed = false;
+    for (const { seek, hardware: way } of encodeTries(
+      stages,
+      stages.at(-1)?.[0],
+      (w) => w === undefined || !full.includes(w.device),
+      () => killed,
+    )) {
+      const name =
+        way === undefined ? "software" : `${way.device}${way.uhd ? " 4K" : ""}`;
+      if (name === kill) {
+        expect(seek).toBeNull();
+        killed = true;
+      }
+      if (names.at(-1) !== name) names.push(name);
+    }
+    return names;
+  };
 
   test("縮めない 4K を全部の GPU で試してから 1080p。上限に達した GPU があっても段は混ぜない", () => {
     expect(order(wayStages([A, B], "hevc", true), [B.device])).toEqual([
@@ -533,6 +545,25 @@ describe("4K の局の録画の H.265 を試す順", () => {
       A.device,
     ]);
     expect(order(wayStages([M], "hevc", true))).toEqual([M.device]);
+  });
+
+  test("4K の段に始める方式が無ければ、4K の 1 つ目も上限より下の GPU を先にする", () => {
+    expect(order(wayStages([M, A, B], "hevc", true), [A.device])).toEqual([
+      `${B.device} 4K`,
+      `${A.device} 4K`,
+      M.device,
+      B.device,
+      A.device,
+    ]);
+  });
+
+  test("4K が SIGKILL で終わったら、同じ方式の 2 回目と残りの 4K を飛ばして 1080p に移る", () => {
+    expect(
+      order(wayStages([A, B], "hevc", true), [], `${A.device} 4K`),
+    ).toEqual([`${A.device} 4K`, A.device, B.device]);
+    expect(
+      order(wayStages([A, B], "hevc", true), [], `${B.device} 4K`),
+    ).toEqual([`${A.device} 4K`, `${B.device} 4K`, A.device, B.device]);
   });
 
   test("H.264・AV1 と 4K でない録画は 1 段のまま", () => {
