@@ -38,13 +38,13 @@ const MAX_DEPTH = 64;
 /** 中身を持たない要素 */
 const VOID = new Set(["br", "meta", "link", "img", "input"]);
 
-const ENTITIES: Record<string, string> = {
-  lt: "<",
-  gt: ">",
-  amp: "&",
-  quot: '"',
-  apos: "'",
-};
+const ENTITIES: ReadonlyMap<string, string> = new Map([
+  ["lt", "<"],
+  ["gt", ">"],
+  ["amp", "&"],
+  ["quot", '"'],
+  ["apos", "'"],
+]);
 
 /** 実体参照を開く。`ENTITIES` の 5 つと数字の参照のほかはそのまま残す */
 export function decodeEntities(text: string): string {
@@ -61,7 +61,7 @@ export function decodeEntities(text: string): string {
           ? String.fromCodePoint(code)
           : whole;
       }
-      return ENTITIES[body] ?? whole;
+      return ENTITIES.get(body) ?? whole;
     },
   );
 }

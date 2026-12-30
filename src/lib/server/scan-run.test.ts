@@ -90,6 +90,8 @@ const fake: {
 };
 /** チャンネルごとの選局の回数 */
 const attempts = new Map<string, number>();
+/** 最後に控えへ書いたときの、置き換える種別 */
+let replaced: string[] = [];
 /** 番組表の取得が呼ばれた回数 (スキャンの後始末の最後に呼ばれる) */
 let collected = 0;
 
@@ -111,7 +113,8 @@ mock.module("./tuner", () => ({
     await fake.hold;
     return fake.previous;
   },
-  putChannels: async (found: AgentChannel[]) => {
+  putChannels: async (found: AgentChannel[], scanned: string[]) => {
+    replaced = scanned;
     await fake.saving;
     return found;
   },
@@ -447,5 +450,24 @@ describe("ケーブルの回し直しで増えたチャンネル", () => {
     expect(attempts.get("QC30:1")).toBe(1);
     expect(state.total).toBe(114);
     expect(state.scanned).toBe(114);
+  });
+});
+
+describe("控えを置き換える種別", () => {
+  test("ほかの種別が見つかっても、1 件も見つからなかった種別と、チューナーの無い種別は置き換えない", async () => {
+    attempts.clear();
+    // SKY は総当たりしてもロックせず、CATV は受けられるチューナーが無い
+    fake.tuners = [tuner(["GR", "SKY"])];
+    fake.previous = [];
+    fake.open = (channel) => {
+      if (channel !== "T13") throw new Error("ロックしませんでした");
+      return { stream: closed(FOUND), transport: "ts" };
+    };
+    expect(start({ types: ["GR", "SKY", "CATV"] }).started).toBe(true);
+    expect((await until((state) => state.state !== "running")).state).toBe(
+      "done",
+    );
+    expect(attempts.get("H01")).toBe(1);
+    expect(replaced).toEqual(["GR"]);
   });
 });

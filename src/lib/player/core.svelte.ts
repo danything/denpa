@@ -1752,6 +1752,9 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (start !== null && end !== null) {
       if (local >= start && local <= end) {
         element.currentTime = Math.min(end, Math.max(start, local));
+        // 末尾まで再生し終えると、ブラウザが `<video>` を自分で止める (`paused` は false のまま)。手前へ戻したら続きを再生する
+        if (!paused && element.paused && !element.ended)
+          void element.play().catch(() => undefined);
         jumped();
         return;
       }

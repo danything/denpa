@@ -3,6 +3,13 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import {
+  packetize,
+  patSection,
+  programMap,
+  stream,
+} from "@danything/arib/synth";
+
 /**
  * **HTTP の追っかけが送る形式** (`chaseStream`)。MPEG-2 の録画の段 0 で `hevc` をリクエストされたら、`chaseForm` のとおり
  * H.264 で送る。枠も `X-Denpa-Codec` (戻り値の `codec`) も送るほうに合わせる。
@@ -30,7 +37,7 @@ mock.module("./transcode", () => ({
 }));
 
 const { now, orm } = await import("./db");
-const { recordings } = await import("./schema");
+const { recordings, services } = await import("./schema");
 const { chaseStream, watchingNow } = await import("./live");
 
 const at = now();
@@ -59,6 +66,47 @@ describe("HTTP の追っかけが送る形式 (chaseStream)", () => {
         .filter((u) => u.use === "transcode")
         .map((u) => u.codec),
     ).toEqual(["h264"]);
+    await opened.stream.cancel();
+  });
+
+  test("映像の無い録画は音声だけと答え、変換の枠を取らない", async () => {
+    const path = join(dir, "radio.m2ts");
+    writeFileSync(
+      path,
+      stream(
+        packetize(0, patSection([[1024, 0x1f0]])),
+        packetize(0x1f0, programMap(1024, 0x110, [[0x0f, 0x110]])),
+      ),
+    );
+    orm()
+      .insert(services)
+      .values({
+        id: 7,
+        service_id: 1024,
+        network_id: 4,
+        type: "BS",
+        name: "ラジオ局",
+        updated_at: at,
+      })
+      .run();
+    orm()
+      .insert(recordings)
+      .values({
+        id: 2,
+        service_id: 7,
+        name: "ラジオ",
+        start_at: at,
+        end_at: at + 60_000,
+        finished_at: at + 60_000,
+        created_at: at,
+        updated_at: at,
+        ts_path: path,
+      })
+      .run();
+    const opened = chaseStream(2, "h264", 0);
+    if (opened === null || opened === "busy") throw new Error("開けない");
+    expect(opened.codec).toBe("audio");
+    expect(usesNow().filter((u) => u.use === "transcode")).toEqual([]);
     await opened.stream.cancel();
   });
 });

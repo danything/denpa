@@ -2,7 +2,15 @@ import type { APIRequestContext, Page } from "@playwright/test";
 
 import { MX, SERVICES } from "../fake/services";
 import type { Stack } from "../stack";
-import { expect, goto, syncEpg, test } from "./helpers";
+import {
+  expect,
+  fakeFrame,
+  goto,
+  syncEpg,
+  takeClip,
+  test,
+  wakeControls,
+} from "./helpers";
 
 /**
  * **ライブが録画にチューナーを取り上げられたとき** (docs/stream.md#録画に譲る)。
@@ -252,6 +260,16 @@ for (const mpeg2 of [false, true])
         await expect(page.getByTestId("live-title")).toHaveText(
           yielded.recording.title,
         );
+
+        // 切り抜きは、映している録画のものとしてサーバに保存する (MPEG-2 は canvas に描き、偽の放送ではコマが来ないので H.264 だけ)
+        if (!mpeg2) {
+          await fakeFrame(page, "live-video");
+          await wakeControls(page, "live-frame");
+          expect(await takeClip(page, "live-shot")).toMatchObject({
+            place: "chase",
+            recordingId: yielded.recording.id,
+          });
+        }
 
         /*
          * **「ライブに戻る」はリクエストし直しを試す。** 録画がまだチューナーを塞いでいるので入れず、追っかけに戻って

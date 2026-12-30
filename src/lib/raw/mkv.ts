@@ -118,12 +118,21 @@ export class MkvInput {
     const block = this.held.shift() as MkvBlock;
     const earliest = Math.min(...this.times);
     this.times.splice(this.times.indexOf(earliest), 1);
-    const dts = earliest - REORDER * this.frame;
+    const shift = REORDER * this.frame;
+    /*
+     * **元の録画でコマが欠けた所は、次のコマまでを 1 コマの長さにする** (残りが無ければふつうの 1 コマ)。
+     * 保存したものは欠けた所を時刻の隙間として持つだけで、参照するコマはそろっている。1 コマの長さのままだと、受け取る側が
+     * 「時刻が飛んだ」とみなし (`fmp4.ts` の `jumped`)、次のキーフレームまで映像が止まる
+     */
+    const next = Math.min(...this.times);
+    const duration = Number.isFinite(next)
+      ? Math.max(this.frame, next - earliest)
+      : this.frame;
     return {
       track: block.track,
-      dts,
+      dts: earliest - shift,
       pts: block.at,
-      duration: this.frame,
+      duration,
       key: block.key,
       data: block.data,
     };

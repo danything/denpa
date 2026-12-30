@@ -127,14 +127,17 @@ export function captionLinesOf(
   for (const { index, pages: list } of languages) {
     let last = "";
     for (const { at, page } of list) {
+      const ts = toTsTime(at, ruler);
+      const atMs = Math.round(ts * 1000);
+      if (typeof playbackAt(ts, ruler) !== "number" || atMs < programAt) {
+        // 入れない所の 1 枚とは比べない (そこから同じ文字が続いていても、入れる所の最初の 1 枚は入れる)
+        last = "";
+        continue;
+      }
       const text = captionWords(page);
       if (text === last) continue;
       last = text;
       if (captionKey(text).key === "") continue;
-      const ts = toTsTime(at, ruler);
-      if (typeof playbackAt(ts, ruler) !== "number") continue;
-      const atMs = Math.round(ts * 1000);
-      if (atMs < programAt) continue;
       lines.push({ at_ms: atMs, language: index, text });
     }
   }

@@ -1466,7 +1466,7 @@ export async function expectSideAligned(
     }, first);
   expect(
     Math.abs(picture - head),
-    `${media} の絵と ${first} の上端`,
+    `${media} の映像と ${first} の上端`,
   ).toBeLessThanOrEqual(1);
 }
 
