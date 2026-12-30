@@ -695,15 +695,15 @@ function nvencGpu(way: HwWay): string[] {
 
 /**
  * 録画の NVENC に渡す `-cq` の値 (1〜51)。`frame` は 1080p の 30 コマ以下、`smooth` は 1080p の 60 コマ。
- * RTX 5090 で、VMAF が x264 crf 23 とほぼ同じか上になる値を選んだ。基準と測った値は docs/encode.md「録画の `-cq` の値」
+ * RTX 5090 で、VMAF と XPSNR のどちらも x264 crf 23 とほぼ同じか上になる値を選んだ。基準と測った値は docs/encode.md「録画の `-cq` の値」
  */
 const NVENC_CQ: Record<
   HwCodec,
   { frame: number; smooth: number; p720: number; p480: number }
 > = {
-  h264: { frame: 28, smooth: 28, p720: 30, p480: 26 },
-  hevc: { frame: 28, smooth: 29, p720: 30, p480: 26 },
-  av1: { frame: 36, smooth: 37, p720: 38, p480: 34 },
+  h264: { frame: 28, smooth: 28, p720: 26, p480: 26 },
+  hevc: { frame: 28, smooth: 29, p720: 26, p480: 26 },
+  av1: { frame: 34, smooth: 37, p720: 30, p480: 34 },
 };
 
 /** `NVENC_CQ` のどの列を使うか。高さを読めないとき (`NaN` と 0 以下) は 1080p として扱う */

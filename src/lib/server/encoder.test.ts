@@ -282,7 +282,7 @@ describe("エンコードの引数 (入れ物・コーデック・字幕・先�
       expect(args).not.toContain("-global_quality:v");
       // ビットレートではなく画質で指定する。平均は目指さない (-b:v 0)
       expect(argValue(args, "-rc")).toBe("vbr");
-      expect(argValue(args, "-cq")).toBe(codec === "av1" ? "38" : "30");
+      expect(argValue(args, "-cq")).toBe(codec === "av1" ? "30" : "26");
       expect(argValue(args, "-b:v")).toBe("0");
       expect(argValue(args, "-vf")).toBe(
         "bwdif=mode=send_frame:deint=interlaced,scale=1280:720,setsar=1,format=nv12",
