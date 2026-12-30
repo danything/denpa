@@ -50,7 +50,7 @@ irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1 | iex   #
   Mac と Windows は `~/denpa/config/tls/pair-token` (エージェント自身の置き場) に、無いときだけ作って両方へ渡します。上げ直しても変えません
 - もう一度流すと最新のリリースに上がります。`… | bash -s -- --uninstall` (Mac は `… | sudo bash -s -- --uninstall`) で止めて外します
   (`~/denpa`・録画・DB は残す)。ブラウザを開かないなら `--no-open`。Windows は `-Uninstall` / `-NoOpen`
-  (渡し方は install.ps1 の冒頭)
+  (渡し方は [install-windows.md](install-windows.md#アンインストール))
 
 ### Docker Compose を手で置く
 
