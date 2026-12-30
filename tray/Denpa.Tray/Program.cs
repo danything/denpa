@@ -37,7 +37,7 @@ internal static unsafe partial class Program
     static volatile bool fetching;
     /// <summary>通知を出したバージョン。同じバージョンでは 1 回だけ出す</summary>
     static string? noticed;
-    /// <summary>更新の前に取得し直した様子。バックグラウンドのスレッドが書き、WmUpdate で画面のスレッドに渡す。取得している間は updating</summary>
+    /// <summary>更新の前に取得し直した様子。バックグラウンドのスレッドが書き、WmUpdate で画面のスレッドに渡す。取得を始めてから確認のダイアログを閉じるまでは updating</summary>
     static volatile Health? asked;
     static bool updating;
 
@@ -111,8 +111,15 @@ internal static unsafe partial class Program
                     Apply();
                     return 0;
                 case WmUpdate:
-                    updating = false;
-                    ConfirmAndUpdate(asked!);
+                    // ダイアログを出している間もメニューは開ける。閉じるまで updating のままにして、確認を重ねて出さない
+                    try
+                    {
+                        ConfirmAndUpdate(asked!);
+                    }
+                    finally
+                    {
+                        updating = false;
+                    }
                     return 0;
                 case 0x0113: // WM_TIMER
                     Fetch();

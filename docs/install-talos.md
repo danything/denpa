@@ -124,7 +124,8 @@ Intel の GPU でエンコードするなら、`talos/schematic.yaml` に `sider
 
 ## 上げ方・外し方
 
-- **denpa を上げる**: 同じ 1 行をもう一度流します (`helm upgrade --install`。`values.yaml` はそのまま)
+- **denpa を上げる**: 同じ 1 行をもう一度流します (`helm upgrade --install`。`values.yaml` はそのまま)。
+  録画中なら、終わってから新しいバージョンに替わります。20 分を過ぎると install.sh は待つのをやめて失敗と表示しますが、入れ替えは続きます
 - **Talos を上げる**: install.sh の `TALOS_VERSION` が新しくなったら、同じ schematic の ID でイメージを替えます。
   機械は再起動します
 

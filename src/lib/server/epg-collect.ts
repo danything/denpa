@@ -983,9 +983,12 @@ export async function drain<J extends { channel: { type: string } }>(
   const orphans = [...new Set(queue.map((job) => job.channel.type))].filter(
     (type) => !covered.has(type),
   );
-  await Promise.all(
+  // 1 つが例外で抜けても、残りが読み終えるまで待つ (先に返すと、次の周回と同時に読む)
+  const ended = await Promise.allSettled(
     (orphans.length > 0 ? [...lanes, orphans] : lanes).map(lane),
   );
+  for (const result of ended)
+    if (result.status === "rejected") throw result.reason;
 }
 
 /**

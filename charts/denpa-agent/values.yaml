@@ -14,7 +14,7 @@ image:
   tag: latest
   pullPolicy: Always
 
-# 入れ替えの合図 (charts/denpa の imageMarks と同じ)。固定タグなら空でよい
+# 入れ替えの合図 (charts/denpa の imageMarks と同じ)。空なら chart のバージョン
 imageMark: ""
 
 # denpa の設定の「受信」の「エージェント」に出す名前の元 (エージェントの AGENT_NAME)。空ならノードの名前

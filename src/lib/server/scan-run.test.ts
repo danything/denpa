@@ -72,6 +72,8 @@ const fake: {
   previous: AgentChannel[];
   /** 控えを返すのを待たせる (無ければすぐ返す) */
   hold: Promise<void> | null;
+  /** 結果を預かるのを待たせる (無ければすぐ預かる) */
+  saving: Promise<void> | null;
   open: (
     channel: string,
     attempt: number,
@@ -81,6 +83,7 @@ const fake: {
   tuners: [],
   previous: [],
   hold: null,
+  saving: null,
   open: () => {
     throw new Error("ロックしませんでした");
   },
@@ -108,7 +111,10 @@ mock.module("./tuner", () => ({
     await fake.hold;
     return fake.previous;
   },
-  putChannels: async (found: AgentChannel[]) => found,
+  putChannels: async (found: AgentChannel[]) => {
+    await fake.saving;
+    return found;
+  },
   openChannel: async (
     _type: string,
     places: readonly { channel: string }[],
@@ -253,6 +259,32 @@ describe("中断", () => {
     expect(stop().stopped).toBe(true);
     expect((await until((state) => state.state !== "running")).state).toBe(
       "canceled",
+    );
+  });
+});
+
+describe("保存を始めたあとの中断", () => {
+  test("断って、保存を最後まで進める", async () => {
+    attempts.clear();
+    fake.tuners = [tuner(["GR"])];
+    fake.previous = [];
+    fake.open = (channel) => {
+      if (channel !== "T13") throw new Error("ロックしませんでした");
+      return { stream: closed(FOUND), transport: "ts" };
+    };
+    let release = (): void => {};
+    fake.saving = new Promise((resolve) => (release = resolve));
+    expect(start({ types: ["GR"] }).started).toBe(true);
+    await until((state) => state.phase === "保存");
+    expect(stop()).toEqual({
+      stopped: false,
+      message: "チャンネルを保存しているため、中断できません",
+    });
+    expect(scanState().phase).toBe("保存");
+    release();
+    fake.saving = null;
+    expect((await until((state) => state.state !== "running")).state).toBe(
+      "done",
     );
   });
 });

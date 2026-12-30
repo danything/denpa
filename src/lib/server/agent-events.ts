@@ -103,20 +103,25 @@ export function agentDownSince(agent: number): number | null {
  *
  * `onSubscribe` は購読が始まるたびに (起動時の 1 回目も、切れて繋ぎ直したときも) 呼ぶ。
  * 起動時に局を読めなかったエージェントを、繋がったところで取り込み直すのに使う (`runtime.ts`)
+ *
+ * `downAt` は、繋がらないと知らせたまま宛先を付け替えたときの、繋がらなくなった時刻 (`agentDownSince`)。
+ * 渡すと、繋がったときに `onReachable(true)` を呼び、繋がらなければ `false` をもう一度は呼ばない
  */
 export function listen(
   agent: Agent,
   onEvent: (event: AgentEvent) => void,
   onReachable?: (up: boolean) => void,
   onSubscribe?: () => void,
+  downAt: number | null = null,
 ): () => void {
   let stopped = false;
   const controller = new AbortController();
   let retry = RETRY_MIN;
   /** いま繋がっていると報告済みか。null は起動直後 (まだどちらも報告していない) */
-  let reachable: boolean | null = null;
+  let reachable: boolean | null = downAt === null ? null : false;
   /** 繋がらなくなった時刻。猶予を測る起点。繋がっている間は null */
-  let downSince: number | null = null;
+  let downSince: number | null = downAt;
+  if (downAt !== null) down.set(agent.id, downAt);
 
   const loop = async () => {
     while (!stopped) {

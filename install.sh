@@ -72,7 +72,13 @@ die() { printf '\033[31mエラー:\033[0m %s\n' "$*" >&2; exit 1; }
 # 時間の上限を付ける。繋がったまま止まる相手 (落ちかけのサイト) だと、付けなければいつまでも待つ。
 # 時間切れも --retry が試し直す。上限は本体 (ffmpeg 入り) を遅い回線で取る時間に合わせ、install.ps1 と同じ 10 分
 CURL_LIMITS=(--connect-timeout 20 --max-time 600)
-fetch() { curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$2" "$1" || die "ダウンロードできません: $1"; }
+# $3 は、サーバが 404 を返した (そのバージョンにファイルが無い) ときの文
+fetch() {
+  local status
+  if status=$(curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -w '%{http_code}' -o "$2" "$1"); then return 0; fi
+  if [ "$status" = 404 ] && [ -n "${3:-}" ]; then die "$3"; fi
+  die "ダウンロードできません: $1"
+}
 
 # 入れるバージョン。compose ファイルはこのバージョン (git の ref) から取り、イメージは x.y.z の形式のときだけそのバージョンに
 # 揃える (コミットやブランチなら latest)。API を使わず、latest の転送先からタグを読む (API は回数制限がある)
@@ -215,7 +221,8 @@ agent_hostname() {
   envfile="$DENPA_DIR/.env"
   if grep -q '^AGENT_HOSTNAME=' "$envfile" 2>/dev/null; then return 0; fi
   if [ -s "$envfile" ] && [ -n "$(tail -c 1 "$envfile")" ]; then echo >> "$envfile"; fi
-  echo "AGENT_HOSTNAME=$(hostname)" >> "$envfile"
+  # hostname コマンドは入っていない Linux がある
+  echo "AGENT_HOSTNAME=$(uname -n)" >> "$envfile"
 }
 
 # ~/denpa で docker compose。-f を付けないので compose.yml と compose.override.yml を Compose が自分で重ねる
@@ -226,8 +233,7 @@ compose() { (cd "$DENPA_DIR" && docker compose "$@"); }
 start_denpa() {
   say "denpa $2 を $DENPA_DIR に置きます"
   mkdir -p "$DENPA_DIR/config"
-  curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$DENPA_DIR/compose.yml.new" "https://raw.githubusercontent.com/$REPO/$2/$1" \
-    || die "$2 に $1 がありません"
+  fetch "https://raw.githubusercontent.com/$REPO/$2/$1" "$DENPA_DIR/compose.yml.new" "$2 に $1 がありません"
   # 手で置いたもの・手を入れたものは黙って上書きせず、compose.yml.bak に退けてそう言う。
   # install.sh が書いたものは 1 行目が印で、残りは前に書いた控え (.compose.yml.orig) と同じはず
   if [ -f "$DENPA_DIR/compose.yml" ] && ! { grep -q "^$MARK" <<<"$(head -1 "$DENPA_DIR/compose.yml")" \
@@ -348,7 +354,7 @@ linux_main() {
   ref=$(version)
   pair_token
   agent_hostname
-  start_denpa compose.prod.yml "$ref" "${ip:-$(hostname)}"
+  start_denpa compose.prod.yml "$ref" "${ip:-$(uname -n)}"
 }
 
 # ---------------------------------------------------------------------------
@@ -424,7 +430,7 @@ mac_move_from_docker() {
   if [ ! -f "$db" ]; then
     say "DB を Docker のボリューム denpa_denpa-data から $DATA へ写します"
     # 一時フォルダは /tmp の下に (Docker Desktop が既定でコンテナに見せるフォルダ)
-    move=$(as_user mktemp -d)
+    move=$(as_user mktemp -d /tmp/denpa-move.XXXXXX)
     as_user docker run --rm -v denpa_denpa-data:/d -v "$move:/o" alpine tar -C /d -cf /o/data.tar . \
       || die "Docker のボリューム denpa_denpa-data を読めません"
     mac_data_dir
@@ -663,8 +669,8 @@ mac_payload() {
   if [ -n "$1" ]; then
     agent="denpa-agent-${1#v}-darwin-$MAC_ARCH.tar.gz"
     say "denpa-agent $1"
-    curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$agent" "https://github.com/$REPO/releases/download/$1/$agent" \
-      || die "$1 には Mac ($MAC_ARCH) 用のエージェントがありません。Apple Silicon 用は v1.23.0 から、Intel 用は v2.74.0 からです"
+    fetch "https://github.com/$REPO/releases/download/$1/$agent" "$agent" \
+      "$1 には Mac ($MAC_ARCH) 用のエージェントがありません。Apple Silicon 用は v1.23.0 から、Intel 用は v2.74.0 からです"
     fetch "https://github.com/$REPO/releases/download/$1/$agent.sha256" "$agent.sha256"
     check "$agent" "$(awk '{print $1}' "$agent.sha256")"
   fi
@@ -680,8 +686,8 @@ mac_payload() {
       server_version=$v
       server="denpa-${v#v}-darwin-$MAC_ARCH.tar.gz"
       say "denpa $v"
-      curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$server" "https://github.com/$REPO/releases/download/$v/$server" \
-        || die "$v には Mac でそのまま動かす denpa 本体がありません。新しいバージョンを入れてください"
+      fetch "https://github.com/$REPO/releases/download/$v/$server" "$server" \
+        "$v には Mac でそのまま動かす denpa 本体がありません。新しいバージョンを入れてください"
       fetch "https://github.com/$REPO/releases/download/$v/$server.sha256" "$server.sha256"
       check "$server" "$(awk '{print $1}' "$server.sha256")"
     fi

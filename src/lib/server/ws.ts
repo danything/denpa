@@ -87,13 +87,19 @@ export class Connection {
   /** bun から渡されたものをデコードする。**JSON 以外は捨てる** */
   receive(message: string | Buffer): void {
     if (typeof message !== "string") return;
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(message);
-      if (typeof parsed === "object" && parsed !== null) {
-        this.onmessage?.(parsed as Record<string, unknown>);
-      }
+      parsed = JSON.parse(message);
     } catch {
       // 読めない指示は捨てる。切るほどのことではない
+      return;
+    }
+    if (typeof parsed !== "object" || parsed === null) return;
+    try {
+      this.onmessage?.(parsed as Record<string, unknown>);
+    } catch (error) {
+      // 指示を受ける側の失敗 (データベースを読めないなど)。接続は切らず、理由をログに出力する
+      console.error(`[live] 画面からの指示を処理できませんでした: ${error}`);
     }
   }
 

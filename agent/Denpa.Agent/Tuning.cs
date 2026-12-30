@@ -52,6 +52,12 @@ public interface ITuneDevice : IDisposable
     bool Tuned { get; }
 
     /// <summary>
+    /// **開いたままの機材が抜かれていて、挿し直しても開き直すまで使えないか。** TunerPool が選局の前に見て、立っていれば閉じて開き直す。
+    /// 自分で開き直す機材 (Siano・CECH-ZD1 J など) と、抜かれない機材は false のまま
+    /// </summary>
+    bool Gone => false;
+
+    /// <summary>
     /// **選局したまま、TS を止める。** TunerPool が、読み出しが止まりきったあとに呼ぶ (利用者がいなくなった・選局を終えた)。
     /// 合っている印 (<see cref="Tuned"/>) は残し、同じチャンネルの次の選局は選局し直さずに <see cref="Resume"/> で流し直す。
     /// 例外を送出しない (失敗は機材の側で記録に出す)。既定は何もしない。
@@ -215,8 +221,18 @@ internal static unsafe partial class Sys
         if (Ioctl((int)handle.DangerousGetHandle(), request, argument) < 0) throw Failed(what);
     }
 
-    /// <summary>失敗した ioctl の errno を添えた例外。ioctl の直後に作る</summary>
-    public static IOException Failed(string what) => new($"{what} に失敗しました ({Marshal.GetLastPInvokeErrorMessage()})");
+    /// <summary>
+    /// 失敗した ioctl の errno を添えた例外。ioctl の直後に作る。
+    /// <c>ENODEV</c> (カーネルの uAPI の文書では、デバイスが見つからないか取り外された) なら <see cref="UsbGoneException"/>
+    /// </summary>
+    public static IOException Failed(string what)
+    {
+        var errno = Marshal.GetLastPInvokeError();
+        var reason = $"{what} に失敗しました ({Marshal.GetPInvokeErrorMessage(errno)})";
+        return errno == UsbFs.Enodev
+            ? new UsbGoneException($"{reason}。機材が抜かれました。挿し直してください")
+            : new IOException(reason);
+    }
 }
 
 /// <summary>
@@ -533,6 +549,11 @@ internal sealed unsafe class DeviceStream(SafeFileHandle handle, Func<string?>? 
 
     private volatile bool _closed;
 
+    private volatile bool _gone;
+
+    /// <summary>読み出しが <c>ENODEV</c> で失敗したか (機材が抜かれた)</summary>
+    public bool Gone => _gone;
+
     /// <summary>止める指示が出たか (<see cref="Piped"/> に渡す。使い回す)</summary>
     private Func<bool>? _stopped;
 
@@ -600,6 +621,7 @@ internal sealed unsafe class DeviceStream(SafeFileHandle handle, Func<string?>? 
             }
             if (read == 0) return dropped;
             var failure = Marshal.GetLastPInvokeError();
+            if (failure == UsbFs.Enodev) _gone = true;
             if (failure != EIntr && failure != EOverflow) return dropped;
         }
     }
@@ -760,6 +782,11 @@ internal sealed unsafe class DeviceStream(SafeFileHandle handle, Func<string?>? 
                     _handedAt = Stopwatch.GetTimestamp();
                     continue;
                 }
+                if (failure == UsbFs.Enodev)
+                {
+                    _gone = true;
+                    throw new UsbGoneException("機材が抜かれました。挿し直してください");
+                }
                 throw new IOException($"読めません ({Marshal.GetLastPInvokeErrorMessage()})");
             }
         }
@@ -884,6 +911,8 @@ public sealed unsafe class DvbTuner : ITuneDevice
     /// <summary>電圧を断られた。以後は送らない (記録も 1 回だけ)</summary>
     private bool _noVoltage;
     private bool _streaming;
+    /// <summary>ioctl が <c>ENODEV</c> で失敗した (<see cref="Gone"/>)</summary>
+    private volatile bool _gone;
     /// <summary>ISDB-C を選局するときに渡す方式 (<see cref="DeviceProbe.CableSystem"/>)。DVB-C に対応していなければ null</summary>
     private readonly int? _cableSystem;
     /// <summary>フロントエンドの <c>caps</c> (<see cref="DeviceProbe.Caps"/>)。ISDB-C の変調の渡し方を決める (<see cref="CableModulations"/>)</summary>
@@ -932,6 +961,12 @@ public sealed unsafe class DvbTuner : ITuneDevice
     /// <summary>カーネルが持っているので、一度合わせたら合ったまま。ISDB-C は、TSMF から選んだ TS の出口が閉じたら (読む側が閉じた・形式が変わった) 選局し直す</summary>
     public bool Tuned => _streaming && _cable is not { Closed: true };
 
+    /// <summary>
+    /// frontend・demux・dvr のどれかが <c>ENODEV</c> を返したか (USB の機材が抜かれた)。
+    /// 挿し直しても、抜かれる前に開いた fd は使えないままなので、TunerPool が次の選局で全部を閉じて開き直す
+    /// </summary>
+    public bool Gone => _gone || _dvr.Gone;
+
     /// <summary>J.83B は受け付けない。ISDB-C は DVB-C (Annex C か Annex A) に対応しているときだけ受け付ける</summary>
     public bool Accepts(ChannelTable.Tuning tuning) => !tuning.Cable && (!tuning.IsdbC || _cableSystem is not null);
 
@@ -979,6 +1014,19 @@ public sealed unsafe class DvbTuner : ITuneDevice
     ];
 
     public void Tune(ChannelTable.Tuning tuning)
+    {
+        try
+        {
+            TuneOpened(tuning);
+        }
+        catch (UsbGoneException)
+        {
+            _gone = true;
+            throw;
+        }
+    }
+
+    private void TuneOpened(ChannelTable.Tuning tuning)
     {
         if (!Accepts(tuning)) throw new IOException(TunerPool.Unaccepted(null, tuning));
         var streamId = tuning.StreamId;
@@ -1151,6 +1199,7 @@ public sealed unsafe class DvbTuner : ITuneDevice
         catch (IOException e)
         {
             // 伝えるのは TSMF の判定の失敗のほう。止められなかったことは記録に残す
+            if (e is UsbGoneException) _gone = true;
             Log.Write($"[{_name}] {e.Message}");
         }
         throw new IOException(failure);
@@ -1188,6 +1237,7 @@ public sealed unsafe class DvbTuner : ITuneDevice
     {
         var errno = setVoltage(voltage);
         if (errno == 0) return true;
+        if (errno == UsbFs.Enodev) throw new UsbGoneException("機材が抜かれました。挿し直してください");
         if (errno is not (Enotsupp or Eopnotsupp))
         {
             throw new IOException($"LNB の電源の切り替えに失敗しました ({Marshal.GetPInvokeErrorMessage(errno)})");
@@ -1223,7 +1273,11 @@ public sealed unsafe class DvbTuner : ITuneDevice
     private TunerSignal? Read(int fd)
     {
         uint status = 0;
-        if (Sys.Ioctl(fd, FeReadStatus, (nint)(&status)) < 0) return null;
+        if (Sys.Ioctl(fd, FeReadStatus, (nint)(&status)) < 0)
+        {
+            if (Marshal.GetLastPInvokeError() == UsbFs.Enodev) _gone = true;
+            return null;
+        }
         var locked = (status & FeHasLock) != 0;
         var properties = new byte[PropertySize * 2];
         BitConverter.TryWriteBytes(properties.AsSpan(0), DtvStatCnr);
@@ -1321,6 +1375,8 @@ public sealed unsafe class DvbTuner : ITuneDevice
                 if ((status & FeHasSignal) != 0) _reportsSignal = true;
                 return true;
             }
+            // 抜かれたら、上限まで待っても同期しない
+            if (Marshal.GetLastPInvokeError() == UsbFs.Enodev) throw Sys.Failed("受信の状態の読み取り");
         }
         return false;
     }

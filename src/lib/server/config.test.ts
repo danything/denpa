@@ -49,6 +49,27 @@ describe("環境変数の読み方", () => {
   });
 });
 
+test("BML_DNS は、書かなければ公開の DNS、空なら OS の設定どおり", async () => {
+  const read = async (value: string | undefined) => {
+    const env = { ...process.env };
+    delete env["BML_DNS"];
+    if (value !== undefined) env["BML_DNS"] = value;
+    const script = `
+      const { config } = await import(${JSON.stringify(`${import.meta.dir}/config.ts`)});
+      console.log("dns=[" + config.bmlDns + "]");
+    `;
+    const proc = Bun.spawn([process.execPath, "-e", script], {
+      env,
+      stdout: "pipe",
+    });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    return out;
+  };
+  expect(await read(undefined)).toContain("dns=[1.1.1.1,8.8.8.8]");
+  expect(await read("")).toContain("dns=[]");
+});
+
 describe("保存先 (library.json)", () => {
   test("Windows・Mac・Android だけが、library.json の path を保存先にする", async () => {
     const { mkdtempSync, writeFileSync } = await import("node:fs");

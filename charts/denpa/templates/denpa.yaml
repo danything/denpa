@@ -29,7 +29,7 @@ spec:
     metadata:
       labels:
         app: denpa
-      {{- with .Values.imageMarks.denpa }}
+      {{- with .Values.imageMarks.denpa | default .Chart.AppVersion }}
       annotations:
         # 入れ替えの合図 (values.yaml の imageMarks)
         denpa.doany.io/denpa-image: {{ . | quote }}

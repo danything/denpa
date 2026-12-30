@@ -458,6 +458,103 @@ describe("BmlDecoder", () => {
     ).toEqual([1, 2]);
   });
 
+  describe("受け側が捨てたモジュールを配り直す", () => {
+    const module = multipart([["/startup.bml", "text/X-arib-bml", "<bml/>"]]);
+    const spec = (moduleId: number, moduleVersion = 1): DiiModuleSpec => ({
+      moduleId,
+      moduleSize: module.length,
+      moduleVersion,
+      contentType: "multipart/mixed",
+    });
+    const dii = (transactionId: number, ...specs: DiiModuleSpec[]) =>
+      packetize(BML_PID, diiSection(DOWNLOAD_ID, 4066, specs, transactionId));
+    const block = (moduleId: number) =>
+      packetize(BML_PID, ddbSection(DOWNLOAD_ID, moduleId, 1, 0, module));
+    /** 配ったモジュール (部品と moduleId) */
+    const downloaded = (out: ResponseMessage[]) =>
+      out.flatMap((message) =>
+        message.type === "moduleDownloaded"
+          ? [[message.componentId, message.moduleId]]
+          : [],
+      );
+    /** データ放送の ES の部品タグが `tag` の PMT。渡さなければ ES ごと無い */
+    const pmt = (tag?: number) =>
+      packetize(
+        PMT_PID,
+        programMap(SERVICE, VIDEO_PID, [
+          [0x02, VIDEO_PID, [0x52, 0x01, 0x00]],
+          ...(tag === undefined
+            ? []
+            : [
+                [0x0d, BML_PID, [0x52, 0x01, tag, ...bxmlDescriptor()]] as [
+                  number,
+                  number,
+                  number[],
+                ],
+              ]),
+        ]),
+      );
+
+    test("DII から消えて、同じバージョンで戻ったモジュール", () => {
+      const out = decode(
+        ...head,
+        dii(1, spec(1), spec(2)),
+        block(1),
+        block(2),
+        dii(2, spec(1)),
+        block(1),
+        dii(3, spec(1), spec(2)),
+        block(1),
+        block(2),
+      );
+      // 一覧に残っていた 1 は配り直さない
+      expect(downloaded(out)).toEqual([
+        [COMPONENT_TAG, 1],
+        [COMPONENT_TAG, 2],
+        [COMPONENT_TAG, 2],
+      ]);
+    });
+
+    test("バージョンが替わり、揃う前に元のバージョンへ戻ったモジュール", () => {
+      const out = decode(
+        ...head,
+        dii(1, spec(1)),
+        block(1),
+        dii(2, spec(1, 2)),
+        dii(3, spec(1)),
+        block(1),
+      );
+      expect(downloaded(out)).toEqual([
+        [COMPONENT_TAG, 1],
+        [COMPONENT_TAG, 1],
+      ]);
+    });
+
+    test("PMT から消えて、同じカルーセルのまま戻った ES", () => {
+      const carousel = [dii(1, spec(1)), block(1)];
+      const out = decode(
+        ...head,
+        ...carousel,
+        pmt(),
+        pmt(COMPONENT_TAG),
+        ...carousel,
+      );
+      expect(downloaded(out)).toEqual([
+        [COMPONENT_TAG, 1],
+        [COMPONENT_TAG, 1],
+      ]);
+    });
+
+    test("PID が同じまま部品タグが替わったら、新しい部品として配る", () => {
+      const carousel = [dii(1, spec(1)), block(1)];
+      const out = decode(...head, ...carousel, pmt(0x50), ...carousel);
+      expect(downloaded(out)).toEqual([
+        [COMPONENT_TAG, 1],
+        [0x50, 1],
+      ]);
+    });
+  });
+
   /** TDT。データ放送の時刻 (`currentTime`) はこれから作る */
   test("放送の時刻を配る", () => {
     const at = Date.UTC(2026, 7, 9, 12, 0, 0);
@@ -778,6 +875,19 @@ describe("イベントメッセージ (ストリーム記述子)", () => {
       [false, 5 * 90_000],
       [true, 40 * 90_000],
       [false, 40.5 * 90_000],
+    ]);
+  });
+
+  test("NPT 参照を運ぶ ES が PMT から消えたら、NPT を無くす", () => {
+    const out = decode(
+      ...eventHead(),
+      pcrPacket(VIDEO_PID, 12),
+      nptSection(nptReferenceDescriptor(10 * 90_000, 0)),
+      ...head,
+    );
+    expect(npts(out).map((m) => [m.reference === null, m.stc])).toEqual([
+      [false, 10 * 90_000],
+      [true, 12 * 90_000],
     ]);
   });
 

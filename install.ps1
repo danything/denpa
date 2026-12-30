@@ -83,9 +83,11 @@ function Say([string]$Message) { Write-Host "==> $Message" -ForegroundColor Cyan
 
 # 取ってくる。PowerShell 5.1 の Invoke-WebRequest は遅い (進み具合の表示) ので、Windows 10 から入っている curl.exe で
 # **時間の上限を付ける。** 繋がったまま止まる相手 (落ちかけのサイト) だと、付けなければいつまでも待つ。
-# 時間切れも --retry が試し直す。上限は install.sh と同じ 10 分
-function Get-Url([string]$From, [string]$To) {
-    & curl.exe -fsSL --retry 3 --connect-timeout 20 --max-time 600 -o $To $From
+# 時間切れも --retry が試し直す。上限は install.sh と同じ 10 分。
+# $Missing は、サーバが 404 を返した (リリースにそのファイルが無い) ときの文
+function Get-Url([string]$From, [string]$To, [string]$Missing) {
+    $status = & curl.exe -fsSL --retry 3 --connect-timeout 20 --max-time 600 -w '%{http_code}' -o $To $From
+    if ($LASTEXITCODE -ne 0 -and $status -eq '404' -and $Missing) { throw $Missing }
     if ($LASTEXITCODE -ne 0) { throw "ダウンロードできません: $From" }
 }
 
@@ -96,8 +98,8 @@ function Assert-Hash([string]$Path, [string]$Expected) {
 }
 
 # リリースのファイルと、同じリリースの .sha256 を取ってきて照らす
-function Get-ReleaseFile([string]$Ref, [string]$Name, [string]$To) {
-    Get-Url "https://github.com/$Repo/releases/download/$Ref/$Name" $To
+function Get-ReleaseFile([string]$Ref, [string]$Name, [string]$To, [string]$Missing) {
+    Get-Url "https://github.com/$Repo/releases/download/$Ref/$Name" $To $Missing
     Get-Url "https://github.com/$Repo/releases/download/$Ref/$Name.sha256" "$To.sha256"
     Assert-Hash $To ((Get-Content -LiteralPath "$To.sha256" -Raw) -split '\s+')[0]
 }
@@ -724,11 +726,7 @@ function Get-Payload([string]$Ref, [string]$Work, [switch]$Server) {
         $name = "denpa-agent-$($Ref -replace '^v', '')-windows-x64.zip"
         $agent = Join-Path $Work $name
         Say "denpa-agent $Ref"
-        try {
-            Get-ReleaseFile $Ref $name $agent
-        } catch {
-            throw "$Ref には Windows 用のエージェントがありません。Windows 用は v1.23.1 からなので、それより前のバージョンは Windows に入れられません"
-        }
+        Get-ReleaseFile $Ref $name $agent "$Ref には Windows 用のエージェントがありません。Windows 用は v1.23.1 からなので、それより前のバージョンは Windows に入れられません"
     }
     Expand-Zip $agent "$Work\new\bin"
 
@@ -742,11 +740,7 @@ function Get-Payload([string]$Ref, [string]$Work, [switch]$Server) {
             $name = "denpa-$($version -replace '^v', '')-windows-x64.zip"
             $zip = Join-Path $Work $name
             Say "denpa $version"
-            try {
-                Get-ReleaseFile $version $name $zip
-            } catch {
-                throw "$version には Windows でそのまま動かす denpa 本体がありません。新しいバージョンを入れてください"
-            }
+            Get-ReleaseFile $version $name $zip "$version には Windows でそのまま動かす denpa 本体がありません。新しいバージョンを入れてください"
         }
         Expand-Zip $zip "$Work\new\server"
         # 前のバージョンの zip は bun.exe と app\server.js で動く (Register-Server)
@@ -970,6 +964,12 @@ function Install-Denpa([string]$Ref, [string]$Token, [switch]$AgentOnly, [pscred
         } else {
             Remove-Item -Recurse -Force -LiteralPath $OldPrefix
         }
+    }
+    # 前のバージョンのエージェントのタスクは、流した人のユーザーで $OldPrefix の denpa-agent.cmd を指している。
+    # 残すと Register-Loop が、人が実行ユーザーを変えたタスクとみなして載せ直さない
+    $task = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    if ($task -and "$($task.Actions.Arguments)".IndexOf("$OldPrefix\", [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
 
     Register-Agent

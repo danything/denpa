@@ -264,6 +264,39 @@ test.describe("検索", () => {
     );
   });
 
+  test("候補を待っている間に Esc で閉じたら、遅れて届いても開き直さない", async ({
+    page,
+    request,
+  }) => {
+    await syncEpg(request);
+    await goto(page, "/guide");
+    const field = page.getByTestId("header-search-input");
+    const suggest = page.getByTestId("header-search-suggest");
+    await field.click();
+    await field.pressSequentially("テスト");
+    await expect(suggest).toBeVisible();
+
+    // 続きを打ったぶんの返事を、Esc を押すまで止めておく
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/search?**", async (route) => {
+      await held;
+      await route.continue().catch(() => undefined);
+    });
+    const asked = page.waitForRequest(/\/api\/search\?/);
+    await field.pressSequentially("アニメ");
+    await asked;
+    await field.press("Escape");
+    await expect(suggest).toBeHidden();
+    release();
+    // 開き直すなら、返事が届いたとき
+    await page.waitForTimeout(1_000);
+    await expect(suggest).toBeHidden();
+    // 前の言葉「テスト」の候補でも開かない
+    await field.press("ArrowDown");
+    await expect(suggest).toBeHidden();
+  });
+
   test("結果の画面では打つそばから結果が変わり、履歴は積まない", async ({
     page,
     request,

@@ -75,14 +75,17 @@
         detail="何が取り込まれるか、取得する大きさと置き場の空きを表示するだけで、ファイルにもデータベースにも触りません。"
       />
       <div class="cluster">
-        <button
-          type="submit"
-          class="small"
-          disabled={migrate.state === "running"}
-          data-testid="migrate-run"
-        >
-          {migrate.state === "running" ? "実行中…" : "実行"}
-        </button>
+        <!-- 状態が変わったら作り直す。同じボタンのままだと、送り終えた `submitting` が押せるように戻す -->
+        {#key migrate.state === "running"}
+          <button
+            type="submit"
+            class="small"
+            disabled={migrate.state === "running"}
+            data-testid="migrate-run"
+          >
+            {migrate.state === "running" ? "実行中…" : "実行"}
+          </button>
+        {/key}
         {#if runningHere}
           <!-- 書きかけは残るので、次の実行で続きから取る -->
           <button

@@ -7,7 +7,8 @@
 
   /**
    * 押すとアクションを 1 つ送るだけのボタン (`<form method="POST">` + 隠し欄 + 送るボタン)。
-   * 送っている間の見た目と二度押し止めは `submitting` が持つ
+   * 送っている間の見た目と二度押し止めは `submitting` が持つ。返事で `disabled` が変わったらボタンを作り直す
+   * (同じボタンのままだと、送り終えた `submitting` が押せるように戻す)
    */
   let {
     action,
@@ -35,7 +36,9 @@
   {#each Object.entries(fields) as [name, value] (name)}
     <input type="hidden" {name} {value} />
   {/each}
-  <button type="submit" class={kind} {disabled} data-testid={testid}
-    >{@render children()}</button
-  >
+  {#key disabled}
+    <button type="submit" class={kind} {disabled} data-testid={testid}
+      >{@render children()}</button
+    >
+  {/key}
 </form>

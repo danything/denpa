@@ -62,7 +62,7 @@ curl -Lo compose.yml https://raw.githubusercontent.com/danything/denpa/main/comp
 # denpa とエージェントが組むときの合言葉 (agent.md)。一度作ったら変えない
 echo "AGENT_PAIR_TOKEN=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')" > .env
 # denpa の設定に出すエージェントの名前 (書かなければ tuner-agent)
-echo "AGENT_HOSTNAME=$(hostname)" >> .env
+echo "AGENT_HOSTNAME=$(uname -n)" >> .env
 docker compose up -d
 ```
 
@@ -87,7 +87,7 @@ install.sh で入れたときは install.sh がコメントを外すので、何
 (NAS や、ほかの仕組みに載せるとき) 向け。中身は 2 つのイメージと同じです。
 
 ```sh
-docker run -d --name denpa --hostname "$(hostname)" --restart unless-stopped --stop-timeout 21900 \
+docker run -d --name denpa --hostname "$(uname -n)" --restart unless-stopped --stop-timeout 21900 \
   --device-cgroup-rule 'c 189:* rmw' --device-cgroup-rule 'c 212:* rmw' \
   -v /dev/bus/usb:/dev/bus/usb -v /dev/dvb:/dev/dvb \
   -e TRUSTED_NETWORKS=192.168.0.0/16,10.0.0.0/8 \
@@ -116,6 +116,8 @@ helm install denpa oci://ghcr.io/danything/charts/denpa \
   --set 'httpRoute.parentRefs[0].namespace=gateway-system' \
   --set 'httpRoute.hostnames[0]=denpa.example.home'
 ```
+
+上げるときは、入れたときと同じ値を付けて `helm upgrade` を流します。
 
 チューナーを挿した機械にエージェントだけ置き、本体を別の所で動かすなら
 `oci://ghcr.io/danything/charts/denpa-agent` を使い、本体の設定の「受信」の「エージェントを追加」で登録するか、`TUNER_AGENT_URL` でそこを指します

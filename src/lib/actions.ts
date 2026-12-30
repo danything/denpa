@@ -25,10 +25,11 @@ export function submitting(node: HTMLFormElement, submit?: SubmitFunction) {
     (input) => {
       /*
        * 中のボタンに加えて、外から `form` 属性で繋いだボタンも (ルール画面の保存。書く欄の外の下の行にある)。
-       * `elements` はどちらも含む
+       * `elements` はどちらも含む。もともと押せないボタン (「実行中…」の横の「中断」を押したとき) は、返事のあとに押せるように戻さない
        */
       const buttons = [...node.elements].filter(
-        (el) => el instanceof HTMLButtonElement,
+        (el): el is HTMLButtonElement =>
+          el instanceof HTMLButtonElement && !el.disabled,
       );
       /*
        * 出すのは**押したボタン**。Enter で送ったときは押されたものが無いので、

@@ -122,6 +122,20 @@ describe("エンコード済みの 4K の録画", () => {
     expect(asked).toEqual([30000 / 1001, 25_000_000, 30000 / 1001, 25_000_000]);
   });
 
+  test("Level 6 以上 (8K の局の録画) は、H.265 も AV1 も 8K の値で問い合わせる", async () => {
+    const asked: number[][] = [];
+    for (const codec of ["hvc1.2.4.L183.90", "av01.0.16M.10", "av01.0.17M.10"])
+      await uhdDecodable(codec, async ({ video }) => {
+        asked.push([video.width, video.height, video.bitrate]);
+        return { supported: true };
+      });
+    expect(asked).toEqual([
+      [7680, 4320, 100_000_000],
+      [7680, 4320, 100_000_000],
+      [7680, 4320, 100_000_000],
+    ]);
+  });
+
   test("放送と同じ値で decodingInfo に問い合わせ、答えが無ければ null", async () => {
     const asked: unknown[] = [];
     for (const codec of ["hvc1.2.4.L153.90", "av01.0.13M.10"])

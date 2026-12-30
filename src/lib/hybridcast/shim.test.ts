@@ -24,6 +24,7 @@ const INIT: ShimInit = {
 interface Xhr {
   readonly status: number;
   readonly responseText: string;
+  readonly responseURL: string;
   timeout: number;
   onload: ((event: Event) => void) | null;
   onloadend: (() => void) | null;
@@ -132,7 +133,7 @@ test("XMLHttpRequest を使い回して次が時間切れになったら、前�
   }
 });
 
-test("XMLHttpRequest のイベントの target と、リスナーの this は XHR そのもの", async () => {
+test("XMLHttpRequest のイベントの target と、リスナーの this は XHR そのもの。responseURL は配信元", async () => {
   const { xhr, reply, restore } = inject();
   const seen: unknown[] = [];
   try {
@@ -149,6 +150,8 @@ test("XMLHttpRequest のイベントの target と、リスナーの this は XH
     await ended;
     expect(seen).toHaveLength(3);
     for (const it of seen) expect(it === xhr).toBe(true);
+    // 中継の URL ではなく、配信元の URL
+    expect(xhr.responseURL).toBe("https://hc.example.jp/app/data.txt");
   } finally {
     restore();
   }
