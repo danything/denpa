@@ -37,6 +37,7 @@ import {
   HW_CODECS,
   HW_KIND_LABEL,
   type HwCodec,
+  type HwKind,
   SOFTWARE_CODECS,
 } from "../hw";
 import { encodeSource, ownsTs, recordedTransport, tsPathOf } from "../source";
@@ -278,11 +279,11 @@ export function squarePixels(
   return `scale=${size.width}:${size.height},setsar=1`;
 }
 
-/** 画面に出す、エンコードの経路の名前。`renderD128 の VA-API` / `ソフトウェア` */
+/** 画面に出す、エンコードの経路の名前。`renderD128 の VA-API` / `ソフトウェア`。縮めない 4K (`HwWay.uhd`) には「(4K)」を添える */
 function wayName(way: HwWay | undefined): string {
   return way === undefined
     ? "ソフトウェア"
-    : `${basename(way.device)} の ${HW_KIND_LABEL[way.kind]}`;
+    : `${basename(way.device)} の ${HW_KIND_LABEL[way.kind]}${way.uhd === true ? " (4K)" : ""}`;
 }
 
 /**
@@ -336,10 +337,10 @@ export function videoArgs(
 ): { filter: string; encoder: string[]; device: string[] } {
   /*
    * **4K の局 (`uhd`) はインタレ解除も引き伸ばしもしない** (プログレッシブで、画素は正方形)。
-   * AV1 は 2160p・10 ビット・HLG のまま出す (`HLG_PARAMS` でコマに色を書き込む)。H.264・H.265 は今の録画と同じ 1080p・8 ビットの SDR に縮めて直す
-   * (`HLG_TO_SDR`。ライブの `uhdVideoArgs` と同じ)。理由は docs/encode.md「4K の局の録画」
+   * AV1 と、縮めずに渡す GPU の H.265 (`HwWay.uhd`) は 2160p・10 ビット・HLG のまま出す (`HLG_PARAMS` でコマに色を書き込む)。
+   * H.264 とほかの H.265 は今の録画と同じ 1080p・8 ビットの SDR に縮めて直す (`HLG_TO_SDR`。ライブの `uhdVideoArgs` と同じ)。理由は docs/encode.md「4K の局の録画」
    */
-  const hdr = uhd && codec === "av1";
+  const hdr = uhd && (codec === "av1" || hardware?.uhd === true);
   const steps = uhd
     ? hdr
       ? [HLG_PARAMS]
@@ -354,7 +355,8 @@ export function videoArgs(
      * ソフトウェアで再エンコードする** (runJob) ので、ここで保険はかけない
      */
     const hw = hwArgs(hardware, codec, {
-      height: uhd ? UHD_HEIGHT : height,
+      // 1080p に縮めるなら出す高さ、縮めないなら元の高さ
+      height: uhd && !hdr ? UHD_HEIGHT : height,
       smooth,
     });
     return {
@@ -493,7 +495,7 @@ interface EncodeOptions {
   probed?: { duration: number; fps: number };
   /**
    * 4K の局の録画か (`.mmts` を詰め替えた MP4 か、TS で送る 4K の局の TS が入力。`encodeInput`)。インタレ解除と引き伸ばしをせず、
-   * AV1 は HLG のまま、H.264・H.265 は 1080p の SDR に直す (`videoArgs`)
+   * AV1 と `HwWay.uhd` の H.265 は HLG のまま、ほかは 1080p の SDR に直す (`videoArgs`)
    */
   uhd?: boolean;
 }
@@ -1467,7 +1469,7 @@ async function runFfmpeg(
       bench: parseBenchmark(bench.join("\n")),
       /**
        * SIGKILL で終わった。出力が増えなくなって止めたか、外から止められた (メモリが足りなくなった OS が止めたときなど)。
-       * どちらも同じ録画で起こし直すと同じことになりやすいので、ほかの方式では試さない (`encodeWays`)
+       * どちらも同じ録画で起こし直すと同じことになりやすいので、ほかの方式では試さない (`encodeWays`。縮めない 4K だけは 1080p に移る)
        */
       killed: watch.stalled || proc.signalCode === "SIGKILL",
     };
@@ -1878,6 +1880,58 @@ export function encodeAttempts(
     { seek: null, hardware: way },
     { seek: config.encodeRetrySeek, hardware: way },
   ]);
+}
+
+/**
+ * 縮めない 4K の H.265 を試す GPU の方式。**画質で指定する方式だけ。** ビットレートで指定する方式は、表 (`hwenc.hwBitrate`) が 1080p までなので
+ * 今までどおり 1080p に縮める
+ */
+const UHD_KINDS: readonly HwKind[] = ["vaapi", "qsv", "nvenc"];
+
+/**
+ * **試す方式の段** (`encodeWays`)。4K の局の録画の H.265 は、縮めない 4K を全部の GPU で試してから、1080p に縮めて同じ GPU で試す。
+ * ほかは `ways` の 1 段だけ
+ */
+export function wayStages(
+  ways: readonly (HwWay | undefined)[],
+  codec: HwCodec,
+  uhd: boolean,
+): (HwWay | undefined)[][] {
+  if (!uhd || codec !== "hevc") return [[...ways]];
+  const kept = ways.flatMap((way) =>
+    way !== undefined && UHD_KINDS.includes(way.kind)
+      ? [{ ...way, uhd: true as const }]
+      : [],
+  );
+  return [kept, [...ways]];
+}
+
+/**
+ * **ffmpeg を起動する順に 1 つずつ返す** (方式ごとに `encodeAttempts` の 2 回)。最初の段が始める前に決めた方式 (`placed`) から始まるなら、
+ * それを先頭にする。ほかは、上限より下の方式 (`room`) を同じ段の中で先に返し、無ければ上限に達した GPU も返す (許した GPU を全部試す)。
+ * `killed` は、縮めない 4K の ffmpeg が SIGKILL で終わったか。終わっていれば、残りの 4K を試さずに 1080p の段へ移る
+ */
+export function* encodeTries(
+  stages: readonly (readonly (HwWay | undefined)[])[],
+  placed: HwWay | undefined,
+  room: (way: HwWay | undefined) => boolean,
+  killed: () => boolean,
+): Generator<ReturnType<typeof encodeAttempts>[number]> {
+  const skipped = (way: HwWay | undefined) => way?.uhd === true && killed();
+  let first = true;
+  for (const stage of stages) {
+    const remaining = [...stage];
+    while (remaining.length > 0 && !skipped(remaining[0])) {
+      const at =
+        first && sameWay(remaining[0], placed)
+          ? 0
+          : Math.max(0, remaining.findIndex(room));
+      first = false;
+      const way = remaining.splice(at, 1)[0];
+      for (const attempt of encodeAttempts([way]))
+        if (!skipped(way)) yield attempt;
+    }
+  }
 }
 
 /**
@@ -2297,8 +2351,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     /*
      * 試す順は選び方が決める (`encode-choice.recordSteps`。手で選んだもの、無ければ測った結果)。先頭は始める前に決めた方式 (`placed`。
      * 1 本目のコーデックは `pump` が決めたもの、2 本目からはデバイスの空きを待って取ったもの)。
-     * **4K の局の AV1 は GPU を使わない。** GPU の経路は 8 ビット (nv12) で組んであり、2160p・10 ビットのまま GPU に渡す組み方を
-     * 確かめていない。H.264・H.265 は 1080p の 8 ビットに縮めてから渡すので、今までどおり GPU を使う
+     * **4K の局の AV1 は GPU を使わない** (`recordSteps`)。H.265 は GPU に縮めずに渡し、どの GPU も落ちたら 1080p に縮めてやり直す (`wayStages`)
      */
     // 番は進めない (始める方式は選んであり、ここは試す順を引き直すだけ)
     const { steps, manual } = recordSteps(codec, uhd, { advance: false });
@@ -2311,20 +2364,21 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
               .flatMap((s) => s.ways)
               .filter((way) => !sameWay(way, placed.way)),
           ];
-    /*
-     * 方式ごとに 2 回。次の方式へ替えるときは、上限より下の GPU (かソフトウェア) を先に試し、無ければ上限に達した GPU も試す
-     * (今までは許した GPU を全部試していたので、それより失敗しやすくしない)。数えたデバイスは替えた先へ移す (上限を超えてもよい)
-     */
-    const attempts = (function* () {
-      const remaining = [...ways];
-      while (remaining.length > 0) {
-        const way = remaining.shift();
-        placed.held.move(placeOfWay(way));
-        yield* encodeAttempts([way]);
-        const room = remaining.findIndex((w) => underCap(w, manual));
-        if (room > 0) remaining.unshift(...remaining.splice(room, 1));
-      }
-    })();
+    /** 縮めない 4K の ffmpeg が SIGKILL で終わった。1080p なら使うメモリが少ないと見て (推定)、4K だけをやめる */
+    let killed4k = false;
+    const attempts = encodeTries(
+      wayStages(ways, codec, uhd),
+      placed.way,
+      (way) => underCap(way, manual),
+      () => killed4k,
+    );
+    /** 縮めない 4K でエンコードできなかった方式と理由を残す (1080p で出来ると、ジョブは成功になり理由が残らない) */
+    const logUhd = (way: HwWay | undefined, reason: string): void => {
+      if (way?.uhd === true)
+        console.error(
+          `[encode] ${wayName(way)} でエンコードできませんでした: ${reason.replaceAll("\n", " / ")}`,
+        );
+    };
     const report = meter.part(codec);
     let result: Awaited<ReturnType<typeof runFfmpeg>> = {
       code: -1,
@@ -2351,12 +2405,16 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
          * その実行の途中でポッドが止まると、起動したときに 1 度もやり直さずに失敗にしてしまう
          */
         if (attempt.hardware !== before) {
+          logUhd(before, result.stderrTail);
           setStep(
             jobId,
             `${wayName(before)} でエンコードできなかったため、${wayName(attempt.hardware)} でやり直します (${codec})`,
           );
         }
       }
+      // 数えたデバイスは替えた先へ移す (上限を超えてもよい)
+      if (i === 0 || attempt.hardware !== before)
+        placed.held.move(placeOfWay(attempt.hardware));
       before = attempt.hardware;
       skip = inputSkip(attempt.seek, encodeOptions.videoStart);
       hardware = attempt.hardware;
@@ -2402,36 +2460,48 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       }
       // 落ちた回の書き出しは捨てる (一時ファイルを片付けるだけ)
       reader?.result(result.code, "");
-      // 止めた・止められた ffmpeg (`killed`) は、先頭を捨てても方式を替えても同じになりやすい。起こし直さずに落ちたことにする (#3618)
-      if (result.killed) break;
+      // 止めた・止められた ffmpeg (`killed`) は、先頭を捨てても方式を替えても同じになりやすい。起こし直さずに落ちたことにする (#3618)。
+      // 縮めない 4K なら、1080p の段へ移る
+      if (result.killed) {
+        if (attempt.hardware?.uhd !== true) break;
+        killed4k = true;
+      }
     }
     /** 映像まで読めたか。探さずに再エンコードしたら音だけ読み直す */
     let video = true;
     // 探さずにエンコードし直すのはソフトウェアで。録画の H.265 はソフトウェアでエンコードしないので、いちばん先の GPU で
-    const plain = software ? undefined : ways[0];
+    // (4K の局の録画なら、縮めない 4K、1080p の順。4K が SIGKILL で終わっていれば 1080p だけ)
+    const plains = software
+      ? [undefined]
+      : wayStages(ways.slice(0, 1), codec, uhd && !killed4k).flat();
     if (
       result.code !== 0 &&
       extra.analysis &&
       !result.killed &&
       reading !== null &&
       !canceled.has(jobId) &&
-      (software || plain !== undefined)
+      plains.length > 0
     ) {
       setStep(jobId, `CM を探さずにエンコードし直します (${codec})`);
       skip = inputSkip(null, encodeOptions.videoStart);
-      hardware = plain;
-      // 数えたデバイスも、エンコードし直す先へ移す
-      placed.held.move(placeOfWay(plain));
-      result = await runFfmpeg(
-        jobId,
-        report,
-        sourceTs,
-        working,
-        recording.audio_type,
-        null,
-        codec,
-        { ...encodeOptions, hardware: plain },
-      );
+      for (const plain of plains) {
+        hardware = plain;
+        // 数えたデバイスも、エンコードし直す先へ移す
+        placed.held.move(placeOfWay(plain));
+        result = await runFfmpeg(
+          jobId,
+          report,
+          sourceTs,
+          working,
+          recording.audio_type,
+          null,
+          codec,
+          { ...encodeOptions, hardware: plain },
+        );
+        if (result.code === 0 || canceled.has(jobId)) break;
+        if (result.killed && plain?.uhd !== true) break;
+        logUhd(plain, result.stderrTail);
+      }
       if (result.code === 0 && !canceled.has(jobId)) {
         // 音だけ読み直して、CM の尺だけで決める (音のデコードだけなので軽い)
         setStep(jobId, "無音を探しています");

@@ -21,8 +21,8 @@ import type { PartStore } from "./offline-receive";
 import type { PartsHeld } from "./stream-parts";
 
 /**
- * **どれを落とすか。** エンコード済みのファイルのうち、AV1 → H.265 → H.264 の順で `playable` (この端末で
- * 観られるか) が通る最初のもの (観る画面と同じ順。`ts/playback.ts` の `ENCODED_ORDER`)。コーデックは
+ * **どれを落とすか。** エンコード済みのファイルのうち、AV1 → H.265 → H.264 の順で `playable` (その
+ * ファイルをこの端末で観られるか) が通る最初のもの (観る画面と同じ順。`ts/playback.ts` の `ENCODED_ORDER`)。コーデックは
  * 置き場の名前で見分ける (`encodedCodec`。H.264 だけでエンコードした録画は主がもう `… [H264].mkv`)。
  * どれも観られなければ投げる (保存できても観られないため)
  */
@@ -32,7 +32,10 @@ export async function offlineSource(
     hevc_path: string | null;
     alt_path: string | null;
   },
-  playable: (codec: (typeof ENCODED_ORDER)[number]) => Promise<boolean>,
+  playable: (
+    codec: (typeof ENCODED_ORDER)[number],
+    source: EncodedSource,
+  ) => Promise<boolean>,
 ): Promise<EncodedSource> {
   const files = (
     [
@@ -48,7 +51,7 @@ export async function offlineSource(
     (a, b) => ENCODED_ORDER.indexOf(a.codec) - ENCODED_ORDER.indexOf(b.codec),
   );
   for (const file of files) {
-    if (await playable(file.codec)) return file.source;
+    if (await playable(file.codec, file.source)) return file.source;
   }
   throw new Error(
     files.length === 0

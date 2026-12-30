@@ -163,6 +163,11 @@ export interface HwWay {
   gpu?: number;
   /** MediaCodec のエンコーダの名前 (`HwDevice.mediacodecNames`)。MediaCodec のときだけ */
   codecName?: string;
+  /**
+   * 4K の局の録画の H.265 を、縮めずに 10 ビット (P010) で渡す。`encoder.wayStages` が、画質で指定する方式 (VA-API・QSV・NVENC) にだけ付ける。
+   * 画質の値は 1080p と同じ (4K では測っていない)
+   */
+  uhd?: true;
 }
 
 let state: HwEncode = { probed: false, devices: [], message: "" };
@@ -239,7 +244,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  *
  * - `device` … 入力より前に置く。GPU のデバイスを開ける
  * - `filter` … 映像フィルタの最後に足す。CPU で作ったフレームを渡すので nv12 に
- *   そろえる。VA-API は GPU へ転送しないので `hwupload` まで付ける
+ *   そろえる (縮めない 4K の `HwWay.uhd` は p010le)。VA-API は GPU へ転送しないので `hwupload` まで付ける
  * - `encoder` … `-c:v` に続くもの
  *
  * **VA-API の画質は、H.264・H.265 は CQP (`-qp`)、AV1 は ICQ (`-global_quality`)。** どちらも
@@ -400,6 +405,7 @@ export function hwArgs(
   codec: HwCodec,
   picture: Picture = LARGEST,
 ): { device: string[]; filter: string[]; encoder: string[] } {
+  const pixels = way.uhd === true ? "p010le" : "nv12";
   if (way.kind === "rkmpp") {
     return {
       device: [],
@@ -415,13 +421,14 @@ export function hwArgs(
   if (way.kind === "nvenc") {
     return {
       device: [],
-      filter: ["format=nv12"],
+      filter: [`format=${pixels}`],
       encoder: [
         `${codec}_nvenc`,
         ...nvencGpu(way),
         "-preset",
         "p4",
-        ...nvencQuality(codec, picture),
+        ...main10(way),
+        ...nvencQuality(codec, picture, way.uhd),
         "-g",
         "250",
       ],
@@ -430,9 +437,13 @@ export function hwArgs(
   if (way.kind === "qsv") {
     return {
       device: qsvDevice(way),
-      filter: way.qsvSystem === true ? QSV_SYSTEM_FILTER : QSV_FILTER,
+      filter: [
+        `format=${pixels}`,
+        ...(way.qsvSystem === true ? [] : QSV_UPLOAD),
+      ],
       encoder: [
         `${codec}_qsv`,
+        ...main10(way),
         "-preset:v",
         "veryslow",
         "-global_quality:v",
@@ -510,14 +521,24 @@ export function hwArgs(
       "-filter_hw_device",
       "va",
     ],
-    filter: ["format=nv12", "hwupload"],
+    filter: [`format=${pixels}`, "hwupload"],
     encoder: [
       `${codec}_vaapi`,
+      ...main10(way),
+      // 渡さないと、4K の 60 コマでも Level 5.0 と記録された (Arc A310)。8K の局は 5.1 に収まらないので渡さない (高さを測れなければ 4K とみなす)
+      ...(way.uhd === true && !(picture.height > 2160)
+        ? ["-level:v", "5.1"]
+        : []),
       ...lowPower(way),
       ...vaapiQuality(way, codec, VAAPI_QP),
       ...VAAPI_SLOW(way)[codec],
     ],
   };
+}
+
+/** 10 ビットで渡すときのプロファイル (`HwWay.uhd`) */
+function main10(way: HwWay): string[] {
+  return way.uhd === true ? ["-profile:v", "main10"] : [];
 }
 
 /** 低電力のエンコーダを使う指定 (`hwArgs` の説明)。録画とライブで同じ */
@@ -722,8 +743,9 @@ function nvencColumn({
  * **1080p の H.265 には `-level 4.1` を添える。** 渡さないと 30 コマは Level 4.0 になり、激しい場面が Main Tier の上限の 12 Mbit/s で
  * 頭打ちになることがある (4.1 は 20 Mbit/s)。**`-maxrate` は渡さない。** 50M を渡すと High Tier になり、Main Tier だけのデコーダで再生できない。
  * `-level 4.1` と一緒に渡すとエンコーダも開けなかった (RTX 5090)
+ * 縮めない 4K (`uhd`) には付けない (Level 5 以上が要る。エンコーダに決めさせる)
  */
-function nvencQuality(codec: HwCodec, picture: Picture): string[] {
+function nvencQuality(codec: HwCodec, picture: Picture, uhd = false): string[] {
   const column = nvencColumn(picture);
   const hd = column === "frame" || column === "smooth";
   return [
@@ -733,7 +755,7 @@ function nvencQuality(codec: HwCodec, picture: Picture): string[] {
     String(NVENC_CQ[codec][column]),
     "-b:v",
     "0",
-    ...(codec === "hevc" && hd ? ["-level", "4.1"] : []),
+    ...(codec === "hevc" && hd && !uhd ? ["-level", "4.1"] : []),
   ];
 }
 
@@ -741,19 +763,16 @@ function nvencQuality(codec: HwCodec, picture: Picture): string[] {
 const QSV_ICQ: Record<HwCodec, number> = { h264: 23, hevc: 23, av1: 26 };
 
 /**
- * QSV に CPU のフレームを渡す映像フィルタ。`hwupload` が `-filter_hw_device` の QSV のデバイスへ転送する。
+ * QSV に CPU のフレームを渡す映像フィルタ (`format` の後ろ)。`hwupload` が `-filter_hw_device` の QSV のデバイスへ転送する。
  * **`extra_hw_frames` は渡さない** (フレームを入れる領域を先に決めない。FFmpeg 7 からの QSV は、Direct3D 11 で
  * 1 フレームずつ作る)。先に 64 や 16 フレーム分を取ると、N100 では Direct3D 11 のテクスチャを作れずに
  * `Could not create the texture (80070057)` で落ち、CPU のメモリから渡す方式に切り替わっていた。渡さなければ通り、
  * 試験の映像の 1080p60 で CPU のメモリから渡す方式より 15% ほど速かった (#3364。報告者が確かめた)
- */
-const QSV_FILTER = ["format=nv12", "hwupload", "format=qsv"];
-
-/**
- * QSV に CPU のメモリのままフレームを渡す映像フィルタ (`HwWay.qsvSystem`)。GPU のメモリへ移すのはランタイムがする。
+ *
+ * CPU のメモリのままフレームを渡すとき (`HwWay.qsvSystem`) は付けない。GPU のメモリへ移すのはランタイムがする。
  * デバイスは同じ引数で開ける (`qsvDevice`。エンコーダは `-filter_hw_device` のデバイスを使う)
  */
-const QSV_SYSTEM_FILTER = ["format=nv12"];
+const QSV_UPLOAD = ["hwupload", "format=qsv"];
 
 /**
  * QSV のデバイスを開ける引数。GPU は Direct3D 11 のアダプタの番号 (`HwWay.gpu`。無ければ 0) で選ぶ。

@@ -53,7 +53,12 @@ import { slipHidden, unslipper } from "#lib/components/player/unslip.js";
 import type { PlaybackTarget } from "#lib/components/player/wiring.svelte.js";
 import { driveGate } from "#lib/drive-gate.svelte.js";
 import { handoff, HANDOFF_GIVE_UP, handoffTarget } from "#lib/handoff.js";
-import { broadcastHevcPlayable, browserHevcProbe } from "#lib/hevc-4k.js";
+import {
+  broadcastHevcPlayable,
+  browserHevcProbe,
+  uhdCodec,
+  uhdDecodable,
+} from "#lib/hevc-4k.js";
 import { msePlayable, probeAv1 } from "#lib/mse-playable.js";
 import { CODEC_LABEL } from "#lib/hw.js";
 import { read as stored, write as remind } from "#lib/keep.js";
@@ -290,6 +295,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    * その録画の型 (`type`。8K の録画は 4K と違う) で調べる
    */
   let broadcastHevc: { type: string; playable: boolean } | null = null;
+  /** エンコード済みの 4K の録画のうち、この端末でデコードできない映像の codec (`uhdDecodable`) */
+  const uhdRefused = new Set<string>();
   /** MPEG-2 を描いている途中で打ち切ったか。**選び直すまで MPEG-2 にしない** (`canvasFallBack`) */
   let rawGaveUp = $state(false);
   /** この端末で描ける形式 (`raw/support.ts`)。調べるまで null */
@@ -827,12 +834,16 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
 
   /** ブラウザへの問い合わせ (`ts/playback.ts`)。DOM が要るので開いてから */
   function ability(): MediaAbility {
+    const refused = (type: string) =>
+      [...uhdRefused].some((codec) => type.includes(codec));
     return {
-      play: (type) => document.createElement("video").canPlayType(type) !== "",
+      play: (type) =>
+        !refused(type) &&
+        document.createElement("video").canPlayType(type) !== "",
       mse: (type) =>
         type === broadcastHevc?.type
           ? broadcastHevc.playable
-          : msePlayable(type),
+          : !refused(type) && msePlayable(type),
       mpeg2: rawCapable && !rawGaveUp,
     };
   }
@@ -877,6 +888,13 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
             ),
           };
         }
+      }
+      // エンコード済みが 4K なら、ファイルそのままも詰め替えも、4K をデコードできる端末でだけ選ぶ
+      for (const offer of got?.offers ?? []) {
+        const codec =
+          offer.way === "file" ? uhdCodec(offer.codecs ?? "") : null;
+        if (codec !== null && (await uhdDecodable(codec)) === false)
+          uhdRefused.add(codec);
       }
       /*
        * 聞けなかった (オフライン) ときは、今までどおりエンコード済みをそのまま渡す。

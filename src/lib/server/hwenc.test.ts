@@ -460,6 +460,18 @@ describe("NVIDIA NVENC", () => {
     }
   });
 
+  test("縮めない 4K の H.265 は p010le と main10 で渡し、-level 4.1 を付けない", () => {
+    const { filter, encoder } = hwArgs(
+      { device: N1.path, kind: "nvenc", gpu: 1, uhd: true },
+      "hevc",
+      { height: 1080, smooth: true },
+    );
+    expect(filter).toEqual(["format=p010le"]);
+    expect(encoder.join(" ")).toBe(
+      "hevc_nvenc -gpu 1 -preset p4 -profile:v main10 -rc vbr -cq 29 -b:v 0 -g 250",
+    );
+  });
+
   test("AV1 の表は H.264 と別に引くが、測るまでは同じ値", () => {
     for (const picture of [
       { height: 1080, smooth: true },
@@ -547,6 +559,17 @@ describe("Windows の QSV・AMF", () => {
         "-global_quality",
       );
     }
+  });
+
+  test("QSV の縮めない 4K の H.265 は p010le と main10 で渡し、画質の値は 1080p と同じ", () => {
+    const args = hwArgs({ ...Q, uhd: true }, "hevc", picture);
+    expect(args.filter).toEqual(["format=p010le", "hwupload", "format=qsv"]);
+    expect(args.encoder.join(" ")).toBe(
+      "hevc_qsv -profile:v main10 -preset:v veryslow -global_quality:v 23 -g 250",
+    );
+    expect(
+      hwArgs({ ...Q, uhd: true, qsvSystem: true }, "hevc", picture).filter,
+    ).toEqual(["format=p010le"]);
   });
 
   test("AMF の録画は高画質の指定で、表のビットレートを VBR (ピーク制限) で渡す", () => {
