@@ -1,0 +1,60 @@
+# **1 回だけ流す確認。** 縮めない 4K (2160p・10bit・HLG) の H.265 を Arc A310 の VA-API でエンコードできるかを、合成した映像で見る
+# (docs/encode.md「4K の局の録画」)。録画には触らない。結果をログから読んだら、このファイルごと消す
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: uhd-hevc-check
+  namespace: denpa
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        # /dev/dri を開くため privileged で動かす (denpa の Pod と同じ)
+        # trivy:ignore:KSV-0017
+        - name: check
+          image: ghcr.io/danything/denpa:develop
+          imagePullPolicy: Always
+          command:
+            - bash
+            - -c
+            - |
+              cd /tmp
+              show() { ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,level,pix_fmt,width,height,color_transfer,color_primaries,color_space,color_range -of default=nw=1:nk=0 "$1" | tr '\n' ' '; echo; }
+              for dev in /dev/dri/renderD*; do
+                for lp in 1 0; do
+                  echo "== $dev low_power=$lp"
+                  rm -f out.mkv copy.mkv out.ts
+                  timeout 150 ffmpeg -hide_banner -nostdin -v warning -stats_period 5 -benchmark -y \
+                    -init_hw_device "vaapi=va:$dev" -filter_hw_device va \
+                    -f lavfi -i "testsrc2=size=3840x2160:rate=60000/1001:duration=5" \
+                    -vf "noise=alls=8:allf=t,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv,format=p010le,hwupload" \
+                    -c:v hevc_vaapi -profile:v main10 -low_power "$lp" -qp 24 \
+                    -compression_level:v 1 -bf 3 -b_depth 2 -b_qfactor 1.4 out.mkv 2>&1 | tail -15
+                  echo "exit ${PIPESTATUS[0]}"
+                  [ -s out.mkv ] || continue
+                  ls -l out.mkv
+                  ffmpeg -v error -nostdin -y -i out.mkv -c copy copy.mkv
+                  ffmpeg -v error -nostdin -y -i out.mkv -c copy out.ts
+                  for f in out.mkv copy.mkv out.ts; do echo "-- $f"; show "$f"; done
+                  ffmpeg -v error -nostdin -i out.mkv -f null - && echo "decode ok"
+                done
+              done
+          securityContext:
+            privileged: true
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - { name: dri, mountPath: /dev/dri }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            limits: { memory: 4Gi }
+      volumes:
+        - name: dri
+          hostPath: { path: /dev/dri, type: Directory }
+        - name: tmp
+          emptyDir: {}
