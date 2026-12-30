@@ -823,6 +823,28 @@ public class Dt295NativeTests
     }
 
     [TestMethod]
+    public void 最初の_TS_の前に取り込みが失敗したら_上限まで待たずに理由を返す()
+    {
+        var fake = Rig();
+        var port = $"test-{Guid.NewGuid():N}";
+        var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000), () => Dt295NativeDevice.CloseIfIdle(port));
+        try
+        {
+            // 取り込みを始めると、書き込み位置がリングの長さ以上になる
+            fake.WpOnStart = Dt295NativePrograms.RingLength;
+            tuner.FirstTsTimeout = TimeSpan.FromSeconds(60);
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T25")!));
+            Assert.Contains("取り込みの異常", error.Message);
+            Assert.IsLessThan(TimeSpan.FromSeconds(30), started.Elapsed);
+        }
+        finally
+        {
+            tuner.Dispose();
+        }
+    }
+
+    [TestMethod]
     public void 同期が続く範囲をまとめて渡し_端数は次に持ち越し_同期のずれは捨てる()
     {
         byte[] Packets(int count, byte tag) => Enumerable.Range(0, count).SelectMany(i => new byte[188].Select((_, at) => at == 0 ? (byte)0x47 : tag)).ToArray();

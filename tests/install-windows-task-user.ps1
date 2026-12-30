@@ -8,14 +8,16 @@ param([string]$Installer = (Join-Path $PSScriptRoot '../install.ps1'))
 # -User SYSTEM で SYSTEM に戻す / エージェントのタスクも、人が変えた実行ユーザーのまま残す /
 # 前のバージョンの本体が書いていた起こすタスク (denpa-wake) と XML を、実行ユーザーをどちらへ替えても消す /
 # 本体を入れてあった PC に -AgentOnly で流すと、本体を止めて外し、DB と denpa.env は残す (Install-Denpa・Remove-Server) /
-# プログラムは一時フォルダから移さずに写す (Install-Denpa)
+# プログラムは一時フォルダから移さずに写す (Install-Denpa) /
+# 前のバージョンの置き場を指すエージェントのタスクは、SYSTEM で載せ直す (Install-Denpa) /
+# ダウンロードの失敗は、リリースにファイルが無いのか、回線か、ハッシュの違いかで文を分ける (Get-ReleaseFile)
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput(
     [IO.File]::ReadAllText((Resolve-Path $Installer)), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors) { throw ($parseErrors | Out-String) }
-foreach ($name in 'Say', 'Write-Text', 'Write-Loop', 'Set-DataDir', 'Test-SystemName', 'Get-TaskUser', 'Grant-Modify', 'Register-Loop', 'Remove-WakeTask', 'Register-Server', 'Select-ServerUser', 'Test-Server', 'Remove-Server', 'Install-Denpa') {
+foreach ($name in 'Say', 'Write-Text', 'Write-Loop', 'Set-DataDir', 'Test-SystemName', 'Get-TaskUser', 'Grant-Modify', 'Register-Loop', 'Remove-WakeTask', 'Register-Server', 'Select-ServerUser', 'Test-Server', 'Remove-Server', 'Install-Denpa', 'Get-Url', 'Assert-Hash', 'Get-ReleaseFile') {
     $definition = $ast.Find({ param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $true)
@@ -25,6 +27,7 @@ foreach ($name in 'Say', 'Write-Text', 'Write-Loop', 'Set-DataDir', 'Test-System
 
 $System = 'S-1-5-18'
 $Administrators = 'S-1-5-32-544'
+$TaskName = 'denpa-agent'
 $DenpaTask = 'denpa'
 $FirewallRule = 'denpa'
 $WakeTask = 'denpa-wake'
@@ -34,12 +37,15 @@ $Url = 'http://localhost:3000'
 $Prefix = 'C:\Program Files\denpa'
 $Sids = @{ 'PC\alice' = 'S-1-5-21-1-1001'; 'PC\bob' = 'S-1-5-21-1-1002' }
 
-# 偽のタスク スケジューラ。$tasks はタスクの名前 → 実行ユーザー
+# 偽のタスク スケジューラ。$tasks はタスクの名前 → 実行ユーザー、$arguments はタスクの名前 → 起動するコマンドの引数
 function Get-ScheduledTask {
     [CmdletBinding()]
     param([string]$TaskName)
     if (-not $script:tasks.ContainsKey($TaskName)) { return $null }
-    return [pscustomobject]@{ Principal = [pscustomobject]@{ UserId = $script:tasks[$TaskName] } }
+    return [pscustomobject]@{
+        Principal = [pscustomobject]@{ UserId = $script:tasks[$TaskName] }
+        Actions   = [pscustomobject]@{ Arguments = $script:arguments[$TaskName] }
+    }
 }
 function Register-ScheduledTask {
     [CmdletBinding()]
@@ -93,6 +99,7 @@ function Set-Case([hashtable]$Tasks) {
     $script:ServerLog = Join-Path $DenpaDir 'denpa.log'
     New-Item -ItemType Directory -Force -Path "$Media\recorded", "$Media\library", $DenpaDir | Out-Null
     $script:tasks = $Tasks
+    $script:arguments = @{}
     $script:registered = @()
     $script:grants = @()
     $script:owned = @()
@@ -313,5 +320,34 @@ $closed = @()
 Install-Denpa 'v1.0.1' 'token' -AgentOnly
 if (($stopped -join ',') -ne 'False' -or $closed.Count -ne 0) { throw "-AgentOnly again: touched the server: $stopped / $closed" }
 Write-Host 'PASS: -AgentOnly without a server touches only the agent'
+
+# 前のバージョンのエージェントのタスク: 流した人のユーザーで $OldPrefix の denpa-agent.cmd を指していれば、SYSTEM で載せ直す。
+# いまの置き場を指すタスクは、人が変えた実行ユーザーのまま残す
+function Register-Agent { Register-Loop $TaskName "$Prefix\denpa-agent.cmd" 'agent' 4 }
+foreach ($c in @{ Dir = $OldPrefix; User = 'SYSTEM' }, @{ Dir = 'prefix'; User = 'PC\alice' }) {
+    Set-Case @{ 'denpa-agent' = 'PC\alice' }
+    $Prefix = Join-Path $case 'prefix'
+    $arguments['denpa-agent'] = "--headless `"cmd.exe`" /d /c `"$($c.Dir)\denpa-agent.cmd`""
+    Install-Denpa 'v1.0.1' 'token' -AgentOnly
+    if ($tasks['denpa-agent'] -ne $c.User) { throw "agent task for $($c.Dir): user is $($tasks['denpa-agent'])" }
+}
+Write-Host 'PASS: the agent task of the previous layout is registered again as SYSTEM'
+
+# ダウンロードの失敗の文。$codes は偽の curl.exe が順に返す終了コード
+function curl.exe {
+    $code, $script:codes = $script:codes
+    if ($code -eq 0) { [IO.File]::WriteAllText($args[[array]::IndexOf($args, '-o') + 1], ('0' * 64)) }
+    $global:LASTEXITCODE = $code
+}
+$Repo = 'danything/denpa'
+$file = Join-Path $root 'download.zip'
+foreach ($c in @{ Codes = @(22); Like = 'missing' }, @{ Codes = @(28); Like = 'ダウンロードできません*' },
+    @{ Codes = @(0, 22); Like = 'ダウンロードできません*.sha256' }, @{ Codes = @(0, 0); Like = '*ハッシュが合いません*' }) {
+    $codes = $c.Codes
+    $message = ''
+    try { Get-ReleaseFile 'v1.0.0' 'download.zip' $file 'missing' } catch { $message = $_.Exception.Message }
+    if ($message -notlike $c.Like) { throw "download $($c.Codes): wrong message: $message" }
+}
+Write-Host 'PASS: a failed download says what went wrong'
 
 Remove-Item -Recurse -Force -LiteralPath $root

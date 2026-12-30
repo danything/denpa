@@ -30,6 +30,11 @@ public class TunerPoolTests
         /// <summary>選局すると、ロックしたのにこの受信機だけ TS が届かないと答える (同じ機材のほかの受信機には TS が届いている IT930x の機材)</summary>
         public bool Stalled { get; init; }
 
+        /// <summary>機材が抜かれた。選局は失敗し、挿し直しても開き直すまで戻らない (USB の DVB の機材)</summary>
+        public volatile bool Unplugged;
+
+        public bool Gone => Unplugged;
+
         /// <summary>null でなければ、TS の読み出しがこの文で例外を送出する (TS を出したあとに受信が切れた)</summary>
         public volatile string? ReadError;
 
@@ -82,6 +87,7 @@ public class TunerPoolTests
             try
             {
                 Interlocked.Increment(ref Tunes);
+                if (Unplugged) throw new UsbGoneException("機材が抜かれました。挿し直してください");
                 if (Unusable) throw new TunerUnusableException("電源を抜いて入れ直してください");
                 if (Stalled) throw new TunerStalledException(It930xTuner.TsMissing);
                 Tuning.Set();
@@ -348,6 +354,38 @@ public class TunerPoolTests
             await FirstChunk(next, cancel);
             Assert.HasCount(2, rig.Opened("fake:a"));
             Assert.AreEqual("15v", rig.Opened("fake:a")[1].Lnb);
+            Assert.IsTrue(first.Closed);
+            Assert.AreEqual(0, first.ClosedWhileBusy);
+            Assert.AreEqual(0, first.UsedAfterClose);
+        }
+        finally
+        {
+            rig.Pool.CloseAll();
+        }
+    }
+
+    /// <summary>抜かれる前に開いたデバイスは挿し直しても使えない。開いたまま使い回すと、エージェントを再起動するまで選局が失敗し続けていた</summary>
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task 機材が抜かれると_次の選局で閉じて開き直す()
+    {
+        var cancel = TestContext.CancellationToken;
+        await Task.Yield();
+        var rig = new Rig([Spec("A", "fake:a")], TimeSpan.Zero, TimeSpan.FromMilliseconds(10));
+        try
+        {
+            var running = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(running, cancel);
+            var first = rig.Opened("fake:a").Single();
+
+            first.Unplugged = true;
+            first.ReadError = "機材が抜かれました。挿し直してください";
+            Assert.Contains("機材が抜かれました", await Drain(running, cancel) ?? "");
+
+            // 同じチャンネルでも、抜かれたデバイスは使い回さない
+            var next = rig.Pool.Open("GR", "T27", 3, "epg T27");
+            await FirstChunk(next, cancel);
+            Assert.HasCount(2, rig.Opened("fake:a"));
             Assert.IsTrue(first.Closed);
             Assert.AreEqual(0, first.ClosedWhileBusy);
             Assert.AreEqual(0, first.UsedAfterClose);

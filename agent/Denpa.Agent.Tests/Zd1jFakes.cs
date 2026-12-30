@@ -146,6 +146,9 @@ internal sealed class FakeBridgeUsb : IUsbDevice
     /// <summary>このアドレスへのメモリ要求の書き込みを、1 回だけ失敗させる (0 なら失敗させない)</summary>
     public uint FailWriteAt { get; set; }
 
+    /// <summary>EP 0x81 の転送要求を出せない (OpenInStream が IOException を送出する)</summary>
+    public bool InStreamFails { get; set; }
+
     public List<byte[]> Packets { get; } = [];
 
     /// <summary>USB がつながり直して、前のハンドルが使えなくなった状態を再現する</summary>
@@ -279,6 +282,7 @@ internal sealed class FakeBridgeUsb : IUsbDevice
 
     public IUsbInStream OpenInStream(byte endpoint, int transferSize, int depth)
     {
+        if (InStreamFails) throw new IOException($"{Name}: TS の転送要求を出せません");
         Log.Add($"S {endpoint:X2} {transferSize}x{depth}");
         return new FakeIn(this);
     }

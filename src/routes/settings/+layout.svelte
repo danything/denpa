@@ -50,7 +50,8 @@
    */
   afterNavigate(({ from, to, type }) => {
     if (main === undefined) return;
-    let hash = decodeURIComponent(to?.url.hash.slice(1) ?? "");
+    // 節の名前は英字だけなので、そのまま比べる
+    let hash = to?.url.hash.slice(1) ?? "";
     // なくなった節 (`#logos`) で来たら、入った先の節へ。URL も書き換えて、そのまま共有されても迷わせない
     const alias = Object.hasOwn(SECTION_ALIASES, hash)
       ? SECTION_ALIASES[hash]

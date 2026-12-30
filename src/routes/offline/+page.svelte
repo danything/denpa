@@ -32,6 +32,8 @@
 
   let list = $state<OfflineVideo[]>([]);
   let loading = $state(true);
+  /** 端末の保存先 (IndexedDB) を開けなかった (サイトのデータを使えないようにしたブラウザなど) */
+  let unreadable = $state(false);
 
   /** いま観ているもの。blob の URL は使い終わったら破棄する */
   let playing = $state<OfflineVideo | null>(null);
@@ -65,7 +67,12 @@
   const pendingDeletes = $derived(Object.keys(offline.pendingDelete).length);
 
   async function load(): Promise<void> {
-    list = (await videos.all()).sort((a, b) => b.startAt - a.startAt);
+    try {
+      list = (await videos.all()).sort((a, b) => b.startAt - a.startAt);
+      unreadable = false;
+    } catch {
+      unreadable = true;
+    }
     loading = false;
   }
 
@@ -344,6 +351,10 @@
 
   {#if loading}
     <p class="muted">読み込んでいます…</p>
+  {:else if unreadable}
+    <p class="muted" data-testid="offline-unreadable">
+      端末の保存先を開けませんでした。ブラウザの設定でサイトのデータの保存を許可しているか確認して、再読み込みしてください
+    </p>
   {:else if list.length === 0}
     <div class="empty-state glow">
       <p class="bold">端末に保存した録画はまだありません</p>

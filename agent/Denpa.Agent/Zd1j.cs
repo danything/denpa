@@ -537,7 +537,19 @@ internal sealed class Zd1jStream
     public static Zd1jStream Start(Zd1jBoard board, string name, Action stalled)
     {
         board.Bridge.StartStream();
-        var stream = new Zd1jStream(board.Usb.OpenInStream(Endpoint, TransferSize, Depth), name, stalled);
+        IUsbInStream input;
+        try
+        {
+            input = board.Usb.OpenInStream(Endpoint, TransferSize, Depth);
+        }
+        catch (IOException error) when (error is not UsbGoneException)
+        {
+            // 転送要求を出せなかったら、ブリッジを流したままにしない
+            board.Bridge.StopStream();
+            board.Demod.Output(false);
+            throw;
+        }
+        var stream = new Zd1jStream(input, name, stalled);
         stream._pump.Start();
         return stream;
     }

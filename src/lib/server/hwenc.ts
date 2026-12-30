@@ -742,7 +742,7 @@ function nvencColumn({
  *
  * **1080p の H.265 には `-level 4.1` を添える。** 渡さないと 30 コマは Level 4.0 になり、激しい場面が Main Tier の上限の 12 Mbit/s で
  * 頭打ちになることがある (4.1 は 20 Mbit/s)。**`-maxrate` は渡さない。** 50M を渡すと High Tier になり、Main Tier だけのデコーダで再生できない。
- * `-level 4.1` と一緒に渡すとエンコーダも開けなかった (RTX 5090)
+ * `-level 4.1` と一緒に渡すとエンコーダも開けなかった (RTX 5090)。
  * 縮めない 4K (`uhd`) には付けない (Level 5 以上が要る。エンコーダに決めさせる)
  */
 function nvencQuality(codec: HwCodec, picture: Picture, uhd = false): string[] {
@@ -885,7 +885,7 @@ function vtRate(bps: number, peak = bps * 2): string[] {
  *
  * **これで失敗したものは GPU の故障ではない。** その 1 本だけソフトウェアでエンコードし、
  * 方式を覚えて外すことはしない (`live.ts` の `blameLiveHw`)。録画は今までどおり次の方式へ切り替えるだけ
- * (`encoder.ts` は落ちた方式を覚えない)。**実機の上限で確かめてはいない** (手元に NVIDIA の GPU が無い)
+ * (`encoder.ts` は落ちた方式を覚えない)。**実機の上限で確かめてはいない**
  */
 export function nvencBusy(stderr: string): boolean {
   return NVENC_BUSY.test(stderr);

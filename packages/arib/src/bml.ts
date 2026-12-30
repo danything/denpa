@@ -334,7 +334,7 @@ interface Component {
   dataEventId: number;
   /** 組み立て中のモジュール (moduleId ごと) */
   building: Map<number, Building>;
-  /** 配り終えたモジュールのバージョン (`doneMark`)。**同じものを配り直さない**ため */
+  /** 配り終えたモジュールのうち、今の DII にあるもののバージョン (`doneMark`)。**同じものを配り直さない**ため */
   done: Map<number, string>;
   /** 今の DII (諦めたモジュールを除いた一覧を配り直すのに使う) */
   dii: Dii | null;
@@ -442,6 +442,19 @@ export class BmlDecoder {
       this.sent = shape;
       this.send({ type: "pmt", components, audios });
     }
+
+    /*
+     * **PMT から消えた ES と、部品タグの替わった ES は、覚えたものを捨てる。** 受け側は、PMT から消えた部品の
+     * モジュールを捨てる。配り終えた印を残すと、同じ PID で戻ったときに配り直さず、受け側が待ち続ける
+     */
+    for (const [pid, held] of this.components)
+      if (
+        !components.some(
+          (component) =>
+            component.pid === pid && component.componentId === held.componentId,
+        )
+      )
+        this.components.delete(pid);
 
     for (const component of components) {
       /*
@@ -588,15 +601,7 @@ export class BmlDecoder {
     }
     component.transactionId = dii.transactionId;
 
-    /*
-     * **番組が変わったら覚えていたものを捨てる。** dataEventId はカルーセルの
-     * 「回」で、ここが変わると前の番組のファイルは使えない
-     */
-    const dataEventId = dataEventIdOf(dii.downloadId);
-    if (component.dataEventId !== dataEventId) {
-      component.dataEventId = dataEventId;
-      component.done.clear();
-    }
+    component.dataEventId = dataEventIdOf(dii.downloadId);
 
     component.building.clear();
     component.abandoned.clear();
@@ -629,6 +634,18 @@ export class BmlDecoder {
         quietDiis: 0,
         quietBytes: 0,
       });
+    }
+    /*
+     * **今の DII に同じバージョン・同じ回 (dataEventId) で載っていないものは、配り終えた印を消す。** 受け側は
+     * 一覧から消えたモジュールとバージョンの替わったモジュールを捨てるので、あとの DII で戻ったら配り直す
+     */
+    for (const [moduleId, mark] of component.done) {
+      const held = component.building.get(moduleId);
+      if (
+        held === undefined ||
+        mark !== doneMark(component, held.module.moduleVersion)
+      )
+        component.done.delete(moduleId);
     }
     this.sendList(component);
     // 大きさ 0 のものは DDB が来ない。待たせずに配る (来ないまま諦めると、受け側は無いものと見なす)

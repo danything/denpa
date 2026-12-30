@@ -519,7 +519,7 @@ export function observedOf(
   return observations.get(`${type}:${channel}`);
 }
 
-/** 走っているスキャン (エージェントごとに 1 つ)。中断のために持っておく */
+/** 選局しているスキャン (エージェントごとに 1 つ)。中断のために持っておく。保存を始めたら空にする (`stop`) */
 let running: Scanner[] = [];
 
 /** 進み具合を足す。`agent` を渡せば、そのエージェントの数にも足す */
@@ -1486,6 +1486,8 @@ async function runScan(
       );
     }
 
+    // ここからは中断できない (`stop`)
+    running = [];
     push("チャンネルを保存しています…", {}, { phase: "保存" });
     const failures: string[] = [];
     /** 控えに書けたスキャン */
@@ -1579,7 +1581,7 @@ async function runScan(
       { state: "failed", error: String(error), finishedAt: Date.now() },
     );
   } finally {
-    // 「完了しました」を出したあとの取り込みの間に、次のスキャンが始まっていることがある。その中断の相手は消さない
+    // 保存まで進んだら、もう空か次のスキャンのもの。次のスキャンの中断の相手は消さない
     if (running === scanners) running = [];
   }
 }
@@ -1661,11 +1663,16 @@ function chosenAgents(ids: readonly number[] | undefined): Agent[] {
  * 地上波の総当たりは十数分かかる。始めてから「いま録りたい」に気づいたときに、
  * 待つしかないのは困る。中断しても設定は書き換えない (途中までの結果で
  * 上書きすると、まだ回っていない局の定義が消える)。
+ * 保存を始めたあとは断る (一部のエージェントにだけ書いた状態で止めない)。
  */
 export function stop(): { stopped: boolean; message: string } {
-  if (current.state !== "running" || running.length === 0) {
+  if (current.state !== "running")
     return { stopped: false, message: "実行中ではありません" };
-  }
+  if (running.length === 0)
+    return {
+      stopped: false,
+      message: "チャンネルを保存しているため、中断できません",
+    };
   for (const scanner of running) scanner.stop();
   push("中断しています…", {}, { phase: "中断中" });
   return { stopped: true, message: "チャンネルスキャンを中断しています" };

@@ -72,14 +72,17 @@
         detail="何が取り込まれるかを表示するだけで、データベースに触りません。"
       />
       <div class="cluster">
-        <button
-          type="submit"
-          class="small"
-          disabled={migrate.state === "running"}
-          data-testid="edcb-run"
-        >
-          {migrate.state === "running" ? "実行中…" : "実行"}
-        </button>
+        <!-- 状態が変わったら作り直す。同じボタンのままだと、送り終えた `submitting` が押せるように戻す -->
+        {#key migrate.state === "running"}
+          <button
+            type="submit"
+            class="small"
+            disabled={migrate.state === "running"}
+            data-testid="edcb-run"
+          >
+            {migrate.state === "running" ? "実行中…" : "実行"}
+          </button>
+        {/key}
       </div>
     </form>
 

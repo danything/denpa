@@ -423,7 +423,8 @@ export function shim(init: ShimInit): void {
       }
       xhr["status"] = response.status;
       xhr["statusText"] = response.statusText;
-      xhr["responseURL"] = xhr["_url"];
+      // `_url` は中継の URL。アプリには配信元の URL を返す
+      xhr["responseURL"] = response.url;
       xhr["_type"] = type;
       state4(xhr, 2);
       state4(xhr, 3);

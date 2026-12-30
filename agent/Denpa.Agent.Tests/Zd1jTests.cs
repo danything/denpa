@@ -412,6 +412,30 @@ public class Zd1jTests
     }
 
     [TestMethod]
+    public void TS_の転送要求を出せなければ_ブリッジを止めて理由を返し_次の選局で受ける()
+    {
+        const string port = "9-21";
+        try
+        {
+            var usb = new FakeBridgeUsb { InStreamFails = true };
+            var tuner = new Zd1jTuner("test", () => Zd1jBoard.Acquire(port, () => usb), () => Zd1jBoard.CloseIfIdle(port));
+            var error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("T27")!));
+            Assert.Contains("TS の転送要求を出せません", error.Message);
+            // 流し始め (02000000) のあとに、流し終わり (04000000) を書く
+            Assert.IsGreaterThan(usb.Log.IndexOf("W 00D02010=02000000"), usb.Log.IndexOf("W 00D02010=04000000"));
+
+            usb.InStreamFails = false;
+            tuner.Tune(ChannelTable.Parse("T27")!);
+            Assert.IsTrue(tuner.Tuned);
+            tuner.Dispose();
+        }
+        finally
+        {
+            Zd1jBoard.CloseIfIdle(port);
+        }
+    }
+
+    [TestMethod]
     public void 選局の途中で_I2C_が失敗したら次の選局は初期化からやり直して_PLL_を書く()
     {
         const string port = "9-7";

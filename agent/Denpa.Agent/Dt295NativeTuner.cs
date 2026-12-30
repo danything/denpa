@@ -386,9 +386,7 @@ internal sealed class Dt295NativeStream
                 var reply = _device.Link.Pump(packets, _device.IdlePolls, PumpTimeoutMs);
                 if (reply.Result == Dt295NativePrograms.ResultBadWrite)
                 {
-                    End($"リングの書き込み位置 0x{reply.WritePosition:X} が長さ以上です (取り込みの異常)");
-                    _ended = true;
-                    Output.Stop();
+                    Break($"リングの書き込み位置 0x{reply.WritePosition:X} が長さ以上です (取り込みの異常)");
                     return;
                 }
                 if (reply.Result == Dt295NativePrograms.ResultIdle) Thread.Sleep(1);
@@ -397,10 +395,17 @@ internal sealed class Dt295NativeStream
         catch (Exception error) when (error is IOException or TimeoutException or InvalidOperationException)
         {
             if (error is UsbGoneException) _device.Fail(error);
-            End($"受信を続けられません ({error.Message})");
-            _ended = true;
-            Output.Stop();
+            Break($"受信を続けられません ({error.Message})");
         }
+    }
+
+    /// <summary>要求のスレッドから流すのを終える。最初の TS を待っている選局 (<see cref="WaitFirst"/>) にも、上限まで待たせずに理由を返す</summary>
+    private void Break(string reason)
+    {
+        End(reason);
+        _ended = true;
+        _first.Set();
+        Output.Stop();
     }
 
     /// <summary>書いたぶんを渡す (<see cref="TsBuffer.Flush(PipeWriter, Func{bool}, Action)"/>)。読む側がいないと判定したら終わる</summary>

@@ -67,6 +67,7 @@ import {
   type CarouselFile,
   type Dii,
   hex,
+  isRemote,
   type LockKind,
   type Ref,
   refToPath,
@@ -418,7 +419,7 @@ class Engine implements DomHost, BrowserHost, RenderHost {
   private drawDeferred = false;
   /** 計っている仕事の入れ子 (外側だけ数える) */
   private depth = 0;
-  /** 取得して「無い」と決まった画像。モジュールが届き直すまで取得しない */
+  /** 取得して「無い」と決まった画像。モジュールが届き直すまで (通信の画像は文書を替えるまで) 取得しない */
   private readonly missingImages = new Set<string>();
   /** 待ちが上限 (`MAX_IMAGES`) で取得を始めなかった画像がある。待ちが 1 つ終わったら描き直す */
   private imagesDeferred = false;
@@ -690,8 +691,12 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     void this.startup();
   }
 
-  /** ModuleUpdated の beitem に、DII と PMT の変わり目を知らせる (付属 2 表 5-11 の status) */
+  /**
+   * ModuleUpdated の beitem に、DII と PMT の変わり目を知らせる (付属 2 表 5-11 の status)。
+   * 文書を読み込んでいる間は起こせない (`handle`) ので見た印も付けず、入口に残ると決まったら `load` が呼ぶ
+   */
   private moduleUpdated(): void {
+    if (this.preparing) return;
     for (const beitem of this.beitems("ModuleUpdated"))
       this.checkModule(beitem, false);
   }
@@ -893,9 +898,12 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     this.log(text);
   }
 
-  /** 1 秒ごと。時刻指定の TimerFired (absolute・origAbsolute・NPT) */
+  /**
+   * 1 秒ごと。時刻指定の TimerFired (absolute・origAbsolute・NPT)。
+   * 文書を読み込んでいる間は起こせない (`handle`) ので、起こした印も付けない
+   */
   private tick(): void {
-    if (this.doc === null || this.halted) return;
+    if (this.doc === null || this.halted || this.preparing) return;
     this.work(() => this.timerFired());
   }
 
@@ -1009,8 +1017,13 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     if (
       this.current !== null &&
       [ENTRY, `${ENTRY}/startup.bml`].includes(withoutQuery(this.current))
-    )
+    ) {
+      // 打ち切ったスクリプトが lockScreen したままだと、残った文書を描けない
+      this.screenLocked = false;
+      this.drawSoon();
+      this.moduleUpdated();
       return;
+    }
     setTimeout(() => {
       if (token === this.token && !this.destroyed) this.restart();
     }, 0);
@@ -1120,6 +1133,9 @@ class Engine implements DomHost, BrowserHost, RenderHost {
     this.stopMedia();
     this.current = path;
     this.resources.newPage();
+    // 通信の画像はモジュールのように届き直さない。前の文書で取れなくても、もう一度取得する
+    for (const key of this.missingImages)
+      if (isRemote(key)) this.missingImages.delete(key);
     this.table = table;
     const resolution = body?.style().resolution ?? "960x540";
     // 4:3 は 720x480 のときだけ (960x540 は 16:9 しか無い)。既定は 16v9 (第二編 5.4.13.1)

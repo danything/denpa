@@ -1,3 +1,6 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import {
   clearRules,
   expect,
@@ -58,6 +61,45 @@ test.describe("EPGStation からの引き継ぎ", () => {
     await expect(page.getByTestId("epgstation-url")).toHaveValue(
       "http://127.0.0.1:1",
     );
+  });
+
+  /*
+   * 送り終えたときにボタンを押せるように戻す `submitting` が、返事で押せなくなった「実行中…」まで戻していた
+   * (押すと「すでに実行中です」と断られる)。バージョンだけ答えてあとは答えない相手に繋ぎ、実行中のまま止めておく
+   */
+  test("実行中は「実行中…」を押せず、中断すると押せる", async ({ page }) => {
+    const silent = createServer((req, res) => {
+      if (req.url === "/api/version")
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(JSON.stringify({ version: "3.0.0" }));
+    });
+    await new Promise<void>((resolve) =>
+      silent.listen(0, "127.0.0.1", resolve),
+    );
+    try {
+      const { port } = silent.address() as AddressInfo;
+      await goto(page, "/settings/integrations");
+      await page.getByTestId("epgstation-url").fill(`http://127.0.0.1:${port}`);
+      const run = page.getByTestId("migrate-run");
+      await run.click();
+      await expect(page.getByTestId("migrate-cancel")).toBeVisible();
+      await expect(run).toHaveText("実行中…");
+      // 送り終えてから見る (送っている間はどのボタンも押せない)
+      await expect(page.getByTestId("migrate-cancel")).toBeEnabled();
+      await expect(run).toBeDisabled();
+
+      await page.getByTestId("migrate-cancel").click();
+      await expect(page.getByTestId("migrate-progress")).toHaveAttribute(
+        "data-state",
+        "canceled",
+      );
+      await expect(run).toHaveText("実行");
+      await expect(run).toBeEnabled();
+    } finally {
+      silent.closeAllConnections();
+      silent.close();
+    }
   });
 
   test("下見をして、取り込める", async ({ page, request, stack }) => {

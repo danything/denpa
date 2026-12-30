@@ -17,7 +17,7 @@ spec:
     metadata:
       labels:
         app: tuner-agent
-      {{- with .Values.imageMark }}
+      {{- with .Values.imageMark | default .Chart.AppVersion }}
       annotations:
         denpa.doany.io/agent-image: {{ . | quote }}
       {{- end }}

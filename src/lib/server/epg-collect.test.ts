@@ -558,6 +558,23 @@ describe("列を引き切る (drain)", () => {
       both.log.filter((entry) => entry.outcome === "read").map((e) => e.name),
     ).toContain("BS1");
   });
+
+  test("1 つの処理が例外で抜けても、残りが読み終えてから例外を返す", async () => {
+    const read: string[] = [];
+    const running = drain(
+      [job("GR", "T1"), job("GR", "T2"), job("GR", "T3")],
+      [["GR"], ["GR"]],
+      async ({ channel }) => {
+        if (channel.channel === "T1") throw new Error("DB に書けません");
+        await Bun.sleep(5);
+        read.push(channel.channel);
+        return "read";
+      },
+      { backoff: 1 },
+    );
+    await expect(running).rejects.toThrow("DB に書けません");
+    expect(read).toEqual(["T2", "T3"]);
+  });
 });
 
 describe("受信できなかったと数える回 (receptionFailed)", () => {

@@ -686,6 +686,78 @@ describe("移れない文書へ移ろうとしても閉じない", () => {
     expect(again.done).toBe(true);
   });
 
+  test("移る先を待っている間に来た時刻とモジュールの更新は、移る先が読めずに入口に残ったら知らせる", async () => {
+    let now = Date.UTC(2026, 9, 12, 3);
+    const { bml, logs } = open({ clock: () => now });
+    type Downloaded = Extract<ResponseMessage, { type: "moduleDownloaded" }>;
+    const list = (...ids: number[]): ResponseMessage => ({
+      type: "moduleListUpdated",
+      componentId: 0x40,
+      modules: ids.map((id) => ({ id, version: 1, size: 1 })),
+      dataEventId: 1,
+    });
+    const [pmt, , entry] = carousel([
+      startup(
+        `<bevent>
+          <beitem type="TimerFired" subscribe="subscribe" time_mode="absolute" time_value="20261012120010" onoccur="fired();"/>
+          <beitem type="ModuleUpdated" subscribe="subscribe" module_ref="/40/0002" onoccur="updated();"/>
+        </bevent><a id="go" href="/40/0001/none.bml">x</a>`,
+        `function start() { document.getElementById("go").focus(); }
+        function fired() { browser.Ureg[1] += "f"; }
+        function updated() { browser.Ureg[2] += document.currentEvent.status; }`,
+      ),
+    ]);
+    const [, , other] = carousel([["a.txt", "text/plain", "x"]]);
+    feedAll(bml, [PROGRAM, pmt!, list(0, 1), entry!]);
+    const ureg = inside(bml).ureg;
+    // 初めの通知 (モジュールは無い)
+    expect((await watch(() => ureg[2] === "1")).done).toBe(true);
+    bml.key(18, true);
+    bml.key(18, false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // 待っている間に、時刻が過ぎて (刻みは 1 秒ごと) モジュールが増える
+    now += 20_000;
+    bml.feed(list(0, 1, 2));
+    await watch(() => false, 1_200);
+    expect([ureg[1], ureg[2]]).toEqual(["", "1"]);
+    bml.feed({ ...(other as Downloaded), moduleId: 1 });
+    const failed = await watch(() =>
+      logs.some((line) => line.includes("文書が読めません")),
+    );
+    expect(failed.done).toBe(true);
+    const { done } = await watch(
+      () => ureg[1] === "f" && ureg[2] === "12",
+      3_000,
+    );
+    expect(done).toBe(true);
+  });
+
+  test("lockScreen してから読めない文書へ移ろうとして入口に残ったら、画面の固定を外す", async () => {
+    const target = "https://www.example.com/a.bml";
+    // 注釈が閉じていないので、要素が 1 つも読めない
+    const { ip } = relay({
+      [target]: { type: "text/X-arib-bml", body: "<!-- <bml></bml>" },
+    });
+    const { bml, logs } = open({ ip });
+    feedAll(bml, [
+      PROGRAM,
+      ...carousel([
+        startup(
+          "",
+          `function start() { browser.lockScreen(); browser.launchDocument("${target}", "cut"); }`,
+        ),
+      ]),
+    ]);
+    const failed = await watch(() =>
+      logs.some((line) => line.includes("文書が読めません")),
+    );
+    expect(failed.done).toBe(true);
+    expect(bml.path).toBe("/40/0000/startup.bml");
+    expect((bml as unknown as { screenLocked: boolean }).screenLocked).toBe(
+      false,
+    );
+  });
+
   /**
    * 入口は invisible のまま次の文書へ渡し、次の文書が出てくる (NHK と同じ形)。入口から出直すと
    * 入口の invisible で隠れ、データ放送が閉じたように見える
@@ -2200,6 +2272,54 @@ describe("画像の待ちと「無い」の上限", () => {
     expect(images(bml).waitingImages.size).toBe(MAX_IMAGES - 1);
     inside(bml).image(`/40/0002/a${MAX_IMAGES}.jpg`, "image/jpeg");
     expect(resolvers).toHaveLength(MAX_IMAGES + 1);
+  });
+
+  test("取れなかった通信の画像は、文書を替えたらもう一度取得する", async () => {
+    const url = "https://www.example.com/a.jpg";
+    let asked = 0;
+    const { bml } = open({
+      ip: {
+        connected: () => true,
+        transmit: async () => ({
+          resultCode: 0,
+          status: "",
+          body: new Uint8Array(),
+        }),
+        confirm: async () => null,
+        get: async () => {
+          asked++;
+          return null;
+        },
+      },
+    });
+    const ureg = inside(bml).ureg;
+    feedAll(bml, [
+      PROGRAM,
+      ...carousel([
+        startup(
+          '<a id="go" href="next.bml">x</a>',
+          'function start() { document.getElementById("go").focus(); browser.Ureg[1] = "ready"; }',
+        ),
+        bmlFile(
+          "next.bml",
+          "",
+          'function start() { browser.Ureg[1] = "next"; }',
+        ),
+      ]),
+    ]);
+    expect((await watch(() => ureg[1] === "ready")).done).toBe(true);
+    const draw = async () => {
+      inside(bml).image(url, "image/jpeg");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await draw();
+    await draw();
+    expect(asked).toBe(1);
+    bml.key(18, true);
+    bml.key(18, false);
+    expect((await watch(() => ureg[1] === "next")).done).toBe(true);
+    await draw();
+    expect(asked).toBe(2);
   });
 
   test("「無い」は古いものから消して、上限を超えない", async () => {

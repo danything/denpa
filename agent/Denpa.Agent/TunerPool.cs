@@ -606,7 +606,7 @@ public sealed class TunerPool(
 
     /// <summary>
     /// 開きっぱなしの実体を取り出す。**無ければ、そのとき 1 度だけ開く。** 手放したデバイスがまだ閉じていなければ、閉じ終わるまで待ってから開く。
-    /// 開いたあとに設定の LNB が変わっていれば、手放して開き直す。
+    /// 開いたあとに設定の LNB が変わっているか、機材が抜かれていれば (<see cref="ITuneDevice.Gone"/>)、手放して開き直す。
     /// <paramref name="lease"/> がもう終えられていれば開かずに null (<see cref="Open"/>)
     /// </summary>
     private Held? Acquire(int index, TunerSpec spec, Lease lease)
@@ -617,7 +617,7 @@ public sealed class TunerPool(
             if (_held.TryGetValue(index, out var open))
             {
                 // 終えられた選局の定義は古いことがある。それと比べて、次の選局が使っているデバイスを手放さない
-                if (lease.Stopped || open.SameLnb(spec.Lnb)) return open;
+                if (lease.Stopped || (open.SameLnb(spec.Lnb) && !open.Device.Gone)) return open;
                 _ = Retire(retired => retired == index);
             }
             closing = _closing;

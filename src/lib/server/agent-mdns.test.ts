@@ -277,3 +277,17 @@ test("控えるインスタンスは 64 までで、超えたら古いものか�
   expect(sightings.instances.has("偽 0._denpa-agent._tcp.local")).toBe(false);
   expect(sightings.instances.has("偽 69._denpa-agent._tcp.local")).toBe(true);
 });
+
+test("1 つの答えに 64 を超えるインスタンスが入っていても、例外を送出しない", () => {
+  const sightings = new Sightings();
+  const ptrs = response(
+    Array.from({ length: 70 }, (_, index) => ({
+      name: "_denpa-agent._tcp.local",
+      type: 12,
+      data: name(`偽 ${index}._denpa-agent._tcp.local`),
+    })),
+  );
+  const { missing } = sightings.take(readResponse(ptrs)!, "192.168.1.66", 1);
+  expect(missing).toHaveLength(64);
+  expect(sightings.instances.size).toBe(64);
+});

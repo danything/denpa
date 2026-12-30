@@ -42,14 +42,16 @@ type BroadcastVideo = Omit<
   bitrate: number;
 };
 
-function broadcastVideo(type: string): BroadcastVideo {
+/** `uhd8k` は 8K の値で問うか。AV1 の型は `hevcLevel` で読めないので、`uhdDecodable` は自分で決めて渡す */
+function broadcastVideo(
+  type: string,
+  uhd8k = (hevcLevel(type) ?? 0) >= LEVEL_8K,
+): BroadcastVideo {
   return {
     ...BROADCAST_HEVC_VIDEO,
     contentType: type.replace(",mp4a.40.2", ""),
-    ...((hevcLevel(type) ?? 0) < LEVEL_8K
-      ? {}
-      : // 8K の放送の量は確かめていない。MusiQ-DA さんのフォークが使う 85 Mbit/s より多めにする
-        { width: 7680, height: 4320, bitrate: 100_000_000 }),
+    // 8K の放送の量は確かめていない。MusiQ-DA さんのフォークが使う 85 Mbit/s より多めにする
+    ...(uhd8k ? { width: 7680, height: 4320, bitrate: 100_000_000 } : {}),
   };
 }
 
@@ -126,7 +128,7 @@ function tenBitLevel(video: string): number | null {
 
 /**
  * エンコード済みの 4K の映像 (`uhdCodec`) を、この端末でデコードできるか。放送と同じ値を渡して決める。
- * ただし Level 5.0 の映像は 30 コマの値で問う。4K の 60 コマは 5.0 に収まらず、Safari は Level とコマ数が合わないと断るため
+ * ただし Level 5.0 の映像は 30 コマの値で問う。4K の 60 コマは 5.0 に収まらず、Safari は Level とコマ数が合わないと断るため。
  * 問い合わせられない・失敗したときは null (`canPlayType` と `isTypeSupported` の答えだけで決める)
  */
 export async function uhdDecodable(
@@ -134,13 +136,14 @@ export async function uhdDecodable(
   decodingInfo = browserDecodingInfo(),
 ): Promise<boolean | null> {
   if (decodingInfo === undefined) return null;
+  const level = tenBitLevel(codec) ?? 0;
   try {
     const info = await decodingInfo({
       type: "file",
       video: {
-        ...broadcastVideo(`video/mp4; codecs="${codec}"`),
+        ...broadcastVideo(`video/mp4; codecs="${codec}"`, level >= 6),
         // 25 Mbit/s は H.265 の Level 5.0 (Main Tier) の上限
-        ...(tenBitLevel(codec) === 5
+        ...(level === 5
           ? { framerate: 30000 / 1001, bitrate: 25_000_000 }
           : {}),
       },

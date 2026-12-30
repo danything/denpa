@@ -100,8 +100,8 @@ const cached = (
 ): Promise<Response | undefined> => heldIn(caches, CACHE, request, options);
 
 /**
- * /offline の画面とデータを取得して、いまのバージョンのキャッシュに入れる。**片方だけでは開けないので、揃ったときだけ。**
- * ログインが切れていて違うものが返ったときは入れない (`isOfflineEntry`)
+ * /offline の画面とデータを取得して、デコーダと一緒にいまのバージョンのキャッシュに入れる。**画面とデータは片方だけでは
+ * 開けないので、揃ったときだけ。** ログインが切れていて違うものが返ったときは入れない (`isOfflineEntry`)
  */
 async function holdOffline(): Promise<void> {
   const [page, data] = await Promise.all([
@@ -110,8 +110,11 @@ async function holdOffline(): Promise<void> {
   ]);
   if (!(await isOfflineEntry(page, data))) return;
   const cache = await caches.open(CACHE);
-  await cache.put(OFFLINE_PAGE, page);
+  // 組んでいない denpa もある (無ければ 404)。/offline で描けないだけなので入れずに進める
+  await Promise.all(DECODER.map((url) => cache.add(url).catch(() => {})));
+  // 画面は最後に入れる。`fillOffline` は画面があれば揃っているとみなす
   await cache.put(OFFLINE_DATA, data);
+  await cache.put(OFFLINE_PAGE, page);
 }
 
 /**
@@ -137,8 +140,6 @@ worker.addEventListener("install", (event) => {
       }
       // 入口は無くても殻は使える。取れなければ入れずに進める (`fillOffline` があとで入れる)
       await holdOffline().catch(() => {});
-      // 組んでいない denpa もある (無ければ 404)。/offline で描けないだけなので入れずに進める
-      await Promise.all(DECODER.map((url) => cache.add(url).catch(() => {})));
     })(),
   );
   void worker.skipWaiting();

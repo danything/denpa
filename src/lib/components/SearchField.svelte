@@ -150,6 +150,8 @@
   function onkeydown(event: KeyboardEvent): void {
     if (event.isComposing) return;
     if (event.key === "Escape") {
+      // 待っている候補も止める (閉じたあとに届くと、また開く)
+      if (!live) cancel();
       if (open) {
         event.preventDefault();
         close();

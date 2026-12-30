@@ -3,7 +3,7 @@
  *
  * データ放送 (BML) と違って、**Hybridcast のアプリは放送では送られていません**。
  * 送られているのはこの表だけで、中身は「どこにアプリがあるか」のアドレス (URL) です。
- * アプリそのものは放送局のサーバから HTTPS で取ってきます。
+ * アプリそのものは放送局のサーバから HTTP か HTTPS で取ってきます。
  *
  * ```
  * PMT ─ ES に application_signalling_descriptor (0x6F) ─→ その PID に AIT

@@ -401,13 +401,16 @@ class DenpaService : Service() {
         stopSelf()
     }
 
-    /** 通知の「終了」。部品のそれぞれに SIGTERM を 1 回送る。止めたら次の端末の起動では始めない */
+    /**
+     * 通知の「終了」。部品のそれぞれに SIGTERM を 1 回だけ送る。続けて押されたときや、取りやめてからまた押されたときに
+     * 2 回目を送ると、録画を待たずに終わる ([Part.requestStop])。止めたら次の端末の起動では始めない
+     */
     private fun requestStop() {
         Prefs.setStartOnBoot(this, false)
         stopping = true
         worker.removeCallbacks(hideQr)
         qr = null
-        val sent = slots.filter { it.part?.terminate() == true }
+        val sent = slots.filter { it.part?.requestStop() == true }
         if (sent.isEmpty()) {
             // どれも起動し直す前の待ちのあいだ。止めるものが無い
             finish()

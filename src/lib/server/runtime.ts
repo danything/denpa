@@ -4,7 +4,7 @@ import { SOCKET_PATH } from "#lib/live.js";
 
 import { followAgent } from "./agent-admin";
 import { forgetAgentCard } from "./agent-cards";
-import { listen } from "./agent-events";
+import { agentDownSince, listen } from "./agent-events";
 import { recordAgentFault } from "./agent-faults";
 import { startDiscovery } from "./agent-mdns";
 import { adoptName } from "./agent-name";
@@ -442,8 +442,10 @@ function listenToAgents(): void {
  */
 export function watchAgent(agent: Agent): void {
   if (!started || !config.autostart) return;
+  // 繋がらないと知らせたあとの付け替えなら、繋がったときにも知らせる
+  const downAt = agentDownSince(agent.id);
   unlisten.get(agent.id)?.();
-  unlisten.set(agent.id, listenToAgent(agent));
+  unlisten.set(agent.id, listenToAgent(agent, downAt));
 }
 
 /** 1 台のエージェントの購読を止める (設定の「エージェント」で削除したとき) */
@@ -461,7 +463,7 @@ function nameOf(agent: Agent): string {
   }
 }
 
-function listenToAgent(agent: Agent): () => void {
+function listenToAgent(agent: Agent, downAt: number | null): () => void {
   return listen(
     agent,
     (event) => {
@@ -546,6 +548,7 @@ function listenToAgent(agent: Agent): () => void {
         await collectChanged();
       });
     },
+    downAt,
   );
 }
 
@@ -717,6 +720,8 @@ function exit(): never {
  * 「入れ替えが 6 時間止まる」だけは起こさない
  */
 function forceExitAfter(ms: number, why: string): void {
+  // setTimeout は 2^31−1 ms (約 24.8 日) を超えると、待たずに呼ぶ
+  const wait = Math.min(ms, 2 ** 31 - 1);
   const timer = setTimeout(() => {
     console.warn(`[boot] ${why}。これ以上待たずに停止します`);
     try {
@@ -725,7 +730,7 @@ function forceExitAfter(ms: number, why: string): void {
       console.warn(`[boot] 後始末に失敗しました: ${error}`);
     }
     setTimeout(exit, RESTART_NOTICE_FLUSH);
-  }, ms);
+  }, wait);
   // このタイマーのためにプロセスを残し続けない
   timer.unref?.();
 }

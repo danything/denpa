@@ -247,7 +247,9 @@ export class Sightings {
     const missing: string[] = [];
     const found: FoundAgent[] = [];
     for (const key of touched) {
-      const entry = this.instances.get(key)!;
+      const entry = this.instances.get(key);
+      // 1 つの答えに上限を超える数が入っていて、もう忘れたもの
+      if (entry === undefined) continue;
       const address =
         entry.target === undefined
           ? undefined

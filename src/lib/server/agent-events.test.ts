@@ -1,6 +1,24 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 
-import { blocks, parseBlock } from "./agent-events";
+import { agentDownSince, blocks, listen, parseBlock } from "./agent-events";
+import { primaryAgent } from "./agents";
+import { config } from "./config";
+import { fakeAgentUrl, serveFakeAgent } from "./fake-agent";
+
+const realAgent = config.agentUrl;
+const realData = config.dataDir;
+const realDb = config.dbPath;
+const dir = mkdtempSync(`${tmpdir()}/agent-events-`);
+config.dataDir = dir;
+config.dbPath = `${dir}/denpa.db`;
+afterAll(() => {
+  config.agentUrl = realAgent;
+  config.dataDir = realData;
+  config.dbPath = realDb;
+  rmSync(dir, { recursive: true, force: true });
+});
 
 describe("エージェントの通知", () => {
   test("event の名前を取り出す", () => {
@@ -74,5 +92,54 @@ describe("エージェントの通知", () => {
     for await (const block of blocks(streamOf("event: a\ndata: 1")))
       got.push(block);
     expect(got).toEqual([]);
+  });
+});
+
+describe("listen", () => {
+  /** 購読が始まるまで待ち、それまでの `onReachable` の呼び出しを返す */
+  async function subscribe(downAt: number | null): Promise<boolean[]> {
+    const server = serveFakeAgent(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode("event: tuners\ndata: {}\n\n"),
+              );
+            },
+          }),
+          { headers: { "Content-Type": "text/event-stream" } },
+        ),
+    );
+    config.agentUrl = fakeAgentUrl(server.port!);
+    const agent = primaryAgent();
+    const reachable: boolean[] = [];
+    let stop = () => {};
+    try {
+      await new Promise<void>((resolve) => {
+        stop = listen(
+          agent,
+          () => {},
+          (up) => reachable.push(up),
+          resolve,
+          downAt,
+        );
+        // 繋がるまでは、繋がらなくなった時刻を引き継ぐ
+        expect(agentDownSince(agent.id)).toBe(downAt);
+      });
+      expect(agentDownSince(agent.id)).toBeNull();
+      return reachable;
+    } finally {
+      stop();
+      server.stop(true);
+    }
+  }
+
+  test("繋がらないと知らせたあとに付け替えたエージェントは、繋がったら知らせる", async () => {
+    expect(await subscribe(1000)).toEqual([true]);
+  });
+
+  test("起動してすぐ繋がったときは知らせない", async () => {
+    expect(await subscribe(null)).toEqual([]);
   });
 });
