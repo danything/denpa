@@ -1,3 +1,5 @@
+using static Denpa.Agent.Tests.CxdRig;
+
 namespace Denpa.Agent.Tests;
 
 /*
@@ -9,8 +11,6 @@ namespace Denpa.Agent.Tests;
 [TestClass]
 public class Cxd2856IsdbcTests
 {
-    private const byte Demod = 0x65;
-
     /// <summary>C51 の中心周波数 (仕様書 8.2 の 225000 + 6000 × 28 = 393000 kHz = 0x5FF28)</summary>
     private const uint C51 = 393000;
 
@@ -19,26 +19,6 @@ public class Cxd2856IsdbcTests
 
     /// <summary>BS15 の IF (仕様書 6.1)</summary>
     private const uint Bs15 = 1318000;
-
-    private static (Cxd2856Frontend Frontend, FakeCxdBus Bus, FakeClock Clock) Make(Action<FakeCxdReceiver>? setup = null)
-    {
-        var bus = new FakeCxdBus(Demod);
-        setup?.Invoke(bus[Demod]);
-        var clock = new FakeClock();
-        var frontend = new Cxd2856Frontend(bus, new Lock(), Demod, clock.Sleep, () => clock.Now, new(null));
-        frontend.Init();
-        bus.Log.Clear();
-        clock.Sleeps.Clear();
-        return (frontend, bus, clock);
-    }
-
-    /// <summary>中継を開けてから閉じるまでの行 (最初の区切り)</summary>
-    private static List<string> Relayed(List<string> log)
-    {
-        var start = log.IndexOf("X 08=01");
-        var end = log.IndexOf("X 08=00", start);
-        return log.GetRange(start + 1, end - start - 1);
-    }
 
     /// <summary>ISDB-C の周波数の設定 (仕様書 4.6。C51)。J.83B (4.5) と違うのは 6E = 1A と 6F = 1C だけ</summary>
     private static readonly string[] IsdbcTunerLog =

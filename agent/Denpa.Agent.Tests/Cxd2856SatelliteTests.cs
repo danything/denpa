@@ -1,3 +1,5 @@
+using static Denpa.Agent.Tests.CxdRig;
+
 namespace Denpa.Agent.Tests;
 
 /*
@@ -8,34 +10,11 @@ namespace Denpa.Agent.Tests;
 [TestClass]
 public class Cxd2856SatelliteTests
 {
-    private const byte Demod = 0x65;
-
     /// <summary>BS15 の IF (仕様書 6.1 の 1049480 + 38360 × 7)</summary>
     private const uint Bs15 = 1318000;
 
     /// <summary>BS15:16625 の TSID (0x40F1)</summary>
     private static readonly CxdStream Tsid16625 = new(16625);
-
-    private static (Cxd2856Frontend Frontend, FakeCxdBus Bus, FakeClock Clock) Make(Action<FakeCxdReceiver>? setup = null)
-    {
-        var bus = new FakeCxdBus(Demod);
-        setup?.Invoke(bus[Demod]);
-        var clock = new FakeClock();
-        var frontend = new Cxd2856Frontend(bus, new Lock(), Demod, clock.Sleep, () => clock.Now, new(null));
-        frontend.Init();
-        bus.Log.Clear();
-        clock.Sleeps.Clear();
-        return (frontend, bus, clock);
-    }
-
-    /// <summary>中継を開けてから閉じるまでの行 (<paramref name="nth"/> 番目の区切り)</summary>
-    private static List<string> Relayed(List<string> log, int nth = 0)
-    {
-        var start = -1;
-        for (var i = 0; i <= nth; i++) start = log.IndexOf("X 08=01", start + 1);
-        var end = log.IndexOf("X 08=00", start);
-        return log.GetRange(start + 1, end - start - 1);
-    }
 
     /// <summary>BS15:16625 の最初の選局 (スリープから。仕様書 6.3)</summary>
     private static readonly string[] FirstTuneLog =
