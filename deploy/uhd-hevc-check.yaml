@@ -3,7 +3,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: uhd-hevc-check-2
+  name: uhd-hevc-check-3
   namespace: denpa
 spec:
   backoffLimit: 0
@@ -43,14 +43,14 @@ spec:
               cd /tmp
               show() { ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,level,pix_fmt,width,height,color_transfer,color_primaries,color_space,color_range -of default=nw=1:nk=0 "$1" | tr '\n' ' '; echo; }
               for dev in /dev/dri/renderD*; do
-                for lp in 1 0; do
+                for lp in 1; do
                   echo "== $dev low_power=$lp"
                   rm -f out.mkv copy.mkv out.ts
-                  timeout 150 ffmpeg -hide_banner -nostdin -v warning -stats_period 5 -benchmark -y \
+                  timeout 150 ffmpeg -hide_banner -nostdin -v info -nostats -benchmark -y \
                     -init_hw_device "vaapi=va:$dev" -filter_hw_device va \
                     -f lavfi -i "testsrc2=size=3840x2160:rate=60000/1001:duration=5" \
                     -vf "noise=alls=8:allf=t,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv,format=p010le,hwupload" \
-                    -c:v hevc_vaapi -profile:v main10 -low_power "$lp" -qp 24 \
+                    -c:v hevc_vaapi -profile:v main10 -level:v 5.1 -low_power "$lp" -qp 24 \
                     -compression_level:v 1 -bf 3 -b_depth 2 -b_qfactor 1.4 out.mkv > log 2>&1
                   echo "exit $?"
                   tail -15 log
