@@ -52,7 +52,7 @@ spec:
         # **入れ替えの合図。** CI が「そのイメージの中身を最後に変えたコミット」を書く。
         # 手で触らない
         imageMarks:
-          denpa: sha-73d691220c94
+          denpa: sha-ca4e31d82f69
           agent: sha-eefc1cdb104b
 
         denpa:
