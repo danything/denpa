@@ -544,7 +544,7 @@ internal sealed class Zd1jStream
         }
         catch (IOException error) when (error is not UsbGoneException)
         {
-            // 転送要求を出せなかったら、ブリッジを流したままにしない
+            // 転送要求を出せなかったら、ブリッジを流したままにしない (抜かれていれば、止める相手が無い)
             board.Bridge.StopStream();
             board.Demod.Output(false);
             throw;

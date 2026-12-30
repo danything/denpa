@@ -72,12 +72,11 @@ die() { printf '\033[31mエラー:\033[0m %s\n' "$*" >&2; exit 1; }
 # 時間の上限を付ける。繋がったまま止まる相手 (落ちかけのサイト) だと、付けなければいつまでも待つ。
 # 時間切れも --retry が試し直す。上限は本体 (ffmpeg 入り) を遅い回線で取る時間に合わせ、install.ps1 と同じ 10 分
 CURL_LIMITS=(--connect-timeout 20 --max-time 600)
-# $3 は、サーバがエラーを返した (curl の終了コード 22。そのバージョンにファイルが無い) ときの文
+# $3 は、サーバが 404 を返した (そのバージョンにファイルが無い) ときの文
 fetch() {
-  local code=0
-  curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -o "$2" "$1" || code=$?
-  [ "$code" != 0 ] || return 0
-  if [ "$code" = 22 ] && [ -n "${3:-}" ]; then die "$3"; fi
+  local status
+  if status=$(curl -fsSL --retry 3 "${CURL_LIMITS[@]}" -w '%{http_code}' -o "$2" "$1"); then return 0; fi
+  if [ "$status" = 404 ] && [ -n "${3:-}" ]; then die "$3"; fi
   die "ダウンロードできません: $1"
 }
 

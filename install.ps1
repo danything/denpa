@@ -84,10 +84,10 @@ function Say([string]$Message) { Write-Host "==> $Message" -ForegroundColor Cyan
 # 取ってくる。PowerShell 5.1 の Invoke-WebRequest は遅い (進み具合の表示) ので、Windows 10 から入っている curl.exe で
 # **時間の上限を付ける。** 繋がったまま止まる相手 (落ちかけのサイト) だと、付けなければいつまでも待つ。
 # 時間切れも --retry が試し直す。上限は install.sh と同じ 10 分。
-# $Missing は、サーバがエラーを返した (curl の終了コード 22。リリースにそのファイルが無い) ときの文
+# $Missing は、サーバが 404 を返した (リリースにそのファイルが無い) ときの文
 function Get-Url([string]$From, [string]$To, [string]$Missing) {
-    & curl.exe -fsSL --retry 3 --connect-timeout 20 --max-time 600 -o $To $From
-    if ($LASTEXITCODE -eq 22 -and $Missing) { throw $Missing }
+    $status = & curl.exe -fsSL --retry 3 --connect-timeout 20 --max-time 600 -w '%{http_code}' -o $To $From
+    if ($LASTEXITCODE -ne 0 -and $status -eq '404' -and $Missing) { throw $Missing }
     if ($LASTEXITCODE -ne 0) { throw "ダウンロードできません: $From" }
 }
 

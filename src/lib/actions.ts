@@ -28,7 +28,8 @@ export function submitting(node: HTMLFormElement, submit?: SubmitFunction) {
        * `elements` はどちらも含む。もともと押せないボタン (「実行中…」の横の「中断」を押したとき) は、返事のあとに押せるように戻さない
        */
       const buttons = [...node.elements].filter(
-        (el) => el instanceof HTMLButtonElement && !el.disabled,
+        (el): el is HTMLButtonElement =>
+          el instanceof HTMLButtonElement && !el.disabled,
       );
       /*
        * 出すのは**押したボタン**。Enter で送ったときは押されたものが無いので、

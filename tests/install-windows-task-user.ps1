@@ -333,16 +333,17 @@ foreach ($c in @{ Dir = $OldPrefix; User = 'SYSTEM' }, @{ Dir = 'prefix'; User =
 }
 Write-Host 'PASS: the agent task of the previous layout is registered again as SYSTEM'
 
-# ダウンロードの失敗の文。$codes は偽の curl.exe が順に返す終了コード
+# ダウンロードの失敗の文。$codes は偽の curl.exe が順に返す HTTP の状態 (0 は繋がらない)
 function curl.exe {
     $code, $script:codes = $script:codes
-    if ($code -eq 0) { [IO.File]::WriteAllText($args[[array]::IndexOf($args, '-o') + 1], ('0' * 64)) }
-    $global:LASTEXITCODE = $code
+    if ($code -eq 200) { [IO.File]::WriteAllText($args[[array]::IndexOf($args, '-o') + 1], ('0' * 64)) }
+    $global:LASTEXITCODE = if ($code -eq 200) { 0 } elseif ($code -eq 0) { 28 } else { 22 }
+    '{0:d3}' -f $code
 }
 $Repo = 'danything/denpa'
 $file = Join-Path $root 'download.zip'
-foreach ($c in @{ Codes = @(22); Like = 'missing' }, @{ Codes = @(28); Like = 'ダウンロードできません*' },
-    @{ Codes = @(0, 22); Like = 'ダウンロードできません*.sha256' }, @{ Codes = @(0, 0); Like = '*ハッシュが合いません*' }) {
+foreach ($c in @{ Codes = @(404); Like = 'missing' }, @{ Codes = @(0); Like = 'ダウンロードできません*' }, @{ Codes = @(503); Like = 'ダウンロードできません*' },
+    @{ Codes = @(200, 404); Like = 'ダウンロードできません*.sha256' }, @{ Codes = @(200, 200); Like = '*ハッシュが合いません*' }) {
     $codes = $c.Codes
     $message = ''
     try { Get-ReleaseFile 'v1.0.0' 'download.zip' $file 'missing' } catch { $message = $_.Exception.Message }
