@@ -286,7 +286,7 @@ sqliteSmoke(work);
  *    通ったものがあれば、その方式で放送に似せた素材をエンコードでき、試しのエンコードが落ちる ffmpeg で探し直すとソフトウェアに戻る
  */
 const options: Record<string, string[]> = {
-  nvenc: ["gpu", "preset", "rc", "delay", "zerolatency"],
+  nvenc: ["gpu", "preset", "rc", "cq", "delay", "zerolatency"],
   qsv: ["preset", "async_depth"],
   amf: ["usage", "quality", "rc", "async_depth"],
   videotoolbox: ["profile", "prio_speed", "realtime"],

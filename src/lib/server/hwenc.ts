@@ -315,12 +315,12 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * `/dev/mpp_service` を開く)。CPU で作ったフレームを nv12 で渡す。`-g 250` は x264 の既定の
  * キーフレームの間隔 (keyint 250) に合わせたもの。渡さないと libavcodec の既定の 12 コマになる
  *
- * ## NVENC もビットレートで指定する
+ * ## NVENC は画質で指定する
  *
- * NVENC は `-global_quality` (ICQ) を受けない (FFmpeg の nvenc.c が断る)。Rockchip MPP と同じ表のビットレートを
- * **VBR** で渡す (`vbrRate`)。GPU は番号 (`-gpu`) で選び、デバイスは開かない。CPU で作ったフレームを nv12 で
- * 渡すのも、`-g 250` も MPP と同じ。`-preset p4` は 7 段 (p1〜p7) の真ん中。遅い段は録画の時間が延びるので、
- * p7 などへ変えるなら実機で測ってから別の変更にする。**実機では測っていない** (手元に NVIDIA の GPU が無い)
+ * NVENC は `-global_quality` (ICQ) を受けない (FFmpeg の nvenc.c が断る) が、`-cq` は受ける。録画は `-rc vbr -cq <値> -b:v 0` で渡す
+ * (`nvencQuality`)。**ライブはビットレートのまま** (`liveHwArgs`。低遅延の設定では `-cq` を測っていない)。
+ * GPU は番号 (`-gpu`) で選び、デバイスは開かない。CPU で作ったフレームを nv12 で渡すのも、`-g 250` も MPP と同じ。
+ * `-preset p4` は 7 段 (p1〜p7) の真ん中。遅い段は録画の時間が延びるので、p7 などへ変えるなら実機で測ってから別の変更にする
  *
  * ## Windows の Intel (QSV) は ICQ で指定する
  *
@@ -335,7 +335,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * ## Windows の AMD (AMF) はビットレートで指定する
  *
  * h264_amf・hevc_amf・av1_amf にも CQP と QVBR (画質で指定) はあるが、値と画質の対応を実機で測れていないので、
- * NVENC と同じ表のビットレートを渡す。**`-usage high_quality`** (高画質の変換向け)・**`-quality high_quality`** (画質のプリセット)・
+ * Rockchip MPP と同じ表のビットレートを渡す。**`-usage high_quality`** (高画質の変換向け)・**`-quality high_quality`** (画質のプリセット)・
  * **`-rc vbr_peak`** (ピークを抑えた VBR。目標は平均、上限は目標の 2 倍)。GPU の世代で落ちうる指定 (`hqvbr`・先読み) は渡さない。
  *
  * **高画質の指定が通らない世代には、古い世代向けの指定 `-usage transcoding -quality quality` を渡す** (`HwWay.amfTranscoding`)。
@@ -351,7 +351,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * ## Mac (VideoToolbox) もビットレートで指定する
  *
  * VideoToolbox にも画質での指定 (`-q:v`。Apple Silicon の constant quality) はあるが、値と画質の対応を測れていないので、
- * AMF と同じく NVENC と同じ表のビットレートを渡す (`vtRate`。平均を表の値に、上限を 2 倍に)。
+ * AMF と同じく Rockchip MPP と同じ表のビットレートを渡す (`vtRate`。平均を表の値に、上限を 2 倍に)。
  * **`-prio_speed 0`** (速さより画質を取る。macOS 13 から) を付ける。H.264 は **`-profile:v high`**
  * (B フレームと CABAC を使える段。渡さないと何を選ぶかはエンコーダ任せ)。**`-bf 2`** で B フレームを使わせる
  * (同じビットレートで画質が上がる。FFmpeg は枚数を渡さず、使うかどうかだけを VideoToolbox に渡す。既定の 0 では使わない)。
@@ -364,7 +364,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  * ## Android (MediaCodec) もビットレートで指定する
  *
  * MediaCodec にも画質での指定 (`-bitrate_mode cq`) はあるが、持つかどうかが端末で違い、値と画質の対応も測れていないので、
- * NVENC と同じ表のビットレートを **VBR** (`-bitrate_mode vbr`) で渡す。MediaCodec に上限の指定は無い (FFmpeg の mediacodecenc.c が
+ * Rockchip MPP と同じ表のビットレートを **VBR** (`-bitrate_mode vbr`) で渡す。MediaCodec に上限の指定は無い (FFmpeg の mediacodecenc.c が
  * `-maxrate` を渡さない) ので、平均だけ。
  *
  * - **エンコーダは名前で指定する** (`-codec_name`。`HwWay.codecName`)。FFmpeg は名前が無ければ MIME の種類で選び、
@@ -382,7 +382,7 @@ function wayOf(device: HwDevice, kind: HwKind, codec: HwCodec): HwWay {
  *
  * FFmpeg の v4l2m2m のエンコーダ (v4l2_m2m_enc.c) がドライバに渡すのは、ビットレート (`-b:v`)・キーフレームの間隔 (`-g`)・
  * H.264 のプロファイル・qp の上下限・コマ数だけで、画質での指定もレート制御の方式 (VBR・CBR) も上限も渡さない。
- * そこで NVENC と同じ表のビットレートを平均として渡し、方式はドライバの既定に任せる。
+ * そこで Rockchip MPP と同じ表のビットレートを平均として渡し、方式はドライバの既定に任せる。
  *
  * - **`-b:v` は必ず渡す。** 渡さないと libavcodec の既定の 200 kbit/s がそのままドライバに渡る
  * - **フレームは yuv420p で渡す** (`format=yuv420p`)。FFmpeg はドライバが受ける形式のうち、こちらが渡す形式と同じものを選び、
@@ -421,7 +421,7 @@ export function hwArgs(
         ...nvencGpu(way),
         "-preset",
         "p4",
-        ...vbrRate("vbr", hwBitrate(codec, picture)),
+        ...nvencQuality(codec, picture),
         "-g",
         "250",
       ],
@@ -598,8 +598,8 @@ function vaapiQuality(
 }
 
 /**
- * 出す映像の大きさとコマ数。Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M のビットレートを決める (`hwBitrate`)。
- * VA-API・QSV は画質で指定するので見ない
+ * 出す映像の大きさとコマ数。Rockchip MPP・AMF・VideoToolbox・MediaCodec・V4L2 M2M のビットレート (`hwBitrate`) と、
+ * NVENC の画質 (`NVENC_CQ`) を決める。VA-API・QSV は画質の値を決め打ちで渡すので見ない
  */
 interface Picture {
   /** 出す映像の高さ (画素を正方形に直したあと) */
@@ -616,11 +616,11 @@ interface Picture {
 const LARGEST: Picture = { height: 1080, smooth: true };
 
 /**
- * **Rockchip MPP・NVENC・AMF・VideoToolbox・MediaCodec・V4L2 M2M に渡すビットレート (bit/s)。** H.264 は、今の CPU の H.264 (libx264 medium crf 23) と
+ * **Rockchip MPP・AMF・VideoToolbox・MediaCodec・V4L2 M2M に渡すビットレート (bit/s)。** H.264 は、今の CPU の H.264 (libx264 medium crf 23) と
  * 同じくらいの画質になる値を、放送を使わずに公開のテスト映像で測って決めた。測り方と測った値は
- * docs/encode.md「画質はビットレートで決める」。**実機の h264_rkmpp・h264_nvenc では測っていない。**
+ * docs/encode.md「画質はビットレートで決める」。**実機の h264_rkmpp では測っていない。** NVENC はライブだけがここを読む。
  *
- * AV1 (av1_nvenc) は `AV1_KBPS`、H.265 (hevc_nvenc・hevc_rkmpp) は `HEVC_KBPS`
+ * AV1 は `AV1_KBPS`、H.265 (hevc_rkmpp) は `HEVC_KBPS`
  */
 export function hwBitrate(codec: HwCodec, picture: Picture): number {
   const table =
@@ -691,6 +691,50 @@ function vbrRate(
 /** NVENC で使う GPU (`HwWay.gpu`)。番号が無ければ 0 (1 枚目) */
 function nvencGpu(way: HwWay): string[] {
   return ["-gpu", String(way.gpu ?? 0)];
+}
+
+/**
+ * 録画の NVENC に渡す `-cq` の値 (1〜51)。`frame` は 1080p の 30 コマ以下、`smooth` は 1080p の 60 コマ。
+ * RTX 5090 で、VMAF と XPSNR のどちらも x264 crf 23 とほぼ同じか上になる値を選んだ。基準と測った値は docs/encode.md「録画の `-cq` の値」
+ */
+const NVENC_CQ: Record<
+  HwCodec,
+  { frame: number; smooth: number; p720: number; p480: number }
+> = {
+  h264: { frame: 28, smooth: 28, p720: 26, p480: 26 },
+  hevc: { frame: 28, smooth: 29, p720: 26, p480: 26 },
+  av1: { frame: 34, smooth: 37, p720: 30, p480: 34 },
+};
+
+/** `NVENC_CQ` のどの列を使うか。高さを読めないとき (`NaN` と 0 以下) は 1080p として扱う */
+function nvencColumn({
+  height,
+  smooth,
+}: Picture): keyof (typeof NVENC_CQ)["h264"] {
+  if (height > 0 && height <= 480) return "p480";
+  if (height > 0 && height <= 720) return "p720";
+  return smooth ? "smooth" : "frame";
+}
+
+/**
+ * 録画の NVENC のレート制御の引数。`-b:v 0` は、平均のビットレートに寄せずに `-cq` の画質で出す指定。
+ *
+ * **1080p の H.265 には `-level 4.1` を添える。** 渡さないと 30 コマは Level 4.0 になり、激しい場面が Main Tier の上限の 12 Mbit/s で
+ * 頭打ちになることがある (4.1 は 20 Mbit/s)。**`-maxrate` は渡さない。** 50M を渡すと High Tier になり、Main Tier だけのデコーダで再生できない。
+ * `-level 4.1` と一緒に渡すとエンコーダも開けなかった (RTX 5090)
+ */
+function nvencQuality(codec: HwCodec, picture: Picture): string[] {
+  const column = nvencColumn(picture);
+  const hd = column === "frame" || column === "smooth";
+  return [
+    "-rc",
+    "vbr",
+    "-cq",
+    String(NVENC_CQ[codec][column]),
+    "-b:v",
+    "0",
+    ...(codec === "hevc" && hd ? ["-level", "4.1"] : []),
+  ];
 }
 
 /** QSV の ICQ の値 (1〜51)。決め方は `hwArgs` の説明。測っていない */

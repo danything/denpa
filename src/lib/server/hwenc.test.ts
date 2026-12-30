@@ -410,35 +410,53 @@ describe("NVIDIA NVENC", () => {
     ]);
   });
 
-  test("録画は CPU で作ったフレームを nv12 で渡し、VBR に上限とバッファを添える", () => {
-    const picture = { height: 1080, smooth: true };
-    for (const codec of ["av1", "h264"] as const) {
-      const bps = hwBitrate(codec, picture);
-      const args = hwArgs(
+  test("録画は CPU で作ったフレームを nv12 で渡し、画質 (-cq) で指定する", () => {
+    const { filter, encoder } = hwArgs(
+      { device: N1.path, kind: "nvenc", gpu: 1 },
+      "h264",
+      { height: 1080, smooth: true },
+    );
+    expect(filter).toEqual(["format=nv12"]);
+    expect(encoder.join(" ")).toBe(
+      "h264_nvenc -gpu 1 -preset p4 -rc vbr -cq 28 -b:v 0 -g 250",
+    );
+  });
+
+  test("録画の -cq は高さとコマ数で替え、-level 4.1 は 1080p の H.265 にだけ付ける", () => {
+    const args = (
+      codec: "h264" | "hevc" | "av1",
+      height: number,
+      smooth: boolean,
+    ) => {
+      const { encoder } = hwArgs(
         { device: N1.path, kind: "nvenc", gpu: 1 },
         codec,
-        picture,
+        { height, smooth },
       );
-      // デバイスは開かない (番号で選ぶ)
-      expect(args.device).toEqual([]);
-      expect(args.filter).toEqual(["format=nv12"]);
-      expect(args.encoder).toEqual([
-        `${codec}_nvenc`,
-        "-gpu",
-        "1",
-        "-preset",
-        "p4",
-        "-rc",
-        "vbr",
-        "-b:v",
-        String(bps),
-        "-maxrate",
-        String(bps * 2),
-        "-bufsize",
-        String(bps * 2),
-        "-g",
-        "250",
-      ]);
+      const level = encoder.indexOf("-level");
+      return [
+        Number(encoder[encoder.indexOf("-cq") + 1]),
+        level === -1 ? null : encoder[level + 1],
+      ];
+    };
+    // 高さを読めないとき (NaN と 0) は 1080p として扱う
+    for (const height of [1080, 721, Number.NaN, 0]) {
+      expect(args("h264", height, false)).toEqual([28, null]);
+      expect(args("h264", height, true)).toEqual([28, null]);
+      expect(args("hevc", height, false)).toEqual([28, "4.1"]);
+      expect(args("hevc", height, true)).toEqual([29, "4.1"]);
+      expect(args("av1", height, false)).toEqual([34, null]);
+      expect(args("av1", height, true)).toEqual([37, null]);
+    }
+    for (const smooth of [false, true]) {
+      for (const height of [720, 481]) {
+        expect(args("h264", height, smooth)).toEqual([26, null]);
+        expect(args("hevc", height, smooth)).toEqual([26, null]);
+        expect(args("av1", height, smooth)).toEqual([30, null]);
+      }
+      expect(args("h264", 480, smooth)).toEqual([26, null]);
+      expect(args("hevc", 480, smooth)).toEqual([26, null]);
+      expect(args("av1", 480, smooth)).toEqual([34, null]);
     }
   });
 
@@ -989,7 +1007,14 @@ describe("H.265 (GPU でだけ)", () => {
       "-preset",
       "p4",
     ]);
-    expect(nvenc.encoder).toContain(String(bps));
+    // 録画の NVENC はビットレートの表を読まない (ライブは読む)
+    expect(nvenc.encoder).not.toContain(String(bps));
+    expect(
+      liveHwArgs(
+        { way: { device: N.path, kind: "nvenc", gpu: 0 }, full: false },
+        "hevc",
+      ).encoder,
+    ).not.toContain("-cq");
     const mpp = hwArgs({ device: R.path, kind: "rkmpp" }, "hevc", picture);
     expect(mpp.encoder.slice(0, 5)).toEqual([
       "hevc_rkmpp",
