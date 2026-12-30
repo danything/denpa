@@ -1,3 +1,5 @@
+using static Denpa.Agent.Tests.CxdRig;
+
 namespace Denpa.Agent.Tests;
 
 /*
@@ -9,34 +11,11 @@ namespace Denpa.Agent.Tests;
 [TestClass]
 public class Cxd2856CableTests
 {
-    private const byte Demod = 0x65;
-
     /// <summary>H40 の中心周波数 (仕様書 7.1 の 93250 + 6500 × 39 = 346750 kHz = 0x54A7E)</summary>
     private const uint H40 = 346750;
 
     /// <summary>BS15 の IF (仕様書 6.1)</summary>
     private const uint Bs15 = 1318000;
-
-    private static (Cxd2856Frontend Frontend, FakeCxdBus Bus, FakeClock Clock) Make(Action<FakeCxdReceiver>? setup = null)
-    {
-        var bus = new FakeCxdBus(Demod);
-        setup?.Invoke(bus[Demod]);
-        var clock = new FakeClock();
-        var frontend = new Cxd2856Frontend(bus, new Lock(), Demod, clock.Sleep, () => clock.Now, new(null));
-        frontend.Init();
-        bus.Log.Clear();
-        clock.Sleeps.Clear();
-        return (frontend, bus, clock);
-    }
-
-    /// <summary>中継を開けてから閉じるまでの行 (<paramref name="nth"/> 番目の区切り)</summary>
-    private static List<string> Relayed(List<string> log, int nth = 0)
-    {
-        var start = -1;
-        for (var i = 0; i <= nth; i++) start = log.IndexOf("X 08=01", start + 1);
-        var end = log.IndexOf("X 08=00", start);
-        return log.GetRange(start + 1, end - start - 1);
-    }
 
     /// <summary>J.83B の周波数の設定 (仕様書 4.5。H40)。67 は整合を保つ設定でなければ 00 のまま</summary>
     private static readonly string[] CableTunerLog =

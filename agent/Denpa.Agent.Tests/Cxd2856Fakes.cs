@@ -192,3 +192,31 @@ internal sealed class FakeClock
         Now += ms;
     }
 }
+
+/// <summary>初期化まで済ませた受信機 1 つと、記録の区切り方 (Cxd2856CableTests・Cxd2856IsdbcTests・Cxd2856SatelliteTests で使う)</summary>
+internal static class CxdRig
+{
+    /// <summary>テストに使う復調器の T のアドレス</summary>
+    public const byte Demod = 0x65;
+
+    public static (Cxd2856Frontend Frontend, FakeCxdBus Bus, FakeClock Clock) Make(Action<FakeCxdReceiver>? setup = null)
+    {
+        var bus = new FakeCxdBus(Demod);
+        setup?.Invoke(bus[Demod]);
+        var clock = new FakeClock();
+        var frontend = new Cxd2856Frontend(bus, new Lock(), Demod, clock.Sleep, () => clock.Now, new(null));
+        frontend.Init();
+        bus.Log.Clear();
+        clock.Sleeps.Clear();
+        return (frontend, bus, clock);
+    }
+
+    /// <summary>中継を開けてから閉じるまでの行 (<paramref name="nth"/> 番目の区切り)</summary>
+    public static List<string> Relayed(List<string> log, int nth = 0)
+    {
+        var start = -1;
+        for (var i = 0; i <= nth; i++) start = log.IndexOf("X 08=01", start + 1);
+        var end = log.IndexOf("X 08=00", start);
+        return log.GetRange(start + 1, end - start - 1);
+    }
+}
