@@ -112,6 +112,27 @@ describe("停止のシグナルの受け取り", () => {
     expect(process.listenerCount("SIGTERM")).toBe(1);
   });
 
+  test("2 度目からの合図は、渡したほうが受ける (引き取り直したあとも)", () => {
+    for (const signal of SIGNALS) process.removeAllListeners(signal);
+
+    const first: string[] = [];
+    const again: string[] = [];
+    const take = () =>
+      takeOverSignals(
+        (signal) => first.push(signal),
+        (signal) => again.push(signal),
+      );
+    take();
+    take();
+
+    process.emit("SIGTERM");
+    process.emit("SIGTERM");
+    process.emit("SIGINT");
+
+    expect(first).toEqual(["SIGTERM"]);
+    expect(again).toEqual(["SIGTERM", "SIGINT"]);
+  });
+
   /*
    * **起動の途中に来た合図を捨てない** (`hold-signals.ts`)。コンテナの PID 1 では
    * 誰も受け取らない SIGTERM が捨てられ、入れ替えの始まった Pod が 6 時間終了しなかった
@@ -119,7 +140,7 @@ describe("停止のシグナルの受け取り", () => {
   test("入口が取っておいた合図を、引き取ったところで受け直す", () => {
     for (const signal of SIGNALS) process.removeAllListeners(signal);
     const global = globalThis as Record<string, unknown>;
-    global["__denpaHeldSignal"] = "SIGTERM";
+    global["__denpaHeldSignals"] = ["SIGTERM"];
 
     let drains = 0;
     const received: string[] = [];
@@ -129,9 +150,26 @@ describe("停止のシグナルの受け取り", () => {
     });
     expect(received).toEqual(["SIGTERM"]);
     // 受け直すのは 1 度だけ。あとの引き取りや合図では停止の処理をやり直さない
-    expect(global["__denpaHeldSignal"]).toBeUndefined();
+    expect(global["__denpaHeldSignals"]).toBeUndefined();
     process.emit("SIGTERM");
     expect(drains).toBe(1);
+  });
+
+  /** Android では、終了 (SIGTERM) のあとの「すぐ終了」(SIGINT) が 2 つ目に来る (`shutdown.stopsAtOnce`) */
+  test("取っておいた 2 つ目の合図も、2 度目として受け直す", () => {
+    for (const signal of SIGNALS) process.removeAllListeners(signal);
+    (globalThis as Record<string, unknown>)["__denpaHeldSignals"] = [
+      "SIGTERM",
+      "SIGINT",
+    ];
+    const first: string[] = [];
+    const again: string[] = [];
+    takeOverSignals(
+      (signal) => first.push(signal),
+      (signal) => again.push(signal),
+    );
+    expect(first).toEqual(["SIGTERM"]);
+    expect(again).toEqual(["SIGINT"]);
   });
 
   test("取っておいた合図が無ければ、何も受けない", () => {

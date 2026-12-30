@@ -355,11 +355,13 @@ export async function tunersOf(
 const lastLists = new Map<number, AgentTuner[]>();
 
 /**
- * 全部のエージェントの、最後に返した一覧。**エージェントには訊かない** (ホームを開くたびに待たせないため)。
+ * 全部のエージェントの、最後に返した一覧。**エージェントには訊かない** (ホームを開くたびに待たせないため)。登録を消したエージェントのものは入れない。
  * 一覧は、エージェントに訊いたとき (`tunerList`。予約の割り振り・振り分け・設定の「チューナー」など) に新しくなる。起動してから一度も返していなければ空
  */
 export function lastTuners(): AgentTuner[] {
-  return [...lastLists.values()].flat();
+  // まだ何も返していなければ `listAgents` を呼ばない。TUNER_AGENT_URL の書き方が誤っていると例外になり、ホームまで開けなくなる
+  if (lastLists.size === 0) return [];
+  return listAgents().flatMap((agent) => lastLists.get(agent.id) ?? []);
 }
 
 /** 1 台のエージェントに一覧を訊いた結果。返さなければ `tuners` が null */
@@ -553,7 +555,7 @@ export class TuneError extends Error {
 }
 
 /**
- * **エージェントが「選んだチューナーは電源を入れ直すまで使えない」と返した** (503。IT930x のブリッジの溢れ。docs/agent.md)。
+ * **エージェントが「選んだチューナーは電源を入れ直すまで使えない」と返した** (503。IT930x のブリッジの溢れと、受信機の初期化の失敗。docs/agent.md)。
  * チャンネルではなく機材の問題なので、スキャンはこのチャンネルを落とさず、そのチューナーぶんの並びを止める (`scan.ts`)
  */
 export class TunerUnusableError extends TuneError {}

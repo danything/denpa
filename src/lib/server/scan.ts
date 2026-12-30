@@ -40,7 +40,7 @@ import {
 } from "@danything/arib/psi";
 
 import { type ChannelType, isSatellite, type Transport } from "../types";
-import { storeAgentChannels } from "./agent-channels";
+import { anyChannelOf, storeAgentChannels } from "./agent-channels";
 import { type Place } from "./agent-order";
 import { type Agent, listAgents, NO_AGENT } from "./agents";
 import { CaObserver, describe, hex, type Observed } from "./ca-observe";
@@ -63,7 +63,7 @@ import {
 import { config } from "./config";
 import { orm } from "./db";
 import { savePrograms, settle, sync, typeRank, unlistType } from "./epg";
-import { collectOnce } from "./epg-collect";
+import { collectChanged } from "./epg-collect";
 import { emit } from "./events";
 import { knownNames, readLineup, type SatelliteType } from "./satellite";
 import { markRemoved } from "./satellite-lineup";
@@ -1408,6 +1408,9 @@ class Scanner {
   }
 }
 
+const reasonOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 interface ScanOptions {
   types: ScanKind[];
   /** 回すエージェント (`agents.id`)。渡さなければ全部 */
@@ -1417,7 +1420,8 @@ interface ScanOptions {
 /**
  * **エージェントごとに回し、結果もそのエージェントに預ける** (アンテナに何が映るかはエージェントごとに違うため)。
  * 全部のエージェントを同時に回し、台数はそれぞれのチューナーの数。1 台で 1 件も見つからなければ、そのエージェントの控えは書き換えない。
- * どのエージェントでも 1 件も見つからなければ失敗にする
+ * どのエージェントでも 1 件も見つからなければ失敗にする。
+ * 一部のエージェントの控えに書けなかったときは、書けたエージェントの局を取り込んだうえで、書けなかった理由を出して失敗にする
  */
 async function runScan(
   targets: [ChannelType, string[]][],
@@ -1483,6 +1487,9 @@ async function runScan(
     }
 
     push("チャンネルを保存しています…", {}, { phase: "保存" });
+    const failures: string[] = [];
+    /** 控えに書けたスキャン */
+    const written: Scanner[] = [];
     for (const { scanner, found } of results) {
       if (found.length === 0) {
         push(
@@ -1496,8 +1503,16 @@ async function runScan(
         .filter((type) => !isSatellite(type) || scanner.lineups.has(type))
         // 選局できるチューナーが無くなった種別も置き換えない (回し終えていない)
         .filter((type) => !scanner.unusable.has(type));
-      // 預ける先はスキャンを回したエージェント
-      await putChannels(found, replaced, scanner.agent);
+      // 預ける先はスキャンを回したエージェント。1 台に書けなくても、ほかのエージェントの結果は書く
+      try {
+        await putChannels(found, replaced, scanner.agent);
+      } catch (error) {
+        failures.push(
+          named ? `${scanner.agent.name}: ${reasonOf(error)}` : reasonOf(error),
+        );
+        continue;
+      }
+      written.push(scanner);
       // ケーブル局の NIT から作った一覧を控えに書く (次のスキャンの入口と、搬送波の増減)。読めなかった回は前の控えを残す
       const cable = scanner.storedCable();
       if (cable !== null) {
@@ -1513,18 +1528,22 @@ async function runScan(
       // 設定から消していた衛星の種別も、スキャンで入れ直したら放送の一覧から入れる側に戻す (このエージェントのぶん)
       markRemoved(replaced.filter(isSatellite), false, [scanner.agent.id]);
     }
+    const failure = failures.length > 0 ? failures.join("。") : null;
+    if (failure !== null && written.length === 0) throw new Error(failure);
     // 回した種別のぶんだけ、分かったことを入れ替える (チャンネルと同じく、回していない種別は残す)
     for (const [type] of targets) {
       for (const key of [...observations.keys()])
         if (key.startsWith(`${type}:`)) observations.delete(key);
     }
-    for (const { scanner } of results)
+    for (const scanner of written)
       for (const [key, observed] of scanner.observed)
         observations.set(key, observed);
     push(
-      "完了しました",
+      failure === null ? "完了しました" : `失敗しました: ${failure}`,
       {},
-      { state: "done", phase: "完了", finishedAt: Date.now() },
+      failure === null
+        ? { state: "done", phase: "完了", finishedAt: Date.now() }
+        : { state: "failed", error: failure, finishedAt: Date.now() },
     );
 
     /*
@@ -1538,7 +1557,7 @@ async function runScan(
     // ついでの保存なので、失敗しても局の通知と番組表の取得は止めない
     try {
       let saved = 0;
-      for (const { scanner } of results)
+      for (const scanner of written)
         for (const [type, events] of scanner.events)
           saved += savePrograms(events, { type });
       if (saved > 0) {
@@ -1552,7 +1571,7 @@ async function runScan(
       );
     }
     emit("services");
-    void collectOnce().catch(() => undefined);
+    void collectChanged().catch(() => undefined);
   } catch (error) {
     push(
       `失敗しました: ${error}`,
@@ -1658,9 +1677,10 @@ export function stop(): { stopped: boolean; message: string } {
  * **局がある種別なら、チューナーの有無によらず消せる** (種別ごとの例外は作らない)。スキャンは 1 件も見つからない結果を書かない
  * (アンテナを抜いたまま回して全部消えるのを防ぐ) ので、チューナーが挿さったまま回線だけが無くなったとき (引っ越しでケーブルが無くなったなど) は、
  * スキャンし直しても消えないため。スキャンの実行中だけ断る。
- * 全部のエージェントから消したときは、局の行は消さずにその場で一覧から外す (録画は残る。`epg.unlistType`)。一部のエージェントからだけ消したときは、
+ * どのエージェントの写しからもその種別が無くなったら (1 台ずつ消したときも)、局の行は消さずにその場で一覧から外す (録画は残る。`epg.unlistType`)。
  * ほかのエージェントで受けられる局は残る。BS と CS は、消したエージェントには放送の一覧からも入れ直さない (`removedSatellites`)。
- * その種別をそのエージェントでスキャンし直せば戻る
+ * その種別をそのエージェントでスキャンし直せば戻る。
+ * 消せなかったエージェントがあれば、ほかのエージェントから消して局を取り込み直したあとに、その名前と理由で reject する
  */
 export async function removeType(
   type: ChannelType,
@@ -1670,32 +1690,33 @@ export async function removeType(
     return { removed: false, message: "スキャンの実行中は削除できません" };
   const agents = chosenAgents(ids);
   if (agents.length === 0) return { removed: false, message: NO_AGENT };
-  const everyone = agents.length === chosenAgents(undefined).length;
+  const failures: string[] = [];
   /*
    * エージェントの控えから消す。返ってきた残りをその場で写しに入れる (最後の種別を消すと空の一覧になり、
    * 取り込みは空の一覧を「返さなかった」と読んで前の写しを残すため)。
    * 消してから入れ直すので、1 つのトランザクションにする (間に読んだ処理に、写しが空に見えないように)
    */
   for (const agent of agents) {
-    const channels = await deleteChannels(type, agent);
+    let channels: AgentChannel[];
+    try {
+      channels = await deleteChannels(type, agent);
+    } catch (error) {
+      failures.push(`${agent.name}: ${reasonOf(error)}`);
+      continue;
+    }
     orm().transaction(() => storeAgentChannels({ agent: agent.id, channels }));
+    // ケーブル局の NIT から作った一覧も消す (次のスキャンで入口から探し直す)
+    if (type === "CATV") store(cableKey(agent.id), "");
+    if (isSatellite(type)) markRemoved([type], true, [agent.id]);
   }
-  // ケーブル局の NIT から作った一覧も消す (次のスキャンで入口から探し直す)
-  if (type === "CATV")
-    for (const agent of agents) store(cableKey(agent.id), "");
-  if (isSatellite(type))
-    markRemoved(
-      [type],
-      true,
-      agents.map((agent) => agent.id),
-    );
-  if (everyone) {
+  if (!anyChannelOf(type)) {
     unlistType(type);
     for (const key of [...observations.keys()])
       if (key.startsWith(`${type}:`)) observations.delete(key);
   }
   await sync().catch(() => undefined);
   emit("services");
+  if (failures.length > 0) throw new Error(failures.join("。"));
   return { removed: true, message: "局を削除しました" };
 }
 

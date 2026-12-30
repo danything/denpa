@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
-import { BROADCAST_HEVC_VIDEO, broadcastHevcPlayable } from "./hevc-4k";
-import { BROADCAST_HEVC } from "./live";
+import {
+  BROADCAST_HEVC_VIDEO,
+  BroadcastHevcMemory,
+  broadcastHevcPlayable,
+} from "./hevc-4k";
+import { BROADCAST_HEVC, broadcastHevc, hevcLevel } from "./live";
+
+/** 8K の局の型 */
+const UHD_8K = 'video/mp4; codecs="hvc1.2.4.L183.B0,mp4a.40.2"';
 
 /** **4K の局の放送の HEVC を再生できるか** (`broadcastHevcPlayable`)。MSE と、放送の値を渡した `decodingInfo` の両方で決める */
 describe("4K の HEVC を再生できるか", () => {
@@ -50,5 +57,75 @@ describe("4K の HEVC を再生できるか", () => {
   test("decodingInfo が無ければ MSE だけで決め、例外を投げたら再生できないとみなす", async () => {
     expect(await broadcastHevcPlayable(probe(true))).toBe(true);
     expect(await broadcastHevcPlayable(probe(true, "throw"))).toBe(false);
+  });
+});
+
+describe("8K の局の型", () => {
+  test("fMP4 の映像の codec が 4K の型に収まれば 4K の型のまま、超えたら映像の codec を名乗る", () => {
+    expect(broadcastHevc(null)).toBe(BROADCAST_HEVC);
+    expect(broadcastHevc("hvc1.2.4.L153.B0")).toBe(BROADCAST_HEVC);
+    expect(broadcastHevc("hvc1.2.4.L153.90")).toBe(BROADCAST_HEVC);
+    expect(broadcastHevc("hvc1.2.4.L30.90")).toBe(BROADCAST_HEVC);
+    expect(broadcastHevc("hvc1.2.4.L183.B0")).toBe(UHD_8K);
+    expect(broadcastHevc("hvc1.2.4.H183.B0")).toContain("H183");
+    expect(broadcastHevc("avc1.640029")).toBe(BROADCAST_HEVC);
+    expect(hevcLevel(UHD_8K)).toBe(183);
+  });
+
+  test("8K の型は 8K の値 (4320p・100 Mbit/s) で調べる", async () => {
+    const asked: unknown[] = [];
+    const playable = await broadcastHevcPlayable(
+      {
+        isTypeSupported: (type) => type === UHD_8K,
+        decodingInfo: async (config) => {
+          asked.push(config.video);
+          return { supported: true };
+        },
+      },
+      UHD_8K,
+    );
+    expect(playable).toBe(true);
+    expect(asked).toEqual([
+      {
+        ...BROADCAST_HEVC_VIDEO,
+        contentType: 'video/mp4; codecs="hvc1.2.4.L183.B0"',
+        width: 7680,
+        height: 4320,
+        bitrate: 100_000_000,
+      },
+    ]);
+  });
+});
+
+/** 4K と 8K の局を行き来したときに、片方の答えをもう片方に使わない (`BroadcastHevcMemory`) */
+describe("放送の HEVC を再生できるかの控え", () => {
+  test("局ごとに答えの型を覚え、8K をやめても 4K の局は放送のまま選べる", () => {
+    const memory = new BroadcastHevcMemory();
+    expect(memory.typeOf(null)).toBe(BROADCAST_HEVC);
+    expect(memory.can(BROADCAST_HEVC)).toBe(false);
+    memory.found(BROADCAST_HEVC, true);
+    memory.learn("8k", UHD_8K);
+    expect(memory.typeOf("8k")).toBe(UHD_8K);
+    expect(memory.typeOf("4k")).toBe(BROADCAST_HEVC);
+    // まだ調べていない型は、選びもしないが、断りもしない
+    expect(memory.known(UHD_8K)).toBe(false);
+    expect(memory.can(UHD_8K)).toBe(false);
+    expect(memory.refused(UHD_8K)).toBe(false);
+    memory.found(UHD_8K, false);
+    expect(memory.refused(UHD_8K)).toBe(true);
+    expect(memory.can(BROADCAST_HEVC)).toBe(true);
+  });
+
+  test("流して断られた型は、選び直したら試し直す。調べて再生できなかった型は試し直さない", () => {
+    const memory = new BroadcastHevcMemory();
+    memory.found(BROADCAST_HEVC, true);
+    memory.found(UHD_8K, false);
+    memory.quit(BROADCAST_HEVC);
+    memory.quit(UHD_8K);
+    expect(memory.can(BROADCAST_HEVC)).toBe(false);
+    expect(memory.refused(BROADCAST_HEVC)).toBe(true);
+    memory.retry();
+    expect(memory.can(BROADCAST_HEVC)).toBe(true);
+    expect(memory.refused(UHD_8K)).toBe(true);
   });
 });

@@ -149,8 +149,13 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 const { now, orm } = await import("./db");
 const { placeServices } = await import("./fake-channels");
-const { recoverOrphanedRecordings, startRecording, stopRecording } =
-  await import("./recorder");
+const {
+  activeRecordingIds,
+  failStrayRecordings,
+  recoverOrphanedRecordings,
+  startRecording,
+  stopRecording,
+} = await import("./recorder");
 const { recordings, reservations, services } = await import("./schema");
 
 const SERVICE = 32736 * 100000 + SERVICE_ID;
@@ -323,6 +328,38 @@ describe("録画のドロップ", () => {
       else expect(done.drop_places).toHaveLength(count);
     },
   );
+});
+
+test("録ったエージェントを行に書けなくても録画する", async () => {
+  orm().run(
+    sql`CREATE TRIGGER refuse_agent BEFORE UPDATE OF agent_id ON recordings BEGIN SELECT RAISE(ABORT, '書けません'); END`,
+  );
+  try {
+    const rec = await begin();
+    const done = await finish(rec.id);
+    expect(done.error).toBeNull();
+    expect(done.agent_id).toBeNull();
+  } finally {
+    orm().run(sql`DROP TRIGGER refuse_agent`);
+  }
+});
+
+// 受け取られない例外が出ると、bun test がこのテストを失敗にする
+test("終わりを行に書けないときは例外を外に出さず、書けるようになったら失敗にする", async () => {
+  const rec = await begin();
+  orm().run(
+    sql`CREATE TRIGGER refuse_end BEFORE UPDATE OF finished_at ON recordings BEGIN SELECT RAISE(ABORT, '書けません'); END`,
+  );
+  try {
+    stopRecording(rec.id);
+    await until(() => !activeRecordingIds().includes(rec.id));
+    await Bun.sleep(100);
+    expect(recordingOf(rec.id).state).toBe("recording");
+  } finally {
+    orm().run(sql`DROP TRIGGER refuse_end`);
+  }
+  expect(failStrayRecordings(now() + 10 * 60_000)).toBe(1);
+  expect(recordingOf(rec.id).state).toBe("failed");
 });
 
 test("止めたあとの最後の書き込みに失敗したら、録画済みにせず失敗にする", async () => {

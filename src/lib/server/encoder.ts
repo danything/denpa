@@ -411,7 +411,14 @@ const runningCm = new Set<number>();
  */
 const slots = slotPool(
   () => recordLimitNow().limit,
-  () => pump(),
+  () => {
+    // 次のジョブを始められなくても (DB に書けないなど)、枠を返したジョブを失敗にしない。次の周期でまた始める
+    try {
+      pump();
+    } catch (error) {
+      console.error(`[encode] 次のジョブを始められませんでした: ${error}`);
+    }
+  },
 );
 /** kill 用。ffmpeg が起動している間だけ入る。コーデックごとに同時に走るので、ジョブごとに何本か */
 const procs = new Map<number, Set<Bun.Subprocess>>();
@@ -904,6 +911,12 @@ export function activeEncodeJob(recordingId: number): number | undefined {
     )
     .get()?.id;
 }
+
+/**
+ * **保存先に置いている途中と、置くのを待っている録画** (`recorder.placeRecorded` が足して外す)。
+ * 元の TS を移している最中なので、`pump` は置き終えるまでその録画のジョブを始めない
+ */
+export const placing = new Set<number>();
 
 /**
  * 待ち行列に入れる。**その録画に生きているジョブがあれば、それを返すだけ** (種類が違っても)。
@@ -1442,7 +1455,6 @@ async function runFfmpeg(
       readStderr,
       readProgress,
     ]);
-    running.delete(proc);
     report({ percent: code === 0 ? 1 : percent, etaMs: null, log }, true);
     return {
       code,
@@ -1461,6 +1473,12 @@ async function runFfmpeg(
     };
   } finally {
     watch.stop();
+    running.delete(proc);
+    // 進み具合を DB に書けない (容量不足など) と、ffmpeg が動いたままここに来る。止めないと、作業ファイルを消したあとも書き続ける
+    if (proc.exitCode === null && proc.signalCode === null) {
+      proc.kill("SIGKILL");
+      await proc.exited;
+    }
   }
 }
 
@@ -1526,6 +1544,22 @@ function paidRecording(recording: Recording): boolean {
 function clearScratch(input: string): void {
   removeIfExists(decodedPath(input));
   removeIfExists(remuxedPath(input));
+}
+
+/**
+ * 例外で終わったジョブと、試し過ぎたジョブの中間ファイルを消す (`clearScratch`)。元の TS と同じくらいの大きさがあり、残すと再エンコードするまで消えない。
+ * 消せなくても例外にせず、ジョブを終わらせる
+ */
+function clearJobScratch(jobId: number): void {
+  try {
+    const recording = jobRecording(jobId);
+    const input = recording === undefined ? null : encodeSource(recording);
+    if (input !== null) clearScratch(input);
+  } catch (error) {
+    console.warn(
+      `[encode] ジョブ ${jobId} の中間ファイルを消せませんでした: ${error}`,
+    );
+  }
 }
 
 /**
@@ -1698,7 +1732,9 @@ function markFailed(jobId: number, reason: string): void {
  *
  * **録画の行には何も書かない。** 落ちたのは再エンコードのほうで、元の録画は無事なので、
  * 録画そのものを「失敗」にすると観られるはずのものが観られなくなる。
- * 理由はジョブが持ち、一覧は最新のジョブを見て出す
+ * 理由はジョブが持ち、一覧は最新のジョブを見て出す。
+ *
+ * **エンコードしている間に録画が消されていたら、失敗ではなく中止にする。** 元の TS が無くなって落ちただけなので、通知しない
  */
 function fail(
   jobId: number,
@@ -1706,6 +1742,7 @@ function fail(
   reason: string,
   what = "エンコード",
 ): void {
+  if (recordingGone(recording.id)) return finishCanceled(jobId, null);
   markFailed(jobId, reason);
   emit("recordings");
   // エンコードを待たなくなったので、字幕は元の TS から読める (`caption-index.ts`)
@@ -1795,6 +1832,16 @@ export function programSpan(recording: SpanColumns): {
  */
 export function rereadArgs(recording: SpanColumns, fromTs: boolean): string[] {
   return fromTs ? inputArgs(0, programSpan(recording).programStart) : [];
+}
+
+/** 動いている間に録画が消されたか (削除は走っているジョブを待たない)。録画の行が無いか、削除済み */
+function recordingGone(recordingId: number): boolean {
+  const row = orm()
+    .select({ deleted: recordings.deleted_at })
+    .from(recordings)
+    .where(eq(recordings.id, recordingId))
+    .get();
+  return row === undefined || row.deleted !== null;
 }
 
 /** ジョブを終わったことにする */
@@ -1944,6 +1991,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     setPhase(jobId, "descramble", "スクランブルを復号しています");
     const target = decodedPath(input);
     const result = await descramble(input, target, signal);
+    // 復号している間に録画が消されていたら置かない。元の TS と置き換えると、消した録画の TS が、どの行も指さないまま残る
+    if (recordingGone(recording.id)) return finishCanceled(jobId, target);
     if (!result.ok && !canceled.has(jobId) && !scrambledBody(input)) {
       /*
        * **掛かっているのが先頭だけなら、復号できなくても元の TS をエンコードする。** エージェントが鍵をそろえる前に流した
@@ -2664,7 +2713,9 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   // 足す音声はもう使わない。まだ書いている途中なら止め (どのコーデックも落ちたとき)、書いたものを消す
   lateStop.abort();
   for (const tracks of lateBySkip.values())
-    for (const track of await tracks) removeIfExists(track.path);
+    // 作れなかった音声の例外は、仕上げ (`finish`) の例外として下の `thrown` で見る。ここで出すと `cleanup` を通らない
+    for (const track of await tracks.catch(() => []))
+      removeIfExists(track.path);
   const thrown = settledTasks.find((task) => task.status === "rejected");
   if (thrown !== undefined) {
     cleanup();
@@ -2674,8 +2725,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     .map((task) => (task.status === "fulfilled" ? task.value : null))
     .filter((m): m is Made => m !== null);
 
-  // 出来かけを捨てるだけ。元のファイルには触らない
-  if (canceled.has(jobId)) {
+  // 出来かけを捨てるだけ。元のファイルには触らない。録画が消されていたときも、置かずにここで終える
+  if (canceled.has(jobId) || recordingGone(recording.id)) {
     cleanup();
     return finishCanceled(jobId, null);
   }
@@ -2868,16 +2919,11 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     ? probed * 1000
     : primary.outTimeUs / 1000;
   /*
-   * **エンコードしている間に録画が消されていたら、置いたものを消して中止にする。** 削除 (`files.deleteRecordingFiles`。
+   * **置いてからここまでの間に録画が消されていたら、置いたものを消して中止にする。** 削除 (`files.deleteRecordingFiles`。
    * 端末の削除の再送も来る) は走っているジョブを待たないので、ここで行に書き戻すと、消した行に置き場のパスが入り、
    * どの片付け (`reconcile` は消していない行だけを見る) も消さないファイルが残る。ここから行を書くまで await を挟まない
    */
-  const current = orm()
-    .select({ deleted: recordings.deleted_at })
-    .from(recordings)
-    .where(eq(recordings.id, recording.id))
-    .get();
-  if (current === undefined || current.deleted !== null) {
+  if (recordingGone(recording.id)) {
     for (const path of [output, hevc, alt]) {
       if (path === null || usedByOther(path, recording.id)) continue;
       removeIfExists(path);
@@ -2887,13 +2933,36 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     finishCanceled(jobId, null);
     return;
   }
-  if (Number.isFinite(length) && length > 0) {
-    orm()
-      .update(recordings)
-      .set({ duration_ms: Math.round(length) })
-      .where(eq(recordings.id, recording.id))
-      .run();
-  }
+  // 保存先が入った時点で「視聴可能」になる (recordings.state は生成列)。
+  // 主は `output` (AV1 → H.265 → H.264 の先頭)、もう一方は `hevc`・`alt` (主でないときだけ)。
+  // 実測したコマ数も一緒に書く。番組詳細のラベルはここからしか出せない
+  const fps = encodeOptions.smoothMotion === true ? 60 : 30;
+  /*
+   * 先頭から捨てた長さも書く。CM 検出をやり直すとき (`runCmJob`) に、元の TS の時刻をエンコードしたものの時刻へ
+   * どう直すかを、これで決める。`cm_kept` は空にする (前のバージョンで CM を切ってエンコードした録画を、切らずに再エンコードしたとき)。
+   *
+   * **元の TS を消すのは、この行を書いてから。** 先に消すと、行を書けなかったとき (容量不足など) に、
+   * 消した元の TS だけを指す行が残り、エンコードしたものがあっても再生できなくなる
+   */
+  orm()
+    .update(recordings)
+    .set({
+      library_path: output,
+      hevc_path: hevc,
+      alt_path: alt,
+      ts_size: size,
+      fps,
+      cm_kept: null,
+      encode_skip: primary.skip,
+      // 元の TS を置くのを待っていた録画 (`recorder.placePending`) も、もう置かない。置くと、エンコードしたものの列を元の TS で上書きする
+      place_pending: false,
+      updated_at: now(),
+      ...(Number.isFinite(length) && length > 0
+        ? { duration_ms: Math.round(length) }
+        : {}),
+    })
+    .where(eq(recordings.id, recording.id))
+    .run();
 
   // 一部のコーデックだけ落ちたなら、出来たものは置いたうえで失敗にする (理由は落ちたコーデックごと)
   if (failure !== null) fail(jobId, recording, failure);
@@ -2907,43 +2976,23 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     });
   }
 
-  // 保存先が入った時点で「視聴可能」になる (recordings.state は生成列)。
-  // 主は `output` (AV1 → H.265 → H.264 の先頭)、もう一方は `hevc`・`alt` (主でないときだけ)。
-  // 実測したコマ数も一緒に書く。番組詳細のラベルはここからしか出せない
-  const fps = encodeOptions.smoothMotion === true ? 60 : 30;
-  /*
-   * 先頭から捨てた長さも書く。CM 検出をやり直すとき (`runCmJob`) に、元の TS の時刻をエンコードしたものの時刻へ
-   * どう直すかを、これで決める。`cm_kept` は空にする (前のバージョンで CM を切ってエンコードした録画を、切らずに再エンコードしたとき)
-   */
-  const finished = {
-    library_path: output,
-    hevc_path: hevc,
-    alt_path: alt,
-    ts_size: size,
-    fps,
-    cm_kept: null,
-    encode_skip: primary.skip,
-    updated_at: now(),
-  };
   // 落ちたコーデックがあれば元の TS は消さない (再エンコードすれば全部作り直せるように)。
   // 取り込んだ TS はユーザーのファイルなので、設定に関係なく消さない (`source.ownsTs`)
-  let keep = settings().keepOriginal || failure !== null || !ownsTs(recording);
-  if (!keep) {
-    // 消せなくても (Windows でほかの処理が開いている)、エンコードしたものは行に書く。元の TS は行ごと残す
+  if (!settings().keepOriginal && failure === null && ownsTs(recording)) {
+    // 消せなければ (Windows でほかの処理が開いている)、元の TS は行ごと残す。エンコードは終わっているので失敗にしない
     try {
       removeIfExists(recording.ts_path);
+      orm()
+        .update(recordings)
+        .set({ ts_path: null })
+        .where(eq(recordings.id, recording.id))
+        .run();
     } catch (error) {
-      keep = true;
       console.warn(
-        `[encode] 録画 ${recording.id}: 元の TS を消せないので残します: ${error}`,
+        `[encode] 録画 ${recording.id}: 元の TS を片付けられませんでした: ${error}`,
       );
     }
   }
-  orm()
-    .update(recordings)
-    .set(keep ? finished : { ...finished, ts_path: null })
-    .where(eq(recordings.id, recording.id))
-    .run();
   /*
    * **前のもののうち、新しいものに置き換わらなかったものを消す** (行を書き換えてから。消してから書くと、その間の照合が
    * 「保存先から消えた」と読む)。選ぶコーデックを変えた・名前が変わった・一部のコーデックが落ちたとき。
@@ -3184,6 +3233,8 @@ async function detectCm(
     }
     // 置き換える直前に保存先を確かめ直す。外れていれば書いたもの (`.post`) を捨てて待ち行列に戻す (`requeueForStorage`)
     if (!reachable()) throw new StorageUnreachable();
+    // 読んでいる間に録画が消されていたら置かない。置くと、消した動画が戻り、照合 (`files.restoreFound`) が録画を一覧に戻す
+    if (recordingGone(recording.id)) return finishCanceled(jobId, null);
     for (const [i, file] of files.entries()) renameSync(outputs[i]!, file);
   } finally {
     // 例外のときも書きかけ (`.post`) を残さない。片付け (`files.ownerOf`) も消すが、消すのは書いてから 1 時間経ったあと (`files.SETTLE`)
@@ -3335,6 +3386,26 @@ function failJob(jobId: number, reason: string, what: string): void {
   emit("recordings");
 }
 
+/**
+ * 終わりを行に書けなかったジョブ (DB の容量不足など) と、書き直す処理。行が動いているジョブのまま残ると、
+ * その録画は起動し直すまで再エンコードも保存先に置くこともできないので、`pump` のたびに書き直す
+ */
+const unwritten = new Map<number, () => void>();
+
+/** 例外で終わったジョブの終わりを書く。書けなければ `unwritten` に残す */
+function settleJob(jobId: number, write: () => void): void {
+  try {
+    write();
+    unwritten.delete(jobId);
+  } catch (error) {
+    if (!unwritten.has(jobId))
+      console.error(
+        `[encode] ジョブ ${jobId} の終わりを書けませんでした。書けるまで試します: ${error}`,
+      );
+    unwritten.set(jobId, write);
+  }
+}
+
 /** ジョブの 1 本目のコーデック (`runJob` と同じ決め方)。どのジョブも同じ。選んでいなければ undefined */
 function leadCodec(): HwCodec | undefined {
   return encodeOrder(settings().codecs, hwChain("hevc").length > 0)[0];
@@ -3378,12 +3449,14 @@ function recordMemory(): number {
  *   空いたデバイスは先に待っていたコーデックへ回す。選んだ GPU が上限に達しているか、ライブを優先して空けておくなら、
  *   そのジョブと同じ録画のジョブを飛ばして次のジョブを見る
  * - **メモリが足りなければ、そこで止める** (後ろのジョブも始めない。前のジョブを追い越して始めない)。動いているジョブが無ければ始める
+ * - 保存先に置いている途中の録画のジョブは飛ばす (`placing`)
  * - 4K の局の録画は同時に `encode-room.UHD_MOST` 本まで (飛ばして次を見る)
  * - 元の TS を読んで 4K か確かめる (`planStart`) のはジョブごとに 1 回。方式を選べなかった 1080p・4K は、その回は選び直さない。
  *   飛ばした録画が `encode-room.SKIP_MOST` に達したか、1080p も 4K も始められなければ、CM 検出のジョブだけを見る
  * - GPU を確かめる前は決めずに取り出す (`runJob` が確かめ終わるのを待ち、デバイスの空きを待って選ぶ)
  */
 export function pump(): void {
+  for (const [jobId, write] of unwritten) settleJob(jobId, write);
   forgetUhd();
   // 始められるジョブが無ければ、保存先を読まない。5 秒ごとに呼ばれるので、応答の遅い保存先を同期で読むとライブまで止まる
   if (!slots.free() || nextQueuedJob() === undefined) return;
@@ -3392,7 +3465,7 @@ export function pump(): void {
    * 置く先が無いままエンコードしても置けず、最後の 1 周 (`storage-move.finalPass`) の間に始めると前の保存先に書くため
    */
   if (!reachable()) return;
-  const skipped: number[] = [];
+  const skipped: number[] = [...placing];
   // この回で方式を選べなかった 1080p (`false`) と 4K (`true`)。ジョブを始めても空きは増えないので、選び直さない
   const noWay = new Set<boolean>();
   let blocked = false;
@@ -3403,7 +3476,7 @@ export function pump(): void {
   const codec = probed ? leadCodec() : undefined;
   const cmOnly = () =>
     recordsClosed({
-      skipped: skipped.length,
+      skipped: skipped.length - placing.size,
       noHd: noWay.has(false),
       noUhd: noWay.has(true),
       uhdRunning: runningUhd.size,
@@ -3417,10 +3490,8 @@ export function pump(): void {
     // して後ろを進める。failed の確定は runJob を呼ぶ前なので、直後にまた落ちても
     // 同じジョブを取り直すことはない
     if (next.attempts >= ENCODE_MAX_ATTEMPTS) {
-      const recording = jobRecording(next.id);
       // もう動かさないので、この元の TS の中間ファイルもここで片付ける
-      const input = recording === undefined ? null : encodeSource(recording);
-      if (input !== null) clearScratch(input);
+      clearJobScratch(next.id);
       const what = jobName(next.kind);
       failJob(
         next.id,
@@ -3501,13 +3572,17 @@ export function pump(): void {
     emit("recordings");
     void (next.kind === "cm" ? runCmJob(jobId) : runJob(jobId, start))
       // 中止したあとの例外は失敗にしない (中止として終える)。保存先に繋がらなかったものは待ち行列に戻す
-      .catch((error) =>
-        canceled.has(jobId)
-          ? finishCanceled(jobId, null)
-          : error instanceof StorageUnreachable || !reachable()
-            ? requeueForStorage(jobId, error)
-            : failJob(jobId, String(error), jobName(next.kind)),
-      )
+      .catch((error) => {
+        clearJobScratch(jobId);
+        if (canceled.has(jobId))
+          settleJob(jobId, () => finishCanceled(jobId, null));
+        else if (error instanceof StorageUnreachable || !reachable())
+          settleJob(jobId, () => requeueForStorage(jobId, error));
+        else
+          settleJob(jobId, () =>
+            failJob(jobId, String(error), jobName(next.kind)),
+          );
+      })
       .finally(() => {
         start?.held.release();
         runningJobs.delete(jobId);
@@ -3523,7 +3598,13 @@ export function pump(): void {
         // 持ち枠を返す。空いた枠に次のジョブが入る (`slots` の `onFree` が pump を呼ぶ)
         slots.close(jobId);
         sendMeasureSignal("encode-end");
-      });
+      })
+      // 枠の上限を DB から読めないなど。受け手の無い例外にするとプロセスごと終わる
+      .catch((error) =>
+        console.error(
+          `[encode] ジョブ ${jobId} の枠を返せませんでした: ${error}`,
+        ),
+      );
   }
   // 始められるジョブを空き待ちで飛ばした。空いている前提で測っているものと、待たせたデバイスで測っているものを止める (`encode-measure.ts`)
   if (blocked) sendMeasureSignal("encode-blocked", short ? "all" : full);

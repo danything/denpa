@@ -58,7 +58,7 @@ import { msePlayable, probeAv1 } from "#lib/mse-playable.js";
 import { CODEC_LABEL } from "#lib/hw.js";
 import { read as stored, write as remind } from "#lib/keep.js";
 import { WATCH_HIDDEN_CODECS } from "#lib/live-choice.js";
-import { BROADCAST_HEVC, type LiveCodec } from "#lib/live.js";
+import { type LiveCodec } from "#lib/live.js";
 import { type MkvSource, openMkv } from "#lib/mkv-source.js";
 import { tapSilent } from "#lib/native-audio-choice.js";
 import type { OfflineVideo } from "#lib/offline-db.js";
@@ -286,9 +286,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   let rawCapable = $state(false);
   /**
    * 4K の局を録った元の TS を詰め替えたもの (放送の HEVC。`PlaybackInfo.broadcast`) を再生できるか。`isTypeSupported` に加えて
-   * `decodingInfo` に放送の値を渡して決める (`#lib/hevc-4k.ts`。ライブの 4K の局と同じ)。4K の局の録画を開いたときに調べる
+   * `decodingInfo` に放送の値を渡して決める (`#lib/hevc-4k.ts`。ライブの 4K の局と同じ)。4K の局の録画を開いたときに、
+   * その録画の型 (`type`。8K の録画は 4K と違う) で調べる
    */
-  let broadcastHevc = false;
+  let broadcastHevc: { type: string; playable: boolean } | null = null;
   /** MPEG-2 を描いている途中で打ち切ったか。**選び直すまで MPEG-2 にしない** (`canvasFallBack`) */
   let rawGaveUp = $state(false);
   /** この端末で描ける形式 (`raw/support.ts`)。調べるまで null */
@@ -829,7 +830,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     return {
       play: (type) => document.createElement("video").canPlayType(type) !== "",
       mse: (type) =>
-        type === BROADCAST_HEVC ? broadcastHevc : msePlayable(type),
+        type === broadcastHevc?.type
+          ? broadcastHevc.playable
+          : msePlayable(type),
       mpeg2: rawCapable && !rawGaveUp,
     };
   }
@@ -860,9 +863,20 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       if (got?.offers.some((offer) => offer.way === "raw") === true)
         rawCapable = rawUnsupported() === null;
       if (got?.broadcast === "hevc") {
-        broadcastHevc = await broadcastHevcPlayable(
-          browserHevcProbe(pickMediaSource()?.Source),
+        // 詰め替えは最後に並ぶ (H.265 のエンコード済みがあれば、その後ろ。`server/playback.ts`)
+        const remux = got.offers.findLast(
+          (offer) => offer.codec === "hevc" && offer.way === "stream",
         );
+        if (remux !== undefined) {
+          const type = `video/mp4; codecs="${remux.codecs ?? ""}"`;
+          broadcastHevc = {
+            type,
+            playable: await broadcastHevcPlayable(
+              browserHevcProbe(pickMediaSource()?.Source),
+              type,
+            ),
+          };
+        }
       }
       /*
        * 聞けなかった (オフライン) ときは、今までどおりエンコード済みをそのまま渡す。
@@ -2195,10 +2209,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
 
   /** 音声を選ぶ。**選んだものだけ有効にする** (ブラウザはそれで切り替える)。その場で流しているならリクエストし直す */
   function selectAudio(index: number): void {
+    // 裏で用意しているものは前の音声でリクエストしてある。捨てて、段は次の刻みで決め直す
+    dropStep();
     const player = remux ?? canvas;
     if (player !== null) {
-      // 裏で用意しているものは前の音声でリクエストしてある。捨てて、段は次の刻みで決め直す
-      dropStep();
       player.setAudio(streamAudio(index));
       audioIndex = index;
       return;

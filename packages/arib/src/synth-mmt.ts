@@ -132,7 +132,7 @@ export function mmtpPacket(packet: SynthMmtp): Uint8Array {
           ...be(5),
           ...be(0x8001),
           ...be(1),
-          (SCRAMBLING_BITS[packet.scrambling] << 6) | 0x3f,
+          (SCRAMBLING_BITS[packet.scrambling] << 3) | 0xe0,
         ];
   return Uint8Array.from([
     // version 0、packet_counter_flag 0、FEC 0、extension_flag、RAP_flag

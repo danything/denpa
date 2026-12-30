@@ -22,15 +22,26 @@ import type { Place } from "./agent-order";
 import { CAPTION_SETTLE, kickCaptionIndex } from "./caption-index";
 import { scheduleJikkyoSave } from "./jikkyo-save";
 import { config } from "./config";
-import { now, orm } from "./db";
-import { aribServiceId, encodeInput, enqueue } from "./encoder";
+import { now, orm, tryWrite } from "./db";
+import {
+  activeEncodeJob,
+  aribServiceId,
+  encodeInput,
+  enqueue,
+  placing,
+} from "./encoder";
 import { savePrograms } from "./epg";
 import { emit } from "./events";
 import { retireMissing } from "./files";
 import { fileSize, modifiedAt, removeIfExists } from "./fsx";
 import { libraryCandidates, libraryPath, recordedPath } from "./library";
 import { refreshLineup } from "./lineup-follow";
-import { sidecarPaths, writeThumbnail } from "./metadata";
+import {
+  removeSidecars,
+  sidecarPaths,
+  thumbnailPlace,
+  writeThumbnail,
+} from "./metadata";
 import { PfEvent } from "./pf-event";
 import { saveRecordedBml } from "./recorded-bml";
 import { recordedMedia } from "./recorded-broadcast";
@@ -47,7 +58,12 @@ import { duplicateAtStart } from "./rules";
 import { programs, recordings, reservations, rules, services } from "./schema";
 import { seriesParts } from "./series-heads";
 import { settings } from "./settings";
-import { reachable, readReachable, StorageUnreachable } from "./storage";
+import {
+  ensureDir,
+  reachable,
+  readReachable,
+  StorageUnreachable,
+} from "./storage";
 import { placeFile } from "./storage-copy";
 import { chunks } from "./stream";
 import { parseTitle } from "./title";
@@ -260,7 +276,14 @@ function launch(
   active.set(recording.id, controller);
   void pump(recording, controller, after, checks).catch((error) => {
     active.delete(recording.id);
-    fail(recording.id, String(error));
+    try {
+      fail(recording.id, String(error));
+    } catch (thrown) {
+      // DB に書けない (容量不足など)。行は録画中のまま残り、書けるようになったら `failStrayRecordings` が終える
+      console.error(
+        `[recorder] 録画 ${recording.id} の終わりを書けませんでした: ${thrown} (${error})`,
+      );
+    }
   });
 }
 
@@ -651,21 +674,26 @@ function dropCounter(
 }
 
 /**
- * ドロップのか所を行に書く。**書けなくても録画は続ける。** 録る処理の中で例外を出すと選局を取り直し、本物の抜けを作る。
- * いつも配列ごと書くので、次に書けたときに追いつく
+ * 録っている間に DB へ書く (ドロップ・番組表・延長など)。**書けなくても録画は続ける** (null を返す)。
+ * 録る処理の中で例外を出すと選局を取り直し、本物の抜けを作る
  */
+function whileRecording<T>(
+  recordingId: number,
+  what: string,
+  write: () => T,
+): T | null {
+  return tryWrite(`[recorder] 録画 ${recordingId}: ${what}`, write);
+}
+
+/** ドロップのか所を行に書く。いつも配列ごと書くので、書けなかった回のぶんは次に書けたときに追いつく */
 function saveDrops(recordingId: number, places: number[] | null): void {
-  try {
+  whileRecording(recordingId, "ドロップ", () =>
     orm()
       .update(recordings)
       .set({ drop_places: places })
       .where(eq(recordings.id, recordingId))
-      .run();
-  } catch (error) {
-    console.warn(
-      `[recorder] 録画 ${recordingId}: ドロップを記録できませんでした: ${error}`,
-    );
-  }
+      .run(),
+  );
 }
 
 /**
@@ -869,11 +897,13 @@ async function pump(
                   // どのエージェントで録ったかを残す (有料の番組を復号できたとき、そのエージェントのカードを契約中にする。`contracts.noteDecoded`)
                   if (opened.place.agent !== agentId) {
                     agentId = opened.place.agent;
-                    orm()
-                      .update(recordings)
-                      .set({ agent_id: agentId })
-                      .where(eq(recordings.id, recording.id))
-                      .run();
+                    whileRecording(recording.id, "録ったエージェント", () =>
+                      orm()
+                        .update(recordings)
+                        .set({ agent_id: agentId })
+                        .where(eq(recordings.id, recording.id))
+                        .run(),
+                    );
                   }
                   return expectTransport(opened, service.transport);
                 })
@@ -933,7 +963,9 @@ async function pump(
                     `[recorder] 録画 ${recording.id}: 番組の EIT[p/f] が届かないので、番組表の情報のまま録ります`,
                   );
                 } else {
-                  refreshFromPf(recording, seen);
+                  whileRecording(recording.id, "番組の情報", () =>
+                    refreshFromPf(recording, seen),
+                  );
                   if (checks) duplicate = duplicateAtStart(recording.id);
                 }
                 /*
@@ -954,11 +986,16 @@ async function pump(
                 present.startAt !== null &&
                 present.duration !== null
               ) {
-                extendIfLonger(recording, present.startAt + present.duration);
+                const endAt = present.startAt + present.duration;
+                whileRecording(recording.id, "延長", () =>
+                  extendIfLonger(recording, endAt),
+                );
               }
               if (Date.now() - savedEpgAt >= EPG_SAVE_INTERVAL) {
                 savedEpgAt = Date.now();
-                savePrograms(epg.all(), { type: service.type });
+                whileRecording(recording.id, "番組表", () =>
+                  savePrograms(epg.all(), { type: service.type }),
+                );
               }
             }
             /*
@@ -971,7 +1008,10 @@ async function pump(
               Date.now() - judgedAt >= JUDGE_INTERVAL
             ) {
               judgedAt = Date.now();
-              const judged = judgeRetime(recording, watch);
+              const watching = watch;
+              const judged = whileRecording(recording.id, "繰り下げ", () =>
+                judgeRetime(recording, watching),
+              );
               if (judged === "done") watch = null;
               else if (judged !== null) {
                 retime = judged;
@@ -1029,8 +1069,11 @@ async function pump(
             if (measure !== null) {
               measure.feed(out);
               if (measure.head !== null) {
-                fillTsHead(recording.id, measure.head);
+                const head = measure.head;
                 measure = null;
+                whileRecording(recording.id, "先頭の放送時刻", () =>
+                  fillTsHead(recording.id, head),
+                );
               }
             }
           }
@@ -1056,7 +1099,9 @@ async function pump(
       }
       if (drops !== null)
         saveDrops(recording.id, drops.end(stoppedAt ?? Date.now()));
-      addDuration(recording.id, Date.now() - from);
+      whileRecording(recording.id, "録れた長さ", () =>
+        addDuration(recording.id, Date.now() - from),
+      );
       await new Promise<void>((resolve, reject) => {
         sink.end((error?: Error | null) => {
           if (!error) return resolve();
@@ -1066,7 +1111,9 @@ async function pump(
         });
       });
       // 途中で終わっても、読めたぶんの番組表は残す
-      savePrograms(epg.all(), { type: service.type });
+      whileRecording(recording.id, "番組表", () =>
+        savePrograms(epg.all(), { type: service.type }),
+      );
     }
   } catch (error) {
     // 終了時刻に達して自分で abort した場合は正常終了。それ以外と、書けなかったものは失敗にする
@@ -1180,8 +1227,6 @@ function finish(recordingId: number, size: number): void {
   );
 }
 
-/** 置いている途中と、置くのを待っている録画。5 分ごとの確認が同じ録画を 2 回置かないため */
-const placing = new Set<number>();
 /**
  * 置く処理を 1 本ずつ順に流すための Promise (最後に足した処理が終わると解決する)。名前を決めてから行を書くまでの間に、
  * 同じ名前の別の録画が同じ保存先のパス (と書きかけの `.denpa-move`) に書かないため。
@@ -1190,7 +1235,7 @@ const placing = new Set<number>();
  */
 let placeQueue: Promise<unknown> = Promise.resolve();
 
-/** 置いている途中か、置くのを待っている録画があるか (保存先の切り替えを待たせる。`storage-move.waitingFor`) */
+/** 置いている途中か、置くのを待っている録画があるか (保存先の切り替えを待たせる。`storage-move.waitingFor`。スリープもさせない。`power.ts`) */
 export function placingRecordings(): boolean {
   return placing.size > 0;
 }
@@ -1198,7 +1243,8 @@ export function placingRecordings(): boolean {
 /**
  * **エンコードしない録画と映像の無い録画を保存先に置く** (`place_pending` が立っているもの)。
  * フォルダは `storage.ensureDir` で作り、ボリュームが違えば非同期でコピーする (`storage-copy.placeFile`)。
- * 保存先に繋がらなければ置かずに待つ (印は立てたまま)。置く処理は 1 本ずつ順に流す (`placeQueue`)
+ * 保存先に繋がらなければ置かずに待つ (印は立てたまま)。置く処理は 1 本ずつ順に流す (`placeQueue`)。
+ * 置いている途中と待っている録画は `encoder.placing` に入れ、5 分ごとの確認が同じ録画を 2 回置かないようにする
  *
  * @returns 置けたら true
  */
@@ -1275,6 +1321,12 @@ async function placeOne(recordingId: number): Promise<boolean> {
     recording.ts_path === null
   )
     return false;
+  /*
+   * 待っている間に再エンコードか CM の再検出を押された録画は、そのジョブが終わるまで置かない。元の TS を読んでいる途中で移すと、
+   * エンコードが終わったときに行がエンコードしたものを指し、置いた元の TS がどの行も指さないまま残る。
+   * エンコードできれば待っている印は下り (`encoder.runJob`)、失敗すれば次の確認で置く
+   */
+  if (activeEncodeJob(recordingId) !== undefined) return false;
   if (!reachable()) {
     console.log(
       `[recorder] 保存先に繋がらないため、録画 ${recording.id} を置くのを待ちます (元の TS は ${recording.ts_path} に残します)`,
@@ -1304,7 +1356,34 @@ async function placeOne(recordingId: number): Promise<boolean> {
     );
     return false;
   }
+  const source = before ?? ts;
+  const { video } = recordedMedia(source, program);
+  const kind = encodeInput(source, program);
   try {
+    /*
+     * **サムネイルは、置く前に元の TS から作る。** 一覧は、行に保存先のパスが入ったときに 1 度だけ画像を取りに行く
+     * (`home/Poster.svelte`)。置いたあとに作ると間に合わず、開き直すまで灰色のままになる (#3999)。
+     * 付け足しなので、作れなくても置く。
+     *
+     * 4K の局の録画 (TLV) は ffmpeg が読めないので、サムネイルを作らない (エンコードすれば、詰め替えた MP4 から作る。`encoder.ts`)。
+     * TS で送る 4K の局の録画は、縮めて SDR に直して取る (`encoder.encodeInput` の `uhd`)。映像の無い録画には作るものが無い
+     */
+    if (video && !kind.tlv) {
+      ensureDir(dirname(dest));
+      // 録れた長さ (測れていなければ予定の尺)。途中で切れた録画で、位置が尺を超えないように
+      const seconds =
+        (recording.duration_ms || recording.end_at - recording.start_at) / 1000;
+      await writeThumbnail(
+        dest,
+        seconds,
+        { source, place: thumbnailPlace(seconds) },
+        kind.uhd,
+      ).catch((error: unknown) =>
+        console.warn(
+          `[recorder] 録画 ${recording.id} のサムネイルを作れませんでした: ${String(error)}`,
+        ),
+      );
+    }
     if (before === null) await placeFile(ts, dest);
     else {
       console.log(
@@ -1313,6 +1392,8 @@ async function placeOne(recordingId: number): Promise<boolean> {
       removeIfExists(ts);
     }
   } catch (error) {
+    // 置けなかった録画のサムネイルを残さない (次に置くときに作り直す)
+    if (before === null) removeSidecars(dest);
     if (error instanceof StorageUnreachable) {
       console.log(
         `[recorder] 保存先に繋がらないため、録画 ${recording.id} を置くのを待ちます`,
@@ -1341,17 +1422,12 @@ async function placeOne(recordingId: number): Promise<boolean> {
     .get();
   if (placed === undefined) {
     removeIfExists(dest);
+    removeSidecars(dest);
     console.log(
       `[recorder] 置いている間に録画 ${recording.id} が消されたため、置いたファイルを消しました`,
     );
     return false;
   }
-  /*
-   * 4K の局の録画 (TLV) は ffmpeg が読めないので、サムネイルを作らない (エンコードすれば、詰め替えた MP4 から作る。`encoder.ts`)。
-   * TS で送る 4K の局の録画は、縮めて SDR に直して取る (`encoder.encodeInput` の `uhd`)。映像の無い録画には作るものが無い
-   */
-  const { video } = recordedMedia(dest, program);
-  const kind = encodeInput(dest, program);
   if (!video) {
     /*
      * 映像の無い録画のデータ放送は、エンコードするときと同じくサイドカーに取り出す (`recorded-bml.ts`)。観る画面の物差しは元の TS なので
@@ -1364,14 +1440,7 @@ async function placeOne(recordingId: number): Promise<boolean> {
           `[recorder] 録画 ${recording.id} のデータ放送を取り出せませんでした: ${String(error)}`,
         ),
       );
-  } else if (!kind.tlv)
-    void writeThumbnail(
-      dest,
-      // 録れた長さ (測れていなければ予定の尺)。途中で切れた録画で、位置が尺を超えないように
-      (recording.duration_ms || recording.end_at - recording.start_at) / 1000,
-      undefined,
-      kind.uhd,
-    );
+  }
   emit("recordings");
   return true;
 }

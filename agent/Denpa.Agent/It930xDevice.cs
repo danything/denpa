@@ -1511,7 +1511,7 @@ public sealed class It930xDevice
 
     /// <summary>
     /// 受信機 <paramref name="receiver"/> を開いて、後ろのチップを返す。開いていれば、そのまま返す。
-    /// 開けなければ <see cref="IOException"/> (その受信機だけ。次の呼び出しでもう一度試す)。
+    /// 開けなければ <see cref="TunerUnusableException"/> (その受信機だけ。次の呼び出しでもう一度試す)。機材ごと使えなくなったのなら、ただの <see cref="IOException"/>。
     /// Q3 は、この側で最初の受信機を開くときに、もう片方の側の機材も取る (電源の連動。IT930x の仕様書 7.4)
     /// </summary>
     public IIt930xFrontend Frontend(int receiver)
@@ -1548,7 +1548,9 @@ public sealed class It930xDevice
             {
                 Fail(error);
                 if (!AnyOpen) Unlink();
-                throw new IOException($"{Label} の受信機 {receiver} を初期化できません: {error.Message}", error);
+                var reason = $"{Label} の受信機 {receiver} を初期化できません: {error.Message}";
+                // 機材ごと開き直せば直る失敗 (ファームウェアが止まった・抜けた) は、使えないチューナーとして後ろに回さない
+                throw Faulted ? new IOException(reason, error) : new TunerUnusableException(reason, error);
             }
         }
     }

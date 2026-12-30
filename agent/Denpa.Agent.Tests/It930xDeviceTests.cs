@@ -311,6 +311,78 @@ public class It930xDeviceTests
         }
     }
 
+    /// <summary>
+    /// **受信機を初期化できなければ、使えないチューナーとして選局を断る** (<see cref="TunerPool"/> がほかのチューナーで選局し直し、後ろに回す)。
+    /// 初期化できるようになれば、同じチューナーで受信機を開ける
+    /// </summary>
+    [TestMethod]
+    public void 受信機を初期化できなければ_使えないチューナーとして選局を断る()
+    {
+        var (usb, _, _) = Fake();
+        usb.I2cStatus = (_, _) => 0x17;
+        var clock = new FakeClock();
+        var card = Open(usb, "9-66", clock);
+        var tuner = new It930xTuner("test", 0, () => Open(usb, "9-66", clock), () => It930xDevice.CloseIfIdle("9-66", TimeSpan.Zero)) { TsProbeMs = 50 };
+        try
+        {
+            var error = Assert.Throws<TunerUnusableException>(() => tuner.Tune(ChannelTable.Parse("T27")!));
+            Assert.Contains("受信機 0 を初期化できません", error.Message);
+            Assert.IsFalse(card.Faulted);
+            usb.I2cStatus = null;
+            Assert.IsNotNull(card.Frontend(0));
+        }
+        finally
+        {
+            tuner.Dispose();
+            card.Release();
+            It930xDevice.CloseIfIdle("9-66", TimeSpan.Zero);
+        }
+    }
+
+    /// <summary>初期化の途中で USB が抜けたら、使えないチューナーとはしない (挿し直せば、次の選局で開き直して使える)</summary>
+    [TestMethod]
+    public void 初期化の途中で_USB_が抜けたら_使えないチューナーとはしない()
+    {
+        var (usb, _, _) = Fake();
+        usb.I2cStatus = (_, _) => throw new UsbGoneException("fake-it930x が抜かれました");
+        var device = Open(usb, "9-67", new FakeClock());
+        try
+        {
+            var error = Assert.Throws<IOException>(() => device.Frontend(0));
+            Assert.Contains("受信機 0 を初期化できません", error.Message);
+            Assert.IsFalse(error is TunerUnusableException);
+            Assert.IsTrue(device.Faulted);
+        }
+        finally
+        {
+            device.Release();
+            It930xDevice.CloseIfIdle("9-67", TimeSpan.Zero);
+        }
+    }
+
+    /// <summary>**--chips は、条件ごとに応答した I2C のアドレスを並べる。** 電源が入るまで応答しない機材では、入れた条件にだけ並ぶ。終わりに電源を切り、LNB の給電は入れない</summary>
+    [TestMethod]
+    public void CXD2856_の機種の_chips_は_条件ごとに応答したアドレスを並べて電源を切る()
+    {
+        var (usb, _, _) = Fake();
+        var powered = false;
+        usb.OnNote = line => powered = line switch { "W D8C3=00" => true, "W D8C3=01" => false, _ => powered };
+        usb.I2cStatus = (bus, address) => !powered ? (byte)0x17 : bus == 3 && address == 0x67 ? (byte)0 : (byte)0x15;
+        var output = new StringWriter();
+
+        It930xProbe.ScanChips(new It930xBridge(usb, _ => { }), It930x.Family.First(model => model.Product == 0x084E), output, _ => { });
+
+        var lines = output.ToString().ReplaceLineEndings("\n").Split('\n');
+        int At(string label) => Array.FindIndex(lines, line => line.StartsWith(label, StringComparison.Ordinal));
+        Assert.Contains("応答 なし。ほかは 状態 0x17 が 3 個。バスが動いていないとみて途中でやめました", lines[At("電源を切ったまま") + 3]);
+        Assert.Contains("応答 0x67", lines[At("開くときの手順で電源を入れる") + 3]);
+        Assert.Contains("応答 なし。ほかは 状態 0x15 が 112 個", lines[At("開くときの手順で電源を入れる") + 1]);
+        Assert.AreEqual("W D8C3=01", PowerLines(usb)[^1]);
+        Assert.AreEqual(It930xBridge.I2cSpeed, usb.Registers[It930xBridge.OneCycleCounterTuner]);
+        Assert.AreEqual((byte)0, usb.Registers[It930xBridge.GpioOutput(3) + 1]);
+        lock (usb.Log) Assert.IsFalse(usb.Log.Contains("W D8D3=01"));
+    }
+
     [TestMethod]
     public void 初期化できた受信機があれば_ほかの受信機が応答しなくても電源とリセットに触らない()
     {

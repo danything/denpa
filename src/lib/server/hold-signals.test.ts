@@ -9,7 +9,7 @@ test("起動の途中に来た合図を覚えるだけで、落ちない", async
     process.kill(process.pid, "SIGTERM");
     process.kill(process.pid, "SIGINT");
     await Bun.sleep(200);
-    console.log("held=" + globalThis.__denpaHeldSignal);
+    console.log("held=" + globalThis.__denpaHeldSignals);
   `;
   const proc = Bun.spawn([process.execPath, "-e", script], {
     stdout: "pipe",
@@ -17,7 +17,7 @@ test("起動の途中に来た合図を覚えるだけで、落ちない", async
   });
   const out = await new Response(proc.stdout).text();
   expect(await proc.exited).toBe(0);
-  // 先に来たほうを覚える
-  expect(out).toContain("held=SIGTERM");
+  // 来た順に全部覚える
+  expect(out).toContain("held=SIGTERM,SIGINT");
   expect(out).toContain("起動の途中で SIGTERM を受けました");
 });

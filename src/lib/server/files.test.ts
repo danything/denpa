@@ -34,6 +34,7 @@ const {
   reservations,
 } = await import("./schema");
 const { pruneHistory, reconcile, removeRecording } = await import("./files");
+const { removalsDone } = await import("./fsx");
 const { subscribe } = await import("./events");
 const { encodedCandidates } = await import("./library");
 const {
@@ -560,13 +561,17 @@ describe("実体との照合", () => {
     const left = [
       put(config.encodedDir, "番組/番組 - 1.mkv.8.av1.encoding"),
       put(config.encodedDir, "番組/番組 - 1.mkv.8.av1.encoding.post"),
+      put(
+        config.encodedDir,
+        "番組/番組 - 1.mkv.8.av1.encoding.audio-273-0.mka",
+      ),
       put(config.encodedDir, "番組/番組 - 1.mkv.8.post"),
       put(config.rawDir, "番組.m2ts.8.chapters.txt"),
     ];
     // 書き終えて、同じジョブがほかのコーデックをエンコードしている間 (更新時刻は古い)
     const running = put(config.encodedDir, "番組/番組 - 1.mkv.7.av1.encoding");
 
-    expect((await reconcile()).swept).toBe(4);
+    expect((await reconcile()).swept).toBe(5);
     for (const path of left) expect(existsSync(path)).toBe(false);
     for (const path of [video, ts, running])
       expect(existsSync(path)).toBe(true);
@@ -920,6 +925,50 @@ describe("実体との照合", () => {
     expect(removeRecording(row, "削除")).toBeNull();
     expect((await reconcile()).restored).toBe(0);
     expect(rowOf(25).deleted).not.toBeNull();
+  });
+
+  test("エンコードのジョブが走っている間は、消した録画の置いたばかりの動画を見つけても戻さない", async () => {
+    fresh();
+    const { av1 } = placedRecording(27, ["av1"]);
+    orm()
+      .update(recordings)
+      .set({ deleted_at: now, library_path: null, alt_path: null })
+      .where(eq(recordings.id, 27))
+      .run();
+    orm().delete(encodeJobs).run();
+    orm()
+      .insert(encodeJobs)
+      .values({ id: 27, recording_id: 27, state: "running", created_at: now })
+      .run();
+    try {
+      expect((await reconcile()).restored).toBe(0);
+      expect(rowOf(27).deleted).not.toBeNull();
+      expect(existsSync(av1)).toBe(true);
+    } finally {
+      orm().delete(encodeJobs).run();
+    }
+  });
+
+  test("裏で消している途中に落ちて残ったものは、同じ名前の動画があっても消し、録画は戻さない", async () => {
+    fresh();
+    const { av1 } = placedRecording(26, ["av1"]);
+    // 消す前に落ちたのと同じ: 名前だけ変わり、行は削除済み
+    writeFileSync(`${av1}.deleting`, "前の録画");
+    const left = await reconcile();
+    await removalsDone();
+    expect(left.swept).toBe(1);
+    expect(existsSync(`${av1}.deleting`)).toBe(false);
+    expect(existsSync(av1)).toBe(true);
+
+    renameSync(av1, `${av1}.deleting`);
+    orm()
+      .update(recordings)
+      .set({ deleted_at: now, library_path: null })
+      .where(eq(recordings.id, 26))
+      .run();
+    expect((await reconcile()).restored).toBe(0);
+    await removalsDone();
+    expect(existsSync(`${av1}.deleting`)).toBe(false);
   });
 
   /*

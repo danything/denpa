@@ -173,6 +173,25 @@ describe("過去のコメントを遡って読む", () => {
     expect(h.asked).not.toContain(B1);
   });
 
+  test("コメントの無いまとまりは飛ばして、その前まで遡る", async () => {
+    const replies = standard();
+    replies[B1] = { body: bf(2, bf(1, B0)) };
+    const h = harness(replies);
+    const got = await readOk(VIEW, null, T - 100_000, T, h.deps);
+    expect(got.chats.map((c) => c.id)).toEqual(["p-a", "s-a"]);
+    expect(got.from).toBe(T - 100_000);
+    expect(h.asked).toContain(B0);
+  });
+
+  test("コメントの無いまとまりが自分を指していたら、1 度だけ読んで止める", async () => {
+    const replies = standard();
+    replies[B1] = { body: bf(2, bf(1, B1)) };
+    const h = harness(replies);
+    const got = await readOk(VIEW, null, T - 100_000, T, h.deps);
+    expect(got.from).toBe(T - 26_000);
+    expect(h.asked.filter((u) => u === B1)).toHaveLength(1);
+  });
+
   test("前をまとめたものを読めなければ、読めたところまで", async () => {
     const replies = standard();
     replies[B0] = { status: 503 };

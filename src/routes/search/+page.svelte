@@ -586,7 +586,8 @@
                   </span>
                 </svelte:element>
                 <ul class="scenes">
-                  {#each rec.hits as hit (hit.at)}
+                  <!-- 位置をキーにしない。番組の始まりより前の当たりはどれも 0:00 になる -->
+                  {#each rec.hits as hit, i (i)}
                     {const scene = $derived(sceneLink(rec, hit.at))}
                     <li>
                       <svelte:element
@@ -599,7 +600,7 @@
                         <span class="scene-text"
                           >{#if hit.before !== ""}<span class="muted"
                               >{hit.before}</span
-                            >{" "}{/if}{#each pieces(hit.text, hit.marks) as piece, i (i)}{#if piece.hit}<mark
+                            >{" "}{/if}{#each pieces(hit.text, hit.marks) as piece, n (n)}{#if piece.hit}<mark
                                 >{piece.text}</mark
                               >{:else}{piece.text}{/if}{/each}{#if hit.after !== ""}{" "}<span
                               class="muted">{hit.after}</span

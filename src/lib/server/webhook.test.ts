@@ -3,6 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { sql } from "drizzle-orm";
+
 /*
  * **通知先を足がかりに、別の所を覗かせない** ([webhook.ts](webhook.ts))。
  * 宛先のアドレスは縛らない (LAN の中の通知先がふつうにある) ので、リダイレクトを追わないこと・
@@ -70,6 +72,21 @@ describe("送る", () => {
     const status = await send(hook("/error"), payload);
     expect(status).toBe("500");
     expect(status).not.toContain("中身");
+  });
+
+  test("結果を DB に書けなくても、例外にせず送った結果を返す", async () => {
+    const target = hook("/ok");
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    orm().run(
+      sql`CREATE TRIGGER webhook_full BEFORE UPDATE ON webhooks BEGIN SELECT RAISE(FAIL, 'full'); END`,
+    );
+    try {
+      expect(await send(target, payload)).toBe("ok");
+      expect(warned).toHaveBeenCalledTimes(1);
+    } finally {
+      orm().run(sql`DROP TRIGGER webhook_full`);
+      warned.mockRestore();
+    }
   });
 
   test("リダイレクトは追わない", async () => {

@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -31,13 +39,14 @@ mkdirSync(config.rawDir);
 config.diskLowThreshold = 0;
 
 const { orm } = await import("./db");
-const { captionIndex, recordings, reservations } = await import("./schema");
+const { captionIndex, encodeJobs, recordings, reservations } =
+  await import("./schema");
 const storage = await import("./storage");
 const { libraryFile, load, markerName, saveFile, currentFile, reachable } =
   storage;
 const move = await import("./storage-move");
 const watch = await import("./storage-watch");
-const { copyFile, placeFile, PARTIAL, Stopped } =
+const { copyFile, ensureRoom, placeFile, PARTIAL, stalled, Stopped } =
   await import("./storage-copy");
 
 const ID = "0123456789abcdef0123456789abcdef";
@@ -137,6 +146,14 @@ describe("1 つコピーする", () => {
     expect(existsSync(`${to}${PARTIAL}`)).toBe(false);
   });
 
+  test("更新時刻を合わせられなくても、コピーは済んだことにする", async () => {
+    const from = put(current, "a.mkv", "hello");
+    const to = join(next, "a.mkv");
+    // 数でない時刻は書けない。時刻を指定した変更を断る NFS の代わり
+    await copyFile(from, to, { mtimeMs: Number.NaN });
+    expect(readFileSync(to, "utf8")).toBe("hello");
+  });
+
   test("中断したら書きかけを残さない", async () => {
     const from = put(current, "a.mkv", "hello");
     const to = join(next, "a.mkv");
@@ -145,6 +162,26 @@ describe("1 つコピーする", () => {
     ).rejects.toBeInstanceOf(Stopped);
     expect(existsSync(to)).toBe(false);
     expect(existsSync(`${to}${PARTIAL}`)).toBe(false);
+  });
+});
+
+describe("終わらない読み書きを打ち切る", () => {
+  test("上限のうちに終わらなければ止める", async () => {
+    const never = new Promise<void>(() => {});
+    await expect(stalled(never, "a.mkv", "読み書き", 20)).rejects.toThrow(
+      "終わらないため、止めました",
+    );
+  });
+
+  test("待っている間に PC がスリープしていたら、復帰してから待ち直す", async () => {
+    const slow = Bun.sleep(300).then(() => "終わった");
+    const waiting = stalled(slow, "a.mkv", "読み書き", 200);
+    setSystemTime(new Date(Date.now() + 3_600_000));
+    try {
+      expect(await waiting).toBe("終わった");
+    } finally {
+      setSystemTime();
+    }
   });
 });
 
@@ -167,18 +204,52 @@ describe("保存先に置く (ensureDir を通す)", () => {
     expect(existsSync(join(current, "番組", "t.m2ts"))).toBe(true);
     expect(existsSync(from)).toBe(false);
   });
+
+  test("空きが足りなければコピーを始めない。前の書きかけは消してから数える", async () => {
+    const from = put(config.rawDir, `t${n}.m2ts`, "hello");
+    const to = join(current, "t.m2ts");
+    put(current, `t.m2ts${PARTIAL}`, "he");
+    const free = spyOn(await import("./disk"), "readFreeBytes");
+    try {
+      free.mockResolvedValue(4);
+      await expect(ensureRoom(from, to)).rejects.toThrow("空きが足りません");
+      expect(existsSync(`${to}${PARTIAL}`)).toBe(false);
+      free.mockResolvedValue(5);
+      await ensureRoom(from, to);
+      free.mockResolvedValue(null);
+      await ensureRoom(from, to);
+    } finally {
+      free.mockRestore();
+    }
+  });
 });
 
 describe("コピーと移動の一覧", () => {
+  test("移している間と起動の最初の最後の 1 周の間は、コピーが動いていると答える (スリープさせない)", async () => {
+    chosen();
+    put(current, "a.mkv", "aaa");
+    expect(move.copyingLibrary()).toBe(false);
+    expect(move.startMove(okMove(next))).toBeNull();
+    expect(move.copyingLibrary()).toBe(true);
+    await move.settled();
+    expect(move.copyingLibrary()).toBe(false);
+    storage.setSwitching(true);
+    expect(move.copyingLibrary()).toBe(true);
+  });
+
   test("今の保存先のファイルを同じ相対パスへコピーし、一覧に足す。エンコード中の作業ファイル・切り抜きの作業フォルダ・Thumbs.db はコピーしない", async () => {
     chosen();
     put(current, "番組/1.mkv", "one");
     put(current, "番組/1.mkv.1.encoding", "work");
+    put(current, "番組/1.mkv.1.encoding.audio-273-0.mka", "work");
     put(current, "clips/.work/x.avif", "work");
     put(current, "Thumbs.db", "junk");
     await startAndSettle(next);
     expect(readFileSync(join(next, "番組/1.mkv"), "utf8")).toBe("one");
     expect(existsSync(join(next, "番組/1.mkv.1.encoding"))).toBe(false);
+    expect(
+      existsSync(join(next, "番組/1.mkv.1.encoding.audio-273-0.mka")),
+    ).toBe(false);
     expect(existsSync(join(next, "clips/.work/x.avif"))).toBe(false);
     expect(existsSync(join(next, "Thumbs.db"))).toBe(false);
     const file = currentFile();
@@ -693,6 +764,25 @@ describe("周を止める", () => {
     expect(existsSync(join(next, "a.mkv"))).toBe(false);
   });
 
+  test("周の途中で新しい保存先が外れたら、空きの不足ではなく、繋がらないことを理由に出す", async () => {
+    chosen();
+    put(current, "a.mkv", "aaa");
+    // 外れた保存先の空きは 0 と読める (`freeAndTotal`)
+    const free = spyOn(
+      await import("./storage-volumes"),
+      "freeAndTotal",
+    ).mockImplementationOnce((dir) => {
+      rmSync(dir, { recursive: true });
+      return { free: 0, total: 0 };
+    });
+    try {
+      await startAndSettle(next);
+      expect(currentFile()?.move?.reason).toBe("新しい保存先に繋がりません");
+    } finally {
+      free.mockRestore();
+    }
+  });
+
   test("追いつく周の途中で中断したら、切り替えずに選ぶ前へ戻す", async () => {
     chosen();
     for (let i = 0; i < 20; i++) put(current, `${i}.mkv`, "x".repeat(4096));
@@ -873,6 +963,26 @@ describe("保存先に置く (同じ名前・消された録画・落ちたあ�
     ).toEqual(["aaa", "bbb"]);
   });
 
+  test("待っている間に再エンコードを押された録画は、そのジョブが終わるまで置かない", async () => {
+    chosen();
+    const { placeRecorded } = await import("./recorder");
+    const ts = waiting(1, "aaa");
+    orm()
+      .insert(encodeJobs)
+      .values({ recording_id: 1, state: "queued", created_at: 0 })
+      .run();
+    try {
+      expect(await placeRecorded(1)).toBe(false);
+      expect(existsSync(ts)).toBe(true);
+      expect(orm().select().from(recordings).get()!.place_pending).toBe(true);
+      orm().update(encodeJobs).set({ state: "failed" }).run();
+      expect(await placeRecorded(1)).toBe(true);
+      expect(existsSync(ts)).toBe(false);
+    } finally {
+      orm().delete(encodeJobs).run();
+    }
+  });
+
   test("置いている間に録画が消されたら、行に書かずに置いたファイルを消す", async () => {
     chosen();
     const copy = await import("./storage-copy");
@@ -899,6 +1009,46 @@ describe("保存先に置く (同じ名前・消された録画・落ちたあ�
     expect(
       collectFiles(current).filter((rel) => rel.endsWith(".m2ts")),
     ).toEqual([]);
+  });
+
+  test("サムネイルは行に保存先を書く前に、元の TS から作る。置けなければ残さない (#3999)", async () => {
+    const { placeRecorded } = await import("./recorder");
+    const metadata = await import("./metadata");
+    const broadcast = await import("./recorded-broadcast");
+    const copy = await import("./storage-copy");
+    const media = spyOn(broadcast, "recordedMedia").mockReturnValue({
+      ...broadcast.recordedMedia("/none", 0),
+      video: true,
+    });
+    const seen: { source?: string; path: string | null }[] = [];
+    const thumbnail = spyOn(metadata, "writeThumbnail").mockImplementation(
+      async (dest, _seconds, from) => {
+        const row = orm().select().from(recordings).get()!;
+        seen.push({ source: from!.source, path: row.library_path });
+        writeFileSync(metadata.sidecarPaths(dest).thumbnail, "jpg");
+      },
+    );
+    const failing = spyOn(copy, "placeFile").mockRejectedValueOnce(
+      new Error("空きが足りません"),
+    );
+    const posters = () =>
+      collectFiles(current).filter((rel) => rel.endsWith("-poster.jpg"));
+    waiting(1, "aaa");
+    const ts = orm().select().from(recordings).get()!.ts_path!;
+    try {
+      expect(await placeRecorded(1)).toBe(false);
+      expect(posters()).toEqual([]);
+      expect(await placeRecorded(1)).toBe(true);
+      expect(posters()).toHaveLength(1);
+    } finally {
+      failing.mockRestore();
+      thumbnail.mockRestore();
+      media.mockRestore();
+    }
+    expect(seen).toEqual([
+      { source: ts, path: null },
+      { source: ts, path: null },
+    ]);
   });
 
   test("落ちる前に置いてあった同じ大きさのものは、2 本目を作らずに使う", async () => {

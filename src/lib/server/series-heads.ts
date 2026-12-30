@@ -5,6 +5,7 @@
  *   (起動して最初の `epg.settle` より前に録り始めても、前と同じ名前になる)
  * - 学び直す (`relearn`) のは番組表を取得し終えたとき (`epg.settle` が `scheduleRelearn` を呼ぶ)。
  *   `epg.settle` の外で、`LEARN_STEP` 行ごとに `setImmediate` で処理を区切って動かす。**控えも録画も変わっていなければ学ばない**
+ * - 起動したときも 1 回学び直す (`enableRelearn`)。区切りの決まりが変わった更新のあと、前の決まりで学んだ先頭を使い続けないため
  * - `runtime.ts` が `enableRelearn` を呼ぶまでは学ばない (単体テストと `DENPA_AUTOSTART=0` は表を読むだけ)
  */
 import { and, asc, count, eq, gt, inArray, lt, max, ne } from "drizzle-orm";
@@ -115,9 +116,10 @@ let scheduled = false;
 let running = false;
 let again = false;
 
-/** 学び直してよいことにする (`runtime.ts`) */
+/** 学び直してよいことにし、DB にある番組表と控えから 1 回学び直す (`runtime.ts`)。エージェントに繋がるのは待たない */
 export function enableRelearn(): void {
   enabled = true;
+  scheduleRelearn();
 }
 
 /** 番組表が変わった (`epg.settle`)。学び直しを、いまの処理のあとに回す */
@@ -406,6 +408,7 @@ export async function relearn(): Promise<boolean> {
 
 /** 単体テストで、前に学んだ印を忘れさせる */
 export function forgetForTest(): void {
+  enabled = false;
   observedThrough = 0;
   lastInput = null;
   unlearned = false;

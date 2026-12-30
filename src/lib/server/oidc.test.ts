@@ -313,6 +313,16 @@ describe("通していい人か", () => {
     expect(verdict.ok === false && verdict.reason).toContain("多すぎて");
   });
 
+  test("多すぎて載らず、ほかのロールだけがあるときも、同じ理由を出す", () => {
+    const verdict = allowed({
+      ...base,
+      roles: ["guests"],
+      _claim_names: { groups: "src1" },
+    });
+    expect(verdict.ok).toBe(false);
+    expect(verdict.ok === false && verdict.reason).toContain("多すぎて");
+  });
+
   // groups が載らなくても roles で通るなら、_claim_names は関係ない
   test("多すぎて載らなくても、roles にあれば通す", () => {
     expect(

@@ -44,7 +44,7 @@ function isIdentStart(c: string): boolean {
     (c >= "A" && c <= "Z") ||
     c === "_" ||
     c === "$" ||
-    c > "\u007f"
+    (c > "\u007f" && !isSpace(c) && c !== "\u2028" && c !== "\u2029")
   );
 }
 

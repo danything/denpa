@@ -3,14 +3,14 @@ import { describe, expect, test } from "bun:test";
 import { STALL_MS, stallReason, stallWatch } from "./stall";
 
 /** 時計を手で進める見張り。間隔の確かめは呼ばれないほど長くしておき、`check` を手で呼ぶ */
-function watchWith(ms = 1000) {
+function watchWith(ms = 1000, every = 3_600_000) {
   let clock = 0;
   let stalls = 0;
   const watch = stallWatch(
     () => {
       stalls++;
     },
-    { ms, every: 3_600_000, now: () => clock },
+    { ms, every, now: () => clock },
   );
   return {
     watch,
@@ -57,6 +57,17 @@ describe("書き出しが進まなくなった ffmpeg を止める", () => {
   test("最初の行が来ないまま固まっても止める", () => {
     const w = watchWith();
     w.advance(1000);
+    expect(w.stalls).toBe(1);
+  });
+
+  test("PC がスリープしていた時間は数えず、復帰してから数え直す", () => {
+    const w = watchWith(1000, 100);
+    w.advance(100);
+    w.advance(3_600_000);
+    expect(w.stalls).toBe(0);
+    for (let i = 0; i < 9; i++) w.advance(100);
+    expect(w.stalls).toBe(0);
+    w.advance(100);
     expect(w.stalls).toBe(1);
   });
 

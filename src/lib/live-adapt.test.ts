@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { LAG_STEADY, stepOrder } from "./adapt";
 import type { Notice } from "./live";
 import {
+  answersTo,
   holdsDown,
   LAG_LATE,
   LagMeter,
@@ -18,6 +19,7 @@ import {
   RESTARTING_MOST,
   retryAfterMs,
   servedStep,
+  settleStep,
   stepFields,
   Throughput,
   videoFrozen,
@@ -36,6 +38,42 @@ const tuned = (over: Partial<Tuned>): Tuned => ({
   audio: "0",
   audios: [],
   ...over,
+});
+
+/** **答えの段から、次にリクエストする段を決める** (`settleStep`) */
+describe("答えの段に合わせる", () => {
+  test("下げられなかったら、答えの段に合わせる", () => {
+    expect(settleStep(0, 2, 2, null)).toEqual({
+      asked: 0,
+      settled: { from: 2, to: 0 },
+      refused: true,
+    });
+  });
+
+  test("前のリクエストへの答えが遅れて届いても、いまのリクエストへの答えで段を戻す", () => {
+    // 段 2 をリクエストしたあとに、その前の段 0 への答え、段 2 への答えの順に届いた
+    const late = settleStep(0, 2, 2, null);
+    expect(settleStep(2, late.asked, late.asked, late.settled)).toEqual({
+      asked: 2,
+      settled: null,
+      refused: false,
+    });
+  });
+
+  test("答え直しで同じ段がもう一度届いても、合わせた段のまま", () => {
+    const refused = settleStep(0, 2, 2, null);
+    expect(
+      settleStep(0, refused.asked, refused.asked, refused.settled),
+    ).toEqual({ asked: 0, settled: refused.settled, refused: false });
+  });
+
+  test("データセーバーの上限で下がった答えは、リクエストした段を変えない", () => {
+    expect(settleStep(3, 0, 3, null)).toEqual({
+      asked: 0,
+      settled: null,
+      refused: false,
+    });
+  });
 });
 
 /** **段を変えてリクエストし直すときの指示** (`stepFields`。選局と追っかけで同じ) */
@@ -327,5 +365,27 @@ describe("入れ替えの前後に下げない", () => {
     expect(holdsDown("slow", 1_000, 0, 5_000, true)).toBe(false);
     expect(holdsDown("slow", 1_000, null, 5_000, true)).toBe(false);
     expect(holdsDown("slow", 1_000, null, 5_000, false)).toBe(true);
+  });
+});
+
+/** 接続は局を替えても使い回すので、前の局への答えがあとから届くことがある (`answersTo`) */
+describe("tuned がどの局への答えか", () => {
+  test("いま開いている局への答えだけを使う。前の局と追っかけへの答えは使わない", () => {
+    expect(answersTo(tuned({ serviceId: 2 }), 2, null)).toBe(true);
+    expect(answersTo(tuned({ serviceId: 1, broadcast: "hevc" }), 2, null)).toBe(
+      false,
+    );
+    expect(
+      answersTo(tuned({ channelType: "chase", channel: "2" }), 2, null),
+    ).toBe(false);
+  });
+
+  test("追っかけ中は、その録画への答えだけを使う。直前のライブへの答えは使わない", () => {
+    const chase = tuned({ channelType: "chase", channel: "7" });
+    expect(answersTo(chase, null, 7)).toBe(true);
+    expect(answersTo(chase, null, 8)).toBe(false);
+    expect(answersTo(tuned({ channel: "7", serviceId: 1 }), null, 7)).toBe(
+      false,
+    );
   });
 });

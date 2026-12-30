@@ -8,6 +8,7 @@ import { trustFakeAgent } from "./fake-agent-trust";
 import {
   type AgentTuner,
   expectTransport,
+  lastTuners,
   openChannelStream,
   programKey,
   recordingHolds,
@@ -509,6 +510,34 @@ describe("tunerList", () => {
             signal: null,
           },
         ]);
+      },
+    );
+  });
+
+  test("登録を消したエージェントの一覧は、最後に返したものにも残さない", async () => {
+    await withAgent(
+      () =>
+        Response.json({
+          detected: false,
+          tuners: [
+            {
+              index: 0,
+              name: "1 台目",
+              types: ["GR"],
+              disabled: false,
+              pin: "a",
+              users: [],
+            },
+          ],
+        }),
+      async () => {
+        const { primaryAgent } = await import("./agents");
+        const { orm } = await import("./db");
+        const { agents } = await import("./schema");
+        await tunerList(primaryAgent());
+        expect(lastTuners().map((tuner) => tuner.pin)).toEqual(["a"]);
+        orm().delete(agents).run();
+        expect(lastTuners()).toEqual([]);
       },
     );
   });

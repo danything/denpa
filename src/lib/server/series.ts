@@ -75,12 +75,14 @@ const PAIRS: Record<string, string> = {
   "〈": "〉",
   "《": "》",
 };
-/** この前で区切る括弧。`[` `(` は名前の中にも出る (`頭文字[イニシャル]D` `よしもと新喜劇(2014～)`) ので区切らない */
+/** この前で区切る括弧。`[` `(` は名前の中にも出る (`頭文字[イニシャル]D` `よしもと新喜劇(2014～)`) ので、話数か期の `（１０５）` (`PAREN_NUMBER`) のほかは区切らない */
 const CUT_OPEN = new Set([..."【「『<＜"]);
 /** この前で区切る印 */
 const MARKS = new Set([..."▽▼◇◆■□★☆～~〜"]);
 const CLOSE = new Set(Object.values(PAIRS));
 const LATIN = /[A-Za-z0-9]/;
+/** 丸括弧で囲んだ 1〜3 桁の数字 (話数か期)。番組名のすぐ後ろにあるときだけ、この前で区切る (`segmentsOf`)。`(2014～)` のような年は当たらない */
+const PAREN_NUMBER = /^[（(][0-9０-９]{1,3}[）)]/;
 
 /**
  * 名前を切れ端に分ける。区切りは切れ端の先頭に付く。
@@ -88,6 +90,8 @@ const LATIN = /[A-Za-z0-9]/;
  * - 全角の空白と `【「『＜<` `▽▼◇◆■□★☆～` の前で区切る。括弧の中では区切らない
  * - 全角の空白の両側が英数字なら区切らない (`ＦＮＮ　Ｌｉｖｅ　Ｎｅｗｓ`)
  * - `【「『＜<` が閉じた後ろと、先頭の枠の印 (`[見]` `将棋）`) の後ろで区切る
+ * - 丸括弧で囲んだ 1〜3 桁の数字 (`リアル旅英語（１０５）ホリデーショップ`) の前で区切る。手前が枠の印だけのときに限る。
+ *   `きょうの料理ビギナーズ　ごちそう洋食（４）オムライス` で区切ると、月のテーマごとに別のシリーズになる
  */
 export function segmentsOf(series: string): string[] {
   const chars = [...series];
@@ -108,6 +112,9 @@ export function segmentsOf(series: string): string[] {
       const cut =
         CUT_OPEN.has(c) ||
         MARKS.has(c) ||
+        ((c === "（" || c === "(") &&
+          PAREN_NUMBER.test(chars.slice(i, i + 5).join("")) &&
+          out.every(isLabel)) ||
         (c === "　" &&
           !(
             LATIN.test(toHalfWidth(prev)) &&
@@ -251,12 +258,15 @@ export function* learnSteps(
     }
   }
 
-  // 枠: 続いている子が 2 つ以上ある点。どこか 1 つの局で枠なら、どの局でも採らない
+  /*
+   * 枠: 続いている子が 2 つ以上ある点。どこか 1 つの局で枠なら、どの局でも採らない。
+   * 期 (`鬼平犯科帳（２）` `鬼平犯科帳（３）`) は数えない。数えると、期の無い特番が `鬼平犯科帳` にまとまらない
+   */
   const frames = new Set<string>();
   const walkFrames = (at: Node, prefix: string) => {
     let steadyKids = 0;
     for (const [key, kid] of at.kids) {
-      if (steady(kid)) steadyKids++;
+      if (steady(kid) && !PAREN_NUMBER.test(key)) steadyKids++;
       walkFrames(kid, joined(prefix, key));
     }
     if (prefix !== "" && steadyKids >= 2) frames.add(prefix);
@@ -288,7 +298,11 @@ export function* learnSteps(
       if (segments.slice(0, k + 1).every(isLabel)) continue;
       // 映画だけの番組の `「作品名」` の前では切らない (`シネマ「飢餓海峡」` `午後ロー「…」`)
       if (at.movieQuoted * 2 > at.rows) return null;
-      if ([...keyOf(raw)].length < MIN_HEAD) return null;
+      if ([...keyOf(raw)].length < MIN_HEAD) {
+        // 短い作品名でも、期まで付けば先頭になる (`相棒（２４）`)
+        if (PAREN_NUMBER.test(segments[k + 1]!)) continue;
+        return null;
+      }
       return prefix;
     }
     return null;

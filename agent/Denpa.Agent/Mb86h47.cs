@@ -94,7 +94,7 @@ public sealed class Mb86h47 : II2c
     private uint _chunkSequence;
     private int _chunkSlot;
 
-    /// <summary>bulk の塊の応答が時間内に来なかった。置き場の数がコア 1 とずれたかもしれないので、ボードは開き直す (<see cref="PortOwner{TSelf}.Faulted"/>)</summary>
+    /// <summary>bulk の塊を送って応答を受けるやり取りが途中で終わった (応答の時間切れ・USB の転送の失敗)。置き場の数がコア 1 とずれたかもしれないので、ボードは開き直す (<see cref="PortOwner{TSelf}.Faulted"/>)</summary>
     public bool Dead { get; private set; }
 
     // 流し始めの準備 (9.2)。待ちの間に 1 つずつ回す
@@ -488,9 +488,26 @@ public sealed class Mb86h47 : II2c
         _commands.AddRange(words);
     }
 
-    /// <summary>溜めた命令を 1 つの塊で送り、応答を待つ。読んだバイトを返す</summary>
+    /// <summary>溜めた命令を 1 つの塊で送り、応答を待つ。読んだバイトを返す。応答を受け終えられなければ <see cref="Dead"/> にする</summary>
     private byte[] SendChunk()
     {
+        // 応答を受け終えないと、ホストが数える置き場 (_chunkSlot) とコア 1 の置き場がずれたかもしれない。開き直すまで使わない。
+        // I2C の失敗は応答で分かるので、置き場はずれていない
+        var answered = false;
+        try
+        {
+            return SendChunk(out answered);
+        }
+        finally
+        {
+            if (!answered) Dead = true;
+        }
+    }
+
+    /// <param name="answered">応答を受けて置き場を進め終えたか。例外を送出するときも入れる</param>
+    private byte[] SendChunk(out bool answered)
+    {
+        answered = false;
         _chunkSequence = _chunkSequence == uint.MaxValue ? 1 : _chunkSequence + 1;
         var sequence = _chunkSequence;
         var chunk = new byte[Mb86h47Programs.BulkChunk];
@@ -519,12 +536,7 @@ public sealed class Mb86h47 : II2c
         while (true)
         {
             var left = (int)((deadline - Stopwatch.GetTimestamp()) * 1000 / Stopwatch.Frequency);
-            if (left <= 0)
-            {
-                // 応答が来ないと、ホストが数える置き場 (_chunkSlot) とコア 1 の置き場がずれたかもしれない。開き直すまで使わない
-                Dead = true;
-                throw new IOException($"{Zd1j.Model} のブリッジのコア 1 が bulk の塊に応答しません");
-            }
+            if (left <= 0) throw new IOException($"{Zd1j.Model} のブリッジのコア 1 が bulk の塊に応答しません");
             var got = _usb.Read(CommandIn, reply, left);
             if (got < 8) continue;
             // 応答の語の並びは、マーカー (0xA5) が先頭か終わりかで見分ける (FIFO のバイトの並びは仕様書に無い)
@@ -539,6 +551,7 @@ public sealed class Mb86h47 : II2c
             var error = (int)(head & 0xFF);
             _chunkSlot++;
             if (_chunkSlot == Mb86h47Programs.BulkSlots) ArmCommandDma();
+            answered = true;
             if (error != 0)
             {
                 throw error == 6

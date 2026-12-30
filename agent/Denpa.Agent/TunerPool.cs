@@ -90,13 +90,19 @@ public sealed class TunerPool(
     /// </summary>
     private Task _closing = Task.CompletedTask;
 
-    /// <summary>1 台ぶんの実体。**閉じるのは定義が変わったときと、止めるときだけ**</summary>
-    private sealed class Held(ITuneDevice device, string name)
+    /// <summary>止め始めた (<see cref="BeginStop"/>)</summary>
+    private volatile bool _stopping;
+
+    /// <summary>1 台ぶんの実体。**閉じるのは定義 (名前・デバイス・LNB) が変わったときと、止めるときだけ**</summary>
+    private sealed class Held(ITuneDevice device, string name, string? lnb)
     {
         /// <summary>設定のチューナーの名前。記録の先頭に付ける</summary>
         public string Name { get; } = name;
 
         public ITuneDevice Device { get; } = device;
+
+        /// <summary>開いたときの設定の LNB が <paramref name="now"/> と同じか。給電は開くときに決まるので、違えば開き直す。null と空はどちらも給電しない</summary>
+        public bool SameLnb(string? now) => (lnb ?? "") == (now ?? "");
 
         /// <summary>
         /// **この 1 台を選局し直す間のロック。チューナーごとに別**なので、他のチューナーは待たない。
@@ -153,6 +159,7 @@ public sealed class TunerPool(
     /// 走っている選局は**そのまま続ける**。名前かデバイスが変わった・消えた・無効にしたチューナーのものだけ、
     /// 失敗として終え、開いているデバイスも手放す。使っているデバイスが別物になったのに流し続けると、
     /// 何が録れているのか分からなくなる。無効にしたのに使い続けると、ほかのソフトから使えない。
+    /// LNB だけが変わったチューナーは、選局していなければここで手放し、走っている選局は続けて次の選局で開き直す (<see cref="Acquire"/>)。
     /// </para>
     ///
     /// <para>
@@ -183,7 +190,7 @@ public sealed class TunerPool(
              * 別の機材になったかもしれないので、デバイスは取り直す。**選局していなくても、開いたままのデバイスは手放す。**
              * PIX-DT295 のように最初の選局で開いたまま持つ機材は、無効にしても USB を開いたままで、ほかのソフトから使えなかった
              */
-            closing = Retire(index => !Kept(index));
+            closing = Retire(index => !Kept(index) || (!_leases.ContainsKey(index) && !_held[index].SameLnb(next[index].Lnb)));
         }
         closing.Wait();
         onChange();
@@ -220,7 +227,7 @@ public sealed class TunerPool(
     /// **同期しなければ、同じ組の空いている別のチューナーで選局し直してから答える** (<see cref="SyncTries"/>。docs/agent.md「同期しなかったら別のチューナーで選局し直す」)。
     /// どれでも同期しなければ、同期しなかったチューナーの名前を「・」で並べ、1 台のときと同じ文言の <see cref="IOException"/> を送出する。
     /// その受信機だけ TS が届かなかったとき (<see cref="TunerStalledException"/>) も、同じ組の空いている別のチューナーで選局し直す。
-    /// 電源を入れ直すまで使えないチューナーで終わったときは <see cref="TunerUnusableException"/> を送出する
+    /// 電源を入れ直すまで使えないか、受信機を初期化できないチューナーで終わったときは <see cref="TunerUnusableException"/> を送出する
     /// </para>
     ///
     /// <para>
@@ -232,6 +239,7 @@ public sealed class TunerPool(
     {
         // 偽の選局 (適合テスト) は選局表を使わない
         if (tune.FakeTune is null && ChannelTable.Parse(channel) is null) throw new IOException(ChannelTable.NotInTable(channel));
+        if (_stopping) throw new TunerBusyException(StoppingReason);
         return Open(type, channel, priority, use, after, pin, service, []);
     }
 
@@ -255,7 +263,7 @@ public sealed class TunerPool(
         _unsynced.TryGetValue((index, type, channel), out var at) && Environment.TickCount64 - at < (long)UnsyncedFor.TotalMilliseconds;
 
     /// <summary>
-    /// 電源を入れ直すまで使えないと答えたチューナー (<see cref="TunerUnusableException"/>) と、その時刻 (<see cref="Environment.TickCount64"/>)。
+    /// 電源を入れ直すまで使えないか、受信機を初期化できないと答えたチューナー (<see cref="TunerUnusableException"/>) と、その時刻 (<see cref="Environment.TickCount64"/>)。
     /// <see cref="UnsyncedFor"/> の間、どのチャンネルでも組の後ろに回す。<see cref="_gate"/> の中で読み書きする
     /// </summary>
     private readonly Dictionary<int, long> _unusable = [];
@@ -266,7 +274,7 @@ public sealed class TunerPool(
     /// </summary>
     private readonly ConcurrentDictionary<int, long> _silent = [];
 
-    /// <summary>このチューナーが <see cref="UnsyncedFor"/> の間に、電源を入れ直すまで使えないと答えたか、最初の TS が届かなかったか</summary>
+    /// <summary>このチューナーが <see cref="UnsyncedFor"/> の間に、使えないと答えたか (<see cref="TunerUnusableException"/>)、最初の TS が届かなかったか</summary>
     private bool Unusable(int index)
     {
         bool Recent(long at) => Environment.TickCount64 - at < (long)UnsyncedFor.TotalMilliseconds;
@@ -476,6 +484,17 @@ public sealed class TunerPool(
                 lease.Start(fake, () => OnExit(lease));
             }
         }
+        catch (Exception) when (_stopping)
+        {
+            // 止めるために機材を閉じたので失敗した。チューナーに印を付けず、選局し直しもしない (BeginStop)
+            lock (_gate)
+            {
+                Forget(lease);
+                lease.Dismiss(StoppingReason);
+            }
+            onChange();
+            throw new TunerBusyException(StoppingReason);
+        }
         catch (Exception error)
         {
             /*
@@ -494,7 +513,7 @@ public sealed class TunerPool(
             /*
              * **同期しなければ、別のチューナーで選局し直す。** 名指し (pin) はほかへ振り替えない。スキャンは放送の無いチャンネルを
              * 選局するのが普通で、選局し直すとスキャンの一周がそのぶん延びるので選局し直さない。
-             * **電源を入れ直すまで使えないチューナーは、試した数 (SyncTries) に入れずに選局し直す。** チューナーは、最初の 1 回はロックしてから TS を 1 秒待ち、受信をやり直してもう 1 秒待って断り、そのあとは機材に触る前に断るので、待ちは短い。
+             * **電源を入れ直すまで使えないか、受信機を初期化できないチューナー (TunerUnusableException) は、試した数 (SyncTries) に入れずに選局し直す。** ブリッジの溢れなら、最初の 1 回はロックしてから TS を 1 秒待ち、受信をやり直してもう 1 秒待って断り、そのあとは機材に触る前に断るので、待ちは短い。
              * 数に入れると、使えるチューナーを試す前に断ってしまう。選局し直す先は、そのチューナーが無かったものとして選ぶ (Pick は使えないものを外す。
              * 同期しなかったあとなら、同じ組の中で選ぶ)
              * **その受信機だけ TS が届かなかったチューナー (TunerStalledException) も、試した数に入れずに選局し直す。** ロックしてから TS を 1 秒 (受信をやり直したときは 2 秒) 待って失敗するので待ちは短く、
@@ -587,6 +606,7 @@ public sealed class TunerPool(
 
     /// <summary>
     /// 開きっぱなしの実体を取り出す。**無ければ、そのとき 1 度だけ開く。** 手放したデバイスがまだ閉じていなければ、閉じ終わるまで待ってから開く。
+    /// 開いたあとに設定の LNB が変わっていれば、手放して開き直す。
     /// <paramref name="lease"/> がもう終えられていれば開かずに null (<see cref="Open"/>)
     /// </summary>
     private Held? Acquire(int index, TunerSpec spec, Lease lease)
@@ -594,7 +614,12 @@ public sealed class TunerPool(
         Task closing;
         lock (_deviceGate)
         {
-            if (_held.TryGetValue(index, out var open)) return open;
+            if (_held.TryGetValue(index, out var open))
+            {
+                // 終えられた選局の定義は古いことがある。それと比べて、次の選局が使っているデバイスを手放さない
+                if (lease.Stopped || open.SameLnb(spec.Lnb)) return open;
+                _ = Retire(retired => retired == index);
+            }
             closing = _closing;
         }
         closing.Wait();
@@ -611,7 +636,7 @@ public sealed class TunerPool(
             // CECH-ZD1 J は、設定に 1 台だけなら挿し替えたポートに追従する (2 台以上はポートで見分ける。Zd1j.Follow)
             var device = openDevice?.Invoke(spec) ?? OpenDevice(path, spec.Lnb, followZd1j: _specs.Count(other => Zd1j.Is(other.Device)) == 1, name: spec.Name);
 
-            var held = new Held(device, spec.Name);
+            var held = new Held(device, spec.Name, spec.Lnb);
             _held[index] = held;
             Log.Write($"[{spec.Name}] {path} を確保しました");
             return held;
@@ -768,7 +793,7 @@ public sealed class TunerPool(
                 }
             }
             // 選局が落ちた。利用者には失敗として伝える (失敗を伝えずに終わると空ファイルになる)
-            lease.Dismiss($"選局が終了しました{(lease.Error is null ? "" : $" ({lease.Error})")}");
+            lease.Dismiss(_stopping ? StoppingReason : $"選局が終了しました{(lease.Error is null ? "" : $" ({lease.Error})")}");
         }
         // 読み出しが終わった選局の TS を止める (次の選局で流し直す)
         PauseAfter(lease);
@@ -898,7 +923,7 @@ public sealed class TunerPool(
     /// 実測 0.6〜0.8 秒の選局し直しが 10 ms になる) → ほかの余韻 (1 人の視聴で 2 台塞がない) → 空いているもの →
     /// 取り合いでいちばん後に回る相手が使っているもの、の順 (docs/agent.md「取り合いの決まり」)。
     /// どの段でも、このチャンネルで同期しなかったチューナー (<see cref="UnsyncedFor"/> の間) は組の後ろに回す。
-    /// 電源を入れ直すまで使えないと答えたか、最初の TS が届かなかったチューナー (<see cref="Unusable"/>) は、ほかに選べるチューナーが無いときだけ選ぶ
+    /// 使えないと答えたか、最初の TS が届かなかったチューナー (<see cref="Unusable"/>) は、ほかに選べるチューナーが無いときだけ選ぶ
     /// (組を決めるときも、使っているチューナーと同じく数えない)
     /// </para>
     ///
@@ -937,7 +962,7 @@ public sealed class TunerPool(
         }
         // 同期しなかったチューナーを後ろに回す (OrderBy は安定なので、ほかの並びは変わらない)
         group = [.. group.OrderBy(index => Unsynced(index, type, channel))];
-        // 電源を入れ直すまで使えないチューナーは、組にほかが無いときだけ選ぶ (空いていても、後に回る利用者がいるほかのチューナーを先にする)
+        // 使えないと答えたチューナーは、組にほかが無いときだけ選ぶ (空いていても、後に回る利用者がいるほかのチューナーを先にする)
         if (group.Any(index => !Unusable(index))) group = [.. group.Where(index => !Unusable(index))];
 
         foreach (var index in group)
@@ -1178,6 +1203,12 @@ public sealed class TunerPool(
     {
         lock (_gate) return [.. _leases.Where(pair => pair.Value.Descrambling).OrderBy(pair => pair.Key).Select(pair => Tuners[pair.Key].Name)];
     }
+
+    /// <summary>
+    /// 止め始めたことを記録する。**IT930x の機材を閉じるより先に呼ぶ** (Program.cs)。このあとの選局は機材を開かずに <see cref="TunerBusyException"/> で断り、
+    /// 機材を閉じたために失敗した選局と読み出しの理由も <see cref="StoppingReason"/> にする。どちらも 409 で返り、denpa が受信できないの記録に数えない
+    /// </summary>
+    public void BeginStop() => _stopping = true;
 
     /// <summary>全部の選局を終える。止めるときに使う。デバイスを閉じるのは、読み出しと選局が終わってから (<see cref="Replace"/> と同じ)</summary>
     public void CloseAll()

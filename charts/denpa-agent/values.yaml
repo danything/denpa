@@ -24,6 +24,7 @@ name: ""
 # 挿し直しで増えるデバイスのノードを開くには privileged が要る)。PX-Q3U4・PX-S1UD・CECH-ZD1 J などの
 # USB の機材はホストにドライバを入れず、/dev/bus (USB) が見えればエージェントが扱う (docs/tuners.md「要るもの」)
 privileged: true
+# ホストに無いパスを並べると、Pod が ContainerCreating のまま起動しない (type: Directory)。DVB 型のチューナーが無く /dev/dvb も無いノードでは dev-dvb を外す
 hostDevices:
   - name: dev-bus
     path: /dev/bus

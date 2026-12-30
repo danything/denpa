@@ -91,7 +91,10 @@ export class MmtFmp4 {
   private video: VideoTrack | null = null;
   /** `hvcC` に入れた VPS・SPS・PPS */
   private parameterSets: Uint8Array[] = [];
-  /** `hvcC` に無いパラメータセットがサンプルに来た (`push`)。ライブはこれを見て作り直す */
+  /**
+   * init に書いたものと違う設定が来た (`hvcC` に無いパラメータセットか、構成の違う音声。`push`)。ライブはこれを見て作り直す。
+   * 音声の設定は init にだけあるので、作り直さないと、ステレオから 5.1ch に替わったあとの音声をデコードできない
+   */
   parametersChanged = false;
   private audio: AudioTrack | null = null;
   private started = false;
@@ -137,10 +140,19 @@ export class MmtFmp4 {
        * **`hvcC` に入れたパラメータセットはサンプルから外す** (`hvc1`。`hevc.hvcC`)。違うものが来たら (番組が替わって
        * 符号化の設定が変わった、など) サンプルに残し、`parametersChanged` を立てる。デコーダはサンプルの中のもので切り替えられる。
        * ライブは init から作り直す (`server/live-mmt.ts`)。録画は 1 本の fMP4 にするので、そのまま続ける (`server/mmts.ts`)
+       *
+       * 比べるのは種類と中身で、NAL ヘッダー (2 バイト) は比べない。放送は同じ PPS でも、ヘッダーの `nuh_temporal_id_plus1` を
+       * コマの階層ごとに変えて送ってくる (MusiQ-DA さんが BS4K で確かめた)
        */
       const nals = unit.nals.filter((nal) => {
         if (!isParameterSet(nal)) return true;
-        if (this.parameterSets.some((known) => sameBytes(known, nal)))
+        if (
+          this.parameterSets.some(
+            (known) =>
+              nalType(known) === nalType(nal) &&
+              sameBytes(known.subarray(2), nal.subarray(2)),
+          )
+        )
           return false;
         this.parametersChanged = true;
         return true;
@@ -164,6 +176,13 @@ export class MmtFmp4 {
         channels: unit.config.channels,
         audioSpecificConfig: unit.config.audioSpecificConfig,
       };
+      if (
+        !sameBytes(
+          this.audio.audioSpecificConfig,
+          unit.config.audioSpecificConfig,
+        )
+      )
+        this.parametersChanged = true;
       // 映像が無ければ、最初の音声の DTS が 0
       if (!this.hasVideo) this.origin ??= unit.dts;
       if (this.origin === null || unit.dts < this.origin) return out;

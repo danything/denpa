@@ -74,6 +74,7 @@ DB 名は `denpa-offline` で、ストアは次の 4 つです (正は [offline-
 - `outbox` (key: 録画 ID) … オンライン復帰で処理する予約 (`{op: 'delete', name, queuedAt}`)。
 - `resume` (key: 録画 ID) … オフライン中に進んだ視聴位置。復帰時にまとめて
   `POST /api/recordings/<id>/resume` で送る。送る前に、観ている画面から新しい位置が届いたら捨てる。
+  観る画面を閉じるときの位置は、サーバに届いたか分からない。覚えた位置が残っていれば、閉じたときの位置に書き直す。
 - `parts` (key: `[録画ID, 番号]`) … 動画の塊 (16 MiB ずつ。途切れたところの塊はそれより小さい)。
   受け取り終えた録画の `videos` の行は、`video` の代わりに塊の数 (`parts`) と形式 (`videoType`)、大きさ (`videoBytes`) を持つ。
   **読むときは `videos.get` / `all` が塊を 1 本の `video` につないで出す**ので、観る画面と `/offline` は
@@ -179,6 +180,7 @@ DB 名は `denpa-offline` で、ストアは次の 4 つです (正は [offline-
   繋がっていなければ互換モードと同じく canvas に描く ([library.md](library.md#ファイルを読めなかったら))。
 - **オフラインの `/offline`** は素の `<video controls>` で、動画だけを流す
   (字幕・チャプター・データ放送は保存してあっても使わない)。位置は 5 秒ごとに `resume` ストアへ。
+  終わりまで観た録画 (残り 30 秒以内) は、観る画面と同じく始めから再生する。
   **`<video>` が `error` を返したら canvas に描く** (観る画面の互換モードと同じエンジン。`canvas-player.ts`・`mkv-source.ts`)。
   保存したものは Matroska で、iPhone の Safari の `<video>` は Matroska を読めない (再生ボタンに斜線が出るだけだった)。
   読めるかを `canPlayType` で前もって調べても当てにならない (Chrome は再生できるのに読めないと答える) ので、渡して

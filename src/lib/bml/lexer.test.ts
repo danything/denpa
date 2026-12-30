@@ -27,3 +27,16 @@ describe("行の数え方", () => {
     expect(token?.newline).toBe(true);
   });
 });
+
+describe("名前の終わり", () => {
+  for (const [what, space] of [
+    ["全角の空白", "\u3000"],
+    ["LS", "\u2028"],
+  ] as const) {
+    test(`名前のすぐ後ろの${what}は、名前に入れない`, () => {
+      expect(tokenize(`var x${space}= 1;`).map((token) => token.value)).toEqual(
+        ["var", "x", "=", "1", ";", ""],
+      );
+    });
+  }
+});

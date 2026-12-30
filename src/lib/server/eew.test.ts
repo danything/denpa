@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 /**
  * 緊急地震速報を受ける所 (`eew.ts`)。秘密・本文の読み方・切り替えるか (`tune`)・取消・着く順の入れ替わり・
@@ -174,6 +174,18 @@ describe("本文", () => {
     expect(eew.receiveEew({ text: "テスト" }, NOW)).toEqual({ status: 204 });
     expect(eew.eewState().receivedAt).toBe(NOW);
     expect(sent).toEqual([]);
+  });
+
+  test("受けた時刻を書けなくても、警報は画面へ送る", () => {
+    orm().run(
+      sql`CREATE TRIGGER refuse_settings BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT, '書けません'); END`,
+    );
+    try {
+      expect(eew.receiveEew(body({ matched: true }), NOW).status).toBe(204);
+    } finally {
+      orm().run(sql`DROP TRIGGER refuse_settings`);
+    }
+    expect(sent[0]).toMatchObject({ state: "warning", tune: true });
   });
 
   test("eew でない event と予報は何も送らない", () => {

@@ -25,7 +25,15 @@ import { dropCaptionIndex, pruneCaptionIndex } from "./caption-index";
 import { config } from "./config";
 import { affected, now, orm } from "./db";
 import { emit } from "./events";
-import { type Presence, presence, pruneEmptyDirs, removeIfExists } from "./fsx";
+import {
+  DELETING,
+  finishRemoval,
+  type Presence,
+  presence,
+  pruneEmptyDirs,
+  removeIfExists,
+  removeInBackground,
+} from "./fsx";
 import { encodedCandidates, encodedPaths, libraryCandidates } from "./library";
 import { measureDir } from "./measure-material";
 import { removeSidecars, SIDECAR_SUFFIXES } from "./metadata";
@@ -61,19 +69,23 @@ const SIDECAR_ORPHAN = new RegExp(
  * 消されることもあるので、DB と実体を突き合わせて消えたものを一覧から落とす仕組みも持つ。
  */
 
+/**
+ * 録画のファイルを消し、行を削除済みにする。**動画と元の TS の実体は裏で消す** (`fsx.removeInBackground`)。
+ * 戻った時点で元の名前では見えず、行も削除済みになっている
+ */
 export function deleteRecordingFiles(
   recording: Recording,
   reason: string,
 ): void {
   // いくつものコーデックでエンコードしていれば最大 3 本ある。どれもサイドカーごと消す
   for (const path of encodedPaths(recording)) {
-    removeIfExists(path);
+    removeInBackground(path);
     // サイドカー (サムネイル・データ放送・字幕) も一緒に。取り残すと片付かないゴミになる
     removeSidecars(path);
     pruneEmptyDirs(path);
   }
   // 取り込んだ TS はユーザーのファイルなので消さない (`source.ownsTs`)。行の `ts_path` だけ外す
-  if (ownsTs(recording)) removeIfExists(recording.ts_path);
+  if (ownsTs(recording)) removeInBackground(recording.ts_path);
   markDeleted(recording.id, reason);
 }
 
@@ -421,6 +433,7 @@ const MISSING = "保存先から消えていました";
  * 探すのは置くときと同じ名前 (`libraryCandidates`) で、エンコードしたもの (`encodedCandidates`) が先、無ければ
  * エンコードせずに置いた元の TS。主は AV1 → H.265 → H.264 の先頭 (`encoder.ts` と同じ)。
  * 画面から消した録画はファイルも消してあるので当たらない。ほかの録画が使っている名前も取らない。
+ * エンコードのジョブが走っている録画は探さない。エンコードしている間に消された録画では、置いたばかりの動画をジョブが消す (`encoder.runJob`)
  * EPGStation から引き継いだ録画のうち、拡張子が `.mkv`・`.m2ts`・`.mmts` でないもの (`.mp4` など) は、探す名前に無いので戻らない。
  * 元の TS の置き場 (`ts_path`) と切り抜きの行き先は、削除済みにしたときに外したので戻らない
  */
@@ -433,6 +446,13 @@ async function restoreFound(): Promise<number> {
         isNotNull(recordings.deleted_at),
         isNull(recordings.library_path),
         isNotNull(recordings.finished_at),
+        notInArray(
+          recordings.id,
+          orm()
+            .select({ id: encodeJobs.recording_id })
+            .from(encodeJobs)
+            .where(eq(encodeJobs.state, "running")),
+        ),
       ),
     )
     .all();
@@ -494,13 +514,13 @@ const TRAILING = new RegExp(
 );
 /**
  * **エンコードの作業ファイル。** 動画の名前のあとにジョブの番号を持つ (`encoder.ts`)。
- * 書いている間の `<動画>.<ジョブ>.<コーデック>.encoding` とその隣の `.post`・`.chapters.txt`、
+ * 書いている間の `<動画>.<ジョブ>.<コーデック>.encoding` とその隣の `.post`・`.chapters.txt`・`.audio-<PID>-<番号>.mka`、
  * チャプターの書き直しの `<動画>.<ジョブ>.post` と `<元の TS>.<ジョブ>.chapters.txt`。
  * 1 つめの括弧がジョブの番号
  */
 // nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の拡張子から作る
 const WORKING = new RegExp(
-  `^.+\\.(?:${VIDEO_EXTENSIONS.join("|")})\\.(\\d+)\\.(?:[a-z0-9]+\\.encoding(?:\\.post|\\.chapters\\.txt)?|post|chapters\\.txt)$`,
+  `^.+\\.(?:${VIDEO_EXTENSIONS.join("|")})\\.(\\d+)\\.(?:[a-z0-9]+\\.encoding(?:\\.post|\\.chapters\\.txt|\\.audio-\\d+-\\d+\\.mka)?|post|chapters\\.txt)$`,
   "i",
 );
 
@@ -574,6 +594,11 @@ async function sweepLeftovers(): Promise<{
     }
     for (const path of files) {
       if (videos.has(path)) continue;
+      // 裏で消している途中に落ちて残ったもの (`fsx.removeInBackground`)。同じ名前の動画が置き直されていても消す
+      if (path.endsWith(DELETING)) {
+        if (finishRemoval(path)) swept++;
+        continue;
+      }
       const owner = ownerOf(path);
       if (owner === null) continue;
       if (Array.isArray(owner) && owner.some((video) => videos.has(video)))

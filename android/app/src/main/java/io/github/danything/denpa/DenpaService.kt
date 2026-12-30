@@ -44,7 +44,7 @@ import kotlin.concurrent.thread
  * - **動いている間は partial wake lock を持ち続ける。** いつ録画が始まるか分からず、画面を消すと CPU が止まって録画が欠けるため
  * - **部品が自分で終わったら、待ってから起動し直す。** 通知の「終了」のあとは起動し直さない
  * - **「終了」は部品のそれぞれに SIGTERM を 1 回送り、すべて終わったら常駐サービスを止める。** 録画中ならエージェントは録画が終わるまで待ち、そのあいだ通知は「録画が終わったら終了します」にして、
- *   ボタンを「すぐ終了」(2 回目の SIGTERM) に替える
+ *   ボタンを「すぐ終了」(エージェントには 2 回目の SIGTERM、denpa 本体には SIGINT) に替える
  * - 「終了」を通らずに常駐サービスが止められたときも、部品に SIGTERM を送る (起動の途中の部品にも)。アプリの更新・強制停止はプロセスごと
  *   SIGKILL で落とされ、ここを通らない (PIX-DT295 は挿し直しが要る。docs/install-android.md「止める・始める」)
  * - 通知の本文 (チューナーの台数・録画中か) は、エージェントの `GET /denpa/tuners` を 10 秒ごとに読んで決める ([AgentClient])。
@@ -283,7 +283,6 @@ class DenpaService : Service() {
         }
         broker?.stop()
         broker = null
-        advertiser.stop()
         /*
          * 止めると決める前にシステムに止められたときも、部品を残さない。起動の途中の部品は、起動した側が SIGTERM を送る (Slot.start)。
          * 残すと、常駐サービスも wake lock も無いまま部品が動き、プロセスがフリーズされるか落とされたときに、PIX-DT295 に書いた設定が残る
@@ -301,6 +300,8 @@ class DenpaService : Service() {
             Log.i(TAG, "録画中に常駐サービスが止められたため、録画を待たずにエージェントを終了させます")
         }
         worker.removeCallbacksAndMessages(null)
+        // 様子を読んでいる途中の worker が、このあと LAN に知らせることがある ([poll])。取り下げるのはそれが終わってから
+        worker.post { advertiser.stop() }
         thread.quitSafely()
         if (wakeLock.isHeld) wakeLock.release()
         // SIGTERM を送ってから、エージェントが機材の設定を戻して閉じるまで、端末をスリープさせない。worker を止めたあとは部品の終了を受け取らないので、時間で切る
@@ -416,9 +417,13 @@ class DenpaService : Service() {
         refresh()
     }
 
-    /** 録画を待っているあいだの「すぐ終了」。2 回目の SIGTERM で、エージェントは録画を待たずに終わる */
+    /**
+     * 録画を待っているあいだの「すぐ終了」。denpa 本体は SIGINT で、録画をそこまでで止めて終わる (`shutdown.ts` の `stopsAtOnce`)。
+     * エージェントは 2 回目の SIGTERM で、録画を待たずに終わる。先にエージェントが終わると本体が選局を掛け直すので、本体から送る
+     */
     private fun stopNow() {
         if (!stopping) return requestStop()
+        if (server?.part?.terminate(OsConstants.SIGINT) == true) Log.i(TAG, "通知の「すぐ終了」で、denpa 本体に SIGINT を送りました")
         if (agent.part?.terminate() == true) Log.i(TAG, "通知の「すぐ終了」で、エージェントにもう一度 SIGTERM を送りました")
     }
 

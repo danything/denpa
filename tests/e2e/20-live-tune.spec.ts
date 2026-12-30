@@ -298,6 +298,7 @@ test.describe("ライブ視聴", () => {
         __data: unknown[];
         __info: unknown[];
         __got: number;
+        __extensions: string;
       };
       seen.__data = [];
       seen.__info = [];
@@ -315,6 +316,7 @@ test.describe("ライブ視聴", () => {
             )
               return;
             seen.__got++;
+            seen.__extensions = this.extensions;
             const message = JSON.parse(
               new TextDecoder().decode(new Uint8Array(data, 9)),
             );
@@ -388,6 +390,15 @@ test.describe("ライブ視聴", () => {
       順番: ["live-video", "live-video-spare", "live-still", "live-captions"],
     });
     expect(await asked()).toEqual([{ type: "data", on: true }]);
+
+    // 圧縮を取り決めているか (`server.js` の `perMessageDeflate`)。送る側はデータ放送だけを縮める
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as unknown as { __extensions?: string }).__extensions,
+        ),
+      )
+      .toContain("permessage-deflate");
 
     /*
      * **番組を伝えているか。** 描く側は局の番号をこれで知る (`arib-dc://` の名前を解決する・
@@ -734,6 +745,60 @@ test.describe("ライブ視聴", () => {
     await channels.nth(1).click();
     await expect(overlay).toHaveAttribute("data-open", "false");
     await expect(overlay).toHaveAttribute("data-state", "off");
+  });
+
+  /*
+   * **繋ぎ直しを待っている間に局を選んだら、待ちはやめる。**
+   *
+   * 残していた頃は、選んだ局が映ったあとで待ちが明け、同じ局をもう一度リクエストして映像が止まっていた。
+   * サーバの代わりに `lost` (チューナーから外された) を返して、待っている間に 2 つ目の局を選ぶ
+   */
+  test("繋ぎ直しを待っている間に局を選んだら、選局は 1 回だけ", async ({
+    page,
+  }) => {
+    const tunes: (number | undefined)[] = [];
+    let lose: () => void = () => undefined;
+    await page.routeWebSocket(/\/api\/live\/socket/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((message) => {
+        if (typeof message === "string") {
+          const command = JSON.parse(message) as {
+            type: string;
+            serviceId?: number;
+          };
+          if (command.type === "tune") tunes.push(command.serviceId);
+        }
+        server.send(message);
+      });
+      lose = () => {
+        // 0x40 が制御。中身は 9 バイト目から JSON (stream.md#websocket-プロトコル)
+        const body = Buffer.from(
+          JSON.stringify({ type: "lost", recording: null }),
+        );
+        const frame = Buffer.alloc(9 + body.length);
+        frame[0] = 0x40;
+        body.copy(frame, 9);
+        ws.send(frame);
+      };
+    });
+
+    await goto(page, "/live");
+    const channels = page.getByTestId("live-channel");
+    await expect(channels.first()).toBeVisible();
+    if ((await channels.count()) < 2) test.skip();
+    const second = Number(await channels.nth(1).getAttribute("data-service"));
+
+    await channels.nth(0).click();
+    await expect.poll(() => tunes.length).toBeGreaterThan(0);
+    lose();
+    await expect(page.getByTestId("live-status")).toContainText(
+      "繋ぎ直しています",
+    );
+    await channels.nth(1).click();
+    await expect.poll(() => tunes.includes(second)).toBe(true);
+    // 最初の待ちは 1 秒 (`retryWait`)。明けるはずの時刻を過ぎても、もう一度リクエストしない
+    await page.waitForTimeout(1500);
+    expect(tunes.filter((id) => id === second)).toHaveLength(1);
   });
 
   /*

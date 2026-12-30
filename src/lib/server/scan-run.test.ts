@@ -133,7 +133,7 @@ mock.module("./agents", () => ({
 const actualCollect = await import("./epg-collect");
 mock.module("./epg-collect", () => ({
   ...actualCollect,
-  collectOnce: async () => ++collected,
+  collectChanged: async () => ++collected,
 }));
 
 const { TunerUnusableError } = actualTuner;

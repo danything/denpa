@@ -91,7 +91,8 @@ function mediaPath(name: string, root: () => string) {
       const rel = relative(root(), value);
       return isAbsolute(value) &&
         rel !== "" &&
-        !rel.startsWith("..") &&
+        rel !== ".." &&
+        !rel.startsWith(`..${sep}`) &&
         !isAbsolute(rel)
         ? rel.split(sep).join("/")
         : value;

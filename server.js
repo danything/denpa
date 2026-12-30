@@ -112,6 +112,12 @@ const websocket = {
   // serve 直下は 0 のままで、録画のファイルや SSE はこの値に掛からない。
   idleTimeout: 120,
   sendPings: true,
+  // 圧縮を受け取れる端末と取り決めるだけ。縮めるのは、送るときに指定したものだけ (`src/lib/server/ws.ts` の `send`)
+  perMessageDeflate: true,
+  // 送れずに溜まった量がこれを超えると、bun は送るものを黙って捨てる。既定の 16 MB では、データ放送を開いたときに
+  // まとめて送るモジュール (多いと約 31 MB) が、詰まった回線で欠ける。アプリ向けの API の上限 (`captions.ts` の `DATA_FEED_BACKLOG`) と同じ量にする。
+  // 映像は、これより先に `ws.ts` の `BACKLOG_LIMIT` (4 MB) で捨てる
+  backpressureLimit: 64 * 1024 * 1024,
   open(ws) {
     live()?.websocket.open(ws);
   },

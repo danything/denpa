@@ -19,6 +19,8 @@
  * - もう縮めてあるもの (`Content-Encoding` 付き)、`Cache-Control: no-transform`
  * - 200 以外 (部分取得の 206 や、中身の無い 204・304)、HEAD
  *
+ * データ放送の API (`api/services/<id>/data`) は型が `application/octet-stream` なので、ルートが `compressStream` を呼んで縮める。
+ *
  * **何も import しない** (`node:zlib` だけ)。`server.js` は SvelteKit のビルドの外にある素の JS で、
  * このファイルを直に読む (置き方は `address.ts` と同じ)
  */
@@ -65,8 +67,18 @@ export function compress(request: Request, response: Response): Response {
   if (!COMPRESSIBLE.test(headers.get("content-type") ?? "")) return response;
   const length = headers.get("content-length");
   if (length !== null && Number(length) < MIN_SIZE) return response;
+  return compressStream(request, response);
+}
+
+/**
+ * 型を見ずに縮める。相手が受け取れなければそのまま返す。
+ *
+ * **受け側が読まなければ、元を読むのも止める。** 止めないと縮めたものがここに溜まり続け、
+ * 元のストリームが持つ「溜まりすぎたら閉じる」(`captions.ts` の `DATA_FEED_BACKLOG`) が働かない
+ */
+export function compressStream(request: Request, response: Response): Response {
   const encoding = encodingFor(request.headers.get("accept-encoding"));
-  if (encoding === null) return response;
+  if (encoding === null || response.body === null) return response;
 
   /*
    * br の品質は 4。ここは応答のたびに縮めるので、静的ファイル (ビルドのときに 1 度だけ。最高の品質) ほど
@@ -82,9 +94,10 @@ export function compress(request: Request, response: Response): Response {
   const reader = response.body.getReader();
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      zip.on("data", (chunk: Buffer) =>
-        controller.enqueue(new Uint8Array(chunk)),
-      );
+      zip.on("data", (chunk: Buffer) => {
+        controller.enqueue(new Uint8Array(chunk));
+        if ((controller.desiredSize ?? 0) <= 0) zip.pause();
+      });
       zip.on("end", () => controller.close());
       zip.on("error", (error) => controller.error(error));
       void (async () => {
@@ -92,7 +105,8 @@ export function compress(request: Request, response: Response): Response {
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
-            zip.write(value);
+            if (!zip.write(value))
+              await new Promise((resolve) => zip.once("drain", resolve));
           }
           zip.end();
         } catch (error) {
@@ -100,13 +114,17 @@ export function compress(request: Request, response: Response): Response {
         }
       })();
     },
+    pull() {
+      zip.resume();
+    },
     cancel(reason) {
-      void reader.cancel(reason);
+      // 元がもう失敗していれば、cancel もその理由で失敗する。返す相手はいないので捨てる
+      reader.cancel(reason).catch(() => {});
       zip.destroy();
     },
   });
 
-  const out = new Headers(headers);
+  const out = new Headers(response.headers);
   out.set("content-encoding", encoding);
   out.delete("content-length");
   // 先に付けてあれば足さない (配る側が縮めずに返した `api/live/mpeg2` は自分で付けている)

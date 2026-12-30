@@ -310,7 +310,7 @@ export async function holdAwake(
   held = busy;
   console.log(
     busy
-      ? "[power] 録画・視聴・エンコードの間、スリープさせません"
+      ? "[power] 録画・視聴・エンコード・保存先へのコピーの間、スリープさせません"
       : "[power] スリープの抑止を解除しました",
   );
   return true;

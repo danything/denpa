@@ -51,6 +51,23 @@ describe("segmentsOf", () => {
     ]);
   });
 
+  test("丸括弧で囲んだ話数の前でも区切る", () => {
+    expect(
+      segmentsOf(
+        strictSeries(
+          "会話が続く！リアル旅英語（１０５）ホリデーショップ「飾り方を聞く」",
+        ),
+      ),
+    ).toEqual(["会話が続く！リアル旅英語", "（１０５）ホリデーショップ"]);
+    expect(
+      segmentsOf(
+        strictSeries(
+          "アニメ　響け！ユーフォニアム３（１２）さいごのソリスト[字]",
+        ),
+      ),
+    ).toEqual(["響け！ユーフォニアム３", "（１２）さいごのソリスト"]);
+  });
+
   test("先頭の枠の印の後ろで区切る", () => {
     expect(segmentsOf("【KNTV】愛だと言って")).toEqual([
       "【KNTV】",
@@ -85,6 +102,53 @@ describe("learnHeads / splitSeries", () => {
     });
     // 先頭だけの名前 (先頭を学んだあとに来たもの) も同じシリーズ
     expect(seriesOf(rows, "おんがく交差点")).toBe("おんがく交差点");
+  });
+
+  test("丸括弧で囲んだ話数にその回のタイトルが続くときは、丸括弧の前までをシリーズ名にする", () => {
+    const titles = [
+      "会話が続く！リアル旅英語（１０５）ホリデーショップ「飾り方を聞く」",
+      "会話が続く！リアル旅英語（１０６）ホテル「チェックインする」",
+      "会話が続く！リアル旅英語（９０）老舗レストラン（２）「値段を聞く」",
+    ];
+    const rows = titles.map((title) => row(strictSeries(title)));
+    expect(seriesOf(rows, titles[0]!)).toBe("会話が続く！リアル旅英語");
+  });
+
+  test("テーマに付いた丸括弧の話数では分けず、番組名にまとめる", () => {
+    const titles = [
+      "きょうの料理ビギナーズ　ごちそう洋食（４）オムライス",
+      "きょうの料理ビギナーズ　ごちそう洋食（５）シーフードグラタン",
+      "きょうの料理ビギナーズ　フライパンひとつで（５）酢豚",
+      "きょうの料理ビギナーズ　フライパンひとつで（６）スイーツ大集合",
+      "きょうの料理ビギナーズ　フライパンおかず（１）白菜",
+    ];
+    const rows = titles.map((title) => row(strictSeries(title)));
+    for (const title of titles)
+      expect(seriesOf(rows, title)).toBe("きょうの料理ビギナーズ");
+  });
+
+  test("期を丸括弧で書く番組は期ごとに分け、期の無い回は作品名にまとめる", () => {
+    const rows = [
+      row("鬼平犯科帳（２）　蛇の眼"),
+      row("鬼平犯科帳（２）　谷中・いろは茶屋"),
+      row("鬼平犯科帳（３）　土蜘蛛の金五郎"),
+      row("鬼平犯科帳（３）　穴"),
+      row("鬼平犯科帳　暗剣白梅香"),
+      row("鬼平犯科帳　本所・桜屋敷"),
+    ];
+    expect(seriesOf(rows, rows[0]!.series)).toBe("鬼平犯科帳（２）");
+    expect(seriesOf(rows, rows[2]!.series)).toBe("鬼平犯科帳（３）");
+    expect(seriesOf(rows, rows[4]!.series)).toBe("鬼平犯科帳");
+  });
+
+  test("2 文字の作品名でも、ほかの局で学んだ期にまとめる", () => {
+    const rows = [
+      row("相棒（２４）　A", 1, "a"),
+      row("相棒（２４）　B", 1, "a"),
+      row("相棒（２４）　C", 1, "b"),
+      row("相棒　特番", 1, "b"),
+    ];
+    expect(seriesOf(rows, "相棒（２４）　C")).toBe("相棒（２４）");
   });
 
   test("「選」(NHK の再放送の印) は、外した先頭がほかにもあるときだけ外す", () => {

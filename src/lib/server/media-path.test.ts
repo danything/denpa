@@ -1,12 +1,20 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 
 import { config } from "./config";
-import { bootstrap, MIGRATIONS } from "./db";
+import {
+  bootstrap,
+  closeDatabase,
+  MIGRATIONS,
+  orm,
+  shortenDottedPaths,
+} from "./db";
 import * as schema from "./schema";
 
 /**
@@ -100,6 +108,58 @@ describe("録画ファイルの場所", () => {
       );
     } finally {
       config.rawDir = "/media/raw";
+    }
+  });
+
+  test("「..」で始まる名前も、置き場の下なら相対で持つ", () => {
+    const { db, orm } = fresh();
+    const name = "...その後/...その後 - 2026-10-03 - 0900.mkv";
+    orm
+      .insert(schema.recordings)
+      .values(row({ id: 1, library_path: `/media/encoded/${name}` }))
+      .run();
+    expect(db.query("SELECT library_path FROM recordings").get()).toEqual({
+      library_path: name,
+    });
+  });
+
+  test("前のバージョンが絶対のまま入れた「..」で始まる名前を、起動のときに相対へ直す", () => {
+    const path = config.dbPath;
+    config.dbPath = join(mkdtempSync(join(tmpdir(), "denpa-dots-")), "a.db");
+    try {
+      const video =
+        "/media/encoded/...その後/...その後 - 2026-10-03 - 0900.mkv";
+      orm()
+        .insert(schema.recordings)
+        .values([row({ id: 1 }), row({ id: 2 })])
+        .run();
+      // 前のバージョンが入れた形。型を通さずに書く
+      orm().run(
+        sql`UPDATE recordings SET library_path = ${video} WHERE id = 1`,
+      );
+      orm().run(
+        sql`UPDATE recordings SET library_path = '/other/...x.mkv' WHERE id = 2`,
+      );
+      const find = () =>
+        orm()
+          .select({ id: schema.recordings.id })
+          .from(schema.recordings)
+          .where(eq(schema.recordings.library_path, video))
+          .all();
+      expect(find()).toEqual([]);
+
+      shortenDottedPaths();
+
+      expect(find()).toEqual([{ id: 1 }]);
+      expect(
+        orm().all(sql`SELECT library_path FROM recordings ORDER BY id`),
+      ).toEqual([
+        { library_path: "...その後/...その後 - 2026-10-03 - 0900.mkv" },
+        { library_path: "/other/...x.mkv" },
+      ]);
+    } finally {
+      closeDatabase();
+      config.dbPath = path;
     }
   });
 

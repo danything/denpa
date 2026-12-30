@@ -24,6 +24,7 @@ import {
 import { SynthMmtAv } from "@danything/arib/synth-mmt-av";
 import { eq } from "drizzle-orm";
 
+import { DUAL_MONO } from "#lib/arib.js";
 import {
   CODEC_HEADER,
   OFFSET_HEADER,
@@ -392,6 +393,8 @@ describe("何を出せるか (playbackPlan)", () => {
     ]);
     expect(plan?.ts).toBeNull();
     expect(plan?.mmts?.duration).toBeGreaterThan(3);
+    // 素材は Level 1 の小さな HEVC。4K の型に収まるので、名乗るのは 4K の型
+    expect(plan?.mmts?.video).toBe("hvc1.2.4.L30.90");
   });
 
   test("TS で送る 4K の局の元の TS だけ: PMT で見分けて、放送の HEVC を写したものと H.264・AV1 への変換。MPEG-2 は出さない", async () => {
@@ -794,6 +797,24 @@ describe("流す (streamResponse)", () => {
     expect(args[args.indexOf("-vf") + 1]).toContain("tonemap");
   });
 
+  test("4K の局の元の録画で選べる音声は 1 本目だけ。デュアルモノは選んだ側を両耳へ配る", async () => {
+    const plan = await playbackPlan({
+      ...uhdRecording(),
+      audios: [{ componentType: DUAL_MONO }, { componentType: 3 }],
+    });
+    expect(plan?.info.audios.map((audio) => audio.id)).toEqual([
+      "0:main",
+      "0:sub",
+      "0:both",
+    ]);
+    const sub = plan!.tracks[1]!;
+    for (const args of [
+      mmtsTranscodeArgs("h264", null, 0, sub),
+      audioOnlyArgs({ fmp4: sub }),
+    ])
+      expect(args[args.indexOf("-af") + 1]).toBe("pan=stereo|c0=c1|c1=c1");
+  });
+
   test("変換は枠を使い、埋まっていれば 503。詰め替えは数えない", async () => {
     const release = fillTo(0);
     const rec = seed({ ts_path: ts });
@@ -1002,6 +1023,25 @@ describe("ffmpeg の出力を本文にする (transcodeBody)", () => {
     );
     expect(await new Response(body).text()).toBe("ok");
     expect(blamed).toEqual(["gpu\n2\n3\n4\n"]);
+    expect(done).toBe(1);
+  });
+
+  test("次の手を始める前の確認が例外を投げたら、枠を返してから断る", async () => {
+    let done = 0;
+    const body = transcodeBody(
+      [
+        { argv: ["sh", "-c", "exit 1"] },
+        {
+          argv: ["sh", "-c", "printf ok"],
+          gate: () => {
+            throw new Error("disk I/O error");
+          },
+        },
+      ],
+      "[テスト]",
+      () => done++,
+    );
+    await expect(body.getReader().read()).rejects.toThrow("disk I/O error");
     expect(done).toBe(1);
   });
 

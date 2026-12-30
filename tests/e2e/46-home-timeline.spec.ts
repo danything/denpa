@@ -37,6 +37,15 @@ function rows(page: Page) {
     );
 }
 
+/**
+ * 並べて測るものは、**測っている間に一覧が描き直されたら測り直す。** このファイルの録画は 2099 年なので、同じワーカーの前のスペックが
+ * 残した今日の録画が増えたり消えたりすると、今日の見出しの立つ所が変わり (`#lib/timeline.ts` の `timelineLines`)、
+ * 「いま」の行を抱えた包みごと作り直される。その瞬間に測ると、外れた要素の位置は null になる
+ */
+async function settled(measure: () => Promise<void>): Promise<void> {
+  await expect(measure).toPass({ timeout: 10_000 });
+}
+
 /** 広い画面はサイドバー、狭い画面は先頭の 1 行の、その絞り込みに添えた件数 */
 async function filterBox(page: Page) {
   const side = page.getByTestId("sidebar");
@@ -94,15 +103,17 @@ test.describe("ホームの 1 本の一覧", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
 
     // 予約と「いま」の行の上下
-    const now = await page.getByTestId("timeline-now").boundingBox();
-    const reservation = await rows(page)
-      .filter({ hasText: "一覧試験の予約" })
-      .boundingBox();
-    const recording = await rows(page)
-      .filter({ hasText: "一覧試験の未視聴" })
-      .boundingBox();
-    expect(reservation!.y).toBeGreaterThan(now!.y);
-    expect(recording!.y).toBeLessThan(now!.y);
+    await settled(async () => {
+      const now = await page.getByTestId("timeline-now").boundingBox();
+      const reservation = await rows(page)
+        .filter({ hasText: "一覧試験の予約" })
+        .boundingBox();
+      const recording = await rows(page)
+        .filter({ hasText: "一覧試験の未視聴" })
+        .boundingBox();
+      expect(reservation!.y).toBeGreaterThan(now!.y);
+      expect(recording!.y).toBeLessThan(now!.y);
+    });
 
     // 「いま」の行と日付の見出しは見出しなので、読み上げの見出し移動で辿れる。
     // 「いま」の行には次の録画までを添える (隠した読み点の前後に空白が入ることがある)
@@ -134,15 +145,17 @@ test.describe("ホームの 1 本の一覧", () => {
       await goto(page, "/");
       const line = page.getByTestId("timeline-now");
       await expect(line).toContainText(/次の録画まで|次まで/);
-      const time = (await line.locator(".now-time").boundingBox())!;
-      const day = (await page
-        .getByTestId("timeline-day")
-        .first()
-        .boundingBox())!;
-      expect(Math.abs(time.x - day.x)).toBeLessThan(1);
-      const status = (await line.locator(".now-status").boundingBox())!;
-      expect(status.x - (time.x + time.width)).toBeLessThan(12);
-      expect((await line.boundingBox())!.height).toBeLessThan(32);
+      await settled(async () => {
+        const time = (await line.locator(".now-time").boundingBox())!;
+        const day = (await page
+          .getByTestId("timeline-day")
+          .first()
+          .boundingBox())!;
+        expect(Math.abs(time.x - day.x)).toBeLessThan(1);
+        const status = (await line.locator(".now-status").boundingBox())!;
+        expect(status.x - (time.x + time.width)).toBeLessThan(12);
+        expect((await line.boundingBox())!.height).toBeLessThan(32);
+      });
     }
   });
 

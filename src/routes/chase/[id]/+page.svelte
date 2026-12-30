@@ -82,7 +82,12 @@
   import { livePlayer } from "#lib/live-player.svelte.js";
   import { liveUpdates } from "#lib/live-updates.svelte.js";
   import { fixedMediaVolume, tapSilent } from "#lib/native-audio-choice.js";
-  import { chaseNext, handOver, TAIL } from "#lib/player/handover.js";
+  import {
+    chaseNext,
+    encodedCheck,
+    handOver,
+    TAIL,
+  } from "#lib/player/handover.js";
   import { keepResume, keepResuming } from "#lib/resume.js";
   import { stepSpeed } from "#lib/ts/pacing.js";
   import { playbackAt } from "#lib/ts/watch.js";
@@ -120,16 +125,22 @@
    * エンコードが終わったか。録画の通知が来るたびに読む。終わったら観る画面へ移る (CM 飛ばし・チャプター・データ放送が揃う。下の `move`)
    */
   let encoded = $state(false);
+  const encodedNow = encodedCheck(async () => {
+    if (encoded) return true;
+    const res = await fetch(resolve(`api/recordings/${data.rec.id}`));
+    // 録画が消えた・ログインが切れたときは、読み直しても変わらない
+    if (!res.ok) return res.status < 500;
+    const body: { encoded?: boolean } = await res.json();
+    if (body.encoded === true) encoded = true;
+    return true;
+  });
+  onMount(() => {
+    // 画面を読んでから通知に繋がるまでに終わったときの通知は届かない
+    encodedNow.run();
+    return encodedNow.stop;
+  });
   liveUpdates([], {
-    recordings: () => {
-      if (encoded) return;
-      void fetch(resolve(`api/recordings/${data.rec.id}`))
-        .then((res) => (res.ok ? res.json() : null))
-        .then((body: { encoded?: boolean } | null) => {
-          if (body?.encoded === true) encoded = true;
-        })
-        .catch(() => {});
-    },
+    recordings: encodedNow.run,
     eew: (payload) => eew.receive(payload),
   });
 

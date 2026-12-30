@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -23,7 +23,7 @@ config.ffmpeg = "tests/fake/ffmpeg.sh";
 
 const { orm } = await import("./db");
 const { encodeJobs, recordings } = await import("./schema");
-const { pump } = await import("./encoder");
+const { placing, pump } = await import("./encoder");
 const { load, markerName, saveFile } = await import("./storage");
 const { saveSettings } = await import("./settings");
 
@@ -83,6 +83,22 @@ test("繋がっていれば、落ちたジョブは失敗になる", async () =>
   expect(after.attempts).toBe(1);
 });
 
+test("ジョブの途中で録画が消されたら、失敗にせず中止で終え、通知しない", async () => {
+  const notify = spyOn(await import("./webhook"), "notify");
+  try {
+    pump();
+    expect(job().state).toBe("running");
+    // 取り出したあと、GPU を確かめ終わるのを待っている間に消される
+    orm().update(recordings).set({ deleted_at: now, ts_path: null }).run();
+    const after = await settled();
+    expect(after.state).toBe("canceled");
+    expect(after.error).toBeNull();
+    expect(notify).not.toHaveBeenCalled();
+  } finally {
+    notify.mockRestore();
+  }
+});
+
 test("ジョブの途中で保存先が外れたら、失敗にせず待ち行列に戻し、取り出した回数も戻す", async () => {
   pump();
   expect(job().state).toBe("running");
@@ -92,6 +108,19 @@ test("ジョブの途中で保存先が外れたら、失敗にせず待ち行�
   expect(after.state).toBe("queued");
   expect(after.attempts).toBe(0);
   expect(after.error).toBeNull();
+});
+
+test("元の TS を保存先に置いている途中の録画は、置き終えるまでジョブを始めない", async () => {
+  placing.add(1);
+  try {
+    pump();
+    expect(job().state).toBe("queued");
+  } finally {
+    placing.delete(1);
+  }
+  pump();
+  expect(job().state).toBe("running");
+  await settled();
 });
 
 test("保存先に繋がらない間は、ジョブを始めない", () => {

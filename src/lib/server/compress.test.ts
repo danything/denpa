@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { brotliDecompressSync, constants, gunzipSync } from "node:zlib";
 
-import { compress, encodingFor, MIN_SIZE } from "./compress";
+import { compress, compressStream, encodingFor, MIN_SIZE } from "./compress";
 
 const json = (body: string, headers: Record<string, string> = {}) =>
   new Response(body, {
@@ -148,4 +148,63 @@ describe("縮めて返す", () => {
       expect(inflate(Buffer.concat(got))).toBe(head + tail);
     });
   }
+
+  test("型を見ずに縮める。受け取れない相手にはそのまま返す", async () => {
+    const response = () =>
+      new Response(big, {
+        headers: { "content-type": "application/octet-stream" },
+      });
+    const out = compressStream(ask("gzip"), response());
+    expect(out.headers.get("content-encoding")).toBe("gzip");
+    expect(gunzipSync(await out.arrayBuffer()).toString()).toBe(big);
+    const plain = response();
+    expect(compressStream(ask("identity"), plain)).toBe(plain);
+  });
+
+  test("受け側が読まないうちに元が失敗しても、切られたときに例外を残さない", async () => {
+    let sent = false;
+    const source = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent) return controller.error(new Error("元の失敗"));
+        sent = true;
+        controller.enqueue(crypto.getRandomValues(new Uint8Array(1 << 20)));
+      },
+    });
+    const unhandled: unknown[] = [];
+    const note = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", note);
+    try {
+      const out = compressStream(ask("gzip"), new Response(source));
+      await Bun.sleep(100);
+      await out.body!.cancel();
+      await Bun.sleep(20);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", note);
+    }
+  });
+
+  test("受け側が読まなければ、元を読むのも止め、読めば最後まで届く", async () => {
+    const CHUNKS = 200;
+    let pulled = 0;
+    const source = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (pulled === CHUNKS) return controller.close();
+          pulled++;
+          // 縮まないものにして、縮めたあとの量でも溜まるようにする
+          controller.enqueue(crypto.getRandomValues(new Uint8Array(65_536)));
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const out = compressStream(ask("gzip"), new Response(source));
+    let before = -1;
+    while (before !== pulled) {
+      before = pulled;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(pulled).toBeLessThan(CHUNKS / 4);
+    expect(gunzipSync(await out.arrayBuffer()).length).toBe(CHUNKS * 65_536);
+  });
 });

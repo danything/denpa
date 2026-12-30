@@ -13,7 +13,7 @@ import { concatBytes } from "@danything/arib/bytes";
 import type { CaptionPages } from "@danything/arib/caption-text";
 import { MmtServiceFilter } from "@danything/arib/mmt-service-filter";
 import { SynthMmtAv } from "@danything/arib/synth-mmt-av";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 /**
  * **4K の局の録画 (`.mmts`) をエンコードするジョブ** (`encoder.runJob`)。偽 ffmpeg (`tests/fake/ffmpeg.sh`) で通す。
@@ -90,6 +90,17 @@ test("MP4 に詰め替えてからエンコードし、字幕を隣に置いて�
       updated_at: now,
     })
     .run();
+
+  // 詰め替えたあとに例外で終わっても (DB に書けないなど)、詰め替えたものを残さない
+  orm().run(
+    sql`CREATE TRIGGER full BEFORE UPDATE OF phase ON encode_jobs WHEN NEW.phase = 'cm' BEGIN SELECT RAISE(ABORT, 'full'); END`,
+  );
+  const broken = enqueue(1);
+  pump();
+  expect((await finished(broken)).state).toBe("failed");
+  orm().run(sql`DROP TRIGGER full`);
+  expect(existsSync(`${mmts}.remux.mp4`)).toBe(false);
+  expect(existsSync(mmts)).toBe(true);
 
   const jobId = enqueue(1);
   pump();

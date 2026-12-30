@@ -40,6 +40,7 @@ afterAll(() => {
 });
 const {
   byTransportStream,
+  collectChanged,
   collectOnce,
   drain,
   EPG_CHANNEL_INTERVAL,
@@ -768,6 +769,62 @@ describe("番組表を読める局を取得する", () => {
       server.stop(true);
     }
   });
+});
+
+test("取得している間に局が増えたら、走っている回のあとにもう 1 回回して取得する", async () => {
+  const { fakeAgentUrl, serveFakeAgent } = await import("./fake-agent");
+  const first = { ...channel("T50", [0x0450]), transportStreamId: 0x7f50 };
+  const added = { ...channel("T51", [0x0451]), transportStreamId: 0x7f51 };
+  let offered = [first];
+  const tuner = {
+    index: 0,
+    name: "PX-MLT5PE",
+    types: ["GR"],
+    disabled: false,
+    rank: 0,
+    device: "it930x:1-1:0",
+    pin: "it930x:1-1:0",
+    lnb: null,
+    channel: null,
+    users: [],
+    error: null,
+    signal: null,
+  };
+  const tuned = new Set<string>();
+  const opened = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const server = serveFakeAgent(async (request) => {
+    const url = new URL(request.url);
+    if (url.pathname === "/denpa/channels") return Response.json(offered);
+    if (url.pathname === "/denpa/tuners")
+      return Response.json({ tuners: [tuner], detected: false });
+    if (url.pathname === "/denpa/stream") {
+      tuned.add(url.searchParams.get("channel") ?? "");
+      opened.resolve();
+      await gate.promise;
+      return new Response(new Uint8Array(188 * 8), {
+        headers: { "Content-Type": "video/MP2T" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  });
+  try {
+    config.agentUrl = fakeAgentUrl(server.port ?? 0);
+    const running = collectOnce();
+    await opened.promise;
+    offered = [first, added];
+    // 重なった 2 つの通知は、同じ 1 回に合流する
+    const after = collectChanged();
+    expect(collectChanged()).toBe(after);
+    gate.resolve();
+    await running;
+    expect([...tuned]).toEqual(["T50"]);
+    await after;
+    expect(tuned.has("T51")).toBe(true);
+  } finally {
+    gate.resolve();
+    server.stop(true);
+  }
 });
 
 /**

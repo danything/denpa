@@ -16,6 +16,7 @@ const { programs, recordings, seriesHeads, seriesTitles, services } =
 const {
   SERIES_HOLD_DAYS,
   SERIES_KEEP_DAYS,
+  enableRelearn,
   forgetForTest,
   relearn,
   seriesName,
@@ -94,6 +95,20 @@ describe("relearn", () => {
     expect(await relearn()).toBe(false);
     program(1, "おんがく交差点【C】");
     expect(await relearn()).toBe(true);
+  });
+
+  test("起動したときは、番組表の取得を待たずに学び直す", async () => {
+    program(1, "おんがく交差点【A】");
+    program(1, "おんがく交差点【B】");
+    expect(seriesName("おんがく交差点【C】")).toBe("おんがく交差点【C】");
+    enableRelearn();
+    const deadline = Date.now() + 4_000;
+    while (
+      seriesName("おんがく交差点【C】") !== "おんがく交差点" &&
+      Date.now() < deadline
+    )
+      await Bun.sleep(10);
+    expect(seriesName("おんがく交差点【C】")).toBe("おんがく交差点");
   });
 
   test("局名が空の局は学ばない", async () => {

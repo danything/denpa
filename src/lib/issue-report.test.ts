@@ -335,7 +335,8 @@ describe("環境の欄", () => {
   });
 
   test("スリープからの復帰は、サーバが Windows か Mac のときだけ同時に動かす本数の次に入れる。伏せても文言が残る", () => {
-    const at = new Date("2026-12-06T21:00:00+09:00").getTime();
+    // 画面は端末の時刻帯で出すので、テストを動かす機械の時刻帯で作る
+    const at = new Date(2026, 11, 6, 21, 0).getTime();
     // power.ts と awake.ts が返す、起こせない理由
     const problems = [
       "IOPMSchedulePowerEvent が 0xe00002c1 を返しました。root で動いていないと置けません",

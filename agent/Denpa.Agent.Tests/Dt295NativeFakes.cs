@@ -421,14 +421,19 @@ internal sealed class Dt295Fake : IUsbDevice
     /// <summary>実機の USB は制御転送を 1 つずつ通す。偽物も、複数のスレッド (TS の要求と I2C の読み出し) から同時に呼ばれても 1 つずつ通す</summary>
     public int ControlIn(byte requestType, byte request, ushort value, ushort index, Span<byte> data, int timeoutMs)
     {
+        if (Gone) throw new UsbGoneException($"{Name} が抜かれました");
         lock (_controlGate) return ControlInCore(requestType, request, value, index, data);
     }
+
+    /// <summary>USB がつながり直して、前のハンドルが使えなくなった状態を再現する</summary>
+    public volatile bool Gone;
 
     /// <summary>機材のプログラムへの要求 (wValue 0x0C7D) を処理したあと、応答を読む前に呼ぶ (別のスレッドの要求が間に入る場合の再現)</summary>
     public Action? AfterRequest;
 
     public void ControlOut(byte requestType, byte request, ushort value, ushort index, ReadOnlySpan<byte> data, int timeoutMs)
     {
+        if (Gone) throw new UsbGoneException($"{Name} が抜かれました");
         lock (_controlGate)
         {
             var target = Resolve(((uint)(value & 0xFF00) << 8) | index, write: true);

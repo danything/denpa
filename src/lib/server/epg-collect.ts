@@ -629,7 +629,7 @@ export function endedEarly(read: {
  * 途中で切れた回 (上限より前に終わる) は数えない。
  *
  * **チューナーが使えないと返された回 (`unusable`) も数えない。** エージェントが「選んだチューナーは電源を入れ直すまで使えない」
- * と返すのは (503。IT930x のブリッジのバッファが溢れたとき。`tuner.TunerUnusableError`)、機材の問題でチャンネルの問題ではない
+ * と返すのは (503。IT930x のブリッジのバッファが溢れたときと、受信機を初期化できなかったとき。`tuner.TunerUnusableError`)、機材の問題でチャンネルの問題ではない
  * (docs/data.md)
  */
 export function receptionFailed(read: {
@@ -669,6 +669,25 @@ export function collectOnce(): Promise<number> {
     inflight = null;
   });
   return inflight;
+}
+
+/** 走っている回のあとに 1 回だけ回すもの。重なった呼び出しはこれに合流する */
+let following: Promise<number> | null = null;
+
+/**
+ * **局が替わったあとに取得する。** 走っている回は、始めに読んだ局の一覧で回り続ける。合流すると、
+ * 増えた局は次の周期 (`runtime.ts` の `EPG_COLLECT_INTERVAL`) まで空のままになるので、終わるのを待ってもう 1 回回す
+ * (2 回目が開くのは、番組表が薄いか、しばらく取得していないチャンネルだけ。`pickChannels`)
+ */
+export function collectChanged(): Promise<number> {
+  if (inflight === null) return collectOnce();
+  following ??= inflight
+    .catch(() => 0)
+    .then(() => {
+      following = null;
+      return collectOnce();
+    });
+  return following;
 }
 
 /**

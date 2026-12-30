@@ -24,6 +24,7 @@ import { config } from "./config";
 import { now, orm } from "./db";
 import { emit } from "./events";
 import { retireMissing } from "./files";
+import { DELETING } from "./fsx";
 import type { LibraryCleanup, LibraryFile, LibraryMove } from "./library-file";
 import { watchingNow } from "./live";
 import { status as migrateStatus } from "./migrate";
@@ -154,9 +155,12 @@ export function skipped(rel: string): boolean {
   const name = basename(rel);
   if (name.startsWith(MARKER_PREFIX)) return true;
   if (name.endsWith(PARTIAL)) return true;
+  // 裏で消している途中の録画 (`fsx.removeInBackground`)
+  if (name.endsWith(DELETING)) return true;
   if (junk(name)) return true;
-  // エンコードの作業ファイル
-  if (/\.(?:encoding|post|chapters\.txt)$/i.test(name)) return true;
+  // エンコードの作業ファイル (`files.WORKING` と同じ。書いている途中のものをコピーすると、大きさが合わずに周が止まる)
+  if (/\.(?:encoding(?:\.audio-\d+-\d+\.mka)?|post|chapters\.txt)$/i.test(name))
+    return true;
   // 再エンコードの一時ファイル (`encoder.scratchPath`)
   if (/\.(?:decoded\.m2ts|remux\.mp4)$/i.test(name)) return true;
   const parts = rel.split("/");
@@ -332,6 +336,12 @@ export function etaMs(at: number = Date.now()): number | null {
 const abort = { stopped: false };
 /** 動いている周。最後まで終えたら true */
 let running: Promise<boolean> | null = null;
+
+/** 保存先を移すためのコピーが動いているか。切り替えたあとに起動して、最初に動かす周 (`finalPass`) も含む (スリープさせない。`power.ts`) */
+export function copyingLibrary(): boolean {
+  return running !== null || isSwitching();
+}
+
 /** 最後に周を終えた時刻 */
 let lastPass = 0;
 /** 切り替えのために再起動をリクエストした */
@@ -456,10 +466,13 @@ async function syncPass(pass: Pass): Promise<void> {
       );
     }
     const free = freeAndTotal(pass.to).free;
-    if (free - source.size < reserve)
+    if (free - source.size < reserve) {
+      // 外れた保存先の空きは 0 と読める (`freeAndTotal`)。空きの不足と言う前に、繋がっているかを確かめ直す
+      checkTo();
       throw new MoveStop(
         `空きが足りません (残りの空き ${size(free)}・次のファイル ${size(source.size)})`,
       );
+    }
     appendList({
       rel,
       size: source.size,
@@ -597,6 +610,18 @@ function startPass(): Promise<boolean> {
   return task;
 }
 
+/**
+ * 移し始めの 1 周を待たずに始め、終えたら切り替えられるかを見る。`library.json` か移動の一覧を書けずに終わったら (容量不足など)、
+ * 続きは次の `moveTick` が始める
+ */
+function firstPass(): void {
+  startPass()
+    .then(maybeSwitch)
+    .catch((error) =>
+      console.warn(`[storage] 移すのを始められませんでした: ${error}`),
+    );
+}
+
 // ---- 切り替えを待つ間 ----
 
 /** 録画を待つ範囲 (ms)。これより先に始まる録画は、切り替えのあとに録る */
@@ -719,7 +744,7 @@ export function startMove(check: StorageCheck): string | null {
   }
   console.log(`[storage] ${config.encodedDir} から ${to} へ移し始めます`);
   lastPass = 0;
-  void startPass().then(maybeSwitch);
+  firstPass();
   return null;
 }
 
@@ -749,7 +774,7 @@ export function retryMove(): string | null {
   updateMove({ state: "copying", reason: null });
   clearPartials(move);
   lastPass = 0;
-  void startPass().then(maybeSwitch);
+  firstPass();
   return null;
 }
 
@@ -1510,7 +1535,7 @@ export async function bootStorage(): Promise<boolean> {
   const move = currentFile()?.move;
   if (move !== undefined && currentFile()?.cleanup === undefined) {
     clearPartials(move);
-    if (move.state === "copying") void startPass().then(maybeSwitch);
+    if (move.state === "copying") firstPass();
   }
   // UNC の前の保存先は確かめるまで繋がらないとみなすので、ここでは何もしない。照合の回 (`storageTick`。起動の直後と 5 分ごと) が確かめて消す
   cleanupPass();

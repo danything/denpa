@@ -173,12 +173,14 @@
 
 - 局の一覧の `broadcast` (`#lib/live-choice.ts` の `BroadcastCodec`。4K の局は `hevc`) を `Tuned.broadcast` に入れて選局します。
   追っかけは録画の放送のコーデック (`chase/[id]/+page.server.ts` の `broadcast`。4K の局の録画 `.mmts` と、PMT の映像が HEVC の TS の録画は `hevc`) を使います
-- 4K の局を初めて開くときに 1 回だけ、`#lib/hevc-4k.ts` の `broadcastHevcPlayable` で調べて覚えます。MSE の `isTypeSupported` と、
+- 4K の局を初めて開くときに、`#lib/hevc-4k.ts` の `broadcastHevcPlayable` で調べて覚えます (`BroadcastHevcMemory`)。MSE の `isTypeSupported` と、
   `mediaCapabilities.decodingInfo` に放送の値 (3840x2160・59.94 コマ・10 ビット・HLG・BT.2020) を渡した答えの両方で決めます
+- 覚えるのは型 (codecs) ごとです。8K の局ではサーバが 8K の型を答えるので ([stream.md](stream.md#8k-の局))、その型を 8K の値 (7680x4320・100 Mbit/s) で調べ直します。
+  8K を再生できなくても、4K の局では放送のまま流します。局ごとの型は画面を開いている間だけ覚え、次に開くときは初めからその型で決めます
 - 自動の順は `autoOrder` に `broadcast` を渡して決めます (家の中は HEVC → H.264 → AV1)。MPEG-2 のデコードを確かめること (`raw/support.ts`) は、互換モードでなければ 4K の局ではしません
 - メニューで「放送のまま」を選んでいると、4K の局では `codec: "hevc"` でリクエストします。メニューの行は「MPEG-2」ではなく「H.265」と出します (`components/player/settings.ts` の `liveCodecs`)
 - 段を上げ下げする仕組み (`adapt.ts`・`RungAdapter`) は TS の局と同じです。詰め替えた HEVC は段 0 で、段を下げるとサーバが AV1 か H.264 を選びます
-  (4K の局は H.265 にエンコードしない)。MSE が HEVC を受け取れなかったら、ほかの形式と同じく打ち切って次の形式に移ります (`hevcGaveUp`)
+  (4K の局は H.265 にエンコードしない)。MSE が HEVC を受け取れなかったら、ほかの形式と同じく打ち切って次の形式に移ります。やめるのはその型だけで、流してみて断られたものは、メニューで選び直せば試し直します
 
 ## 追っかけから観る画面への引き継ぎ
 
@@ -190,6 +192,7 @@
 - 位置は元の TS の秒で渡し、観る画面が自分の物差し (`ruler`) に直す。エンコードして流す追っかけの位置は目安 (`server/chase.ts`) なので、場面が数秒ずれることがある
 - 観る画面は、渡されたコマで覆ってから開き、最初のコマが出たら覆いを外す (`hold`)
 - 追っかけが続けられなくなったとき (エンコードのあとに元の TS が消えて、シークや繋ぎ直しが断られた) も、その位置から移る
+- エンコードが終わったかは、画面を開いたときと `recordings` の通知が来るたびに読む。読めなければ 5 秒あけて読み直す (`encodedCheck`。終わったあとの通知は 1 回しか来ないことがある)
 - 観る画面のデータを読めなかったときと、サーバが新しくなっていてページごと読み込むことになるときは移らず、リンクを出す
 
 ## 緊急地震速報は 3 画面で同じに出します
