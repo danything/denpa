@@ -441,22 +441,22 @@ describe("NVIDIA NVENC", () => {
     };
     // 高さを読めないとき (NaN と 0) は 1080p として扱う
     for (const height of [1080, 721, Number.NaN, 0]) {
-      expect(args("h264", height, false)).toEqual([28, null]);
+      expect(args("h264", height, false)).toEqual([27, null]);
       expect(args("h264", height, true)).toEqual([28, null]);
       expect(args("hevc", height, false)).toEqual([28, "4.1"]);
-      expect(args("hevc", height, true)).toEqual([29, "4.1"]);
-      expect(args("av1", height, false)).toEqual([34, null]);
-      expect(args("av1", height, true)).toEqual([37, null]);
+      expect(args("hevc", height, true)).toEqual([27, "4.1"]);
+      expect(args("av1", height, false)).toEqual([35, null]);
+      expect(args("av1", height, true)).toEqual([35, null]);
     }
     for (const smooth of [false, true]) {
       for (const height of [720, 481]) {
-        expect(args("h264", height, smooth)).toEqual([26, null]);
+        expect(args("h264", height, smooth)).toEqual([28, null]);
         expect(args("hevc", height, smooth)).toEqual([26, null]);
-        expect(args("av1", height, smooth)).toEqual([30, null]);
+        expect(args("av1", height, smooth)).toEqual([34, null]);
       }
-      expect(args("h264", 480, smooth)).toEqual([26, null]);
+      expect(args("h264", 480, smooth)).toEqual([27, null]);
       expect(args("hevc", 480, smooth)).toEqual([26, null]);
-      expect(args("av1", 480, smooth)).toEqual([34, null]);
+      expect(args("av1", 480, smooth)).toEqual([33, null]);
     }
   });
 
@@ -468,7 +468,7 @@ describe("NVIDIA NVENC", () => {
     );
     expect(filter).toEqual(["format=p010le"]);
     expect(encoder.join(" ")).toBe(
-      "hevc_nvenc -gpu 1 -preset p4 -profile:v main10 -rc vbr -cq 29 -b:v 0 -g 250",
+      "hevc_nvenc -gpu 1 -preset p4 -profile:v main10 -rc vbr -cq 27 -b:v 0 -g 250",
     );
   });
 
