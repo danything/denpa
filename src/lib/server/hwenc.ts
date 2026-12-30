@@ -525,8 +525,8 @@ export function hwArgs(
     encoder: [
       `${codec}_vaapi`,
       ...main10(way),
-      // 渡さないと、4K の 60 コマでも Level 5.0 と記録された (Arc A310)。8K の局は 5.1 に収まらないので渡さない
-      ...(way.uhd === true && picture.height <= 2160
+      // 渡さないと、4K の 60 コマでも Level 5.0 と記録された (Arc A310)。8K の局は 5.1 に収まらないので渡さない (高さを測れなければ 4K とみなす)
+      ...(way.uhd === true && !(picture.height > 2160)
         ? ["-level:v", "5.1"]
         : []),
       ...lowPower(way),

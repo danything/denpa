@@ -33,8 +33,14 @@ const LEVEL_8K = 180;
 /** `decodingInfo` に渡す値。`type` は MSE に渡す型 (`broadcastHevc`) */
 type BroadcastVideo = Omit<
   typeof BROADCAST_HEVC_VIDEO,
-  "contentType" | "width" | "height" | "bitrate"
-> & { contentType: string; width: number; height: number; bitrate: number };
+  "contentType" | "width" | "height" | "framerate" | "bitrate"
+> & {
+  contentType: string;
+  width: number;
+  height: number;
+  framerate: number;
+  bitrate: number;
+};
 
 function broadcastVideo(type: string): BroadcastVideo {
   return {
@@ -105,16 +111,22 @@ export async function broadcastHevcPlayable(
  */
 export function uhdCodec(codecs: string): string | null {
   const video = codecs.split(",")[0] ?? "";
+  return (tenBitLevel(video) ?? 0) >= 5 ? video : null;
+}
+
+/** 10 ビットの H.265・AV1 の Level (5.1 なら 5.1)。ほかは null */
+function tenBitLevel(video: string): number | null {
   const av1 = /^av01\.0\.(\d+)[MH]\.10/.exec(video);
-  const uhd =
-    av1 !== null
-      ? Number(av1[1]) >= 12
-      : video.startsWith("hvc1.2.") && (hevcLevel(video) ?? 0) >= 150;
-  return uhd ? video : null;
+  // AV1 の番号は 2.0 が 0 で、0.1 ごとに 1 (整数の段は 4 つずつ)
+  if (av1 !== null)
+    return 2 + Math.floor(Number(av1[1]) / 4) + (Number(av1[1]) % 4) / 10;
+  const hevc = video.startsWith("hvc1.2.") ? hevcLevel(video) : null;
+  return hevc === null ? null : hevc / 30;
 }
 
 /**
  * エンコード済みの 4K の映像 (`uhdCodec`) を、この端末でデコードできるか。放送と同じ値を渡して決める。
+ * ただし Level 5.0 の映像は 30 コマの値で問う。4K の 60 コマは 5.0 に収まらず、Safari は Level とコマ数が合わないと断るため
  * 問い合わせられない・失敗したときは null (`canPlayType` と `isTypeSupported` の答えだけで決める)
  */
 export async function uhdDecodable(
@@ -125,7 +137,13 @@ export async function uhdDecodable(
   try {
     const info = await decodingInfo({
       type: "file",
-      video: broadcastVideo(`video/mp4; codecs="${codec}"`),
+      video: {
+        ...broadcastVideo(`video/mp4; codecs="${codec}"`),
+        // 25 Mbit/s は H.265 の Level 5.0 (Main Tier) の上限
+        ...(tenBitLevel(codec) === 5
+          ? { framerate: 30000 / 1001, bitrate: 25_000_000 }
+          : {}),
+      },
     });
     return info.supported;
   } catch {

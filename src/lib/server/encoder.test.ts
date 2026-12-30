@@ -492,6 +492,24 @@ describe("4K の局の録画 (詰め替えた MP4 が入力)", () => {
     expect(argValue(args, "-qp")).toBe("24");
   });
 
+  test("縮めない 8K の H.265 には Level 5.1 を渡さない", () => {
+    const args = buildArgs(
+      "/raw/a.mmts.remux.mp4",
+      "/out.mkv",
+      1,
+      null,
+      "hevc",
+      {
+        uhd: true,
+        smoothMotion: true,
+        height: 4320,
+        hardware: { device: "/dev/dri/renderD128", kind: "vaapi", uhd: true },
+      },
+    );
+    expect(argValue(args, "-profile:v")).toBe("main10");
+    expect(args).not.toContain("-level:v");
+  });
+
   test("1080p の方式の H.265 は、縮めて SDR に直してから GPU へ上げる", () => {
     const args = uhd("hevc", { device: "/dev/dri/renderD128", kind: "vaapi" });
     const vf = argValue(args, "-vf")!;

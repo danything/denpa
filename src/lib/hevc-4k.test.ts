@@ -112,6 +112,16 @@ describe("エンコード済みの 4K の録画", () => {
     expect(uhdCodec("")).toBeNull();
   });
 
+  test("Level 5.0 (4K の 30 コマ) は、30 コマの値で問い合わせる", async () => {
+    const asked: number[] = [];
+    for (const codec of ["hvc1.2.4.L150.90", "av01.0.12M.10"])
+      await uhdDecodable(codec, async ({ video }) => {
+        asked.push(video.framerate, video.bitrate);
+        return { supported: true };
+      });
+    expect(asked).toEqual([30000 / 1001, 25_000_000, 30000 / 1001, 25_000_000]);
+  });
+
   test("放送と同じ値で decodingInfo に問い合わせ、答えが無ければ null", async () => {
     const asked: unknown[] = [];
     for (const codec of ["hvc1.2.4.L153.90", "av01.0.13M.10"])

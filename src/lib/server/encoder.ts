@@ -355,7 +355,8 @@ export function videoArgs(
      * ソフトウェアで再エンコードする** (runJob) ので、ここで保険はかけない
      */
     const hw = hwArgs(hardware, codec, {
-      height: uhd ? UHD_HEIGHT : height,
+      // 1080p に縮めるなら出す高さ、縮めないなら元の高さ
+      height: uhd && !hdr ? UHD_HEIGHT : height,
       smooth,
     });
     return {

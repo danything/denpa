@@ -1237,7 +1237,7 @@ H.265 は、4K のままエンコードできる GPU が無ければ 1080p・8bi
 **10bit にしたのは、元の放送が 10bit の HLG だからです。** 2K の放送を 8bit で出す理由 ([上](#10bit-では出しません-実測して-8bit-へ)) は
 「元の放送が 8bit」で、4K の局には当てはまりません。8bit の SDR にすると 4K と HDR を失い、元の録画を残していなければ戻せません。
 10bit の 4K をデコードできない端末 (上の Android TV の記録より厳しいと見ている。推定) では、観る画面がその場の変換に移ります。
-デコードできるかは、放送と同じ値 (3840x2160・59.94 コマ・HLG) を `mediaCapabilities.decodingInfo` に渡して決めます (`#lib/hevc-4k.ts` の `uhdDecodable`)。
+デコードできるかは、放送と同じ値 (3840x2160・59.94 コマ・HLG。Level 5.0 なら 29.97 コマ) を `mediaCapabilities.decodingInfo` に渡して決めます (`#lib/hevc-4k.ts` の `uhdDecodable`)。
 変換は縮めて SDR に直し、回線が足りなければ段を下げます (ライブの 4K の局と同じ。[library.md](library.md#4k-の局の録画))。
 
 **字幕 (TTML) は Matroska に入れず、文字の配置にして隣に置きます** (`….captions.json`。`encoder.writeCaptions`)。
