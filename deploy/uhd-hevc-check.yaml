@@ -3,7 +3,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: uhd-hevc-check
+  name: uhd-hevc-check-2
   namespace: denpa
 spec:
   backoffLimit: 0
@@ -14,6 +14,20 @@ spec:
       securityContext:
         seccompProfile:
           type: RuntimeDefault
+      initContainers:
+        # denpa のイメージにはシェルが無いので、静的にリンクした busybox を写して使う
+        - name: tools
+          image: busybox:1.37-musl
+          command: [cp, /bin/busybox, /tools/busybox]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - { name: tools, mountPath: /tools }
+          resources:
+            limits: { memory: 32Mi }
       containers:
         # /dev/dri を開くため privileged で動かす (denpa の Pod と同じ)
         # trivy:ignore:KSV-0017
@@ -21,9 +35,11 @@ spec:
           image: ghcr.io/danything/denpa:develop
           imagePullPolicy: Always
           command:
-            - bash
+            - /tools/busybox
+            - sh
             - -c
             - |
+              /tools/busybox mkdir -p /tmp/bin && /tools/busybox --install -s /tmp/bin && export PATH=/usr/local/bin:/tmp/bin
               cd /tmp
               show() { ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,profile,level,pix_fmt,width,height,color_transfer,color_primaries,color_space,color_range -of default=nw=1:nk=0 "$1" | tr '\n' ' '; echo; }
               for dev in /dev/dri/renderD*; do
@@ -35,8 +51,9 @@ spec:
                     -f lavfi -i "testsrc2=size=3840x2160:rate=60000/1001:duration=5" \
                     -vf "noise=alls=8:allf=t,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc:range=tv,format=p010le,hwupload" \
                     -c:v hevc_vaapi -profile:v main10 -low_power "$lp" -qp 24 \
-                    -compression_level:v 1 -bf 3 -b_depth 2 -b_qfactor 1.4 out.mkv 2>&1 | tail -15
-                  echo "exit ${PIPESTATUS[0]}"
+                    -compression_level:v 1 -bf 3 -b_depth 2 -b_qfactor 1.4 out.mkv > log 2>&1
+                  echo "exit $?"
+                  tail -15 log
                   [ -s out.mkv ] || continue
                   ls -l out.mkv
                   ffmpeg -v error -nostdin -y -i out.mkv -c copy copy.mkv
@@ -51,10 +68,13 @@ spec:
           volumeMounts:
             - { name: dri, mountPath: /dev/dri }
             - { name: tmp, mountPath: /tmp }
+            - { name: tools, mountPath: /tools }
           resources:
             limits: { memory: 4Gi }
       volumes:
         - name: dri
           hostPath: { path: /dev/dri, type: Directory }
         - name: tmp
+          emptyDir: {}
+        - name: tools
           emptyDir: {}
