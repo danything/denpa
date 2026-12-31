@@ -29,6 +29,11 @@ export function windowedUrl(url: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}window=${id}`;
 }
 
+/** 読み出し 1 回の結果。DOM と Bun で型の名前が違うので、`read` から取る */
+type ChunkRead = Awaited<
+  ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>
+>;
+
 /** 1 つの応答を、どこまで処理したかを知らせる。`?window=` の無い応答 (端末に保存した録画) では何もしない */
 export class StreamReceipt {
   private readonly to: URL | null;
@@ -52,7 +57,7 @@ export class StreamReceipt {
   /** 次の塊を読む。待っても届かなければ、届くまで `WAIT_ASK` ごとにサーバに知らせる */
   async next(
     reader: ReadableStreamDefaultReader<Uint8Array>,
-  ): Promise<ReadableStreamReadResult<Uint8Array>> {
+  ): Promise<ChunkRead> {
     // まだ 1 バイトも届いていなければ、サーバは止めていない (変換の出だしなどで待っている)
     if (this.to === null || this.read === 0) return reader.read();
     const ask = new URL(this.to);
