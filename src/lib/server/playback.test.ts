@@ -1162,6 +1162,38 @@ describe("ffmpeg の出力を本文にする (transcodeBody)", () => {
       })(),
     ).rejects.toThrow("idle");
   });
+
+  test("SIGTERM で終わらない ffmpeg (出力が詰まって書けるのを待っている) も、閉じられたら終わらせる (#4064)", async () => {
+    const pidFile = join(dir, "stubborn.pid");
+    const body = transcodeBody(
+      [
+        {
+          argv: [
+            "sh",
+            "-c",
+            `trap "" TERM; echo $$ > "${pidFile}"; while :; do echo y; done`,
+          ],
+        },
+      ],
+      "[テスト]",
+      () => undefined,
+    );
+    const reader = body.getReader();
+    await reader.read();
+    const pid = Number(await Bun.file(pidFile).text());
+    const alive = () => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(alive()).toBe(true);
+    await reader.cancel();
+    await until(() => !alive());
+    expect(alive()).toBe(false);
+  });
 });
 
 /**

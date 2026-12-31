@@ -1278,7 +1278,9 @@ function spawnAttempt(attempt: Attempt) {
     log: () => stderr,
     stop: () => {
       source?.cancel().catch(() => undefined);
-      proc.kill();
+      // SIGTERM では終わらない。ffmpeg は書きかけの出力を書き終えてから終わろうとするが、もう誰も読まないので
+      // 満杯のパイプに書けるのを待ち続ける (#4064)。出力は捨てるので、後始末を待たずに終わらせる
+      proc.kill("SIGKILL");
     },
   };
 }
