@@ -437,7 +437,7 @@ export function canvasPlayer(options: CanvasOptions): CanvasPlayer {
           return;
         }
         const asked = performance.now();
-        const { done, value } = await reader.read();
+        const { done, value } = await receipt.next(reader);
         if (mine !== run) {
           void reader.cancel().catch(() => undefined);
           return;

@@ -7,23 +7,36 @@ import { STREAM_WINDOW } from "#lib/stream-window.js";
 interface Open {
   /** 画面が処理したと知らせてきた合計 (バイト) */
   read: number;
+  /** `read` より先に、上限のほかに送ってよい量 (バイト。`GRANT`)。画面の処理が進んだら 0 に戻す */
+  extra: number;
   /** 送るのを止めていれば、起こす関数 */
   wake: (() => void) | null;
 }
+
+/** 画面が待っているのに届いていないとき、上限のほかに送る量 (バイト) */
+const GRANT = 256 * 1024;
 
 /** 流している応答。`?window=` の値 → 様子 */
 const windows = new Map<string, Open>();
 
 const ID = /^[0-9a-f]{32}$/;
 
-/** 画面が `read` バイトまで処理した。流している応答が無ければ false */
-export function windowRead(id: string, read: number): boolean {
+/**
+ * 画面が `read` バイトまで処理した。流している応答が無ければ false。
+ * `waiting` は、それより先を読みに行ったのに届いていないとき。送るのを止めていれば、少しだけ先を送る
+ */
+export function windowRead(id: string, read: number, waiting = false): boolean {
   const open = windows.get(id);
   if (open === undefined) return false;
   // 知らせは入れ替わって届くことがある
   if (read > open.read) {
     open.read = read;
+    open.extra = 0;
     open.wake?.();
+  }
+  if (waiting && open.wake !== null) {
+    open.extra += GRANT;
+    open.wake();
   }
   return true;
 }
@@ -36,7 +49,7 @@ export function windowed(
 ): Response {
   if (id === null || !ID.test(id) || response.body === null) return response;
   const reader = response.body.getReader();
-  const open: Open = { read: 0, wake: null };
+  const open: Open = { read: 0, extra: 0, wake: null };
   windows.set(id, open);
   let sent = 0;
   let closed = false;
@@ -48,7 +61,7 @@ export function windowed(
   const body = new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
-        while (!closed && sent - open.read >= size)
+        while (!closed && sent - open.read >= size + open.extra)
           await new Promise<void>((resolve) => {
             open.wake = resolve;
           });

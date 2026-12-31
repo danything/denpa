@@ -51,6 +51,21 @@ describe("画面が処理したぶんだけ先を送る", () => {
     await reader.cancel();
   });
 
+  test("届いていないと知らされたら少しだけ先を送り、また止まる", async () => {
+    const { response } = source();
+    const reader = windowed(response, id(5), 10).body!.getReader();
+    await reader.read();
+    const waiting = reader.read();
+    expect(await next(waiting)).toBe("held");
+    expect(windowRead(id(5), 0, true)).toBe(true);
+    expect(await next(waiting)).toMatchObject({ done: false });
+    // 上限のほかに送るのは 256 KB まで
+    let more = 1;
+    while ((await next(reader.read())) !== "held") more++;
+    expect(more).toBe(Math.ceil((256 * 1024) / 10));
+    await reader.cancel();
+  });
+
   test("止めている間に閉じられたら、元のストリームも閉じて忘れる", async () => {
     const { state, response } = source();
     const reader = windowed(response, id(2), 10).body!.getReader();

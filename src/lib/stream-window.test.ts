@@ -41,6 +41,27 @@ test("2 MB 処理するたびに、同じ URL へ合計を知らせる", async (
   ]);
 });
 
+test("読みに行っても届かなければ、届くまで 1 秒ごとに知らせる", async () => {
+  const told = capture();
+  const receipt = new StreamReceipt(url, new AbortController().signal);
+  receipt.take(5);
+  let give!: () => void;
+  const reader = new ReadableStream<Uint8Array>({
+    start(controller) {
+      give = () => controller.enqueue(new Uint8Array(3));
+    },
+  }).getReader();
+  const reading = receipt.next(reader);
+  await Bun.sleep(1_200);
+  expect(told).toEqual([
+    "POST /api/recordings/1/stream?window=ab&read=5&waiting=1",
+  ]);
+  give();
+  expect((await reading).value).toHaveLength(3);
+  await Bun.sleep(1_100);
+  expect(told).toHaveLength(1);
+});
+
 test("届かなければ、続きが来なくても送り直す", async () => {
   const told = capture([502]);
   const receipt = new StreamReceipt(url, new AbortController().signal);

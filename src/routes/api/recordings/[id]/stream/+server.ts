@@ -32,12 +32,13 @@ export const GET: RequestHandler = async ({ params, request, url }) => {
   );
 };
 
-/** `?window=` の応答を、`?read=` バイトまで処理した。閉じた応答・無い値は 404 */
+/** `?window=` の応答を、`?read=` バイトまで処理した。`&waiting=1` は、その先を読みに行ったのに届いていない。閉じた応答・無い値は 404 */
 export const POST: RequestHandler = ({ url }) => {
   const read = Number(url.searchParams.get("read") ?? "");
   if (!Number.isSafeInteger(read) || read < 0)
     error(400, "read は 0 以上の整数です");
-  if (!windowRead(url.searchParams.get("window") ?? "", read))
+  const waiting = url.searchParams.get("waiting") === "1";
+  if (!windowRead(url.searchParams.get("window") ?? "", read, waiting))
     error(404, "この window で流しているものはありません");
   return new Response(null, { status: 204 });
 };

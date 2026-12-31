@@ -6,6 +6,8 @@
  * Chrome は読むのを止めればサーバも止まる (TCP が詰まる) が、ブラウザごとに分けず、どれでも画面から知らせて止めさせる。
  *
  * - 画面はリクエストごとにランダムな値を `?window=` で渡し (`windowedUrl`)、処理したバイト数の合計を同じ URL への POST で知らせる (`StreamReceipt`)
+ * - Safari は、読んでいない間に受け取ったぶんを、次のデータが届くまで画面に渡さないことがある。サーバが知らせを待って止めていると、
+ *   互いに待ち合って止まったままになる。読みに行って `WAIT_ASK` 届かなければそう知らせ、少しだけ先を送らせる (`next`)
  * - サーバは、送ったのにまだ処理されていないぶんが `STREAM_WINDOW` に達したら、次に知らされるまで送らない (`server/stream-window.ts`)
  */
 
@@ -15,6 +17,9 @@ export const STREAM_WINDOW = 16 * 1024 * 1024;
 const REPORT_EVERY = 2 * 1024 * 1024;
 /** 知らせが届かなかったときに、送り直すまで (ms) */
 const REPORT_RETRY = 1_000;
+
+/** 読みに行って、これだけ届かなければ、続きを少し送らせる (ms) */
+const WAIT_ASK = 1_000;
 
 /** `url` に、新しい `?window=` を付ける。http でも使えるよう `crypto.randomUUID` は使わない */
 export function windowedUrl(url: string): string {
@@ -42,6 +47,28 @@ export class StreamReceipt {
     if (parsed !== null) parsed.search = "";
     parsed?.searchParams.set("window", id ?? "");
     this.to = id === null ? null : parsed;
+  }
+
+  /** 次の塊を読む。待っても届かなければ、届くまで `WAIT_ASK` ごとにサーバに知らせる */
+  async next(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+  ): Promise<ReadableStreamReadResult<Uint8Array>> {
+    // まだ 1 バイトも届いていなければ、サーバは止めていない (変換の出だしなどで待っている)
+    if (this.to === null || this.read === 0) return reader.read();
+    const ask = new URL(this.to);
+    ask.searchParams.set("read", String(this.read));
+    ask.searchParams.set("waiting", "1");
+    const timer = setInterval(() => {
+      if (!this.signal.aborted)
+        void fetch(ask, { method: "POST", signal: this.signal }).catch(
+          () => undefined,
+        );
+    }, WAIT_ASK);
+    try {
+      return await reader.read();
+    } finally {
+      clearInterval(timer);
+    }
   }
 
   /** `bytes` を処理し終えた */

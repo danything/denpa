@@ -310,7 +310,7 @@ export function remuxPlayer(
       const asked = performance.now();
       // `from` から先は足す前に捨ててある (`cut`) ので、あればこのストリームのもの。捨てた端のコマは少しはみ出すことがある
       if (buffered().some(([, end]) => end > from + STARVED)) askedAt = asked;
-      const { done, value } = await reader.read();
+      const { done, value } = await receipt.next(reader);
       if (mine !== run) return;
       askedAt = null;
       if (done) break;
