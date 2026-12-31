@@ -200,17 +200,7 @@ public class Dt295NativeUndoTests
     private static Dt295Fake Streaming()
     {
         var fake = new Dt295Fake();
-        var ring = new List<byte>();
-        for (var i = 0; i < 400; i++)
-        {
-            var record = new byte[192];
-            record[0] = 0x47;
-            record[1] = 0x01;
-            record[3] = (byte)(0x10 | (i & 0xF));
-            ring.AddRange(record);
-        }
-        fake.PutRing(0, ring.ToArray());
-        fake.WpOnStart = (uint)ring.Count;
+        fake.PutTs(400);
         return fake;
     }
 

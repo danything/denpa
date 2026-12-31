@@ -39,7 +39,7 @@ test.describe("録画の実況", () => {
       await fakeComments({ quiet: true, kakolog: comments });
       await deviceOn(page);
       /*
-       * 再生位置は時計で進める (上と同じく偽の録画は再生できない)。飛んだら (`currentTime` を書いたら) そこから進める。
+       * 再生位置は時計で進める (偽の録画は再生できない)。飛んだら (`currentTime` を書いたら) そこから進める。
        * 偽の録画は数秒しかなく、それより先の放送時刻は録画の終わりに留まるので、戻る向きに飛んで確かめる
        */
       await page.route(/\/api\/recordings\/\d+\/(file|stream)/, () => {});

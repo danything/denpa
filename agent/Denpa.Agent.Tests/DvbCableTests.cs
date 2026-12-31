@@ -36,47 +36,12 @@ public class DvbCableTests
         }
     }
 
-    /// <summary>TSMF の搬送波の TS (相対 TS 番号 2 と 3 が有効で、スロットを交互に使う)。1 回で 4 フレーム</summary>
-    private static Func<byte[]?> TsmfCarrier()
-    {
-        var slots = TsmfFake.Alternate();
-        var frame = 0;
-        return () =>
-        {
-            var chunk = new List<byte>();
-            for (var i = 0; i < 4; i++, frame++)
-            {
-                chunk.AddRange(TsmfFake.Header(slots, TsmfFake.Valid2And3));
-                foreach (var packet in TsmfFake.Frame(slots, frame % 600)) chunk.AddRange(packet);
-            }
-            return [.. chunk];
-        };
-    }
-
-    /// <summary>ヘッダーの無い搬送波の TS。1 回で 200 パケット。<paramref name="chunks"/> 回で尽きる</summary>
-    private static Func<byte[]?> PlainCarrier(int chunks = int.MaxValue)
-    {
-        var number = 0;
-        var left = chunks;
-        return () => left-- <= 0 ? null : [.. Enumerable.Range(0, 200).SelectMany(_ => TsmfFake.Packet(0x100, number++ & 0x7FFF))];
-    }
-
-    /// <summary>出口から <paramref name="count"/> パケットを読む (5 秒で打ち切る)</summary>
-    private static List<byte[]> Read(Stream output, int count)
-    {
-        var buffer = new byte[count * 188];
-        var used = 0;
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (used < buffer.Length && DateTime.UtcNow < deadline) used += output.Read(buffer, used, buffer.Length - used);
-        return [.. Enumerable.Range(0, used / 188).Select(i => buffer.AsSpan(i * 188, 188).ToArray())];
-    }
-
     [TestMethod]
     [Timeout(60_000, CooperativeCancellation = true)]
     public async Task TSMF_の搬送波から_k_本目の_TS_だけを流す()
     {
         await Task.Yield();
-        var dvr = new FakeDvr(TsmfCarrier());
+        var dvr = new FakeDvr(TsmfFake.Carrier());
         var tsmf = new TsmfSelector(1);
         var cable = new DvbCable(dvr.Read, tsmf, new SplitTlv(), "test");
         try
@@ -85,7 +50,7 @@ public class DvbCableTests
             // 有効な TS は相対 TS 番号 2 と 3。1 本目 (0 から数える) は 3
             Assert.AreEqual(3, tsmf.Relative);
             Assert.AreEqual(2, tsmf.Streams);
-            var packets = Read(cable.Output, 60);
+            var packets = TsmfFake.Read(cable.Output, 60);
             Assert.AreEqual(60, packets.Count);
             Assert.IsTrue(packets.All(packet => packet[0] == 0x47 && TsmfFake.Pid(packet) == 0x300));
         }
@@ -108,11 +73,11 @@ public class DvbCableTests
     {
         await Task.Yield();
         var tsmf = new TsmfSelector(0);
-        var cable = new DvbCable(new FakeDvr(PlainCarrier()).Read, tsmf, new SplitTlv(), "test");
+        var cable = new DvbCable(new FakeDvr(TsmfFake.Plain()).Read, tsmf, new SplitTlv(), "test");
         try
         {
             Assert.AreEqual(TsmfDecision.Passthrough, tsmf.Wait(5_000));
-            var packets = Read(cable.Output, 30);
+            var packets = TsmfFake.Read(cable.Output, 30);
             Assert.AreEqual(30, packets.Count);
             // 188 バイトに揃えずに読んだ dvr からも、続きの番号で流れる (途中を落とさない)
             Assert.IsTrue(packets.Zip(packets.Skip(1)).All(pair => TsmfFake.Number(pair.Second) == ((TsmfFake.Number(pair.First) + 1) & 0x7FFF)));
@@ -130,7 +95,7 @@ public class DvbCableTests
         await Task.Yield();
         var tsmf = new TsmfSelector(0, discard: 0);
         // ヘッダーの無い搬送波と決めるのに 424 パケット要る。600 パケットで尽きる
-        var cable = new DvbCable(new FakeDvr(PlainCarrier(chunks: 3)).Read, tsmf, new SplitTlv(), "test");
+        var cable = new DvbCable(new FakeDvr(TsmfFake.Plain(chunks: 3)).Read, tsmf, new SplitTlv(), "test");
         try
         {
             Assert.AreEqual(TsmfDecision.Passthrough, tsmf.Wait(5_000));

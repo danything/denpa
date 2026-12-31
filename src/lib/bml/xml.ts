@@ -189,7 +189,8 @@ export function parseXml(source: string): XmlElement | null {
         }
       }
       if (attr === "") {
-        i++;
+        // 1 字も読み進めていないとき (単独の `/`) だけ飛ばす。`>` まで飛ばすと、後ろの本文を属性として読む
+        if (i === attrStart) i++;
         continue;
       }
       if (!attrs.has(attr)) attrs.set(attr, decodeEntities(value));

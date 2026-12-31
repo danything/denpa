@@ -255,3 +255,50 @@ describe("描かない位置 (canvasPlayer)", () => {
     expect(engine.stops.at(-1)).toBeNull();
   });
 });
+
+/**
+ * **速い回線では、速さを測れる前に先が埋まる** (`ts/meter.ts` は 1 秒読むまで値を返さない)。埋まったことを回線が足りている印に
+ * しないと、回線のせいでない詰まりで段を下げる (`adapt.ts` の `idle`)
+ */
+describe("先が埋まったか (canvasPlayer の filled)", () => {
+  /** 閉じずに、読まれるぶんだけすぐ返し続ける */
+  const endless = () =>
+    new Response(
+      new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            controller.enqueue(new Uint8Array(1024 * 1024));
+          },
+        },
+        { highWaterMark: 0 },
+      ),
+      { headers: { [ORIGIN_HEADER]: String(ORIGIN) } },
+    );
+
+  test("手元の尺が上限に着けば true。速さは測れていない", async () => {
+    const { player, engine } = open(endless);
+    playing = player;
+    expect(player.filled()).toBe(false);
+    engine.lead = 20;
+    await until(() => player.filled());
+    expect(player.throughput()).toBeNull();
+  });
+
+  test("デコードし始める前にバイト数で待っている間は false", async () => {
+    const { player, engine } = open(endless);
+    playing = player;
+    engine.lead = 0;
+    await until(() => engine.fed.length >= 8);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(engine.fed).toHaveLength(8);
+    expect(player.filled()).toBe(false);
+  });
+
+  test("上限に着かなくても、末尾まで読み終えれば true", async () => {
+    const { player, engine } = open(() => stream(DATA, START, false));
+    playing = player;
+    await until(() => engine.finished);
+    expect(player.filled()).toBe(true);
+    expect(player.throughput()).toBeNull();
+  });
+});

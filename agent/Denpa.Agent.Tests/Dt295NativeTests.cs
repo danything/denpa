@@ -10,18 +10,7 @@ public class Dt295NativeTests
     private static Dt295Fake Rig(int records = 40)
     {
         var fake = new Dt295Fake();
-        var ring = new List<byte>();
-        for (var i = 0; i < records; i++)
-        {
-            var record = new byte[192];
-            record[0] = 0x47;
-            record[1] = 0x01;
-            record[3] = (byte)(0x10 | (i & 0xF));
-            for (var j = 4; j < 188; j++) record[j] = (byte)(i + j);
-            ring.AddRange(record);
-        }
-        fake.PutRing(0, ring.ToArray());
-        fake.WpOnStart = (uint)ring.Count;
+        fake.PutTs(records);
         return fake;
     }
 
@@ -456,11 +445,11 @@ public class Dt295NativeTests
         var afterWait = Index(i2c, "10 W FEC00301");          // T チューナーの 03=01。ここから 100 ms の待ち
         var firstS = Index(i2c, "11 W 0190");                  // S 復調の最初の書き込み
         var lastS = Index(i2c, "11 W FEC011C0A7");             // S チューナーの最後の書き込み
-        var resumed = Index(i2c, "10 W FEC00D", afterWait);    // 待ちのあとの T チューナーの 0x0D のリード・モディファイ・ライト
+        var resumed = Index(i2c, "10 W FEC0FB0D", afterWait);  // 待ちのあとの T チューナーの 0x0D のリード・モディファイ・ライト
         Assert.IsGreaterThan(0, afterWait);
         Assert.IsGreaterThan(afterWait, firstS);
         Assert.IsGreaterThan(firstS, lastS);
-        Assert.IsTrue(resumed == -1 || resumed > lastS);
+        Assert.IsGreaterThan(lastS, resumed);
     }
 
     [TestMethod]
@@ -490,9 +479,9 @@ public class Dt295NativeTests
         Assert.Contains("カード: 準備完了まで", text);
         // 受信の確認は周回と待ちの合計を補足に出す
         Assert.Contains("周、周の間の待ち", text);
-        // 待ちの合計は 7.1 の 130 ms のみ (7.2.2 の固定の待ち 140 ms は省いた)
+        // 待ちは 7.1.2 の 100 ms と 20 ms の 2 回 (7.1.3 と 7.1.4 の待ちは 100 ms の中に入るので数えない。7.2.2 の固定の待ち 140 ms は省いた)
         var waits = text.Split('\n').First(line => line.StartsWith("固定の待ち:", StringComparison.Ordinal));
-        Assert.Contains("合計", waits);
+        Assert.StartsWith("固定の待ち: 2 回、合計 ", waits);
         // 受信の平均は、最初の読み出しから最後の読み出しまでの秒数で割る (読み出しが 1 回だけなら求められないと出す)
         Assert.Contains("受信の平均:", text);
     }

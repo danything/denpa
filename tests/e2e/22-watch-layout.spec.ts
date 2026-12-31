@@ -328,7 +328,7 @@ test.describe("録画を観る", () => {
         ),
       );
     const before = await rowHeight();
-    // ボタンは一段に収まる (`btn-lg` = 48px。折れると倍になる)
+    // ボタンは一段に収まる (48px。折れると倍になる)
     expect(before).toBeLessThan(60);
     await page
       .getByTestId("watch-clock")
@@ -488,7 +488,7 @@ test.describe("スマホの縦で観る", () => {
     expect(shape.横に動く).toBe(false);
     // **映像は画面の端から端まで** (余白の内側に置くと 358px に縮み、周りに縁が出る)
     expect(shape.枠).toEqual({ left: 0, width: 390 });
-    // **上も空けない。** 本文の上の端 (この画面は見出しを出すので、その下の端) から映像が始まる
+    // **上も空けない。** 本文の上の端から映像が始まる
     const gap = await page.evaluate(() => {
       const main = document.querySelector("main")!;
       const content =

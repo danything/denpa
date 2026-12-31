@@ -101,7 +101,7 @@ describe("放送そのままの経路の字幕", () => {
 
   // 出力が名前付きパイプ (Windows) のとき、あるかを確かめるだけでパイプの 1 本を使ってしまう (`stream.sideOutput`)
   test("出力があるかを確かめさせない (-y)", () => {
-    expect(rawCaptionArgs(1024, 0, String.raw`\.pipedenpa-1-1`)).toContain(
+    expect(rawCaptionArgs(1024, 0, String.raw`\\.\pipe\denpa-1-1`)).toContain(
       "-y",
     );
   });

@@ -80,6 +80,41 @@ internal static class TsmfFake
     public static int Pid(ReadOnlySpan<byte> packet) => ((packet[1] & 0x1F) << 8) | packet[2];
 
     public static int Number(ReadOnlySpan<byte> packet) => (packet[4] << 8) | packet[5];
+
+    /// <summary>TSMF の搬送波の TS (相対 TS 番号 2 と 3 が有効で、スロットを交互に使う)。1 回で 4 フレーム</summary>
+    public static Func<byte[]?> Carrier(byte sync = 0x47)
+    {
+        var slots = Alternate();
+        var frame = 0;
+        return () =>
+        {
+            var chunk = new List<byte>();
+            for (var i = 0; i < 4; i++, frame++)
+            {
+                chunk.AddRange(Header(slots, Valid2And3, sync: sync));
+                foreach (var packet in Frame(slots, frame % 600, sync)) chunk.AddRange(packet);
+            }
+            return [.. chunk];
+        };
+    }
+
+    /// <summary>ヘッダーの無い搬送波の TS。1 回で 200 パケット。<paramref name="chunks"/> 回で尽きる</summary>
+    public static Func<byte[]?> Plain(byte sync = 0x47, int chunks = int.MaxValue)
+    {
+        var number = 0;
+        var left = chunks;
+        return () => left-- <= 0 ? null : [.. Enumerable.Range(0, 200).SelectMany(_ => Packet(0x100, number++ & 0x7FFF, sync))];
+    }
+
+    /// <summary>出口から <paramref name="count"/> パケットを読む (5 秒で打ち切る)</summary>
+    public static List<byte[]> Read(Stream output, int count)
+    {
+        var buffer = new byte[count * 188];
+        var used = 0;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (used < buffer.Length && DateTime.UtcNow < deadline) used += output.Read(buffer, used, buffer.Length - used);
+        return [.. Enumerable.Range(0, used / 188).Select(i => buffer.AsSpan(i * 188, 188).ToArray())];
+    }
 }
 
 /*

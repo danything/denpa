@@ -482,6 +482,8 @@ test.describe("ケーブル", () => {
     await syncEpg(request);
     // 偽の ffmpeg に本物の H.264 の fMP4 を流させる (渡した fMP4 は読まない)
     writeFileSync(stack.liveFmp4File, "");
+    // 前のテストの 4K の局の引数を消してから見る
+    writeFileSync(stack.liveArgsFile, "");
     try {
       await goto(page, "/live");
       await page.getByTestId("live-type-CATV").click();

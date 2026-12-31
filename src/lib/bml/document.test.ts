@@ -51,6 +51,17 @@ describe("XML", () => {
     ]);
   });
 
+  test("名前の無い属性で終わるタグも、そのタグの > で閉じる (後ろの本文を属性として読まない)", () => {
+    for (const attr of [`="x"`, "=x", "xml:", "/ "]) {
+      const p = parseXml(`<bml><p ${attr}>本文</p><div/></bml>`)?.children[0];
+      if (p?.kind !== "element") throw new Error();
+      expect([...p.attrs]).toEqual([]);
+      expect(p.children.map((c) => (c.kind === "text" ? c.text : ""))).toEqual([
+        "本文",
+      ]);
+    }
+  });
+
   test("script の中の < はタグにしない", () => {
     const xml = parseXml(
       "<bml><head><script>if (a < b) x();</script></head></bml>",

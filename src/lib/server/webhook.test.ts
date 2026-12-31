@@ -20,6 +20,7 @@ const {
   discordBody,
   failure,
   hostOf,
+  notify,
   send,
   webhookUrl,
 } = await import("./webhook");
@@ -193,6 +194,48 @@ function discordHook(url: string) {
     .returning()
     .get();
 }
+
+describe("通知先を選ぶ", () => {
+  test("無効にした通知先と、選んでいない種類の通知は送らない", async () => {
+    const got: string[] = [];
+    const receiver = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(request) {
+        got.push(new URL(request.url).pathname);
+        return new Response("ok");
+      },
+    });
+    const row = (
+      path: string,
+      enabled: boolean,
+      events: (typeof payload.event | "recording.started")[],
+    ) => ({
+      url: `${receiver.url.origin}${path}`,
+      events,
+      enabled,
+      created_at: now(),
+    });
+    try {
+      orm().delete(webhooks).run();
+      // 有効なものを最後に送る。届いた時点で、ほかへ送っていればそれも届いている
+      orm()
+        .insert(webhooks)
+        .values([
+          row("/disabled", false, []),
+          row("/other", true, ["recording.started"]),
+          row("/enabled", true, []),
+        ])
+        .run();
+      notify(payload);
+      while (got.length === 0) await Bun.sleep(5);
+      await Bun.sleep(50);
+      expect(got).toEqual(["/enabled"]);
+    } finally {
+      await receiver.stop(true);
+    }
+  });
+});
 
 describe("Discord", () => {
   test("Discord の URL には content で送り、400 で断られない", async () => {

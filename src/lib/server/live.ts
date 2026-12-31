@@ -573,7 +573,7 @@ function broadcastFilters(smooth: boolean): string[] {
  *
  * ## GPU
  *
- * 設定でそのコーデックのエンコーダに GPU を選んであれば、**録画と同じ GPU でエンコードする**
+ * ライブのエンコーダに GPU を選んであれば、**GPU でエンコードする**。録画とは別に選ぶ (`liveHwChoice`)
  * (`hwenc.liveHw`。低遅延の引数とインタレ解除まで GPU に寄せる話は `hwenc.liveHwArgs`)。
  * 非力な機材 (Celeron J4125) では x264 ultrafast で 2 本目から追いつかなくなるため (issue #417)。
  * GPU が映像を 1 つも出さずに失敗したら、ソフトウェアで再エンコードする (`Session.runEncode`)
@@ -6244,7 +6244,7 @@ function openChase(
         rung: asked.codec === "audio" ? asked.rung : (0 as Rung),
         copy: false,
       };
-  // 段を下げた追っかけも使う枠は 1 つ (下げないときと同じ)。コーデックは呼ぶ側 (`attend`・`chaseStream`) と `chaseForm` が選んである。音声だけは枠を使わない
+  // 段を下げた追っかけも使う枠は 1 つ (下げないときと同じ)。コーデックは上 (HTTP は `chaseStream`) と `chaseForm` が選んである。音声だけは枠を使わない
   const release =
     raw || copy || codec === "audio"
       ? (held ?? NO_SLOT)

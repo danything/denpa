@@ -68,7 +68,7 @@ const VIEW_WAIT = 15_000;
 const PAST_OVERLAP = 60_000;
 
 /** 過去のコメントを読んだ結果 (`readPast`) */
-export type PastResult =
+type PastResult =
   /** 読めた (読めた区間が空のこともある) */
   | ({ kind: "read" } & PastChats)
   /** 読んでいる間に連携を外した・連携しておらず、匿名で観られる局でもない */
@@ -95,7 +95,7 @@ export type LiveState =
 export type FeedComment = Comment & { own?: true };
 
 /** `feed` の返事 */
-export interface FeedReply {
+interface FeedReply {
   /** サーバを起こすたびに変わる。違えば端末は番号を捨てる */
   epoch: string;
   state: LiveState;

@@ -168,7 +168,7 @@ if printf '%s\n' "$@" | grep -qx -- '-c' && printf '%s\n' "$@" | grep -qx -- 'co
     exit 0
 fi
 
-# 録画をその場で流す API (`server/playback.ts`) の fMP4。中身は作らず、頭の塊の時刻だけ本物と同じに出す
+# 録画をその場で流す API (`server/playback.ts`) の fMP4。中身は作らず、先頭の塊の時刻だけ本物と同じに出す
 # (`fmp4-out.ts`)。TS を標準入力から変換する (`-output_ts_offset`) か、ファイルを fMP4 で流すもの。
 # ライブ・追っかけ (標準入力から、ずらさない) は下の素通しのまま
 if [ "$output" = "pipe:1" ] && printf '%s\n' "$@" | grep -qx -- 'mp4' &&
@@ -241,9 +241,9 @@ if [ "$input" = "pipe:0" ]; then
         fi
     fi
 
-    # **渡された TS の頭を残す。** ライブは 1 局に絞ってから ffmpeg へ渡すので
+    # **渡された TS の先頭を残す。** ライブは 1 局に絞ってから ffmpeg へ渡すので
     # (`server/live.ts` の pump)、渡ったものの PAT に局が 1 つしか無いことを
-    # テストから確かめられるようにする。**頭だけ。** 全部残すと際限なく太る
+    # テストから確かめられるようにする。**先頭だけ。** 全部残すと際限なく太る
     #
     # **写し先が閉じても tee は終了しない** (`--output-error=warn-nopipe`)。head は 200KB で
     # 抜けるので、既定の tee はそこで SIGPIPE を受けて死に、**偽 ffmpeg ごと終わって**

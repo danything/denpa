@@ -329,17 +329,7 @@ public class Dt295NativeCardTests
     public async Task 機材を開いて選局すると_カードの準備が並んで進み_選局と同じ機材の制御転送を使っても両方済む()
     {
         var fake = new Dt295Fake { CardAtr = BcasAtr, CardResponder = Respond };
-        var ring = new List<byte>();
-        for (var i = 0; i < 40; i++)
-        {
-            var record = new byte[192];
-            record[0] = 0x47;
-            record[1] = 0x01;
-            record[3] = (byte)(0x10 | (i & 0xF));
-            ring.AddRange(record);
-        }
-        fake.PutRing(0, ring.ToArray());
-        fake.WpOnStart = (uint)ring.Count;
+        fake.PutTs(40);
         var port = $"test-{Guid.NewGuid():N}";
         var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000), () => Dt295NativeDevice.CloseIfIdle(port));
         var tuning = ChannelTable.Parse("T25")!;

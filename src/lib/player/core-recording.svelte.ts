@@ -1494,20 +1494,22 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       /*
        * ファイルの直再生は受け取りの速さを測れない。ブラウザが先を読み終えて読むのを止めていれば、回線は足りている
        * (ファイルの終わり際や、飛んだ先をデコードしている間の詰まりを回線のせいにしない)。
-       * いまの位置をまだ読んでいない間と、飛んでいる最中は数えない (`fileIdle`)
+       * いまの位置をまだ読んでいない間と、飛んでいる最中は数えない (`fileIdle`)。
+       * その場で流すものは、速さを測れる前に先が上限まで埋まったか、末尾まで読み終えたかで見る (`filled`。速さを測れていれば `adapt.ts` はそちらを使う)
        */
       idle:
-        plan.way === "file" &&
-        fileIdle(
-          {
-            networkState: target.networkState,
-            seeking: target.seeking,
-            buffered: rangesOf(target.buffered),
-            currentTime: target.currentTime,
-          },
-          suspendAt,
-          Date.now(),
-        ),
+        plan.way === "stream"
+          ? remux?.filled() === true
+          : fileIdle(
+              {
+                networkState: target.networkState,
+                seeking: target.seeking,
+                buffered: rangesOf(target.buffered),
+                currentTime: target.currentTime,
+              },
+              suspendAt,
+              Date.now(),
+            ),
       // 段 0 が変換 (エンコード済みが無い録画) なら分からない
       baseKbps: recordingFeed.baseOf(zeroSource(fileZero ?? plan)),
       codec: stepCodec ?? plan.codec,
@@ -1539,6 +1541,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       manual: choiceNow() !== "auto",
       ...saverTop(capped()),
       throughput: player.throughput(),
+      // 速さを測れる前に先が埋まったか (`adaptSample` のその場で流すものと同じ)
+      idle: player.filled(),
       ahead: player.lead,
       waiting: canvasStuck,
       paceId,

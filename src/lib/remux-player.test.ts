@@ -181,13 +181,16 @@ function start(from = 100, codecs: string | null = H264) {
 
 describe("その場で流すものの受け方 (remuxPlayer)", () => {
   test("尺を先に渡し、続きの位置からリクエストして、末尾まで読んだら endOfStream を呼ぶ", async () => {
-    const { video, media } = start(100);
+    const { video, media, player } = start(100);
     await settle();
     expect(media().duration).toBe(600);
     expect(video.currentTime).toBe(100);
     expect(requests).toEqual(["remux?from=100&audio=0"]);
     expect(media().buffer?.ranges).toEqual([[100, 106]]);
     expect(media().readyState).toBe("ended");
+    // 速さを測れる前に読み終えた。残りが減るのを回線のせいにしない
+    expect(player.throughput()).toBeNull();
+    expect(player.filled()).toBe(true);
   });
 
   test("開く位置は、溜まってから currentTime に入れる。それまでの詰まりでは先頭からリクエストし直さない", async () => {
@@ -488,6 +491,7 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
       // まだ 2 秒ぶん残っているうちは待つ
       await Bun.sleep(1100);
       expect(requests).toHaveLength(1);
+      expect(player.filled()).toBe(false);
       // 使い切った。飛んだのではないので `seeking` は起こさない
       Object.defineProperty(video, "currentTime", { value: 102 });
       await Bun.sleep(1100);
@@ -497,6 +501,37 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
       ]);
     } finally {
       performance.now = real;
+      player.destroy();
+    }
+  });
+
+  test("先頭 (init segment) だけ届いて映像がまだなら、10 秒たってもリクエストし直さない (出だしの遅い変換を切らない)", async () => {
+    // 長さ 0 の区間は溜まらない (init segment の代わり)
+    globalThis.fetch = (async (url: string) => {
+      requests.push(url);
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(new Float64Array([0, 0]).buffer));
+          },
+        }),
+      );
+    }) as typeof fetch;
+    const append = FakeSourceBuffer.prototype.appendBuffer;
+    FakeSourceBuffer.prototype.appendBuffer = function () {
+      this.remove(0, 0);
+    };
+    const real = performance.now.bind(performance);
+    const { video, player } = start(0);
+    try {
+      void video.play();
+      await settle();
+      performance.now = () => real() + STUCK;
+      await Bun.sleep(1100);
+      expect(requests).toHaveLength(1);
+    } finally {
+      performance.now = real;
+      FakeSourceBuffer.prototype.appendBuffer = append;
       player.destroy();
     }
   });
@@ -551,6 +586,9 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     await settle();
     await settle();
     expect(media().buffer?.ranges).toEqual([[0, 60]]);
+    // 速さを測れる前に埋まった。回線が足りている印になる (無いと、回線のせいでない詰まりで段を下げる)
+    expect(player.throughput()).toBeNull();
+    expect(player.filled()).toBe(true);
     player.destroy();
   });
 
