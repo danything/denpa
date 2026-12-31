@@ -29,6 +29,16 @@ export function nalLengthSize(
   return config.length > at ? (config[at]! & 3) + 1 : null;
 }
 
+/** コマの中で最初のスライスの NAL の種類 (H.264 は 1〜5、H.265 は 0〜31)。無い・読めなければ null */
+export function sliceType(
+  codec: NalCodec,
+  frame: Uint8Array,
+  lengthSize: number,
+): number | null {
+  const first = slices(codec, frame, lengthSize).next();
+  return first.done === true ? null : nalType(codec, first.value);
+}
+
 /** H.264 の IDR */
 const AVC_IDR = 5;
 /** H.264 の I と SI (slice_type を 5 で割った余り) */
