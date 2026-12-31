@@ -249,8 +249,9 @@ describe("AdtsSplitter", () => {
     expect(whole.flat()).toEqual(
       whole.flat().map((_, n) => 1000 + n * AUDIO_TICKS),
     );
-    // 8 つ目までの余りにはヘッダが全部入っている。落ちた PES の次は途中のフレームが壊れ、その次からは元の時刻
-    expect(times(8).slice(10)).toEqual(whole.slice(10));
+    // PES 8 の前の余りにはヘッダが全部入っている。PES 9 は途中のフレームが壊れるので、PES 9 から始まるフレームは
+    // 1 つぶんずれる (最後のものは PES 10 で出る)。そのあとは元の時刻
+    expect(times(8).slice(11)).toEqual(whole.slice(11));
   });
 });
 

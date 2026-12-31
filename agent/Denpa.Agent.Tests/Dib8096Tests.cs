@@ -239,8 +239,8 @@ public class Dib8096Tests
         dib.Tune(557_142_857);
         // 30 ms はダイバーシティの切り替え (バージョン 0x8002)。選局ごとに 3 回
         Assert.AreEqual(3, time.Sleeps.Count(ms => ms == 30));
-        // 探索の段ごとの間 (段 4・5・7・8 の前だけ 10 ms、ほかは 3 ms)。30 ms は段 4 の中のダイバーシティの切り替え
-        Assert.AreEqual("3,3,3,3,10,30,10,10,10,3,3", string.Join(",", time.Sleeps.TakeLast(11)));
+        // 探索の段ごとの間 (段 4・5・8 の前だけ 10 ms、ほかは 3 ms。この条件では段 5 から段 8 へ進む)。30 ms は段 4 の中のダイバーシティの切り替え
+        Assert.AreEqual("3,3,3,3,10,30,10,10,3,3", string.Join(",", time.Sleeps.TakeLast(10)));
     }
 
     [TestMethod]
