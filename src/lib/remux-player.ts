@@ -22,7 +22,7 @@
  */
 
 import { UP_WAIT_WATCH } from "#lib/adapt.js";
-import { mseSink, type Still } from "#lib/player/mse-sink.js";
+import { APPEND_MOST, mseSink, type Still } from "#lib/player/mse-sink.js";
 import { parseRung, type Rung } from "#lib/rungs.js";
 import type { PickedMediaSource } from "#lib/ts/media-source.js";
 import { Meter } from "#lib/ts/meter.js";
@@ -217,7 +217,8 @@ export function remuxPlayer(
    * 先へ溜める上限 (秒)。段を下げているときは、しばらく (`PROBE_EVERY`) 測れていなければ、測れるまで上限を外して読み続ける
    * (先が埋まったままだと、回線が戻っても上げられない)。溜められる量を越えたら、`QuotaExceededError` で後ろを捨てて待つ。
    *
-   * **段を下げていなければ外さない。** 上げる先が無く、測っても使わない。外すと、家の中の速い回線では iPad の Safari が
+   * **段を下げていなければ外さない。** 上げる先が無い。下げるかを決める速さは、回線が足りなければ先が `AHEAD` を切って
+   * 読み続けるので、外さなくても測れる。外すと、家の中の速い回線では iPad の Safari が
    * 1 分ほどで溜められる量 (iPadOS 26.2 のシミュレータで約 110 MB) に着き、観ている間ずっと満杯になる (#4063)
    *
    * 上限を足すだけでは足りなかった。読むのを止めている間にブラウザが溜めたぶん (手元で 2〜8 MB) は 1 回の読み出しで
@@ -298,14 +299,22 @@ export function remuxPlayer(
       any = true;
       if (done) break;
       meter.add(value.byteLength, asked, performance.now());
-      // 大きな塊は 1 MB ずつに分けて足す (`mse-sink.ts` の `APPEND_MOST`)
-      await sink.append(value, still(mine));
-      place();
-      options.appended?.();
-      retry.flowing();
-      // 後ろを捨てるのは足したついでに。捨てる長さが溜まってから (毎回は削らない)
-      if (position() - (buffered()[0]?.[0] ?? position()) > BEHIND * 2)
-        await sink.trim(still(mine));
+      /*
+       * 大きな塊は `APPEND_MOST` ずつ足し、間にも先へ溜めすぎていないかを見る (`room`)。Safari は回線から届いたものを手元に溜め、
+       * 1 回の読み出しで 50 MB (45 秒ぶん) を超えて返すことがある。まとめて足すと、読む前に上限を見ていても溜められる量に着く (#4063)。
+       * 途中でやめた足しかけは、次のストリームを足す前に落とす (`cut`)
+       */
+      for (let at = 0; at < value.length; at += APPEND_MOST) {
+        if (at > 0) await room(mine);
+        if (mine !== run) return;
+        await sink.append(value.subarray(at, at + APPEND_MOST), still(mine));
+        place();
+        options.appended?.();
+        retry.flowing();
+        // 後ろを捨てるのは足したついでに。捨てる長さが溜まってから (毎回は削らない)
+        if (position() - (buffered()[0]?.[0] ?? position()) > BEHIND * 2)
+          await sink.trim(still(mine));
+      }
     }
     if (mine !== run) return;
     loadingFrom = null;

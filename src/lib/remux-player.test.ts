@@ -501,6 +501,27 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     }
   });
 
+  test("読めない中身で打ち切ったら、読んでいたストリームを閉じる (サーバの ffmpeg を残さない)", async () => {
+    let signal: AbortSignal | null | undefined;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      signal = init?.signal;
+      return fakeFetch(url, init);
+    }) as typeof fetch;
+    const original = FakeSourceBuffer.prototype.appendBuffer;
+    FakeSourceBuffer.prototype.appendBuffer = () => {
+      throw new Error("読めない");
+    };
+    try {
+      const { states, player } = start(100);
+      await settle();
+      expect(states).toEqual(["failed"]);
+      expect(signal?.aborted).toBe(true);
+      player.destroy();
+    } finally {
+      FakeSourceBuffer.prototype.appendBuffer = original;
+    }
+  });
+
   /** 10 秒ずつのチャンクを、読まれるぶんだけ流し続ける */
   function endless(): void {
     globalThis.fetch = (async (url: string) => {
@@ -530,6 +551,33 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     await settle();
     await settle();
     expect(media().buffer?.ranges).toEqual([[0, 60]]);
+    player.destroy();
+  });
+
+  test("1 回の読み出しで長く返っても、60 秒より先は足さずに待ち、観て減ったら続きを足す (#4063)", async () => {
+    // 1 MB ごとに 10 秒ぶん。全部で 100 秒ぶんが 1 つの塊で届く
+    const MB = 1024 * 1024;
+    const big = new Uint8Array(10 * MB);
+    for (let i = 0; i < 10; i++)
+      big.set(
+        new Uint8Array(new Float64Array([i * 10, i * 10 + 10]).buffer),
+        i * MB,
+      );
+    globalThis.fetch = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(big);
+            controller.close();
+          },
+        }),
+      )) as unknown as typeof fetch;
+    const { video, media, player } = start(0);
+    await settle();
+    expect(media().buffer?.ranges).toEqual([[0, 60]]);
+    video.currentTime = 25;
+    await settle();
+    expect(media().buffer?.ranges).toEqual([[0, 90]]);
     player.destroy();
   });
 
