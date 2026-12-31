@@ -252,6 +252,22 @@ export function dropCmOnly(): number {
   });
 }
 
+/**
+ * CM の区間が変わった (`encoder.saveCm`)。「字幕なし」の録画は、前の区間では CM の中だった字幕を持っているかもしれないので読み直す。
+ * 入れてある行 (音声から作ったもの) は、読み終えたときに入れ替わるまで残す
+ */
+export function recheckMissing(recordingId: number): void {
+  orm()
+    .delete(captionIndex)
+    .where(
+      and(
+        eq(captionIndex.recording_id, recordingId),
+        eq(captionIndex.state, "missing"),
+      ),
+    )
+    .run();
+}
+
 /** 録画の字幕のインデックスを消す (録画を消したとき・再エンコードし終えたとき)。次に読むまで、その録画は字幕で当たらない */
 export function dropCaptionIndex(recordingId: number): void {
   orm().transaction((tx) => {

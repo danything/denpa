@@ -48,6 +48,7 @@ const {
   nextRecording,
   pendingCaptionIndex,
   pruneCaptionIndex,
+  recheckMissing,
   wipeOldVersion,
   writeCaptionIndex,
 } = await import("./caption-index");
@@ -443,6 +444,15 @@ describe("字幕が CM の中にしか無い録画", () => {
     expect(state(2)?.state).toBe("done");
     expect(state(3)?.state).toBe("done");
     expect(dropCmOnly()).toBe(0);
+  });
+
+  test("CM の区間が変わったら、字幕なしの録画だけ読み直す", () => {
+    write(1, [605], cm);
+    write(2, [900], cm);
+    recheckMissing(1);
+    recheckMissing(2);
+    expect(state(1)).toBeUndefined();
+    expect(state(2)?.state).toBe("done");
   });
 });
 
