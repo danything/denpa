@@ -324,6 +324,31 @@ describe("MSE を開いて足す (mseSink)", () => {
     expect(buffer().sizes).toEqual([8, 4]);
   });
 
+  test("捨てても先頭が進まなければ、すぐ入れ直さずに呼ぶ側の待ちを挟む (#4063)", async () => {
+    let waits = 0;
+    const { sink, ready, buffer } = open({
+      keepFrom: () => 6,
+      waitRoom: () => {
+        // 3 回待ったところで空いたことにする
+        if (++waits === 3) buffer().capacity = 100;
+        return Promise.resolve();
+      },
+    });
+    await ready;
+    await sink.append(new Uint8Array(8));
+    buffer().capacity = 10;
+    // 捨てるように言われても何も捨てない
+    const removed: [number, number][] = [];
+    buffer().remove = function (this: FakeSourceBuffer, from, to) {
+      removed.push([from, to]);
+      setTimeout(() => this.dispatchEvent(new Event("updateend")), 1);
+    };
+    await sink.append(new Uint8Array(4));
+    expect(waits).toBe(3);
+    expect(removed).toHaveLength(3);
+    expect(buffer().sizes).toEqual([8, 4]);
+  });
+
   test("still が false を返したら足さない (待つ間にリクエストし直された古いストリームの残り)", async () => {
     const { sink, ready, buffer } = open();
     await ready;
