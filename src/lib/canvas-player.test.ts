@@ -25,7 +25,10 @@ class FakeEngine {
     FakeEngine.made.push(this);
   }
   feed(buffer: ArrayBuffer): void {
-    this.fed.push(new Uint8Array(buffer).slice());
+    // 本物は worker へ移す (`postMessage` の transfer)。渡した側のバッファは空になる
+    this.fed.push(
+      new Uint8Array(structuredClone(buffer, { transfer: [buffer] })),
+    );
   }
   reset(from: number | null = null): void {
     this.resets.push(from);
@@ -130,6 +133,29 @@ let playing: { destroy(): void } | null = null;
 afterEach(() => {
   playing?.destroy();
   playing = null;
+});
+
+describe("どこまで処理したかをサーバに知らせる (stream-window.ts)", () => {
+  test("worker へ渡したあとも、渡したバイト数を数えて知らせる", async () => {
+    const told: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: URL) => {
+      told.push(url.searchParams.get("read")!);
+      return new Response(null, { status: 204 });
+    }) as unknown as typeof fetch;
+    try {
+      const response = stream(new Uint8Array(3 * 1024 * 1024), START, false);
+      Object.defineProperty(response, "url", {
+        value: "http://denpa/api/recordings/1/stream?window=ab",
+      });
+      const { player, engine } = open(() => response);
+      playing = player;
+      await until(() => engine.finished);
+      expect(told).toEqual([String(3 * 1024 * 1024)]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 });
 
 describe("元の TS が途中で切れたら (canvasPlayer)", () => {

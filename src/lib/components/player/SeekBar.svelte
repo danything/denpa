@@ -15,7 +15,13 @@
    * 動かしている間に届く `value` はつまみに使わず、離したあとも `value` が動くまでは離した位置に置く
    */
   import "@sveti/blades/forms/input-range";
-  import { stageMenu } from "./controls.svelte";
+  import { getContext } from "svelte";
+
+  import {
+    PLAYER_CONTROLS,
+    type PlayerControls,
+    stageMenu,
+  } from "./controls.svelte";
   import { loadedIn, playedIn, trackParts } from "./seek-track";
 
   /** 下見の間を少なくともこれだけ空ける (ms)。飛ぶのが速い端末でも映像の読み込みを詰めすぎない */
@@ -69,6 +75,9 @@
 
   // つまんでいる間は操作バーを残す。指は滑らせても出ている時間が延びず (`wake`)、2.5 秒でバーごと消えて操作が途切れる
   stageMenu(() => scrub !== null);
+  const controls = getContext<(() => PlayerControls) | undefined>(
+    PLAYER_CONTROLS,
+  );
 
   const span = $derived(max - min);
   /** 離したあと、飛び終わるまで置いておく位置 */
@@ -203,6 +212,8 @@
     scrub = null;
     settleTimer = setTimeout(settled, SETTLE);
     onseek(to);
+    // 離した直後に消さない。`onseek` が出し直すかは画面によって違う
+    controls?.().stir();
   }
 </script>
 

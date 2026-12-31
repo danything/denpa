@@ -600,6 +600,12 @@
     --stage-safe-bottom: env(safe-area-inset-bottom, 0px);
     --stage-safe-left: env(safe-area-inset-left, 0px);
   }
+  /* Safari のタブで開くと `viewport-fit=cover` が付かず (`app.html`)、安全域は 0 と返る。指の端末ではホームバーの高さ (iPad で 20px) を必ず空ける */
+  @media (pointer: coarse) {
+    .stage[data-filled] {
+      --stage-safe-bottom: max(env(safe-area-inset-bottom, 0px), 20px);
+    }
+  }
   .stage[data-pseudo] {
     inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
       env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);

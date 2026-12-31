@@ -444,13 +444,15 @@ export function canvasPlayer(options: CanvasOptions): CanvasPlayer {
         }
         if (done) break;
         meter.add(value.byteLength, asked, performance.now());
-        fed += value.length;
-        cursor.take(value.length);
+        // `feed` は中身を worker へ移すので、渡したあとの `value.length` は 0 になる。先に控える
+        const size = value.length;
+        fed += size;
+        cursor.take(size);
         if (splitter === null) engine.feed(own(value), 0);
         else
           for (const segment of splitter.feed(value))
             engine.feed(own(segment.data), 0);
-        receipt.take(value.length);
+        receipt.take(size);
         retry.flowing();
       }
       // 末尾まで読んだ。残りを鳴らしきったら終わり
