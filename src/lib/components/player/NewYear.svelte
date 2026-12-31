@@ -110,6 +110,8 @@
     return () => {
       clearTimeout(timer);
       clearTimeout(stop);
+      // 降っている間に作り直すと、止める予約も消える。出したままにしない
+      raining = false;
     };
   });
 </script>

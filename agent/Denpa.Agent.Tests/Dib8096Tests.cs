@@ -16,7 +16,7 @@ public class Dib8096Tests
     }
 
     /// <summary><paramref name="expected"/> が <paramref name="log"/> にこの順で出てくるか (間に別の行があってよい)</summary>
-    private static async Task InOrder(List<string> log, params string[] expected)
+    private static void InOrder(List<string> log, params string[] expected)
     {
         var at = 0;
         foreach (var line in expected)
@@ -29,7 +29,7 @@ public class Dib8096Tests
     }
 
     [TestMethod]
-    public async Task 初期化は仕様書_4_7_と_6_2_の順に書く()
+    public void 初期化は仕様書_4_7_と_6_2_の順に書く()
     {
         var (dib, i2c, _, _) = Make();
         dib.Initialize();
@@ -57,7 +57,7 @@ public class Dib8096Tests
         ];
         Assert.AreEqual(string.Join(" ", expected), string.Join(" ", i2c.Log.Take(expected.Length)));
         // 6.2 の後半: 既定値の表の最後 → 903 → 1285 → タイミングの周波数 (20,199,727 = 0x0134392F) → ADC の較正
-        await InOrder(i2c.Log, "D338=1461", "D903=0031", "D1285&FFFD|0000", "D29=0134", "D30=392F", "D923=0000", "D924=0308", "D923=0001", "D923=0000", "D565?");
+        InOrder(i2c.Log, "D338=1461", "D903=0031", "D1285&FFFD|0000", "D29=0134", "D30=392F", "D923=0000", "D924=0308", "D923=0001", "D923=0000", "D565?");
     }
 
     [TestMethod]
@@ -74,12 +74,12 @@ public class Dib8096Tests
     }
 
     [TestMethod]
-    public async Task DiB0090_をリセットし_デジタル部を設定して型番を確かめる()
+    public void DiB0090_をリセットし_デジタル部を設定して型番を確かめる()
     {
         var (dib, i2c, _, time) = Make();
         dib.Initialize();
         // GPIO 0 を Low (起動)、GPIO 5 を Low → High (リセット)。間は 10 ms ずつ (6.8)
-        await InOrder(i2c.Log,
+        InOrder(i2c.Log,
             "D1029&FFFE|0000", "D1030&FFFE|0000",
             "D1029&FFDF|0000", "D1030&FFDF|0000",
             "D1029&FFDF|0000", "D1030&FFDF|0020",
@@ -113,7 +113,7 @@ public class Dib8096Tests
     }
 
     [TestMethod]
-    public async Task UHF_27ch_の選局()
+    public void UHF_27ch_の選局()
     {
         var (dib, i2c, _, _) = Make();
         dib.Initialize();
@@ -121,7 +121,7 @@ public class Dib8096Tests
         // 473,142,857 + 14 × 6,000,000 = 557,142,857 Hz → 557,142 kHz
         var result = dib.Tune(557_142_857);
         Assert.AreEqual(DibLock.DataLocked, result);
-        await InOrder(i2c.Log,
+        InOrder(i2c.Log,
             // UHF なので GPIO 3 = Low
             "D1029&FFF7|0000", "D1030&FFF7|0000",
             // req = 557,142 - 63 = 557,079。通常の表の 650000 の行 (切替 2) と、PLL の表の 580000 の行 (VCO のバンド 1・符号 3・分周 6・前置 6)
@@ -145,7 +145,7 @@ public class Dib8096Tests
     }
 
     [TestMethod]
-    public async Task VHF_の_C24_では_GPIO_3_を_High_にして_VHF_の表を使う()
+    public void VHF_の_C24_では_GPIO_3_を_High_にして_VHF_の表を使う()
     {
         var (dib, i2c, _, _) = Make();
         dib.Initialize();
@@ -153,7 +153,7 @@ public class Dib8096Tests
         // C24 = 231,142,857 Hz → req = 231,142 - 143 = 230,999 kHz
         var result = dib.Tune(ChannelTable.Parse("C24")!.Frequency);
         Assert.AreEqual(DibLock.DataLocked, result);
-        await InOrder(i2c.Log,
+        InOrder(i2c.Log,
             "D1029&FFF7|0000", "D1030&FFF7|0008",
             // 通常の表の 380000 の行 (切替 1)。PLL の表の 280000 の行 (VCO のバンド 1・符号 5・分周 12・前置 6)
             // vco = 12 × 230,999 × 2 = 5,543,976、/ 6 = 923,996、fb = 461、rest = 1996 > 1900 → 0、fb = 462
@@ -163,14 +163,14 @@ public class Dib8096Tests
     }
 
     [TestMethod]
-    public async Task CBAND_の_C13_ではソフトの_AGC_を回して外付けのアッテネーターを入れる()
+    public void CBAND_の_C13_ではソフトの_AGC_を回して外付けのアッテネーターを入れる()
     {
         var (dib, i2c, _, _) = Make();
         dib.Initialize();
         i2c.Log.Clear();
         var result = dib.Tune(ChannelTable.Parse("C13")!.Frequency);
         Assert.AreEqual(DibLock.DataLocked, result);
-        await InOrder(i2c.Log,
+        InOrder(i2c.Log,
             "D1029&FFF7|0000", "D1030&FFF7|0008",
             // 7.3.9 の始め
             "T04=0000", "T32=0000", "T39=0000",
@@ -209,12 +209,11 @@ public class Dib8096Tests
     }
 
     [TestMethod]
-    public async Task 範囲外の周波数は断る()
+    public void 範囲外の周波数は断る()
     {
         var (dib, _, _, _) = Make();
         dib.Initialize();
         Assert.Throws<IOException>(() => dib.Tune(30_000_000));
-        await Task.CompletedTask;
     }
 
     [TestMethod]
@@ -240,7 +239,8 @@ public class Dib8096Tests
         dib.Tune(557_142_857);
         // 30 ms はダイバーシティの切り替え (バージョン 0x8002)。選局ごとに 3 回
         Assert.AreEqual(3, time.Sleeps.Count(ms => ms == 30));
-        Assert.IsGreaterThan(5, time.Sleeps.Count(ms => ms >= 10));
+        // 探索の段ごとの間 (段 4・5・7・8 の前だけ 10 ms、ほかは 3 ms)。30 ms は段 4 の中のダイバーシティの切り替え
+        Assert.AreEqual("3,3,3,3,10,30,10,10,10,3,3", string.Join(",", time.Sleeps.TakeLast(11)));
     }
 
     [TestMethod]
@@ -252,7 +252,8 @@ public class Dib8096Tests
         time.Sleeps.Clear();
         dib.Tune(557_142_857);
         Assert.Contains(9, time.Sleeps);
-        Assert.IsGreaterThanOrEqualTo(1, time.Sleeps.Min());
+        // AGC の立ち上げ (7.4) の 70・50・70
+        Assert.Contains(",16,14,16,", string.Join(",", time.Sleeps));
     }
 
     [TestMethod]

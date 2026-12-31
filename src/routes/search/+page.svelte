@@ -210,6 +210,8 @@
    * ほかから送ったものは右下の通知。詳細を閉じたあとも、詳細から送った理由を通知に出し直さない
    */
   let fromDetail = $state(false);
+  /** 詳細から送って断られた返事。次に送ったものの返事が届くまで `form` に残るので、その間も通知に出さない */
+  let detailForm = $state.raw<typeof form>(null);
   /**
    * 詳細の中の予約・取消。失敗したときは開いたままにして、中に理由を出す。
    * 返事を待つ間に別の番組を開いていたら、そちらは閉じない
@@ -331,7 +333,10 @@
 
   const notices = $derived.by(() => {
     // 詳細から送って断られた理由は、詳細の中にだけ出す (`fromDetail`)
-    const list = errorNotice(fromDetail ? null : form, "search-error");
+    const list = errorNotice(
+      fromDetail || form === detailForm ? null : form,
+      "search-error",
+    );
     // 予約できたが、有料の番組がスクランブルのまま録れるかもしれない。詳細は閉じているので画面の通知に出す
     list.push(...warningNotice(form, "reserve-warning"));
     if (form?.deletedRule !== undefined) {
@@ -372,6 +377,7 @@
   }}
   onsubmitcapture={() => {
     // どこから送っても、まず「詳細からではない」に戻す。詳細から送ったものは返事のあとで立て直す (`closeOnSuccess`)
+    if (fromDetail) detailForm = form;
     fromDetail = false;
   }}
 />

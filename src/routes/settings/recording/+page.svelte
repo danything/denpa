@@ -1,4 +1,5 @@
 <script lang="ts">
+  import "@sveti/blades/content/table";
   import type { SubmitFunction } from "$app/forms";
 
   import { submitting } from "#lib/actions.js";

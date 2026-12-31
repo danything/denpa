@@ -339,14 +339,22 @@
     })).filter((g) => g.services.length > 0),
   );
   /**
-   * 選んでいるのにチェックの出ない局と種別 (局の行が無いもの・いま局の無い種別)。隠し欄で送る。
-   * 送らないと、優先度だけ変えて「更新」を押しても局の条件が消え、全局のルールになる
+   * 選んでいるのにチェックの出ない局・種別・ジャンル (局の行が無いもの・いま局の無い種別・引き継いだルールの、一覧に無い中分類)。隠し欄で送る。
+   * 送らないと、優先度だけ変えて「更新」を押しても条件が消え、全局・全ジャンルのルールになる
    */
   const absentIds = $derived(
     serviceIds.filter((id) => !draft.services.some((s) => s.id === id)),
   );
   const absentTypes = $derived(
     serviceTypes.filter((type) => !grouped.some((g) => g.type === type)),
+  );
+  const absentGenres = $derived(
+    genres.filter(
+      (genre) =>
+        !GENRE_TREE.some(
+          (g) => g.value === genre || g.children.some((c) => c.value === genre),
+        ),
+    ),
   );
   const serviceSummary = $derived.by(() => {
     if (serviceTypes.length + serviceIds.length === 0) return "全局";
@@ -424,6 +432,9 @@
     {/each}
     {#each absentTypes as type, i (i)}
       <input type="hidden" name="serviceTypes" value={type} />
+    {/each}
+    {#each absentGenres as genre, i (i)}
+      <input type="hidden" name="genres" value={genre} />
     {/each}
     <label class="field">
       <span class="field-label">キーワード</span>

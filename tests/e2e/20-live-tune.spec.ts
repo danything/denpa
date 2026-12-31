@@ -758,6 +758,8 @@ test.describe("ライブ視聴", () => {
     page,
   }) => {
     const tunes: (number | undefined)[] = [];
+    /** サーバが選局を受けた数 */
+    let tuned = 0;
     let lose: () => void = () => undefined;
     await page.routeWebSocket(/\/api\/live\/socket/, (ws) => {
       const server = ws.connectToServer();
@@ -770,6 +772,15 @@ test.describe("ライブ視聴", () => {
           if (command.type === "tune") tunes.push(command.serviceId);
         }
         server.send(message);
+      });
+      server.onMessage((message) => {
+        if (
+          typeof message !== "string" &&
+          message[0] === 0x40 &&
+          message.includes('"type":"tuned"')
+        )
+          tuned += 1;
+        ws.send(message);
       });
       lose = () => {
         // 0x40 が制御。中身は 9 バイト目から JSON (stream.md#websocket-プロトコル)
@@ -789,8 +800,12 @@ test.describe("ライブ視聴", () => {
     await expect(channels.nth(1)).toBeVisible();
     const second = Number(await channels.nth(1).getAttribute("data-service"));
 
+    // 開いたときの選局も数える。返事 (`tuned`) は繋ぎ直しの待ちを消すので、出そろってから外す
+    await expect.poll(() => tuned).toBeGreaterThan(0);
+    const before = tunes.length;
     await channels.nth(0).click();
-    await expect.poll(() => tunes.length).toBeGreaterThan(0);
+    await expect.poll(() => tunes.length).toBeGreaterThan(before);
+    await expect.poll(() => tuned).toBe(tunes.length);
     lose();
     await expect(page.getByTestId("live-status")).toContainText(
       "繋ぎ直しています",

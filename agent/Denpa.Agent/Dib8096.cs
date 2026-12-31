@@ -1308,7 +1308,6 @@ public sealed class Dib8096
     private int _agcSteps;
     private int _agcState;
     private int _wbdGoal;
-    private readonly int[] _gainRegisters = [-1, -1, -1, -1];
 
     /// <summary>7.3.9 を「終わり」まで回す。待ちはミリ秒。周りの GPIO 6 (外付けのアッテネーター) も</summary>
     private void SoftAgc()
@@ -1366,8 +1365,7 @@ public sealed class Dib8096
         _agcLimit = _rfRamp[0] << 6;
         _agcGain = ((_rfRamp[0] + _bbRamp[0]) / 2) << 5;
         _agcState = 0;
-        Array.Fill(_gainRegisters, -1);
-        ApplyGain(0, 0, true);
+        ApplyGain(0, 0);
         return 10;
     }
 
@@ -1414,19 +1412,15 @@ public sealed class Dib8096
                 return 0;
             }
         }
-        ApplyGain(adcError, wbdError, _agcState <= 1);
+        ApplyGain(adcError, wbdError);
         return 10;
     }
 
     /// <summary>利得を適用 (誤差 <paramref name="ge"/>、上限の誤差 <paramref name="te"/>)</summary>
-    private void ApplyGain(int ge, int te, bool immediate)
+    private void ApplyGain(int ge, int te)
     {
-        te = Math.Clamp(te, -511, 511);
-        if (immediate)
-        {
-            te <<= 6;
-            ge <<= 5;
-        }
+        te = Math.Clamp(te, -511, 511) << 6;
+        ge <<= 5;
         var rfMax = _rfRamp[0] << 6;
         _agcLimit = te >= rfMax - _agcLimit ? rfMax : _agcLimit + te;
         if (_agcLimit < 0) _agcLimit = 0;
@@ -1465,13 +1459,7 @@ public sealed class Dib8096
             (amplifiers[5] << 3) | (amplifiers[6] << 8) | _bb1 | ((bb % 10) * 100 / 125),
         ];
         int[] registers = [0x08, 0x0A, 0x0F, 0x01];
-        for (var k = 0; k < 4; k++)
-        {
-            var value = values[k] & 0xFFFF;
-            if (!immediate && _gainRegisters[k] == value) continue;
-            T(registers[k], value);
-            _gainRegisters[k] = value;
-        }
+        for (var k = 0; k < 4; k++) T(registers[k], values[k] & 0xFFFF);
     }
 
     /// <summary>7.3.12 DiB8000 で測る ADC の電力 (dB の 256 分の 1)</summary>

@@ -19,7 +19,7 @@
  *
  * **限られた画面にしか出ない部品は、それを描くコンポーネントが <script> で読む**
  * (`import "@sveti/blades/components/modal";`)。その画面の CSS にだけ入る。
- * - content/table … `HomeCalendar`・設定の `Channels`・`AgentTuners`・`ContractDialog`
+ * - content/table … `HomeCalendar`・設定の「録画」・`Channels`・`AgentTuners`・`ContractDialog`
  * - forms/input-range … `player/SeekBar`
  * - components/accordion (<details>) … `player/Remote`・`RuleDraft`・設定の `MigrateProgress`・`Transfer`・`TsImport`・`Channels`
  * - components/modal (<dialog>。card が要るが、card はここにある) … `ProgramDetail`・`DriveNotice`・`LogoZoom`・`YearDialog`・`player/TextInputDialog`・設定の `IssueDialog`・`AgentDialog`・`ContractDialog`・`Storage`
