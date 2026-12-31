@@ -45,6 +45,7 @@ import {
  * - 4K の局のエンコードしていない録画 (`.mmts`) は読まない。denpa が丸ごと読み (`mmts.mmtsCaptions`)、止める合図も上限も無い。
  *   エンコードすれば隣の `….captions.json` から読む
  * - 1 本終えるたびに、かかった時間と同じだけ (少なくとも 2 秒) 待つ。ffmpeg はいちばん低い優先度で動かす (`lowPriority`)
+ * - **放送の字幕が CM の中にしか無い録画は、本編に字幕が無いので `missing` にする** (`cmOnly`)。音声から字幕を作る対象になる
  * - 字幕の無い録画は `missing` で覚えて読み直さない。時間切れなどで読めなければ `failed` で、6 時間・12 時間・… と間を延ばして
  *   最初と合わせて 5 回まで読む。どちらも、ファイルの列か作り方のバージョンが変わればまた読む
  */
@@ -210,6 +211,63 @@ export function indexGenerated(db: Db, recordingId: number): void {
   );
 }
 
+/** CM の区間を前へこれだけ広げて見る (ms)。CM の最初の字幕は、区間の始まりより少し早く届くことがある */
+const CM_SLACK = 1_000;
+
+/**
+ * 放送の字幕を入れた録画のうち、**字幕がどれも CM の中 (`cm_ranges`) のもの**。`recordingId` を渡せばその録画だけを見る。
+ * CM が見つかっていない録画は入らない。時刻はどちらも元の TS の物差し
+ */
+function cmOnly(db: Db, recordingId: number | null = null): number[] {
+  return db
+    .all<{ id: number }>(
+      sql`SELECT r.id AS id FROM recordings r
+        WHERE ${recordingId === null ? sql`r.id IN (SELECT recording_id FROM caption_index WHERE state = 'done')` : sql`r.id = ${recordingId}`}
+          AND json_array_length(r.cm_ranges) > 0
+          AND EXISTS (SELECT 1 FROM caption_lines l WHERE l.recording_id = r.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM caption_lines l WHERE l.recording_id = r.id AND NOT EXISTS (
+              SELECT 1 FROM json_each(r.cm_ranges) c
+              WHERE l.at_ms >= (c.value ->> 'start') * 1000 - ${CM_SLACK}
+                AND l.at_ms < (c.value ->> 'end') * 1000))`,
+    )
+    .map((row) => row.id);
+}
+
+/**
+ * すでに入れた録画のうち、字幕が CM の中にしか無いものを `missing` にする。CM は字幕を読んだあとに見つかる
+ * (検出し直す) ことがあり、読むときだけ見ても足りない。直した数を返す
+ */
+export function dropCmOnly(): number {
+  return orm().transaction((tx) => {
+    const ids = cmOnly(tx);
+    for (const id of ids) {
+      removeLines(tx, id);
+      tx.update(captionIndex)
+        .set({ state: "missing", lines: 0, updated_at: now() })
+        .where(eq(captionIndex.recording_id, id))
+        .run();
+    }
+    return ids.length;
+  });
+}
+
+/**
+ * CM の区間が変わった (`encoder.saveCm`)。「字幕なし」の録画は、前の区間では CM の中だった字幕を持っているかもしれないので読み直す。
+ * 入れてある行 (音声から作ったもの) は、読み終えたときに入れ替わるまで残す
+ */
+export function recheckMissing(recordingId: number): void {
+  orm()
+    .delete(captionIndex)
+    .where(
+      and(
+        eq(captionIndex.recording_id, recordingId),
+        eq(captionIndex.state, "missing"),
+      ),
+    )
+    .run();
+}
+
 /** 録画の字幕のインデックスを消す (録画を消したとき・再エンコードし終えたとき)。次に読むまで、その録画は字幕で当たらない */
 export function dropCaptionIndex(recordingId: number): void {
   orm().transaction((tx) => {
@@ -358,15 +416,18 @@ export function writeCaptionIndex(
     let values: typeof captionIndex.$inferInsert;
     if (result.state === "done") {
       replaceLines(tx, snapshot.id, result.lines);
-      // 放送の字幕が見つかったら、音声から作った字幕は要らない
-      if (result.lines.length > 0)
+      const found =
+        cmOnly(tx, snapshot.id).length > 0 ? 0 : result.lines.length;
+      // 本編に放送の字幕が見つかったら、音声から作った字幕は要らない
+      if (found === 0) removeLines(tx, snapshot.id);
+      else
         tx.delete(generatedCaptions)
           .where(eq(generatedCaptions.recording_id, snapshot.id))
           .run();
       values = {
         ...row,
-        state: result.lines.length === 0 ? "missing" : "done",
-        lines: result.lines.length,
+        state: found === 0 ? "missing" : "done",
+        lines: found,
         error: null,
         attempts: 0,
         retry_at: null,
@@ -573,7 +634,7 @@ async function step(): Promise<void> {
         });
       }
       wait = Math.max(MIN_GAP, Date.now() - started);
-    }
+    } else dropCmOnly();
   } catch (error) {
     console.error(`[caption-index] ${error}`);
   } finally {

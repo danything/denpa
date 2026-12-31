@@ -120,8 +120,14 @@ const realCreate = URL.createObjectURL;
 /** 応答に付けるヘッダ (段を下げた変換の `X-Denpa-Codec` など) */
 let headers: Record<string, string> = {};
 
+/** リクエストした URL。リクエストごとに変わる `?window=` (`stream-window.ts`) は、付いているかだけを見て外す */
+function asked(url: string): string {
+  expect(url).toMatch(/&window=[0-9a-f]{32}$/);
+  return url.replace(/&window=.*$/, "");
+}
+
 const fakeFetch = (async (url: string, init?: RequestInit) => {
-  requests.push(url);
+  requests.push(asked(url));
   const from = Number(new URL(url, "http://x").searchParams.get("from"));
   let i = 0;
   const body = new ReadableStream<Uint8Array>({
@@ -404,7 +410,7 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     const big = new Uint8Array(2.5 * 1024 * 1024);
     big.set(new Uint8Array(new Float64Array([100, 102]).buffer));
     globalThis.fetch = (async (url: string) => {
-      requests.push(url);
+      requests.push(asked(url));
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
@@ -508,7 +514,7 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
   test("先頭 (init segment) だけ届いて映像がまだなら、10 秒たってもリクエストし直さない (出だしの遅い変換を切らない)", async () => {
     // 長さ 0 の区間は溜まらない (init segment の代わり)
     globalThis.fetch = (async (url: string) => {
-      requests.push(url);
+      requests.push(asked(url));
       return new Response(
         new ReadableStream<Uint8Array>({
           start(controller) {
@@ -560,7 +566,7 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
   /** 10 秒ずつのチャンクを、読まれるぶんだけ流し続ける */
   function endless(): void {
     globalThis.fetch = (async (url: string) => {
-      requests.push(url);
+      requests.push(asked(url));
       let at = 0;
       return new Response(
         new ReadableStream<Uint8Array>(
@@ -646,7 +652,7 @@ describe("混んでいて断られたとき", () => {
       { status: 503 },
     );
     globalThis.fetch = (async (url: string) => {
-      requests.push(url);
+      requests.push(asked(url));
       return answer.clone();
     }) as typeof fetch;
     const { states } = start(100);
@@ -698,7 +704,7 @@ describe("段の切り替え (switchTo)", () => {
     });
     globalThis.fetch = (async (url: string, init?: RequestInit) => {
       if (!url.startsWith("rung")) return fakeFetch(url, init);
-      requests.push(url);
+      requests.push(asked(url));
       return Response.json(
         { message: "サーバが混んでいます" },
         { status: 503 },

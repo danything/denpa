@@ -47,7 +47,11 @@ import {
   type Recording,
   undecodableReason,
 } from "../types";
-import { dropCaptionIndex, kickCaptionIndex } from "./caption-index";
+import {
+  dropCaptionIndex,
+  kickCaptionIndex,
+  recheckMissing,
+} from "./caption-index";
 import {
   chapterArgs,
   chapterMetadata,
@@ -1866,6 +1870,7 @@ function saveCm(recordingId: number, detection: CmDetection): void {
     })
     .where(eq(recordings.id, recordingId))
     .run();
+  recheckMissing(recordingId);
 }
 
 /**

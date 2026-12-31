@@ -15,6 +15,13 @@
    * 動かしている間に届く `value` はつまみに使わず、離したあとも `value` が動くまでは離した位置に置く
    */
   import "@sveti/blades/forms/input-range";
+  import { getContext } from "svelte";
+
+  import {
+    PLAYER_CONTROLS,
+    type PlayerControls,
+    stageMenu,
+  } from "./controls.svelte";
   import { loadedIn, playedIn, trackParts } from "./seek-track";
 
   /** 下見の間を少なくともこれだけ空ける (ms)。飛ぶのが速い端末でも映像の読み込みを詰めすぎない */
@@ -65,6 +72,12 @@
     /** つまんで動かしている間の位置 (`value` と同じ単位)。触っていなければ `null`。時刻の表示に使う */
     scrub?: number | null;
   } = $props();
+
+  // つまんでいる間は操作バーを残す。指は滑らせても出ている時間が延びず (`wake`)、2.5 秒でバーごと消えて操作が途切れる
+  stageMenu(() => scrub !== null);
+  const controls = getContext<(() => PlayerControls) | undefined>(
+    PLAYER_CONTROLS,
+  );
 
   const span = $derived(max - min);
   /** 離したあと、飛び終わるまで置いておく位置 */
@@ -188,7 +201,7 @@
     if (event.pointerId === pointer) follow(event);
   }
 
-  /** 離した。ここで 1 回だけちゃんと飛ぶ。取り消し (`pointercancel`) でも最後の位置へ */
+  /** 離した。ここで 1 回だけちゃんと飛ぶ。取り消し (`pointercancel`・`lostpointercapture`) でも最後の位置へ */
   function up(event: PointerEvent): void {
     if (event.pointerId !== pointer) return;
     const to = event.type === "pointerup" ? under(event) : (scrub ?? value);
@@ -199,6 +212,8 @@
     scrub = null;
     settleTimer = setTimeout(settled, SETTLE);
     onseek(to);
+    // 離した直後に消さない。`onseek` が出し直すかは画面によって違う
+    controls?.().stir();
   }
 </script>
 
@@ -213,6 +228,7 @@
   onpointermove={move}
   onpointerup={up}
   onpointercancel={up}
+  onlostpointercapture={up}
 >
   <!-- `data-part` は溝の部分 (e2e が当てる)。CM の部分は `cm`。読み込んだぶんは `data-loaded` -->
   <div class="track" aria-hidden="true">

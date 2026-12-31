@@ -10,7 +10,12 @@ export function streamRequests(page: Page): URL[] {
   const seen: URL[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (/\/api\/recordings\/\d+\/stream$/.test(url.pathname)) seen.push(url);
+    // POST は、どこまで処理したかの知らせ (`stream-window.ts`)
+    if (
+      request.method() === "GET" &&
+      /\/api\/recordings\/\d+\/stream$/.test(url.pathname)
+    )
+      seen.push(url);
   });
   return seen;
 }

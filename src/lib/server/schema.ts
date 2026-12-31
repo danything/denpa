@@ -1034,7 +1034,7 @@ export const captionLines = sqliteTable(
   (t) => [index("caption_lines_recording").on(t.recording_id, t.at_ms)],
 );
 
-/** 録画ごとの、字幕を読んだ結果。`done` は読めた、`missing` は字幕が無い、`failed` は読めなかった、`waiting` はファイルが置き場に無かった */
+/** 録画ごとの、字幕を読んだ結果。`done` は読めた、`missing` は本編に字幕が無い、`failed` は読めなかった、`waiting` はファイルが置き場に無かった */
 const CAPTION_INDEX_STATES = ["done", "missing", "failed", "waiting"] as const;
 
 /**

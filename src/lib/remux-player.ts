@@ -16,6 +16,7 @@
  *   観る画面の繋ぎ直し (`recover`) と同じ数。溜まっているぶんは捨てずに再生し続け、継ぎ方は段の切り替え (`switchTo`) と同じ
  * - **サーバが混んでいて断られたら (503) リクエストし直さない** (`busy`)。その場の変換の枠が埋まっている
  *   (`server/transcode.ts`)。待っても空くとは限らないので、画面がほかの形式を勧める
+ * - **どこまで足したかをサーバに知らせる** (`stream-window.ts`)。Safari は読むのを止めても受け続けるので、知らせたぶんの少し先で送るのを止めさせる
  * - **受け取りの速さを測る** (`ts/meter.ts`)。読んでいる間だけ数える。先が埋まったままだと測れないので、段を下げている間は、
  *   `PROBE_EVERY` 測れていなければ、測れるまで先の上限を外して読む (`aheadLimit`)
  * - **手元を使い切ったのに、読んでいるストリームから何も届かなければリクエストし直す** (`STUCK`)
@@ -24,6 +25,7 @@
 import { UP_WAIT_WATCH } from "#lib/adapt.js";
 import { APPEND_MOST, mseSink, type Still } from "#lib/player/mse-sink.js";
 import { parseRung, type Rung } from "#lib/rungs.js";
+import { StreamReceipt, windowedUrl } from "#lib/stream-window.js";
 import type { PickedMediaSource } from "#lib/ts/media-source.js";
 import { Meter } from "#lib/ts/meter.js";
 import {
@@ -294,9 +296,11 @@ export function remuxPlayer(
     response: Response,
     mine: number,
     from: number,
+    signal: AbortSignal,
   ): Promise<void> {
     if (response.body === null) throw new Error("HTTP 本文がありません");
     const reader = response.body.getReader();
+    const receipt = new StreamReceipt(response.url, signal);
     for (;;) {
       await room(mine);
       if (mine !== run) {
@@ -306,7 +310,7 @@ export function remuxPlayer(
       const asked = performance.now();
       // `from` から先は足す前に捨ててある (`cut`) ので、あればこのストリームのもの。捨てた端のコマは少しはみ出すことがある
       if (buffered().some(([, end]) => end > from + STARVED)) askedAt = asked;
-      const { done, value } = await reader.read();
+      const { done, value } = await receipt.next(reader);
       if (mine !== run) return;
       askedAt = null;
       if (done) break;
@@ -319,7 +323,9 @@ export function remuxPlayer(
       for (let at = 0; at < value.length; at += APPEND_MOST) {
         if (at > 0) await room(mine);
         if (mine !== run) return;
-        await sink.append(value.subarray(at, at + APPEND_MOST), still(mine));
+        const part = value.subarray(at, at + APPEND_MOST);
+        await sink.append(part, still(mine));
+        receipt.take(part.byteLength);
         place();
         options.appended?.();
         retry.flowing();
@@ -385,7 +391,7 @@ export function remuxPlayer(
     try {
       await cut(keep ? from : 0, mine);
       if (mine !== run) return;
-      const response = await fetch(url(from, audio), {
+      const response = await fetch(windowedUrl(url(from, audio)), {
         signal: abort.signal,
       });
       /*
@@ -402,7 +408,7 @@ export function remuxPlayer(
         throw new Error(`HTTP ${response.status}`);
       await prepare(response, mine);
       if (mine !== run) return;
-      await pump(response, mine, from);
+      await pump(response, mine, from, abort.signal);
     } catch (error) {
       broke(error, mine);
     }
@@ -420,7 +426,9 @@ export function remuxPlayer(
     const at = switchPoint(buffered(), position());
     let response: Response;
     try {
-      response = await fetch(next(at, audio), { signal: asking.signal });
+      response = await fetch(windowedUrl(next(at, audio)), {
+        signal: asking.signal,
+      });
     } catch {
       return "failed";
     } finally {
@@ -446,7 +454,7 @@ export function remuxPlayer(
         if (mine !== run) return;
         await prepare(response, mine);
         if (mine !== run) return;
-        await pump(response, mine, at);
+        await pump(response, mine, at, asking.signal);
       } catch (error) {
         broke(error, mine);
       }

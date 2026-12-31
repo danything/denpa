@@ -536,7 +536,8 @@
     align-items: center;
     gap: var(--dp-space-1);
     /* 右端の縦の列 (`ControlBar`。右の余白 8px・48px の丸・間の 8px で 4rem) に掛けない。真ん中に置くので左も同じだけ空ける */
-    padding: var(--dp-space-2) 4rem;
+    padding: calc(var(--dp-space-2) + var(--stage-safe-top, 0px)) 4rem
+      var(--dp-space-2);
   }
   .notes:empty {
     display: none;
@@ -591,6 +592,19 @@
     aspect-ratio: auto;
     max-height: none;
     min-height: 0;
+  }
+  /* 本物の全画面 (iPad など) は映像を画面いっぱいのまま、操作バーと通知だけを安全域の内側に置く (`ControlBar`)。下端は iPad のホームバーと重なり、触るとホームへ戻る操作になる */
+  .stage[data-filled] {
+    --stage-safe-top: env(safe-area-inset-top, 0px);
+    --stage-safe-right: env(safe-area-inset-right, 0px);
+    --stage-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --stage-safe-left: env(safe-area-inset-left, 0px);
+  }
+  /* Safari のタブで開くと `viewport-fit=cover` が付かず (`app.html`)、安全域は 0 と返る。指の端末ではホームバーの高さ (iPad で 20px) を必ず空ける */
+  @media (pointer: coarse) {
+    .stage[data-filled] {
+      --stage-safe-bottom: max(env(safe-area-inset-bottom, 0px), 20px);
+    }
   }
   .stage[data-pseudo] {
     inset: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
