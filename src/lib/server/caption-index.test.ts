@@ -43,6 +43,7 @@ const {
   captionSnapshot,
   captionLinesOf,
   dropCaptionIndex,
+  dropCmOnly,
   indexRecording,
   nextRecording,
   pendingCaptionIndex,
@@ -384,6 +385,64 @@ describe("インデックスに書く・消す", () => {
     expect(wipeOldVersion()).toBe(true);
     expect(match("古い")).toEqual([]);
     expect(orm().select().from(captionLines).all()).toEqual([]);
+  });
+});
+
+describe("字幕が CM の中にしか無い録画", () => {
+  const cm = [
+    { start: 600, end: 660 },
+    { start: 1700, end: 1730 },
+  ];
+  const state = (id: number) =>
+    orm()
+      .select({ state: captionIndex.state, lines: captionIndex.lines })
+      .from(captionIndex)
+      .where(eq(captionIndex.recording_id, id))
+      .get();
+  /** `seconds` 秒に 1 枚ずつ字幕のある録画として書く */
+  const write = (
+    id: number,
+    seconds: number[],
+    cm_ranges: typeof cm | null,
+  ) => {
+    const recording = addRecording(id, { ts_path: `${id}.m2ts`, cm_ranges });
+    writeCaptionIndex(captionSnapshot(recording), {
+      state: "done",
+      lines: seconds.map((at) => ({
+        at_ms: at * 1000,
+        language: 1,
+        text: "お買い得",
+      })),
+    });
+  };
+
+  test("字幕なしにし、探しても当たらない。本編に 1 枚でもあれば字幕あり", () => {
+    // 始まりより少し早く届く字幕も CM のもの
+    write(1, [599.5, 1705, 1729], cm);
+    write(2, [605, 900], cm);
+    expect(state(1)).toEqual({ state: "missing", lines: 0 });
+    expect(state(2)).toEqual({ state: "done", lines: 2 });
+    expect(match("お買い得")).toEqual([
+      captionLineId(2, 1),
+      captionLineId(2, 0),
+    ]);
+  });
+
+  test("読んだあとに CM が見つかっても、見直して字幕なしにする", () => {
+    write(1, [605], null);
+    write(2, [605], []);
+    write(3, [900], cm);
+    expect(dropCmOnly()).toBe(0);
+    orm()
+      .update(recordings)
+      .set({ cm_ranges: cm })
+      .where(eq(recordings.id, 1))
+      .run();
+    expect(dropCmOnly()).toBe(1);
+    expect(state(1)).toEqual({ state: "missing", lines: 0 });
+    expect(state(2)?.state).toBe("done");
+    expect(state(3)?.state).toBe("done");
+    expect(dropCmOnly()).toBe(0);
   });
 });
 

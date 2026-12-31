@@ -88,7 +88,9 @@
     /* 丸どうしは 8px 空ける (指で隣を押さない) */
     gap: var(--dp-space-2);
     /* 角に寄せる (上と右の空きは 8px)。丸が角から離れて浮いて見えないように */
-    padding: var(--dp-space-2);
+    padding: calc(var(--dp-space-2) + var(--stage-safe-top, 0px))
+      calc(var(--dp-space-2) + var(--stage-safe-right, 0px)) var(--dp-space-2)
+      var(--dp-space-2);
   }
   .side .items > :global(*) {
     pointer-events: auto;
@@ -115,7 +117,11 @@
     left: 0;
     right: 0;
     bottom: 0;
-    padding: 2.5rem var(--dp-space-3) var(--dp-space-3);
+    --bar-inset: var(--dp-space-3);
+    /* 全画面では端の安全域のぶん内側へ (`PlayerStage` の `data-filled`。ほかでは 0) */
+    padding: 2.5rem calc(var(--bar-inset) + var(--stage-safe-right, 0px))
+      calc(var(--bar-inset) + var(--stage-safe-bottom, 0px))
+      calc(var(--bar-inset) + var(--stage-safe-left, 0px));
   }
   /* 下の影は箱 (上の余白ごと) いっぱい */
   .bottom::before {
@@ -150,6 +156,7 @@
     }
   }
   :global(.stage[data-compact]) .bottom {
-    padding: var(--dp-space-4) 0.375rem 0.375rem;
+    --bar-inset: 0.375rem;
+    padding-top: var(--dp-space-4);
   }
 </style>

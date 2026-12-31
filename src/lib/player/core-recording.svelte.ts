@@ -83,6 +83,7 @@ import {
   remuxPlayer,
   type StreamHeard,
 } from "#lib/remux-player.js";
+import { windowedUrl } from "#lib/stream-window.js";
 import { busyNote, LOWEST_RUNG, type Pace } from "#lib/rungs.js";
 import type { Cue } from "#lib/ts/captions.js";
 import type { PlacedMessage } from "#lib/ts/data-timeline.js";
@@ -497,8 +498,10 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
           local !== null
             ? Promise.resolve(local.request(at))
             : fetch(
-                canvasUrl(codec, at, audio) +
-                  (offset === undefined ? "" : `&offset=${offset}`),
+                windowedUrl(
+                  canvasUrl(codec, at, audio) +
+                    (offset === undefined ? "" : `&offset=${offset}`),
+                ),
                 { signal },
               ),
         heard: (heard) => {
@@ -2671,11 +2674,20 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    * シークバーをつまんで動かしている間の下見 (`SeekBar` の `preview`)。`<video>` だけ。
    * 粗くてよいので、持っていれば `fastSeek` (近くのキーフレーム) を使う。飛び終わり (`seeked`) で
    * Promise を終え、シークバーはそれから次をリクエストする。離したときは `seekTo` でちゃんと飛ぶ。
+   * **その場で流しているもの (`remux-player.ts`) は、溜まっている所だけ。** 溜まっていない所へ飛ぶとリクエストし直すので、
+   * 動かしている間じゅうストリームを作り直し続ける (#4078)。`fastSeek` も溜まっている所の外のキーフレームへ飛びうるので使わない。
    * **canvas のプレイヤーには渡さない**。飛ぶたびに持っているものを捨てて取り直すので、離したときだけにする
    */
   function previewSeek(to: number): Promise<void> {
     const target = video;
     if (target === null || canvas !== null) return Promise.resolve();
+    // 開く位置をまだ入れていない間に飛ぶと、`remux-player.ts` が飛んだとみて、入れるのをやめる
+    if (
+      remux !== null &&
+      (remux.pendingStart() !== null ||
+        aheadOf(rangesOf(target.buffered), to) === 0)
+    )
+      return Promise.resolve();
     return new Promise((arrived) => {
       const done = () => {
         clearTimeout(timer);
@@ -2685,7 +2697,8 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
       // 着かないまま (読めない・遅い) でも次へ進めるように
       const timer = setTimeout(done, 1000);
       target.addEventListener("seeked", done);
-      if (typeof target.fastSeek === "function") target.fastSeek(to);
+      if (remux === null && typeof target.fastSeek === "function")
+        target.fastSeek(to);
       else target.currentTime = to;
     });
   }

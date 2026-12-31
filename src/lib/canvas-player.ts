@@ -18,8 +18,8 @@
  *
  * - **飛ぶ** … 持っているものを捨てて、飛び先からリクエストし直す (`seek`)。サーバは飛び先の少し手前 (キーフレーム・
  *   1 秒前) から流すので、手前は鳴らさず描かない (`RawEngine.reset` の `from`)。描けるまでは前の映像のまま
- * - **先へ読みすぎない** … 手元が `AHEAD` 秒を超えたら読むのを待つ (fetch のストリームはそこで詰まり、サーバも
- *   送るのを待つ)。デコードし始める前 (デコーダの読み込み中) はバイト数で区切る (`EARLY_BYTES`)
+ * - **先へ読みすぎない** … 手元が `AHEAD` 秒を超えたら読むのを待つ。どこまで渡したかをサーバに知らせ、
+ *   その少し先で送るのを止めさせる (`stream-window.ts`)。デコードし始める前 (デコーダの読み込み中) はバイト数で区切る (`EARLY_BYTES`)
  * - **終わり** … 末尾まで読んだら `finish`。残りを鳴らしきったら `ended`
  * - **切れたら** リクエストし直す (`remux-player.ts` と同じ数)。混んでいて断られたらリクエストし直さない。
  *   元の TS は**持っているものを捨てずに、受け取ったバイトの続きから**リクエストする (`ts/raw-resume.ts`)。
@@ -40,6 +40,7 @@ import type { RawEngine } from "#lib/raw/engine.js";
 import type { GrabSize, RawInput } from "#lib/raw/messages.js";
 import { mayRead } from "#lib/read-ahead.js";
 import { heardOf, type StreamHeard } from "#lib/remux-player.js";
+import { StreamReceipt } from "#lib/stream-window.js";
 import { Fmp4Splitter } from "#lib/ts/fmp4.js";
 import { Meter } from "#lib/ts/meter.js";
 import {
@@ -428,6 +429,7 @@ export function canvasPlayer(options: CanvasOptions): CanvasPlayer {
       }
       const splitter = input === "fmp4" ? new Fmp4Splitter() : null;
       reader = response.body.getReader();
+      const receipt = new StreamReceipt(response.url, abort.signal);
       for (;;) {
         await room(mine);
         if (mine !== run) {
@@ -448,6 +450,7 @@ export function canvasPlayer(options: CanvasOptions): CanvasPlayer {
         else
           for (const segment of splitter.feed(value))
             engine.feed(own(segment.data), 0);
+        receipt.take(value.length);
         retry.flowing();
       }
       // 末尾まで読んだ。残りを鳴らしきったら終わり

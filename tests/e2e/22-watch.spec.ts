@@ -337,3 +337,57 @@ test.describe("録画を観る", () => {
     ).toBe(200);
   });
 });
+
+test.describe("指でシークバーをつまむ", () => {
+  test.use({ hasTouch: true, viewport: { width: 1180, height: 820 } });
+
+  /*
+   * 指は滑らせても操作バーの出ている時間が延びない。つまんだまま 2.5 秒たつと操作バーごと消えて、操作が途切れていた (#4078)
+   */
+  test("つまんでいる間は操作バーが消えず、離してから引っ込む", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    const id = await watchable(page, request);
+    await goto(page, `/watch/${id}`);
+    await page.getByTestId("watch-video").evaluate((video) => {
+      Object.defineProperty(video, "duration", { value: 1000 });
+      Object.defineProperty(video, "currentTime", {
+        value: 200,
+        writable: true,
+      });
+      video.dispatchEvent(new Event("loadedmetadata"));
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+    const bar = page.getByTestId("watch-controls");
+    const seek = page.getByTestId("watch-seek").locator("xpath=..");
+    await wakeControls(page, "watch-stage");
+    await expect(bar).toHaveAttribute("data-shown", "true");
+    const box = (await seek.boundingBox())!;
+    const y = box.y + box.height / 2;
+    const touch = await page.context().newCDPSession(page);
+    const at = (x: number) => [{ x: box.x + box.width * x, y }];
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: at(0.3),
+    });
+    await expect(seek).toHaveAttribute("data-dragging", "true");
+    await page.waitForTimeout(3_500);
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: at(0.6),
+    });
+    await expect(bar).toHaveAttribute("data-shown", "true");
+    await touch.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    await expect(seek).not.toHaveAttribute("data-dragging", "true");
+    // 離した直後は残り、触らなければ引っ込む
+    await expect(bar).toHaveAttribute("data-shown", "true");
+    await expect(bar).toHaveAttribute("data-shown", "false", {
+      timeout: 6_000,
+    });
+  });
+});

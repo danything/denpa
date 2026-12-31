@@ -1,7 +1,7 @@
 /**
  * 操作バーを出しておくか消すかの決め方 (3 画面で同じ。映像は触らない。window では押した時刻だけを受け取る)。触っていない間は引っ込める。
  * 止めていても引っ込める。一時停止はたいてい映像の中の文字を見るためで、押さないと消せないほうが邪魔だった。
- * 残すのはキーボードで触っている間 (映像を押して出し直す手が無い) と、メニューを開いている間 (`stageMenu`)、
+ * 残すのはキーボードで触っている間 (映像を押して出し直す手が無い) と、メニューを開いている間・シークバーをつまんでいる間 (`stageMenu`)、
  * 映像の上に実況に書き込む 1 行を開いている間だけ (`writing`。一覧の下の 1 行は映像の外なので残さない)。
  * 出すのは人が触ったときだけで、画質の段やコーデックを自動で切り替えても出さない (`stir`)
  */
@@ -78,7 +78,7 @@ export function playerControls(): PlayerControls {
   /** 前にいた場所。**動いていない `pointermove` を捨てる**のに使う (`wake`) */
   let lastX = Number.NaN;
   let lastY = Number.NaN;
-  /** 最後にポインタかキーを押した時刻。舞台の外で押したものも数える (キーの操作は window で受ける) */
+  /** 最後にポインタかキーを押した時刻と、ポインタを離した時刻の新しいほう (長くつまんで離したシークバーも押した直後とみる)。舞台の外で押したものも数える (キーの操作は window で受ける) */
   let pressed = Number.NEGATIVE_INFINITY;
 
   // 見るのは「触ったか」だけ (キーボード・開いているメニュー・書き込む 1 行を除く。再生の状態は混ぜない)
@@ -96,9 +96,11 @@ export function playerControls(): PlayerControls {
     const press = () => (pressed = Date.now());
     // 取り込みの段で受ける。押した先の処理が伝わるのを止めても数える
     window.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", press, true);
     window.addEventListener("keydown", press, true);
     return () => {
       window.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", press, true);
       window.removeEventListener("keydown", press, true);
     };
   });
@@ -171,7 +173,7 @@ export function playerControls(): PlayerControls {
 }
 
 /**
- * 舞台の中のメニュー (`SpeedMenu`・`SettingsMenu`・`SoundButton` の音量のつまみ) の決まり。**部品の初めに呼ぶ** (context と `$effect` を使う)。
+ * 舞台の中のメニュー (`SpeedMenu`・`SettingsMenu`・`SoundButton` の音量のつまみ) と `SeekBar` (つまんでいる間) の決まり。**部品の初めに呼ぶ** (context と `$effect` を使う)。
  *
  * - **開いている間は操作バーを残す。** 操作バーは触らなくなって 2.5 秒で引っ込むが、メニューは
  *   操作バーの中にあるので、選んでいる最中に**メニューごと消える**。舞台の外では何もしない
