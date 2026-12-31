@@ -58,16 +58,18 @@ export class StreamReceipt {
   async next(
     reader: ReadableStreamDefaultReader<Uint8Array>,
   ): Promise<ChunkRead> {
-    // まだ 1 バイトも届いていなければ、サーバは止めていない (変換の出だしなどで待っている)
-    if (this.to === null || this.read === 0) return reader.read();
+    if (this.to === null) return reader.read();
     const ask = new URL(this.to);
     ask.searchParams.set("read", String(this.read));
     ask.searchParams.set("waiting", "1");
+    // サーバが止めていなければ (変換の出だしなど)、知らせても何も変わらない
+    let asking = false;
     const timer = setInterval(() => {
-      if (!this.signal.aborted)
-        void fetch(ask, { method: "POST", signal: this.signal }).catch(
-          () => undefined,
-        );
+      if (asking || this.signal.aborted) return;
+      asking = true;
+      void fetch(ask, { method: "POST", signal: this.signal })
+        .catch(() => undefined)
+        .finally(() => (asking = false));
     }, WAIT_ASK);
     try {
       return await reader.read();
