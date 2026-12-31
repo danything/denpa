@@ -191,7 +191,7 @@ interface MacDisk {
 /** ネットワークのボリューム。Finder で繋いだ共有はそのユーザーのもので、root で動く本体からは読めないことがある */
 const NETWORK_FS = /^(?:smbfs|nfs|afpfs|webdav|cifs)$/i;
 
-/** `diskutil info -plist` の XML から、1 段目の値だけを読む (入れ子の dict は見ない) */
+/** `diskutil info -plist` の XML から、文字・数・真偽の値を読む。入れ子の dict の中のキーも読み、同じキーが複数あれば最初の値を使う */
 function parsePlist(xml: string): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
   const body = /<dict>([\s\S]*)<\/dict>/.exec(xml)?.[1] ?? "";

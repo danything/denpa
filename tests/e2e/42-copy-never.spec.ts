@@ -89,8 +89,8 @@ test.describe("コピー禁止の番組", () => {
       .getByTestId("reservation-row")
       .filter({ hasText: "テストアニメ" })
       .filter({ hasText: "フジテレビ" });
-    // いちばん先の予約 (一覧の先頭)。線に近いものは放送が終わって消えることがある
-    const row = rows.first();
+    // いちばん先の予約 (一覧の末尾)。「いま」の行に近いものは放送が終わって消えることがある
+    const row = rows.last();
     await expect(row.getByTestId("reservation-state")).toHaveText("録画しない");
     await expect(row).toContainText(REASON);
     // 予約済みのものは 1 つも無い (録れるように見せない)

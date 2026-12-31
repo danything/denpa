@@ -36,9 +36,12 @@ test("名前が長くて変えられなければ、その場で消す", () => {
   expect(readdirSync(config.encodedDir)).toEqual([]);
 });
 
-test("無いファイルを裏で消しても何も起きない", () => {
+test("無いファイルを裏で消しても何も起きない", async () => {
+  mkdirSync(config.encodedDir, { recursive: true });
   removeInBackground(join(config.encodedDir, "ない.mkv"));
   removeInBackground(null);
+  await removalsDone();
+  expect(readdirSync(config.encodedDir)).toEqual([]);
 });
 
 test("空になったフォルダを消すのは置き場の中だけ。置き場そのものは残す", () => {

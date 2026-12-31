@@ -155,11 +155,11 @@ export const handle: Handle = async ({ event, resolve }) => {
           ),
         );
       }
-    } else if (configured() && pathname.startsWith("/api/")) {
+    } else if (pathname.startsWith("/api/")) {
       // 信頼するネットワークの外か許可していない名前で、アクセストークンを持たずに来た。アプリはこれで「ペアリングが要る」と分かる
       return needsPairing();
     } else {
-      // 入る手段が無い (設定していないか、信頼するネットワークの外の画面か、許可していない名前)。言葉で返す (auth.denied)
+      // 入る手段が無い (信頼するネットワークの外の画面か、許可していない名前)。言葉で返す (auth.denied)
       return denied(address, foreign);
     }
   }

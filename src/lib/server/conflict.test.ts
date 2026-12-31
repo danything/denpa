@@ -112,6 +112,24 @@ describe("assign", () => {
     expect(rejected[0]!.reason).toContain("同時に 3 チャンネル必要です");
   });
 
+  test("足りない数には、録画中の番組と同じチャンネルの予約を 1 つに数える", () => {
+    const { rejected } = assign(
+      [
+        res({ id: 1, channel: "1\tT16" }),
+        res({ id: 2, channel: "1\tT21" }),
+        res({ id: 3, channel: "1\tT23" }),
+      ],
+      capacityOf([
+        { types: ["GR"], rank: 0, agent: 1 },
+        { types: ["GR"], rank: 0, agent: 1 },
+      ]),
+      undefined,
+      [{ agent: 1, type: "GR", channel: "T16", rank: 0, until: 30 }],
+    );
+    expect(rejected.map((r) => r.reservation.id)).toEqual([3]);
+    expect(rejected[0]!.reason).toContain("同時に 3 チャンネル必要です");
+  });
+
   test("優先度が高いものを残す", () => {
     const { accepted, rejected } = assign(
       [

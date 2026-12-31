@@ -660,7 +660,7 @@ const H264_KBPS = [
 
 /**
  * **AV1 と H.265 の高さごとの kbit/s。いまは H.264 と同じ値で、どちらも何も測っていない。**
- * 表はいちばん重い素材で決めていて、下げる根拠が無いため (docs/encode.md「NVIDIA でエンコードする」)。
+ * 表はいちばん重い素材で決めていて、下げる根拠が無いため (docs/encode.md「録画の H.265 は GPU でだけエンコードする」)。
  * ファイルは H.264 とほぼ同じ大きさになり、浮くぶんは画質に回る。小さくしたいなら、実機で測ってからここを下げる
  */
 const AV1_KBPS = H264_KBPS;
@@ -1075,7 +1075,7 @@ export function liveHwArgs(
     ];
     if (!hw.full) return { input: base.device, filter: base.filter, encoder };
     return {
-      // 録画と同じデバイス (`qsvDevice`) で、QSV のデコーダを名指しする (下の「`full`」)
+      // 録画と同じデバイス (`qsvDevice`) で、QSV のデコーダを名指しする (上の「`full`」)
       input: [
         ...base.device,
         "-hwaccel",
@@ -1091,7 +1091,7 @@ export function liveHwArgs(
         cap === null
           ? `vpp_qsv=deinterlace=advanced:rate=${half ? "frame" : "field"}`
           : `vpp_qsv=deinterlace=advanced:rate=frame:w=-1:h=${cap.height}`,
-        // mpeg2_qsv は画素の縦横比を出さない。16:9 で表示させる (下の「`full`」)
+        // mpeg2_qsv は画素の縦横比を出さない。16:9 で表示させる (上の「`full`」)
         QSV_SAR,
       ],
       encoder,
@@ -1989,7 +1989,7 @@ async function probeFull(devices: HwDevice[]): Promise<void> {
 /**
  * デバイスごとの一言。「VA-API: AV1 (CQP) / H.264」か「GPU でエンコードできません」。
  * ICQ を持たないドライバで AV1 を CQP に落としたときだけ (CQP) を、AMF を古い世代向けの指定にしたときは
- * (古い世代向けの指定) を、QSV で CPU のメモリから渡すもの (`qsvSystem`) は (CPU のメモリから渡す) を、`-b_depth 1` にしたものは (B フレームの参照を浅く) を添え
+ * (古い世代向けの指定) を、QSV で CPU のメモリから渡すもの (`qsvSystem`) は (CPU のメモリから渡す) を、`-b_depth 1` にしたものは (B フレームの参照を浅く) を、低電力のエンコーダを使うもの (`lowPower`) は (低電力) を添え
  * (H.264・H.265 はいつも CQP)、デコードから GPU で
  * 通せるもの (ライブで使う) は最後に分けて書く
  */

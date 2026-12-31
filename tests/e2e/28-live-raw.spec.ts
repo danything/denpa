@@ -145,6 +145,35 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
     await expect(page.getByTestId("live-codec")).toContainText("MPEG-2");
   });
 
+  // エンジンは局を変えても使い回す。止めた印が残ると、再生中と出たまま映像も音も出ない
+  test("止めてから局を変えても、新しい局の映像が出る", async ({ page }) => {
+    await goto(page, "/live");
+    const channels = page.getByTestId("live-channel");
+    await channels.first().click();
+    await expect(page.getByTestId("live-title")).toBeVisible();
+    await chooseRaw(page);
+    const canvas = page.getByTestId("live-raw");
+    const shown = async () =>
+      Number((await canvas.getAttribute("data-shown")) ?? 0);
+    await expect.poll(shown, { timeout: 30_000 }).toBeGreaterThan(10);
+
+    await wakeControls(page, "live-frame");
+    await page.getByTestId("live-play").click();
+    // 止まった (数えたコマが 1 秒変わらない)
+    await expect
+      .poll(async () => {
+        const before = await shown();
+        await page.waitForTimeout(1000);
+        return (await shown()) - before;
+      })
+      .toBe(0);
+
+    await channels.nth(1).click();
+    await expect(channels.nth(1)).toHaveAttribute("data-current", "true");
+    const after = await shown();
+    await expect.poll(shown, { timeout: 30_000 }).toBeGreaterThan(after + 10);
+  });
+
   /*
    * **選局したての先頭を捨てない** (`packages/arib/src/service-filter.ts`)。本物の電波は PAT・PMT を 100ms ごとに流すので、
    * 選局したては映像と音声が先に届く。捨てていた頃は、PMT を読んでから音を貯め始めていた — 鳴り出すのは

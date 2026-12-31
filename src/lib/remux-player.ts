@@ -55,8 +55,9 @@ const PROBE_EVERY = UP_WAIT_WATCH;
 
 /**
  * 手元を使い切って、読み出しがこれだけ返らなければ、届かなくなったと見てリクエストし直す (ms)。切れたことが読み出しに伝わらないと、
- * 例外も終わりも来ず、読んでいる最中 (`loadingFrom`) のまま止まり続ける (#4063)。数えるのは一度でも届いてから
- * (出だしの遅い変換を切らない)
+ * 例外も終わりも来ず、読んでいる最中 (`loadingFrom`) のまま止まり続ける (#4063)。数えるのは、リクエストした位置から先の
+ * 映像か音声が溜まってから。先頭 (init segment) だけが先に届くので、届いたかで決めると、出だしの遅い変換を切って
+ * 初めからやり直させ続ける
  */
 export const STUCK = 10_000;
 /** 手元に残っているのがこれより短ければ、使い切ったと見る (秒)。ブラウザは末尾の少し手前で止まることがある */
@@ -124,6 +125,11 @@ export interface RemuxPlayer {
   moveStart(to: number): boolean;
   /** 受け取りの速さ (bit/s。`ts/meter.ts`)。まだ測れていなければ null */
   throughput(): number | null;
+  /**
+   * 先が上限まで埋まって読むのを止めたか、末尾まで読み終えたことがあるか。速い回線では、速さを測れる長さ (`ts/meter.ts`) を
+   * 読む前にそうなり、`throughput` は null のままになる。そのとき回線が足りている印にする (`adapt.ts` の `idle`)
+   */
+  filled(): boolean;
   /** 閉じる。読んでいるストリームを切る (サーバの ffmpeg も止まる) */
   destroy(): void;
 }
@@ -159,11 +165,13 @@ export function remuxPlayer(
   let closed = false;
   /** 受けている応答の段 (`RUNG_HEADER`)。まだ受けていなければ 0 */
   let rung: Rung = 0;
-  /** 読み出しが返るのを待ちはじめた時刻。待っていないか、まだ一度も届いていなければ null (`STUCK`) */
+  /** 読み出しが返るのを待ちはじめた時刻。待っていないか、まだ何も溜まっていなければ null (`STUCK`) */
   let askedAt: number | null = null;
   /** 溜めすぎて待っている読み込みを起こす */
   let wake: (() => void) | null = null;
   const meter = new Meter();
+  /** 先が上限 (`AHEAD`) まで埋まったか、末尾まで読み終えたことがあるか (`RemuxPlayer.filled`) */
+  let filled = false;
   /**
    * **開く位置。溜まるまで currentTime に入れない** (`place`)。何も無いうちに入れると、macOS の WebKit は
    * seeking のまま止まるか、1 コマ映して止まることがある (MediaSource・ManagedMediaSource、headless でも画面を出しても。
@@ -209,6 +217,7 @@ export function remuxPlayer(
       const streaming = startAt !== null || sink.streaming();
       const ahead = aheadOf(buffered(), position());
       if (streaming && ahead < aheadLimit()) return;
+      if (ahead >= AHEAD) filled = true;
       await sleep();
     }
   }
@@ -280,11 +289,14 @@ export function remuxPlayer(
     await sink.use(type, still(mine));
   }
 
-  /** 応答を末尾まで読んで足す。読めない中身なら例外を投げる */
-  async function pump(response: Response, mine: number): Promise<void> {
+  /** `from` 秒からリクエストした応答を末尾まで読んで足す。読めない中身なら例外を投げる */
+  async function pump(
+    response: Response,
+    mine: number,
+    from: number,
+  ): Promise<void> {
     if (response.body === null) throw new Error("HTTP 本文がありません");
     const reader = response.body.getReader();
-    let any = false;
     for (;;) {
       await room(mine);
       if (mine !== run) {
@@ -292,11 +304,11 @@ export function remuxPlayer(
         return;
       }
       const asked = performance.now();
-      if (any) askedAt = asked;
+      // `from` から先は足す前に捨ててある (`cut`) ので、あればこのストリームのもの。捨てた端のコマは少しはみ出すことがある
+      if (buffered().some(([, end]) => end > from + STARVED)) askedAt = asked;
       const { done, value } = await reader.read();
       if (mine !== run) return;
       askedAt = null;
-      any = true;
       if (done) break;
       meter.add(value.byteLength, asked, performance.now());
       /*
@@ -318,6 +330,7 @@ export function remuxPlayer(
     }
     if (mine !== run) return;
     loadingFrom = null;
+    filled = true;
     // 開く位置まで届かずに終わった (尺の端より後ろを開いた)。届いた末尾に入れる
     if (startAt !== null) {
       const last = buffered().at(-1);
@@ -389,7 +402,7 @@ export function remuxPlayer(
         throw new Error(`HTTP ${response.status}`);
       await prepare(response, mine);
       if (mine !== run) return;
-      await pump(response, mine);
+      await pump(response, mine, from);
     } catch (error) {
       broke(error, mine);
     }
@@ -433,7 +446,7 @@ export function remuxPlayer(
         if (mine !== run) return;
         await prepare(response, mine);
         if (mine !== run) return;
-        await pump(response, mine);
+        await pump(response, mine, at);
       } catch (error) {
         broke(error, mine);
       }
@@ -570,6 +583,7 @@ export function remuxPlayer(
       return true;
     },
     throughput: () => meter.bps(),
+    filled: () => filled,
     destroy(): void {
       closed = true;
       clearInterval(watchdog);

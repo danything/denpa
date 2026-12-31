@@ -10,18 +10,16 @@ import {
   waitWatchable,
 } from "./helpers";
 
-/** 残っている TS のうち、スクランブルが掛かったままのもの */
-function scrambledFiles(dir: string): string[] {
-  return readdirSync(dir)
-    .filter((name) => name.endsWith(".ts"))
-    .filter((name) => {
-      const buffer = readFileSync(join(dir, name));
-      for (let i = 0; i + 188 <= buffer.length; i += 188) {
-        if (buffer[i] !== 0x47) return false;
-        if ((buffer[i + 3]! & 0xc0) !== 0) return true;
-      }
-      return false;
-    });
+/** その録画の元の TS (`<名前>-<録画 ID>.m2ts`) にある、スクランブルが掛かったままのパケットの数 */
+function scrambledPackets(dir: string, id: string | null): number {
+  const names = readdirSync(dir).filter((name) => name.endsWith(`-${id}.m2ts`));
+  expect(names).toHaveLength(1);
+  const buffer = readFileSync(join(dir, names[0]!));
+  expect(buffer[0]).toBe(0x47);
+  let count = 0;
+  for (let i = 0; i + 188 <= buffer.length; i += 188)
+    if ((buffer[i + 3]! & 0xc0) !== 0) count++;
+  return count;
 }
 
 /**
@@ -79,7 +77,8 @@ test.describe("スクランブルされたまま録れたとき", () => {
       await waitWatchable(page, page.locator(row));
 
       // 掛かったままの TS を取っておいても、あとから復号できる保証は無いので置き換える
-      expect(scrambledFiles(stack.rawDir)).toEqual([]);
+      const id = await page.locator(row).getAttribute("data-recording-id");
+      expect(scrambledPackets(stack.rawDir, id)).toBe(0);
 
       /*
        * 元の TS を残しているなら、その大きさも行に出す。
@@ -95,7 +94,6 @@ test.describe("スクランブルされたまま録れたとき", () => {
        * 選んで名指しする。同じものが返ってきたら、選んだ意味が無い。
        * エンコードしたほうは Matroska、元は MPEG-TS で返る
        */
-      const id = await page.locator(row).getAttribute("data-recording-id");
       const typeOf = async (source: string) => {
         const got = await request.get(
           `/api/recordings/${id}/file?source=${source}`,

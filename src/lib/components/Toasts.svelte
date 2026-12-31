@@ -85,10 +85,11 @@
     dismissed = [];
   });
 
-  /** 中身が変わったときだけ数え直す (親が描き直すたびに、消えるまでの時間を戻さない) */
+  /** 中身か出どころが変わったときだけ数え直す (親が描き直すたびに、消えるまでの時間を戻さない)。同じ操作を続けると `key` は前と同じなので、出どころも見る */
   const ids = $derived(notices.map((notice) => notice.key).join("\n"));
   $effect(() => {
     void ids;
+    void source;
     const timers = untrack(() => notices)
       // 失敗と注意は自分では消さない。読み終わる前に消えると、何が起きたのか分からなくなる
       .filter((notice) => notice.kind !== "error" && notice.kind !== "warning")

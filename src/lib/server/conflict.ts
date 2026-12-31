@@ -179,6 +179,14 @@ function spotsOf(key: string): readonly Spot[] {
   return spots;
 }
 
+/** 録画中のものの印。入っているエージェントとチャンネルの 1 か所 (`keyOf` と同じ形式) */
+function busyKey(busy: Busy): string {
+  return keyOf(
+    busy.type,
+    busy.agent === undefined ? busy.channel : `${busy.agent}\t${busy.channel}`,
+  );
+}
+
 /** その所がその組のエージェントのものか。エージェントを決めていない所は、どの組にも入る */
 function fits(spot: Spot, group: TunerGroup): boolean {
   return spot.agent === null || spot.agent === group.agent;
@@ -218,12 +226,7 @@ class Tuners {
         (busy.agent === undefined || g.agent === busy.agent),
     );
     if (group < 0) return null;
-    const key = keyOf(
-      busy.type,
-      busy.agent === undefined
-        ? busy.channel
-        : `${busy.agent}\t${busy.channel}`,
-    );
+    const key = busyKey(busy);
     this.hold(spotsOf(key)[0]!.key, group);
     return key;
   }
@@ -830,8 +833,15 @@ function worst<T extends Assignable>(
       if (a.from <= at && at < a.to && shares(a.reservation.type))
         keys.add(keyOf(a.reservation.type, a.reservation.channel));
     }
-    for (const b of busy)
-      if (at < b.until && shares(b.type)) keys.add(keyOf(b.type, b.channel));
+    // 録画中のチャンネルを受けられる所に含む予約は、その選局を共有するので 1 つに数える
+    const shared = new Set(
+      [...keys].flatMap((key) => spotsOf(key).map((spot) => spot.key)),
+    );
+    for (const b of busy) {
+      const key = busyKey(b);
+      if (at < b.until && shares(b.type) && !shared.has(spotsOf(key)[0]!.key))
+        keys.add(key);
+    }
     most = Math.max(most, keys.size);
   }
   return most;

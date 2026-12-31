@@ -54,7 +54,7 @@ test.describe("ホームと画面遷移", () => {
     }
 
     /*
-     * **見出しは置いていない。** どの画面にいるかはナビの塗りとタブの名前で
+     * **見出しは置いていない。** どの画面にいるかはナビの印とタブの名前で
      * 分かるので、同じ言葉をもう一度大きく出す意味が無かった。
      * ここで確かめるのもその 2 つ (`Shell.svelte` の `title`)
      */
@@ -76,7 +76,7 @@ test.describe("ホームと画面遷移", () => {
 
   /*
    * **設定は左にグループと節の一覧、右にグループの画面** (ルールと同じ一覧と詳細の形)。
-   * グループごとに URL があり、節はその画面に積んで `#<節>` で飛ぶ。見えている節が一覧で塗られる。
+   * グループごとに URL があり、節はその画面に積んで `#<節>` で飛ぶ。見えている節に一覧で印が付く。
    * 狭い画面では一覧 (グループだけ) を先に出し、押すと画面と「← 設定」・節へ飛ぶ行
    */
   test("設定はグループごとに開き、節へ飛べる。狭い画面では一覧から入る", async ({
@@ -110,7 +110,7 @@ test.describe("ホームと画面遷移", () => {
       "location",
     );
 
-    // 同じ画面の中の節へ。見えている節の塗りも移る
+    // 同じ画面の中の節へ。見えている節の印も移る
     await nav.getByTestId("settings-nav-broadcast").click();
     await page.waitForURL(/\/settings\/reception#broadcast$/);
     await expect(page.getByTestId("postal-code")).toBeInViewport();
@@ -172,11 +172,10 @@ test.describe("ホームと画面遷移", () => {
     await page.waitForURL(/\/settings\/reception$/);
     await expect(page.getByTestId("settings-nav")).toBeHidden();
     await expect(page.getByTestId("tuner-section")).toBeVisible();
-    // 下の節の行から節へ飛ぶ。行は読んでいる間 (下へ送った間) は下のタブと一緒に引っ込み、上へ戻すと出る
+    // 下のタブのすぐ上の行から節へ飛ぶ
     await page.getByTestId("settings-jump-broadcast").click();
     await page.waitForURL(/\/settings\/reception#broadcast$/);
     await expect(page.getByTestId("postal-code")).toBeInViewport();
-    await page.mouse.wheel(0, -80);
     await expect(page.getByTestId("settings-jump")).toBeInViewport();
     await page.getByTestId("settings-back").click();
     await page.waitForURL(/\/settings$/);
@@ -500,7 +499,7 @@ test.describe("ホームと画面遷移", () => {
     // ブラウザの枠の色 (theme-color) もテーマの地に合わせる
     const toolbar = page.locator('meta[name="theme-color"]');
     await expect(toolbar).toHaveAttribute("content", "#0b0c0f");
-    // ホーム画面から開いた Android の下の帯 (マニフェストの background_color) も。ライトのときだけ印を付けて読ませる
+    // ホーム画面から開いた Android の下のバー (マニフェストの background_color) も。ライトのときだけ印を付けて読ませる
     const manifest = page.locator('link[rel="manifest"]');
     await expect(manifest).toHaveAttribute("href", "../manifest.webmanifest");
     // ブラウザが描く部品 (プルダウンの一覧など) も暗くする

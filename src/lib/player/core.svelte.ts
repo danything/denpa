@@ -3324,6 +3324,9 @@ export function playbackCore(options: PlaybackCoreOptions) {
       video.style.opacity = "0";
     } else {
       engine.reset();
+      // `reset` は止めた印を残す (観る画面は止めたままシークする)。上の `clear` で `paused` を下ろしたので、エンジンも再開する。
+      // しないと、止めてから局を変えたりシークしたりしたとき、再生中と出たまま鳴り出さない
+      engine.resume();
     }
     canvas = true;
     if (rawTimer === null) rawTimer = setInterval(rawPace, 20);

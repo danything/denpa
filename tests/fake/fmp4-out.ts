@@ -81,7 +81,7 @@ if (
     );
     process.exit(0);
   }
-  // 書き切ってから終了する (`process.stdout.write` のまま終了すると、大きいものは尻が落ちる)
+  // 書き切ってから終了する (`process.stdout.write` のまま終了すると、大きいものは末尾が欠ける)
   await Bun.write(Bun.stdout, clipFrom(clip, Math.max(0, seconds), CLIP));
   process.exit(0);
 }

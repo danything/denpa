@@ -245,10 +245,10 @@ test.describe("操作したときの反応", () => {
   /*
    * **番組の詳細は、狭い画面でも画面の中に収まる。**
    *
-   * daisyUI の既定は外枠が `inset: 0`、中身が `max-height: 100vh` で、どちらも
-   * **アドレスバーが引っ込んだときの高さ**を指す。スマホでバーが出ていると
-   * 中身が画面より高くなり、外枠の `overflow: clip` に上下とも切り落とされて
-   * **タイトルも閉じるボタンも見えなくなる** (実機の Android Chrome)。
+   * 前に使っていた daisyUI の既定は外枠が `inset: 0`、中身が `max-height: 100vh` で、どちらも
+   * **アドレスバーが引っ込んだときの高さ**を指していた。スマホでバーが出ていると
+   * 中身が画面より高くなり、外枠の `overflow: clip` に上下とも切り落とされ、
+   * **タイトルも閉じるボタンも見えなかった** (実機の Android Chrome)。
    *
    * 直したのは `dvh` (いま見えている高さ) と、上下の余白。ここで確かめられるのは
    * **余白のほう** — Playwright には引っ込むバーが無いので `dvh` と `vh` は同じ値
@@ -355,7 +355,7 @@ test.describe("操作したときの反応", () => {
     }
 
     // ページごとは動かず、表だけが動く。表は画面の下の端まで伸び、操作の 1 行はその上に浮く。ほかの画面の操作の 1 行と同じく、
-    // 下のタブのすぐ上に浮いた面で、下のタブとの間を 0.375rem (6px) 空ける (読んでいる間は一緒に引っ込む。E2E 18)
+    // 下のタブのすぐ上に浮いた面で、下のタブとの間を 0.375rem (6px) 空ける (低い画面では読んでいる間だけ引っ込む。E2E 18)
     const fit = await page.evaluate(() => {
       const rect = (id: string) =>
         document
@@ -445,7 +445,7 @@ test.describe("操作したときの反応", () => {
       page.locator(`[data-testid="guide-day"][data-start="${start}"]`),
     ).toHaveAttribute("aria-current", "date");
     await expect(page.getByTestId("guide-jump-now")).toBeDisabled();
-    // 今日は選んでいなくても「今日」の印で分かる (選んでいる日は塗りで)
+    // 今日は選んでいなくても「今日」の印で分かる (選んでいる日は主の色の下線と太字で)
     await expect(today).not.toHaveAttribute("aria-current", "date");
     await expect(today).toHaveText(/^今日/);
   });

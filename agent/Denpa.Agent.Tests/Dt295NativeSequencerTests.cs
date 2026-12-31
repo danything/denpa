@@ -145,15 +145,7 @@ public class Dt295NativeSequencerTests
         // 機材のプログラムの要求と応答は同じ 64 バイトの場所を通る。要求と応答の読み出しの間に別の要求が入ると、応答が壊れる
         var (fake, link, i2c) = Rig(true);
         fake.Terrestrial.Regs[0x20] = 0x5A;
-        var ring = new List<byte>();
-        for (var i = 0; i < 40; i++)
-        {
-            var record = new byte[192];
-            record[0] = 0x47;
-            ring.AddRange(record);
-        }
-        fake.PutRing(0, ring.ToArray());
-        fake.WpOnStart = (uint)ring.Count;
+        fake.PutTs(40);
         fake.Put(0x190202C, 4, 0);
 
         var failures = new List<string>();
@@ -198,17 +190,7 @@ public class Dt295NativeSequencerTests
     public void 受信中に_C_N_の読み出しを繰り返しても_TS_は止まらず_読み出しも壊れない()
     {
         var fake = new Dt295Fake();
-        var ring = new List<byte>();
-        for (var i = 0; i < 400; i++)
-        {
-            var record = new byte[192];
-            record[0] = 0x47;
-            record[1] = 0x01;
-            record[3] = (byte)(0x10 | (i & 0xF));
-            ring.AddRange(record);
-        }
-        fake.PutRing(0, ring.ToArray());
-        fake.WpOnStart = (uint)ring.Count;
+        fake.PutTs(400);
         var port = $"test-{Guid.NewGuid():N}";
         var tuner = new Dt295NativeTuner("test", () => Dt295NativeDevice.Acquire(port, () => fake, null, _ => { }, 2000), () => Dt295NativeDevice.CloseIfIdle(port));
         var tuning = ChannelTable.Parse("T25")!;
@@ -229,15 +211,7 @@ public class Dt295NativeSequencerTests
     {
         var (fake, link, i2c) = Rig(true);
         fake.Terrestrial.Regs[0x20] = 0x5A;
-        var ring = new List<byte>();
-        for (var i = 0; i < 40; i++)
-        {
-            var record = new byte[192];
-            record[0] = 0x47;
-            ring.AddRange(record);
-        }
-        fake.PutRing(0, ring.ToArray());
-        fake.WpOnStart = (uint)ring.Count;
+        fake.PutTs(40);
         fake.Put(0x190202C, 4, 0);
         // TS の要求を処理した直後 (応答を読む前) に、別のスレッドが 3 転送の I2C の順次実行を出そうとする。
         // 要求と応答の組を 1 つずつ通していれば、そのスレッドは組が終わるまで待たされる (待つのは 300 ms まで)
@@ -265,15 +239,7 @@ public class Dt295NativeSequencerTests
     {
         // TS の要求を休みなく出す側が、放してすぐ取り直してほかの呼び出しを待たせ続けない (カードの準備が TS の送り出しに押される問題)
         var (fake, link, _) = Rig(true);
-        var ring = new List<byte>();
-        for (var i = 0; i < 40; i++)
-        {
-            var record = new byte[192];
-            record[0] = 0x47;
-            ring.AddRange(record);
-        }
-        fake.PutRing(0, ring.ToArray());
-        fake.WpOnStart = (uint)ring.Count;
+        fake.PutTs(40);
         fake.Put(0x190202C, 4, 0);
         var stop = false;
         var pump = Task.Run(() =>

@@ -980,12 +980,13 @@ export function broadcast(
     }
     /*
      * 映像と音声。局ごとに別の PID で流す (選り分けを試すため)。**スクランブルが掛かって
-     * いる状態は、復号できない中身のまま流す。** 掛かっていれば本物も復号できない
+     * いる状態は、復号できない中身のまま流す。** 掛かっていれば本物も復号できない。
+     * 数は、表のパケットより十分多くする。半分を超えないと、denpa は掛かったままの録画と見ない (scramble.ts の `THRESHOLD`)
      */
     for (let index = 0; index < services.length; index++) {
       send(
         now.scrambled || now.unentitled
-          ? payload(pidsOf(index).video, 10, true)
+          ? payload(pidsOf(index).video, 100, true)
           : avPackets(index, av[index]!),
       );
     }

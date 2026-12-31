@@ -121,34 +121,35 @@ test.describe("ライブ視聴", () => {
    * チケットを取り直して握手し直しており、実測で 100ms 掛かっていた
    */
   test("局を選び直しても繋ぎ直さない", async ({ page }) => {
-    await page.addInitScript(() => {
-      const counted = window as unknown as { __sockets: number };
-      counted.__sockets = 0;
-      const Original = window.WebSocket;
-      window.WebSocket = class extends Original {
-        constructor(url: string | URL, protocols?: string | string[]) {
-          super(url, protocols);
-          counted.__sockets += 1;
-        }
-      };
+    let sockets = 0;
+    const tunes: number[] = [];
+    page.on("websocket", (ws) => {
+      if (!ws.url().includes("/api/live/socket")) return;
+      sockets += 1;
+      ws.on("framesent", ({ payload }) => {
+        if (typeof payload !== "string") return;
+        const command = JSON.parse(payload) as {
+          type: string;
+          serviceId?: number;
+        };
+        if (command.type === "tune") tunes.push(command.serviceId ?? 0);
+      });
     });
-    const sockets = () =>
-      page.evaluate(
-        () => (window as unknown as { __sockets: number }).__sockets,
-      );
 
     await goto(page, "/live");
     const channels = page.getByTestId("live-channel");
     await channels.first().click();
     await expect(page.getByTestId("live-title")).toBeVisible();
-    const before = await sockets();
-    expect(before).toBeGreaterThan(0);
+    await expect.poll(() => tunes.length).toBeGreaterThan(0);
+    const before = sockets;
 
+    // 一覧の印は押した時点で移るので、選局の指示が送られるまで待ってから数える
     const second = channels.nth(1);
+    const picked = Number(await second.getAttribute("data-service"));
     await second.click();
-    await expect(second).toHaveAttribute("data-current", "true");
+    await expect.poll(() => tunes).toContain(picked);
 
-    expect(await sockets(), "局を変えるたびに繋ぎ直している").toBe(before);
+    expect(sockets, "局を変えるたびに繋ぎ直している").toBe(before);
   });
 
   /*
@@ -445,7 +446,7 @@ test.describe("ライブ視聴", () => {
      * データ放送の面は枠いっぱいで、放送の作った画面は下まで塗り潰す。
      * 上に載せていた頃は出した瞬間に操作バーが隠れ、**そこにある d ボタンごと
      * 見えなくなって、出したら消せなくなった**。面は
-     * `pointer-events-none` なので押せてはいる。押す場所が見えないだけで、
+     * `pointer-events: none` なので押せてはいる。押す場所が見えないだけで、
      * 触って確かめる形では捕まらない
      */
     // 操作バーの段はボタンの並び (`[data-bar-items]`) が持つ (外の箱は持たない。`ControlBar`)
@@ -634,8 +635,8 @@ test.describe("ライブ視聴", () => {
   test("局を変えたら、データ放送を作り直す", async ({ page }) => {
     await goto(page, "/live");
     const channels = page.getByTestId("live-channel");
-    await expect(channels.first()).toBeVisible();
-    if ((await channels.count()) < 2) test.skip();
+    // 偽の放送の地上波は 2 局以上
+    await expect(channels.nth(1)).toBeVisible();
 
     const first = await channels.nth(0).getAttribute("data-channel");
     const second = await channels.nth(1).getAttribute("data-channel");
@@ -710,8 +711,8 @@ test.describe("ライブ視聴", () => {
 
     await goto(page, "/live");
     const channels = page.getByTestId("live-channel");
-    await expect(channels.first()).toBeVisible();
-    if ((await channels.count()) < 2) test.skip();
+    // 偽の放送の地上波は 2 局以上
+    await expect(channels.nth(1)).toBeVisible();
     const first = await channels.nth(0).getAttribute("data-service");
     const second = Number(await channels.nth(1).getAttribute("data-service"));
     expect(String(second)).not.toBe(first);
@@ -757,6 +758,8 @@ test.describe("ライブ視聴", () => {
     page,
   }) => {
     const tunes: (number | undefined)[] = [];
+    /** サーバが選局を受けた数 */
+    let tuned = 0;
     let lose: () => void = () => undefined;
     await page.routeWebSocket(/\/api\/live\/socket/, (ws) => {
       const server = ws.connectToServer();
@@ -769,6 +772,15 @@ test.describe("ライブ視聴", () => {
           if (command.type === "tune") tunes.push(command.serviceId);
         }
         server.send(message);
+      });
+      server.onMessage((message) => {
+        if (
+          typeof message !== "string" &&
+          message[0] === 0x40 &&
+          message.includes('"type":"tuned"')
+        )
+          tuned += 1;
+        ws.send(message);
       });
       lose = () => {
         // 0x40 が制御。中身は 9 バイト目から JSON (stream.md#websocket-プロトコル)
@@ -784,12 +796,16 @@ test.describe("ライブ視聴", () => {
 
     await goto(page, "/live");
     const channels = page.getByTestId("live-channel");
-    await expect(channels.first()).toBeVisible();
-    if ((await channels.count()) < 2) test.skip();
+    // 偽の放送の地上波は 2 局以上
+    await expect(channels.nth(1)).toBeVisible();
     const second = Number(await channels.nth(1).getAttribute("data-service"));
 
+    // 開いたときの選局も数える。返事 (`tuned`) は繋ぎ直しの待ちを消すので、出そろってから外す
+    await expect.poll(() => tuned).toBeGreaterThan(0);
+    const before = tunes.length;
     await channels.nth(0).click();
-    await expect.poll(() => tunes.length).toBeGreaterThan(0);
+    await expect.poll(() => tunes.length).toBeGreaterThan(before);
+    await expect.poll(() => tuned).toBe(tunes.length);
     lose();
     await expect(page.getByTestId("live-status")).toContainText(
       "繋ぎ直しています",

@@ -189,7 +189,6 @@ public class AgentTlsTests
         Assert.AreEqual(0, tls.Clients.Count);
     }
 
-
     [TestMethod]
     public void 組んだ_denpa_が呼べば登録を消し_ほかの登録は残す()
     {

@@ -227,6 +227,32 @@ describe("AdtsSplitter", () => {
       splitter.feed(joined.subarray(cut), 99_999).map((f) => f.pts),
     ).toEqual([1000 + AUDIO_TICKS]);
   });
+
+  test("どの PES もフレームの途中で終わる放送で PES が落ちても、次の PES の時刻に合わせ直す", () => {
+    const frame = silentAac();
+    const count = 40;
+    const all = new Uint8Array(frame.length * count);
+    for (let n = 0; n < count; n++) all.set(frame, n * frame.length);
+    // 1 フレームの長さでは割り切れない大きさに切る。PTS はその PES で始まる最初のフレームの時刻
+    const size = frame.length * 2 + 1;
+    const cut = Array.from({ length: 13 }, (_, k) => ({
+      data: all.subarray(k * size, (k + 1) * size),
+      pts: 1000 + Math.ceil((k * size) / frame.length) * AUDIO_TICKS,
+    }));
+    const times = (lost: number | null) => {
+      const splitter = new AdtsSplitter();
+      return cut.map(({ data, pts }, k) =>
+        k === lost ? [] : splitter.feed(data, pts).map((f) => f.pts),
+      );
+    };
+    const whole = times(null);
+    expect(whole.flat()).toEqual(
+      whole.flat().map((_, n) => 1000 + n * AUDIO_TICKS),
+    );
+    // PES 8 の前の余りにはヘッダが全部入っている。PES 9 は途中のフレームが壊れるので、PES 9 から始まるフレームは
+    // 1 つぶんずれる (最後のものは PES 10 で出る)。そのあとは元の時刻
+    expect(times(8).slice(11)).toEqual(whole.slice(11));
+  });
 });
 
 describe("unwrap", () => {

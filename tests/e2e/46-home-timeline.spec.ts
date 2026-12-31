@@ -172,7 +172,7 @@ test.describe("ホームの 1 本の一覧", () => {
     ]) {
       await page.setViewportSize(size);
       await goto(page, "/");
-      // 開くと観ていない録画まで送り、下のタブが引っ込んでいることがあるので、先頭に戻してから測る
+      // 開くと観ていない録画まで送り、低い画面では操作の 1 行が引っ込んでいることがあるので、先頭に戻してから測る
       await page.evaluate(() => window.scrollTo(0, 0));
       await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
       const at = `${size.width}px`;
@@ -1029,29 +1029,30 @@ test.describe("ホームの 1 本の一覧", () => {
     }
   });
 
+  /** カレンダーをその日の月まで ‹ › で送る (行のある月だけを行き来する) */
+  async function showMonth(page: Page, day: number): Promise<void> {
+    const calendar = page.getByTestId("home-calendar");
+    const want = await page.evaluate((at) => {
+      const d = new Date(at);
+      return d.getFullYear() * 12 + d.getMonth();
+    }, day);
+    for (let i = 0; i < 60; i++) {
+      const label = await calendar.getByTestId("calendar-month").innerText();
+      const [, y, m] = label.match(/(\d+) 年 (\d+) 月/) ?? [];
+      const at = Number(y) * 12 + Number(m) - 1;
+      if (at === want) return;
+      await calendar
+        .getByTestId(at > want ? "calendar-prev" : "calendar-next")
+        .click();
+    }
+    throw new Error("その日の月まで行けませんでした");
+  }
+
   /*
    * **サイドバーのカレンダーで日を押すと、その日の見出しへ送る。** まだ描いていない古い日 (一覧の先頭の「残り N 件」より先) は、
-   * そこまで描いてから送る。カレンダーは先頭に貼り付いた日を薄く塗り、送った先に付いてくる
+   * そこまで描いてから送る。カレンダーは先頭に貼り付いた日に印 (主の色の下線と太字) を付け、送った先に付いてくる
    */
   test.describe("サイドバーのカレンダー", () => {
-    /** カレンダーをその日の月まで ‹ › で送る (行のある月だけを行き来する) */
-    async function showMonth(page: Page, day: number): Promise<void> {
-      const calendar = page.getByTestId("home-calendar");
-      const want = await page.evaluate((at) => {
-        const d = new Date(at);
-        return d.getFullYear() * 12 + d.getMonth();
-      }, day);
-      for (let i = 0; i < 60; i++) {
-        const label = await calendar.getByTestId("calendar-month").innerText();
-        const [, y, m] = label.match(/(\d+) 年 (\d+) 月/) ?? [];
-        const at = Number(y) * 12 + Number(m) - 1;
-        if (at === want) return;
-        await calendar
-          .getByTestId(at > want ? "calendar-prev" : "calendar-next")
-          .click();
-      }
-      throw new Error("その日の月まで行けませんでした");
-    }
     /** その日の 0 時 (画面と同じ時刻帯で数える) */
     const startOf = (page: Page, at: number) =>
       page.evaluate((t) => new Date(t).setHours(0, 0, 0, 0), at);
@@ -1101,7 +1102,7 @@ test.describe("ホームの 1 本の一覧", () => {
           .and(page.locator(`[data-day="${day}"]`));
         await expect(head).toBeInViewport();
         await expect(oldest).toBeInViewport();
-        // 見出しは一覧の先頭にあり、カレンダーはその日を先頭の日として塗る
+        // 見出しは一覧の先頭にあり、カレンダーはその日に先頭の日の印を付ける
         // 先頭は見出しが貼り付く位置 (浮いたヘッダーの下端)
         const top = await head.evaluate(
           (node) => Number.parseFloat(getComputedStyle(node).top) || 0,
@@ -1426,22 +1427,7 @@ test.describe("ホームの 1 本の一覧", () => {
           (t) => new Date(t).setHours(0, 0, 0, 0),
           BASE - 100 * DAY,
         );
-        const calendar = page.getByTestId("home-calendar");
-        const want = await page.evaluate((at) => {
-          const d = new Date(at);
-          return d.getFullYear() * 12 + d.getMonth();
-        }, day);
-        for (let i = 0; i < 60; i++) {
-          const label = await calendar
-            .getByTestId("calendar-month")
-            .innerText();
-          const [, y, m] = label.match(/(\d+) 年 (\d+) 月/) ?? [];
-          const at = Number(y) * 12 + Number(m) - 1;
-          if (at === want) break;
-          await calendar
-            .getByTestId(at > want ? "calendar-prev" : "calendar-next")
-            .click();
-        }
+        await showMonth(page, day);
         await page
           .getByTestId("calendar-day")
           .and(page.locator(`[data-day="${day}"]`))

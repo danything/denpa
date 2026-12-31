@@ -127,7 +127,7 @@ const AREA_FLOOR = 0.15;
  * 隅の帯から、ロゴの在り処を割り出す。
  *
  * `bands` は上と下の帯 (幅はコマと同じ、高さはどちらも同じ)。かたまりの選び方は
- * `logo-area.pickArea` で、強さに揃い方を使う
+ * `logo-area.pickArea` で、強さに揃い方を使う。枠は `bands` の範囲に収める (範囲の外の向きは無い)
  */
 export function findArea(
   bands: { top: Orientation; bottom: Orientation },
@@ -148,7 +148,11 @@ export function findArea(
       frameHeight,
       AREA_FLOOR,
     );
-    if (rect !== null) return rect;
+    if (rect === null) continue;
+    const start = top ? 0 : frameHeight - band.height;
+    const from = Math.max(start, rect.y);
+    const to = Math.min(start + band.height, rect.y + rect.height);
+    return { ...rect, y: from, height: to - from };
   }
   return null;
 }

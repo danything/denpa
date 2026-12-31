@@ -37,40 +37,6 @@ public class It930xIsdbcTests
         };
     }
 
-    /// <summary>TSMF の搬送波の TS (相対 TS 番号 2 と 3 が有効で、スロットを交互に使う)。1 回の読み出しで 4 フレーム</summary>
-    private static Func<byte[]?> TsmfCarrier()
-    {
-        var slots = TsmfFake.Alternate();
-        var frame = 0;
-        return () =>
-        {
-            var chunk = new List<byte>();
-            for (var i = 0; i < 4; i++, frame++)
-            {
-                chunk.AddRange(TsmfFake.Header(slots, TsmfFake.Valid2And3, sync: Sync));
-                foreach (var packet in TsmfFake.Frame(slots, frame % 600, Sync)) chunk.AddRange(packet);
-            }
-            return [.. chunk];
-        };
-    }
-
-    /// <summary>ヘッダーの無い搬送波の TS。1 回の読み出しで 200 パケット</summary>
-    private static Func<byte[]?> PlainCarrier()
-    {
-        var number = 0;
-        return () => [.. Enumerable.Range(0, 200).SelectMany(_ => TsmfFake.Packet(0x100, number++ & 0x7FFF, Sync))];
-    }
-
-    /// <summary>出口から <paramref name="count"/> パケットを読む (5 秒で打ち切る)</summary>
-    private static List<byte[]> Read(Stream output, int count)
-    {
-        var buffer = new byte[count * 188];
-        var used = 0;
-        var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (used < buffer.Length && DateTime.UtcNow < deadline) used += output.Read(buffer, used, buffer.Length - used);
-        return [.. Enumerable.Range(0, used / 188).Select(i => buffer.AsSpan(i * 188, 188).ToArray())];
-    }
-
     /// <summary>チューナーに書いた周波数 (kHz。チューナーの 70〜72)</summary>
     private static int TunedKhz(FakeCxdReceiver demod) =>
         demod.Tuner.GetValueOrDefault((byte)0x70) | (demod.Tuner.GetValueOrDefault((byte)0x71) << 8) | ((demod.Tuner.GetValueOrDefault((byte)0x72) & 0x0F) << 16);
@@ -81,7 +47,7 @@ public class It930xIsdbcTests
     {
         await Task.Yield();
         var (usb, bus1, bus3) = Fake();
-        usb.TsSource = TsmfCarrier();
+        usb.TsSource = TsmfFake.Carrier(Sync);
         var tuner = Tuner(usb, "10-1");
         try
         {
@@ -95,7 +61,7 @@ public class It930xIsdbcTests
             // 有効な TS は相対 TS 番号 2 と 3。1 本目 (0 から数える) は 3
             Assert.AreEqual(TsmfDecision.Selected, tuner.Tsmf!.Decision);
             Assert.AreEqual(3, tuner.Tsmf!.Relative);
-            var packets = Read(tuner.Output, 60);
+            var packets = TsmfFake.Read(tuner.Output, 60);
             Assert.AreEqual(60, packets.Count);
             Assert.IsTrue(packets.All(packet => packet[0] == 0x47 && TsmfFake.Pid(packet) == 0x300));
             Assert.IsTrue(tuner.Signal()!.Locked);
@@ -104,14 +70,14 @@ public class It930xIsdbcTests
             Assert.Contains("6C U 67=02", bus3.Log);
 
             // ほかの方式を選局したら TSMF の処理は通さない (CXD2856 の仕様書 10.1)
-            usb.TsSource = PlainCarrier();
+            usb.TsSource = TsmfFake.Plain(Sync);
             // 前の搬送波の、読んでいる途中だったぶんが届き終わるのを待つ (地上波には、ロックのあとに捨てる処理が無い)
             Thread.Sleep(50);
             tuner.Tune(ChannelTable.Parse("T27")!);
             Assert.IsNull(tuner.Tsmf);
             Assert.IsFalse(tuner.IsdbcLocked);
             Assert.IsNull(tuner.CableFrequency);
-            Assert.IsTrue(Read(tuner.Output, 10).All(packet => TsmfFake.Pid(packet) == 0x100));
+            Assert.IsTrue(TsmfFake.Read(tuner.Output, 10).All(packet => TsmfFake.Pid(packet) == 0x100));
         }
         finally
         {
@@ -125,14 +91,14 @@ public class It930xIsdbcTests
     {
         await Task.Yield();
         var (usb, _, _) = Fake();
-        usb.TsSource = PlainCarrier();
+        usb.TsSource = TsmfFake.Plain(Sync);
         var tuner = Tuner(usb, "10-2");
         try
         {
             tuner.Tune(ChannelTable.Parse("QU20")!);
             Assert.AreEqual(TsmfDecision.Passthrough, tuner.Tsmf!.Decision);
             Assert.IsNull(tuner.Tsmf!.FirstHeader);
-            var packets = Read(tuner.Output, 30);
+            var packets = TsmfFake.Read(tuner.Output, 30);
             Assert.AreEqual(30, packets.Count);
             Assert.IsTrue(packets.All(packet => TsmfFake.Pid(packet) == 0x100));
             // 続きの番号で流れる (途中を落とさない)
@@ -150,7 +116,7 @@ public class It930xIsdbcTests
     {
         await Task.Yield();
         var (usb, _, _) = Fake();
-        usb.TsSource = TsmfCarrier();
+        usb.TsSource = TsmfFake.Carrier(Sync);
         var tuner = Tuner(usb, "10-3");
         try
         {
@@ -176,7 +142,7 @@ public class It930xIsdbcTests
             Assert.IsFalse(tuner.Device!.Faulted);
 
             // ヘッダーの無い搬送波で 1 本目を指定したときも同じ失敗
-            usb.TsSource = PlainCarrier();
+            usb.TsSource = TsmfFake.Plain(Sync);
             error = Assert.Throws<IOException>(() => tuner.Tune(ChannelTable.Parse("QU20:1")!));
             Assert.StartsWith(It930xTuner.TsmfMissing, error.Message);
             Assert.Contains("TSMF を使わない搬送波", error.Message);
@@ -217,7 +183,7 @@ public class It930xIsdbcTests
     {
         await Task.Yield();
         var (usb, _, bus3) = Fake();
-        usb.TsSource = PlainCarrier();
+        usb.TsSource = TsmfFake.Plain(Sync);
         var demod = bus3[0x65];
         // どちらでもロックしない: 231000 kHz と 233000 kHz を試して、同期しなかった文で失敗にする (CXD2856 の仕様書 8.2 の推定の使い方)
         demod.CableStatus = _ => 0x00;
@@ -272,7 +238,7 @@ public class It930xIsdbcTests
     {
         await Task.Yield();
         var (usb, _, _) = Fake();
-        usb.TsSource = TsmfCarrier();
+        usb.TsSource = TsmfFake.Carrier(Sync);
         var tuner = Tuner(usb, "10-6");
         try
         {
@@ -284,7 +250,7 @@ public class It930xIsdbcTests
             Assert.AreEqual("X-Denpa-Tsmf-Streams", Sink.TsmfStreamsHeader);
 
             // TSMF を使わない搬送波は数を渡さない (ヘッダーを付けない)
-            usb.TsSource = PlainCarrier();
+            usb.TsSource = TsmfFake.Plain(Sync);
             Thread.Sleep(50);
             tuner.Tune(ChannelTable.Parse("QU20")!);
             Assert.AreEqual(TsmfDecision.Passthrough, tuner.Tsmf!.Decision);

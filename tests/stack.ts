@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 
 import { type BrowserContext, test as base } from "@playwright/test";
 
+import { jstDate } from "../src/lib/season";
 import { fakeAgentUrl } from "../src/lib/server/fake-agent";
 import type { TimingName } from "../src/lib/server/test-timing";
 
@@ -361,6 +362,15 @@ export async function boot(
       waitFor(`${stack.hubUrl}/__control/state`, hub, "偽 denpa-hub"),
     ]);
     await waitFor(`${stack.appUrl}/api/health`, app, "denpa");
+    /*
+     * 1 月 1〜7 日は録画の一覧の上に「denpa の 1 年」のチップが出て、一覧の位置を測るスペックの結果が日付で変わる。
+     * 今年のぶんは閉じたことにしておく (チップそのものは 70-season がほかの年で見る)
+     */
+    await fetch(`${stack.appUrl}/api/season/greeting`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ year: jstDate(Date.now()).year }),
+    });
   } catch (error) {
     await shutdown();
     throw error;

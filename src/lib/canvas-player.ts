@@ -160,6 +160,8 @@ export interface CanvasPlayer {
   pipFlow(on: boolean): void;
   /** 受け取りの速さ (bit/s。`ts/meter.ts`)。まだ測れていなければ null */
   throughput(): number | null;
+  /** 速さを測れる前に、先が上限まで埋まったか末尾まで読み終えたことがあるか。回線が足りている印 (`remux-player.ts` の `filled` と同じ) */
+  filled(): boolean;
   /** 手元に溜まっている長さ (秒。音の尺) */
   readonly lead: number;
   destroy(): void;
@@ -223,6 +225,8 @@ export function canvasPlayer(options: CanvasOptions): CanvasPlayer {
   /** バッファを使い切って止まっているか (読み込み中の輪) */
   let starving = false;
   const meter = new Meter();
+  /** 先が上限 (`AHEAD`) まで埋まったか、末尾まで読み終えたことがあるか (`CanvasPlayer.filled`) */
+  let filled = false;
   /** 元の TS をどこまで受け取ったか。切れたら続きをここからリクエストする */
   const cursor = new RawCursor();
 
@@ -325,6 +329,8 @@ export function canvasPlayer(options: CanvasOptions): CanvasPlayer {
         floor: RATE_FLOOR,
       });
       if (ok) return;
+      // デコードし始める前のバイト数で待つときは、まだ何も再生できていないので数えない
+      if (engine.lead >= AHEAD[input]) filled = true;
       // 待つ間は速さを数えない (`remux-player.ts` の `sleep` と同じ)
       meter.pause();
       await new Promise((resolve) => setTimeout(resolve, WAIT));
@@ -445,6 +451,7 @@ export function canvasPlayer(options: CanvasOptions): CanvasPlayer {
         retry.flowing();
       }
       // 末尾まで読んだ。残りを鳴らしきったら終わり
+      filled = true;
       engine.finish();
     } catch (error) {
       // 読みかけのストリームは手放す (リクエストし直すときは新しく読む)
@@ -547,6 +554,7 @@ export function canvasPlayer(options: CanvasOptions): CanvasPlayer {
     pipStream: () => engine.pipStream(),
     pipFlow: (on) => engine.pipFlow(on),
     throughput: () => meter.bps(),
+    filled: () => filled,
     get lead() {
       return engine.lead;
     },

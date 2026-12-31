@@ -141,7 +141,11 @@ test.describe("通知", () => {
     expect(state.webhookCalls).toHaveLength(0);
   });
 
-  test("無効にした通知先には送らない", async ({ page, request, stack }) => {
+  test("スイッチを切ると、行に「無効」と出て、何も送らない", async ({
+    page,
+    request,
+    stack,
+  }) => {
     await goto(page, "/settings/integrations");
     await page
       .getByTestId("webhook-url")
@@ -150,7 +154,7 @@ test.describe("通知", () => {
     await page.getByTestId("webhook-toggle").first().click();
     await expect(page.getByTestId("webhook-row").first()).toContainText("無効");
 
-    // 無効でもテスト送信は通る(疎通確認のため)。届かないのは自動の通知のほう
+    // 切り替えただけで通知を送らないこと。自動の通知が無効の通知先を除くことは、ここでは見ていない
     const state = await (
       await request.get(`${stack.webhookUrl}/__control/state`)
     ).json();

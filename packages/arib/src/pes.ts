@@ -254,16 +254,18 @@ export interface AdtsFrame {
 /**
  * PES の中身を ADTS のフレームに割る。**フレームは PES をまたぐことがある**ので、余りは持ち越す。
  *
- * 時刻は PES の PTS を先頭のフレームに付け、続くフレームには 1 フレームぶんずつ足す。持ち越した
- * 余りから始まるフレームは、前の続きの時刻になる
+ * 時刻は PES の PTS を**その PES の中で始まる最初のフレーム**に付け、続くフレームには 1 フレームぶんずつ足す。
+ * 持ち越した余りから始まるフレームは、前の続きの時刻になる。どの PES もフレームの途中から始まる放送で PES が落ちても、
+ * 次の PES で時刻が元に戻る
  */
 export class AdtsSplitter {
   private rest = new Uint8Array(0);
   private next: number | null = null;
 
   feed(data: Uint8Array, pts: number | null): AdtsFrame[] {
-    // 余りが無いときだけ PES の時刻に合わせ直す (余りがあれば先頭のフレームはその続き)
-    if (pts !== null && this.rest.length === 0) this.next = pts;
+    /** PES の時刻をまだ付けていない。`carried` より前から始まるフレームは余りの続きなので付けない */
+    let stamp = pts;
+    const carried = this.rest.length;
     const buffer =
       this.rest.length === 0 ? data : concatBytes([this.rest, data]);
     const out: AdtsFrame[] = [];
@@ -280,6 +282,10 @@ export class AdtsSplitter {
       if (length < 7) {
         at++;
         continue;
+      }
+      if (stamp !== null && at >= carried) {
+        this.next = stamp;
+        stamp = null;
       }
       if (at + length > buffer.length) break;
       const rate = ADTS_RATES[(buffer[at + 2]! >> 2) & 0x0f] ?? 48000;
@@ -298,6 +304,9 @@ export class AdtsSplitter {
       }
       at += length;
     }
+    // 最後のフレームのヘッダが途中で切れていて、その前に始まったフレームが無い
+    if (stamp !== null && at >= carried && at < buffer.length)
+      this.next = stamp;
     this.rest = buffer.slice(at);
     // 同期が取れないまま溜め込まない
     if (this.rest.length > 8192) this.rest = new Uint8Array(0);

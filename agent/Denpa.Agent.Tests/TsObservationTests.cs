@@ -67,7 +67,7 @@ public class TsObservationTests
         }
 
         public Ts Pat(int tsid, params (int Number, int Pid)[] programs) =>
-            Section(0, Psi(0x00, tsid, programs.SelectMany(p => new[]
+            Section(0, B25Tests.Psi(0x00, tsid, programs.SelectMany(p => new[]
             {
                 (byte)(p.Number >> 8), (byte)p.Number, (byte)(0xE0 | (p.Pid >> 8)), (byte)p.Pid,
             }).ToArray()));
@@ -79,38 +79,24 @@ public class TsObservationTests
             body.AddRange(info);
             body.AddRange([0x02, 0xE1, 0x11, (byte)(0xF0 | (esInfo.Length >> 8)), (byte)esInfo.Length]);
             body.AddRange(esInfo);
-            return Section(pid, Psi(0x02, number, [.. body]));
+            return Section(pid, B25Tests.Psi(0x02, number, [.. body]));
         }
 
-        public Ts Cat(byte[] descriptors) => Section(0x0001, Psi(0x01, 0xFFFF, descriptors));
+        public Ts Cat(byte[] descriptors) => Section(0x0001, B25Tests.Psi(0x01, 0xFFFF, descriptors));
 
         /// <summary>NIT (自ネットワーク)。記述子も TS の並びも空</summary>
-        public Ts Nit(int networkId) => Section(0x0010, Psi(0x40, networkId, [0xF0, 0x00, 0xF0, 0x00]));
+        public Ts Nit(int networkId) => Section(0x0010, B25Tests.Psi(0x40, networkId, [0xF0, 0x00, 0xF0, 0x00]));
 
         /// <summary>EIT。番組の無いセクション (service_id 以下の固定部だけ)</summary>
         public Ts Eit(byte tableId, int pid = 0x0012) =>
-            Section(pid, Psi(tableId, 0x0101, [0x00, 0x04, 0x00, 0x0A, 0x00, tableId]));
+            Section(pid, B25Tests.Psi(tableId, 0x0101, [0x00, 0x04, 0x00, 0x0A, 0x00, tableId]));
 
         /// <summary>CDT。ロゴの中身は入れない</summary>
-        public Ts Cdt() => Section(0x0029, Psi(0xC8, 0x0001, [0x00, 0x0A, 0x01, 0xF0, 0x00]));
+        public Ts Cdt() => Section(0x0029, B25Tests.Psi(0xC8, 0x0001, [0x00, 0x0A, 0x01, 0xF0, 0x00]));
     }
 
     private static byte[] Ca(int system, int pid) =>
         [0x09, 4, (byte)(system >> 8), (byte)system, (byte)(0xE0 | (pid >> 8)), (byte)pid];
-
-    private static byte[] Psi(byte tableId, int extension, byte[] body)
-    {
-        var length = 5 + body.Length + 4;
-        var section = new List<byte>
-        {
-            tableId, (byte)(0xB0 | (length >> 8)), (byte)length,
-            (byte)(extension >> 8), (byte)extension, 0xC1, 0, 0,
-        };
-        section.AddRange(body);
-        var crc = Descrambler.Crc32([.. section]);
-        section.AddRange([(byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc]);
-        return [.. section];
-    }
 
     /// <summary>CRC を持たない形式のセクション (section_syntax_indicator が 0)。B-CAS 以外の方式の EMM がこの形でも数えられるか</summary>
     private static byte[] Plain(byte tableId, int length) =>
@@ -195,14 +181,14 @@ public class TsObservationTests
     public void ECM_と_EMM_の_PID_に来たセクションの_table_id_と長さを数え_CRC_の無い形式と合わないものも数える()
     {
         // section_syntax_indicator は 1 なのに、末尾が CRC でないセクション (CRC を持つ形かは分かっていない)
-        var garbled = Psi(0x86, 0, new byte[20]);
+        var garbled = B25Tests.Psi(0x86, 0, new byte[20]);
         garbled[^1] ^= 0xFF;
         var lines = Lines(new Ts()
             .Pat(0x0004, (0x0101, PmtPid))
             .Pmt(PmtPid, 0x0101, Ca(OtherSystem, EcmPid), [])
             .Cat(Ca(OtherSystem, EmmPid))
-            .Section(EcmPid, Psi(0x82, 0, new byte[100]))
-            .Section(EcmPid, Psi(0x82, 0, new byte[100]))
+            .Section(EcmPid, B25Tests.Psi(0x82, 0, new byte[100]))
+            .Section(EcmPid, B25Tests.Psi(0x82, 0, new byte[100]))
             .Section(EmmPid, Plain(0x84, 40))
             .Section(EmmPid, Plain(0x85, 200))
             .Section(EmmPid, garbled)

@@ -700,7 +700,7 @@ export async function cancelAllReservations(page: Page): Promise<void> {
 /**
  * 操作バーを出し直す。**触らないでいると 2.5 秒で引っ込む**ので
  * ([controls.svelte.ts](../../src/lib/components/player/controls.svelte.ts))、
- * 引っ込んでいる間の操作バーは押せません (`pointer-events-none`)。
+ * 引っ込んでいる間の操作バーは押せません (`pointer-events: none`)。
  *
  * 開いた直後は出ているため、続けて押すだけのテストは通ってしまいます。
  * **待ちを挟んだ先でボタンは、ここで起こしてから押すこと。**

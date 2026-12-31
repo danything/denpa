@@ -7,13 +7,13 @@ namespace Denpa.Agent.Tests;
 [TestClass]
 public class R850Tests
 {
-    private static (R850 Tuner, FakeTcBus Bus, FakeRafael Chip, FakeClock Clock) Fake(bool loopthrough = true)
+    private static (R850 Tuner, FakeTcBus Bus, FakeRafael Chip, FakeClock Clock) Fake()
     {
         var bus = new FakeTcBus(0x10);
         var chip = FakeRafael.R850();
         bus[0x10].Tuners[R850.Address] = chip;
         var clock = new FakeClock();
-        return (new R850(new Tc90522Link(bus, 0x10).Tuner(R850.Address), loopthrough, clock.Sleep), bus, chip, clock);
+        return (new R850(new Tc90522Link(bus, 0x10).Tuner(R850.Address), true, clock.Sleep), bus, chip, clock);
     }
 
     // 仕様書 付録 C.1 の全部の行。RF、種類、ループスルー、水晶の駆動の強さ、M、N、S、待ち、2F、08〜2F の 40 バイト

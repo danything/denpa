@@ -72,8 +72,8 @@ test.describe("ライブ視聴", () => {
 
   /*
    * **繋がったことは、使ったチューナーで分かる。** 画面に映像が出ないので、
-   * 「押したら何かが起きた」をこちらで見る。用途に `live` と出るのは
-   * ライブ視聴だけなので、これが出ていれば経路は通っている
+   * 「押したら何かが起きた」をこちらで見る。チューナーの表の用途に「ライブ視聴」と出るのは
+   * ライブだけなので、選んだチャンネルで出ていれば経路は通っている
    */
   test("局を選ぶとチューナーを使う", async ({ page }) => {
     await goto(page, "/live");
@@ -84,9 +84,15 @@ test.describe("ライブ視聴", () => {
     // 選んだ局が「いま映しているもの」になる
     await expect(page.getByTestId("live-title")).toBeVisible();
 
-    await goto(page, "/settings/reception");
-    await expect(page.getByText(/ライブ/).first()).toBeVisible();
-    expect(channel).not.toBeNull();
+    // ライブの画面を離れるとチューナーはすぐ空くので、表は別のページで開く
+    const settings = await page.context().newPage();
+    await goto(settings, "/settings/reception");
+    await expect(
+      settings
+        .getByTestId("tuner-user")
+        .filter({ hasText: `ライブ視聴 (${channel?.split("/")[1]})` }),
+    ).toBeVisible();
+    await settings.close();
   });
 
   /*
@@ -98,6 +104,7 @@ test.describe("ライブ視聴", () => {
    * 内部 ID で、TS の中には出てこない — 実際にこれを渡して再生できなくなった。
    */
   test("局は放送が名乗っている番号で名指しする", async ({ page, stack }) => {
+    rmSync(stack.liveArgsFile, { force: true });
     await goto(page, "/live");
     const target = page.getByTestId("live-channel").first();
     await target.click();
@@ -131,6 +138,7 @@ test.describe("ライブ視聴", () => {
     page,
     stack,
   }) => {
+    rmSync(stack.liveArgsFile, { force: true });
     await goto(page, "/live");
     await page.getByTestId("live-channel").first().click();
     await expect(page.getByTestId("live-title")).toBeVisible();
@@ -580,6 +588,7 @@ test.describe("ライブ視聴", () => {
     stack,
     request,
   }) => {
+    rmSync(stack.liveArgsFile, { force: true });
     // 偽の放送の PMT に字幕の ES を載せる。無ければ字幕の出力は指定しない (下の「字幕を持たない放送」)
     await request.post(`${stack.agentUrl}/__control/captions?on=1`);
     let args: string[];

@@ -188,6 +188,21 @@ internal sealed class Dt295Fake : IUsbDevice
         for (var i = 0; i < data.Length; i++) Bytes[RingBase + offset + (uint)i] = data[i];
     }
 
+    /// <summary>リングの先頭から TS のレコード (192 バイト) を <paramref name="records"/> 個置き、取り込みを始めると全部届いたことにする。PID は 0x100、continuity_counter は続き番号</summary>
+    public void PutTs(int records)
+    {
+        for (var i = 0; i < records; i++)
+        {
+            var record = new byte[192];
+            record[0] = 0x47;
+            record[1] = 0x01;
+            record[3] = (byte)(0x10 | (i & 0xF));
+            for (var j = 4; j < 188; j++) record[j] = (byte)(i + j);
+            PutRing((uint)(i * record.Length), record);
+        }
+        WpOnStart = (uint)(records * 192);
+    }
+
     /// <summary>body を置く (hook を書き換えずにプログラムのテストをするとき)</summary>
     public void PlaceBody(bool hook)
     {

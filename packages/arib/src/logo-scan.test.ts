@@ -41,6 +41,28 @@ describe("覚える", () => {
     expect(reader.args.input).toEqual(["-skip_frame", "nokey"]);
     expect(reader.result()).toBe("no-area");
   });
+
+  test("ロゴが上下 1/5 の範囲の内側の端に近くても、型を作れる枠と向きを返す", () => {
+    const band = 54; // 270 の 1/5
+    const { width, height } = video;
+    // 上の範囲の下端の 4 行上で終わるロゴ (右上) と、下の範囲の上端の 4 行下から始まるロゴ (右下)
+    for (const top of [band - 4 - 16, band + 4]) {
+      const reader = learnReader(video);
+      const frame = new Uint8Array(width * band * 2);
+      // 中は幅 3 の縦縞
+      for (let y = top; y < top + 16; y++)
+        for (let x = 420; x < 456; x++)
+          if (Math.floor((x - 420) / 3) % 2 === 0) frame[y * width + x] = 200;
+      for (let n = 0; n < 20; n++) reader.onStdout(frame);
+      const learned = reader.result();
+      if (typeof learned === "string") throw new Error(learned);
+      const { rect } = learned;
+      const y = top < band ? top : top - band + (height - band);
+      expect(rect.y).toBeLessThanOrEqual(y);
+      expect(rect.y + rect.height).toBeGreaterThanOrEqual(y + 16);
+      expect(typeof tracker(learned, video)).toBe("object");
+    }
+  });
 });
 
 describe("当てる", () => {
