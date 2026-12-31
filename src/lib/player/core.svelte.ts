@@ -58,7 +58,6 @@ import {
   broadcastHevcPlayable,
   browserHevcProbe,
 } from "#lib/hevc-4k.js";
-import { msePlayable, probeAv1 } from "#lib/mse-playable.js";
 import { read, write } from "#lib/keep.js";
 import {
   answersTo,
@@ -102,6 +101,7 @@ import {
   type Tuned,
   type YieldedRecording,
 } from "#lib/live.js";
+import { msePlayable, probeAv1 } from "#lib/mse-playable.js";
 import { autoplay } from "#lib/player/autoplay.js";
 import { fallBackTo, openCanvas } from "#lib/player/canvas-sink.js";
 import { CaptionLayer } from "#lib/player/captions.svelte.js";
@@ -1363,15 +1363,14 @@ export function playbackCore(options: PlaybackCoreOptions) {
      * **飛んだあとは比べない。** Chromium は入れた時刻をマイクロ秒に丸めて返すので、キーフレームの
      * 時刻とぴったりは揃わない。比べ続けると「まだ手前にいる」と見て飛び続け、始まらない
      */
-    const first = head;
     const key = keyGate.at;
     const toKey =
       !running &&
       key !== null &&
-      key > first &&
+      key > head &&
       key < end &&
       video.currentTime < key - KEY_SLACK;
-    const start = toKey ? key : first;
+    const start = toKey ? key : head;
     // 隠れている間は速さを触る回数を減らす (`steeringWhen`)。小窓 (PiP) で観ている間はタブが隠れていても見えているので、ふだんどおり
     const hidden =
       typeof document !== "undefined" &&
@@ -1749,15 +1748,13 @@ export function playbackCore(options: PlaybackCoreOptions) {
     const local = to - chase.base;
     const start = bufferStart();
     const end = bufferEnd();
-    if (start !== null && end !== null) {
-      if (local >= start && local <= end) {
-        element.currentTime = Math.min(end, Math.max(start, local));
-        // 末尾まで再生し終えると、ブラウザが `<video>` を自分で止める (`paused` は false のまま)。手前へ戻したら続きを再生する
-        if (!paused && element.paused && !element.ended)
-          void element.play().catch(() => undefined);
-        jumped();
-        return;
-      }
+    if (start !== null && end !== null && local >= start && local <= end) {
+      element.currentTime = local;
+      // 末尾まで再生し終えると、ブラウザが `<video>` を自分で止める (`paused` は false のまま)。手前へ戻したら続きを再生する
+      if (!paused && element.paused && !element.ended)
+        void element.play().catch(() => undefined);
+      jumped();
+      return;
     }
     void openChase(element, chase.recordingId, to, true);
   }
@@ -2053,7 +2050,7 @@ export function playbackCore(options: PlaybackCoreOptions) {
     const before: LiveFormat = rawChosen && raw ? "raw" : codec;
     keepDataSaver(!dataSaver);
     if (element === null) return;
-    if (staging !== null) dropSpare();
+    dropSpare();
     upAsk = null;
     standing = null;
     lastDown = null;
@@ -3381,9 +3378,9 @@ export function playbackCore(options: PlaybackCoreOptions) {
       );
     if (encoded) compatGaveUp = true;
     else rawGaveUp = true;
-    // 描けて、まだ打ち切っていない形式。エンコードしたものをやめたら MPEG-2 だけ、MPEG-2 をやめたらエンコードしたものだけを見る
+    // 描けて、まだ打ち切っていない形式。エンコードしたものをやめたら MPEG-2 だけ (4K の局には無い)、MPEG-2 をやめたらエンコードしたものだけを見る
     const usable: (LiveCodec | "mpeg2")[] = encoded
-      ? rawProblem === null && !rawGaveUp
+      ? broadcastKind() === "mpeg2" && rawProblem === null && !rawGaveUp
         ? ["mpeg2"]
         : []
       : compatGaveUp

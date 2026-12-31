@@ -36,7 +36,7 @@ const manifests = readdirSync(root, { withFileTypes: true })
  * 絞り込み (環境変数。カンマ区切り。空なら全部)。ワークフローの入力から渡す
  *
  * - `PLAY_VARIANTS`: 録画の種類 (`h264-closed` など)
- * - `PLAY_VERSIONS`: 作り方 (`both`・`copy`・`fixed`・`silent`)
+ * - `PLAY_VERSIONS`: 作り方 (`both`・`copy`・`fixed`・`silent`・`busy`)
  * - `PLAY_KINDS`: 流し方 (`open`・`seek`・`player-open`・`player-seek`。player は remux-player.ts で流す)
  * - `PLAY_ORDERS`: 開く位置を currentTime に入れる時。`before` は足す前 (直す前の remux-player.ts)、`metadata` は先頭を読んだとき、
  *   `covered` は開く位置まで溜まったとき (直したあとの remux-player.ts)、`after` は足し終えてから

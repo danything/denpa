@@ -658,7 +658,7 @@ export function startCaptionIndex(): void {
 
 /**
  * 読むものが増えたので、`delay` ms 後に次を見る (読むものが無くて `IDLE` の間待っていても)。
- * エンコードし終えた・失敗したときはすぐ、録り終えた・取り込んだときは読めるようになる `CAPTION_SETTLE` 後。
+ * エンコードや CM の検出が終わった・失敗したときはすぐ、録り終えた・取り込んだときは読めるようになる `CAPTION_SETTLE` 後。
  * 起動から `START_DELAY` の間は、その時刻まで待つ
  */
 export function kickCaptionIndex(delay = 0): void {

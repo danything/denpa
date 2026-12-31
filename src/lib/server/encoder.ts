@@ -3318,6 +3318,8 @@ async function detectCm(
   }
   saveCm(recording.id, detection);
   markDone(jobId);
+  // `saveCm` で字幕を読み直すことになった録画を、次の定期の確認を待たずに読む
+  kickCaptionIndex();
   emit("recordings");
   emit("chapters", { recordingId: recording.id } satisfies ChaptersChanged);
 }

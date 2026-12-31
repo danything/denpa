@@ -12,7 +12,7 @@ export interface AutoplayMedia {
   play(): Promise<void>;
 }
 
-/** 鳴らした結果。`played` は頼んだ音のまま、`muted` は消音にして鳴った、`refused` は消音でも断られた */
+/** 鳴らした結果。`played` は指定した音のまま、`muted` は消音にして鳴った、`refused` は消音でも断られた */
 export type AutoplayResult = "played" | "muted" | "refused";
 
 /**

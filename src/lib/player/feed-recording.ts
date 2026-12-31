@@ -20,8 +20,8 @@ import { resolve } from "$app/paths";
 
 import type { Step } from "#lib/adapt.js";
 import { codecsFor, type LiveCodec } from "#lib/live.js";
-import type { StreamUrl } from "#lib/remux-player.js";
 import { msePlayable } from "#lib/mse-playable.js";
+import type { StreamUrl } from "#lib/remux-player.js";
 import { wantsCleanStart } from "#lib/ts/media-source.js";
 import {
   AUDIO_TYPE,

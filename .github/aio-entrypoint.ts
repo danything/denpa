@@ -83,7 +83,8 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
 const first = await Promise.race(
   children.map((child) => child.exited.then(() => child)),
 );
-stop();
+// もう止めている途中なら送り直さない (エージェントは 2 回目の合図で、録画の終わりを待たずに終了する)
+if (!stopping) stop();
 await Promise.all(children.map((child) => child.exited));
 // 止めるよう言われたなら 0。自分から落ちたなら、落ちたほうの終了コードを返す
 // (シグナルで落ちたときは、シェルと同じく 128 + 番号)

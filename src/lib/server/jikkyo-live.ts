@@ -124,9 +124,9 @@ class Channel {
 
   /** `after` より後のもの。無ければ全部 (1000 件まで) */
   since(after: number | null): LiveComment[] {
-    const first = this.ring[0]?.seq ?? Number.POSITIVE_INFINITY;
-    const from = after === null || after < first - 1 ? -1 : after;
-    return this.ring.filter((e) => e.seq > from).map((e) => e.comment);
+    return this.ring
+      .filter((e) => after === null || e.seq > after)
+      .map((e) => e.comment);
   }
 
   get last(): number {

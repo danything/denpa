@@ -24,7 +24,7 @@ on:
         type: string
         default: ""
       versions:
-        description: "流す作り方 (both・copy・fixed・silent。空なら全部)"
+        description: "流す作り方 (both・copy・fixed・silent・busy。空なら全部)"
         type: string
         default: ""
       kinds:

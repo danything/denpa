@@ -42,7 +42,7 @@ describe("画面が処理したぶんだけ先を送る", () => {
     expect(state.pulled).toBe(3);
     expect(windowRead(id(1), 10)).toBe(true);
     expect(await next(waiting)).toMatchObject({ done: false });
-    // 前の知らせが遅れて届いても戻さない
+    // 前の通知が遅れて届いても戻さない
     const again = reader.read();
     windowRead(id(1), 5);
     expect(await next(again)).toBe("held");

@@ -28,7 +28,7 @@ const ID = /^[0-9a-f]{32}$/;
 export function windowRead(id: string, read: number, waiting = false): boolean {
   const open = windows.get(id);
   if (open === undefined) return false;
-  // 知らせは入れ替わって届くことがある
+  // 通知は入れ替わって届くことがある
   if (read > open.read) {
     open.read = read;
     open.extra = 0;
