@@ -356,28 +356,37 @@
   /** リモコンの戻ると d。`AribKeyCode` (`bml/engine.ts` の `KEY`) と同じ値 (番号で書く理由は `Remote.svelte`) */
   const BACK = 19;
   const DATA_BUTTON = 20;
-  press = (code, down) => {
-    if (code === BACK || code === DATA_BUTTON) {
-      if (down) onclose();
-      return;
-    }
-    const found = receiverKey(code);
-    if (found !== null)
-      post({ type: "key", key: found.key, code: found.code, down });
-  };
+  /*
+   * 渡すのは `$effect` の中で。別のアプリへ替えたとき (`DataBroadcast` の `{#key}`)、Svelte は新しい部品を作ってから古いほうを破棄する。
+   * 作るときに渡すと、古いほうの後始末の null で消え、新しいアプリにリモコンのキーもイベントメッセージも届かない
+   */
+  $effect(() => {
+    press = (code, down) => {
+      if (code === BACK || code === DATA_BUTTON) {
+        if (down) onclose();
+        return;
+      }
+      const found = receiverKey(code);
+      if (found !== null)
+        post({ type: "key", key: found.key, code: found.code, down });
+    };
 
-  // 放送のイベントメッセージ。ページを読み込んでいる間は渡さない (放送は繰り返し送るので、読み込み終えてから来たものを渡す)
-  events = (message) => {
-    if (phase !== "ready") return;
-    for (const event of picker.pick(message)) post({ type: "event", event });
-  };
+    // 放送のイベントメッセージ。ページを読み込んでいる間は渡さない (放送は繰り返し送るので、読み込み終えてから来たものを渡す)
+    events = (message) => {
+      if (phase !== "ready") return;
+      for (const event of picker.pick(message)) post({ type: "event", event });
+    };
+
+    return () => {
+      press = null;
+      events = null;
+    };
+  });
 
   void load();
 
   onDestroy(() => {
     gone = true;
-    press = null;
-    events = null;
     onvideo("full");
   });
 </script>

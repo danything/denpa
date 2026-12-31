@@ -434,7 +434,7 @@ async function make(pos: number, version: Made["version"]): Promise<void> {
       await produce(transcodeArgs(start.decodeFrom), name, null);
     } else {
       from = start.from;
-      const marks = start.missing ? null : start.marks;
+      const marks = start.marks;
       how = marks === null ? "copy" : "marked";
       cleared = await produce(
         copyArgs(mkv, start.from, 0, spec!.codec),

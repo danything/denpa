@@ -156,7 +156,7 @@ jobs:
           base="${{ env.REGISTRY }}/${{ github.repository_owner }}"
           names="${{ steps.names.outputs.list }}"
           if [ -z "$names" ]; then
-            echo "貼る名前がありません (x.y.z ではなく、プレリリースでもない)" >&2
+            echo "貼る名前がありません (x.y.z ではなく、プレリリースなので)" >&2
             exit 1
           fi
           agent_args=""

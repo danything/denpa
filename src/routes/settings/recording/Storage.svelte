@@ -1,5 +1,6 @@
 <script lang="ts">
   import "@sveti/blades/components/modal";
+  import "@sveti/blades/components/progress";
   import { deserialize } from "$app/forms";
   import { invalidateAll } from "$app/navigation";
 

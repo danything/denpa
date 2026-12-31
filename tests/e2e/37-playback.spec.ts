@@ -39,9 +39,10 @@ function firstTfdt(bytes: Uint8Array): number | null {
 }
 
 test.describe("録画をその場で流す", () => {
-  test.afterAll(({ stack }) => {
+  test.afterAll(async ({ request, stack }) => {
     rmSync(stack.slowFile, { force: true });
     setParallel(`${stack.root}/denpa.db`, null);
+    await setRecording(request);
   });
 
   test("元の TS だけの録画: 何で観られるかを返し、飛び先から物差しの時刻で流す", async ({

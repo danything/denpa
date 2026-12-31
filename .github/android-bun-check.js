@@ -69,7 +69,7 @@ const result = {
     const child = Bun.spawnSync([process.execPath, "--version"]);
     return { exitCode: child.exitCode, stdout: child.stdout.toString().trim() };
   }),
-  // denpa は TZ (denpa.env の既定は Asia/Tokyo) のローカル時刻で日付を決める。Android には /usr/share/zoneinfo が無いので、bun が TZ を解けるかを見る
+  // denpa は TZ (denpa.env の既定は Asia/Tokyo) のローカル時刻で日付を決める。Android には /usr/share/zoneinfo が無いので、bun が TZ からタイムゾーンを決められるかを見る
   tz: await attempt(() => {
     const child = Bun.spawnSync(
       [

@@ -19,7 +19,7 @@ function media(allows: (muted: boolean) => boolean): AutoplayMedia & {
 }
 
 describe("ライブ・追っかけの自動再生", () => {
-  test("通れば、頼んだ音のまま鳴らす", async () => {
+  test("通れば、指定した音のまま鳴らす", async () => {
     const video = media(() => true);
     expect(await autoplay(video, false)).toBe("played");
     expect(video.tried).toEqual([false]);

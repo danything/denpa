@@ -83,7 +83,7 @@ jobs:
             while IFS='=' read -r name value; do
               case "$name" in
                 e2e) jobs="e2e (1)〜(14)" ;;
-                windows) jobs="agent-windows・agent-windows-install" ;;
+                windows) jobs="agent-windows・agent-windows-install・agent-asicen-windows" ;;
                 macos) jobs="agent-macos・agent-macos-x64・tray-macos" ;;
                 android) jobs="agent-android" ;;
                 bundle) jobs="server-windows-bundle・server-windows・server-macos-bundle・server-macos" ;;
