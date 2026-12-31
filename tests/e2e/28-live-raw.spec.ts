@@ -157,7 +157,7 @@ test.describe("ライブを MPEG-2 のまま見る", () => {
       Number((await canvas.getAttribute("data-shown")) ?? 0);
     await expect.poll(shown, { timeout: 30_000 }).toBeGreaterThan(10);
 
-    await canvas.hover();
+    await wakeControls(page, "live-frame");
     await page.getByTestId("live-play").click();
     // 止まった (数えたコマが 1 秒変わらない)
     await expect
