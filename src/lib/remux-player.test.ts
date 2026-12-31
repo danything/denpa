@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { codecsFor } from "./live";
-import { remuxPlayer, type StreamHeard } from "./remux-player";
+import { remuxPlayer, STUCK, type StreamHeard } from "./remux-player";
 import type { MediaSourceClass } from "./ts/media-source";
 import { AUDIO_TYPE } from "./ts/playback";
 
@@ -472,6 +472,123 @@ describe("その場で流すものの受け方 (remuxPlayer)", () => {
     player.setAudio("1");
     await settle();
     expect(requests.at(-1)).toBe("remux?from=103&audio=1");
+  });
+
+  test("手元を使い切っても何も届かず、切れたとも分からなければ、続きからリクエストし直す (#4063)", async () => {
+    // 1 つ目のチャンク (100〜102 秒) のあと、終わりも例外も来ない
+    gate = new Promise(() => {});
+    const { video, player } = start(100);
+    void video.play();
+    await settle();
+    const real = performance.now.bind(performance);
+    let late = 0;
+    performance.now = () => real() + late;
+    try {
+      late = STUCK;
+      // まだ 2 秒ぶん残っているうちは待つ
+      await Bun.sleep(1100);
+      expect(requests).toHaveLength(1);
+      // 使い切った。飛んだのではないので `seeking` は起こさない
+      Object.defineProperty(video, "currentTime", { value: 102 });
+      await Bun.sleep(1100);
+      expect(requests).toEqual([
+        "remux?from=100&audio=0",
+        "remux?from=102&audio=0",
+      ]);
+    } finally {
+      performance.now = real;
+      player.destroy();
+    }
+  });
+
+  test("読めない中身で打ち切ったら、読んでいたストリームを閉じる (サーバの ffmpeg を残さない)", async () => {
+    let signal: AbortSignal | null | undefined;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      signal = init?.signal;
+      return fakeFetch(url, init);
+    }) as typeof fetch;
+    const original = FakeSourceBuffer.prototype.appendBuffer;
+    FakeSourceBuffer.prototype.appendBuffer = () => {
+      throw new Error("読めない");
+    };
+    try {
+      const { states, player } = start(100);
+      await settle();
+      expect(states).toEqual(["failed"]);
+      expect(signal?.aborted).toBe(true);
+      player.destroy();
+    } finally {
+      FakeSourceBuffer.prototype.appendBuffer = original;
+    }
+  });
+
+  /** 10 秒ずつのチャンクを、読まれるぶんだけ流し続ける */
+  function endless(): void {
+    globalThis.fetch = (async (url: string) => {
+      requests.push(url);
+      let at = 0;
+      return new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(controller) {
+              if (at >= 600) return controller.close();
+              controller.enqueue(
+                new Uint8Array(new Float64Array([at, at + 10]).buffer),
+              );
+              at += 10;
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+        { headers },
+      );
+    }) as typeof fetch;
+  }
+
+  test("段を下げていなければ、速さを測れていなくても 60 秒より先は溜めない (#4063)", async () => {
+    endless();
+    const { media, player } = start(0);
+    await settle();
+    await settle();
+    expect(media().buffer?.ranges).toEqual([[0, 60]]);
+    player.destroy();
+  });
+
+  test("1 回の読み出しで長く返っても、60 秒より先は足さずに待ち、観て減ったら続きを足す (#4063)", async () => {
+    // 1 MB ごとに 10 秒ぶん。全部で 100 秒ぶんが 1 つの塊で届く
+    const MB = 1024 * 1024;
+    const big = new Uint8Array(10 * MB);
+    for (let i = 0; i < 10; i++)
+      big.set(
+        new Uint8Array(new Float64Array([i * 10, i * 10 + 10]).buffer),
+        i * MB,
+      );
+    globalThis.fetch = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(big);
+            controller.close();
+          },
+        }),
+      )) as unknown as typeof fetch;
+    const { video, media, player } = start(0);
+    await settle();
+    expect(media().buffer?.ranges).toEqual([[0, 60]]);
+    video.currentTime = 25;
+    await settle();
+    expect(media().buffer?.ranges).toEqual([[0, 90]]);
+    player.destroy();
+  });
+
+  test("段を下げていれば、速さを測れるまで 60 秒より先も読む (上げてよいかを決めるため)", async () => {
+    headers = { "X-Denpa-Rung": "2" };
+    endless();
+    const { media, player } = start(0);
+    await settle();
+    await settle();
+    expect(media().buffer!.ranges[0]![1]).toBeGreaterThan(60);
+    player.destroy();
   });
 
   test("閉じたら読むのをやめる", async () => {

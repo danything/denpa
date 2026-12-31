@@ -243,7 +243,9 @@ export function mseSink(
           )
         )
           throw error;
-        if (await trim(still)) continue;
+        // 捨てても先頭が進まなければ空いていない。すぐ入れ直すと、足す・捨てるを休みなく繰り返してページが固まる (#4063)
+        const before = buffered()[0]?.[0];
+        if ((await trim(still)) && buffered()[0]?.[0] !== before) continue;
         // もう要らない塊が待ち続けると、後ろに並んだ新しいストリームの塊も足せない
         if (!still()) return;
         await options.waitRoom();

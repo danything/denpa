@@ -16,12 +16,13 @@
  *   観る画面の繋ぎ直し (`recover`) と同じ数。溜まっているぶんは捨てずに再生し続け、継ぎ方は段の切り替え (`switchTo`) と同じ
  * - **サーバが混んでいて断られたら (503) リクエストし直さない** (`busy`)。その場の変換の枠が埋まっている
  *   (`server/transcode.ts`)。待っても空くとは限らないので、画面がほかの形式を勧める
- * - **受け取りの速さを測る** (`ts/meter.ts`)。読んでいる間だけ数える。先が埋まったままだと測れないので、
+ * - **受け取りの速さを測る** (`ts/meter.ts`)。読んでいる間だけ数える。先が埋まったままだと測れないので、段を下げている間は、
  *   `PROBE_EVERY` 測れていなければ、測れるまで先の上限を外して読む (`aheadLimit`)
+ * - **手元を使い切ったのに、読んでいるストリームから何も届かなければリクエストし直す** (`STUCK`)
  */
 
 import { UP_WAIT_WATCH } from "#lib/adapt.js";
-import { mseSink, type Still } from "#lib/player/mse-sink.js";
+import { APPEND_MOST, mseSink, type Still } from "#lib/player/mse-sink.js";
 import { parseRung, type Rung } from "#lib/rungs.js";
 import type { PickedMediaSource } from "#lib/ts/media-source.js";
 import { Meter } from "#lib/ts/meter.js";
@@ -51,6 +52,15 @@ const BEHIND = 30;
 const SLACK = 15;
 /** 受け取りの速さをこれだけ測れていなければ、先を多めに溜めて測る (ms)。`adapt.ts` の上げるまでの待ちと同じ */
 const PROBE_EVERY = UP_WAIT_WATCH;
+
+/**
+ * 手元を使い切って、読み出しがこれだけ返らなければ、届かなくなったと見てリクエストし直す (ms)。切れたことが読み出しに伝わらないと、
+ * 例外も終わりも来ず、読んでいる最中 (`loadingFrom`) のまま止まり続ける (#4063)。数えるのは一度でも届いてから
+ * (出だしの遅い変換を切らない)
+ */
+export const STUCK = 10_000;
+/** 手元に残っているのがこれより短ければ、使い切ったと見る (秒)。ブラウザは末尾の少し手前で止まることがある */
+const STARVED = 0.5;
 
 /** リクエストする先。`from` 秒から、`audio` (`playback` の `audios` の `id`) の音声で */
 export type StreamUrl = (from: number, audio: string) => string;
@@ -147,6 +157,10 @@ export function remuxPlayer(
   let audio = options.audio;
   const retry = new StreamRetry((state) => options.state(state));
   let closed = false;
+  /** 受けている応答の段 (`RUNG_HEADER`)。まだ受けていなければ 0 */
+  let rung: Rung = 0;
+  /** 読み出しが返るのを待ちはじめた時刻。待っていないか、まだ一度も届いていなければ null (`STUCK`) */
+  let askedAt: number | null = null;
   /** 溜めすぎて待っている読み込みを起こす */
   let wake: (() => void) | null = null;
   const meter = new Meter();
@@ -200,14 +214,19 @@ export function remuxPlayer(
   }
 
   /**
-   * 先へ溜める上限 (秒)。しばらく (`PROBE_EVERY`) 測れていなければ、測れるまで上限を外して読み続ける
+   * 先へ溜める上限 (秒)。段を下げているときは、しばらく (`PROBE_EVERY`) 測れていなければ、測れるまで上限を外して読み続ける
    * (先が埋まったままだと、回線が戻っても上げられない)。溜められる量を越えたら、`QuotaExceededError` で後ろを捨てて待つ。
+   *
+   * **段を下げていなければ外さない。** 上げる先が無い。下げるかを決める速さは、回線が足りなければ先が `AHEAD` を切って
+   * 読み続けるので、外さなくても測れる。外すと、家の中の速い回線では iPad の Safari が
+   * 1 分ほどで溜められる量 (iPadOS 26.2 のシミュレータで約 110 MB) に着き、観ている間ずっと満杯になる (#4063)
    *
    * 上限を足すだけでは足りなかった。読むのを止めている間にブラウザが溜めたぶん (手元で 2〜8 MB) は 1 回の読み出しで
    * まとめて返り、それだけで先が数十秒伸びる。10 秒・60 秒と足した上限はそれで越えてしまい、回線を待つ読み出しが 1 回も
    * 来ないまま止まった (0.8 Mbit/s を挟んで絞りを外したとき、速さが 2 Mbit/s のまま 120 秒以上変わらず、段が上がらなかった)
    */
   function aheadLimit(): number {
+    if (rung === 0) return AHEAD;
     const stale =
       meter.measuredAt === null ||
       performance.now() - meter.measuredAt > PROBE_EVERY;
@@ -228,6 +247,7 @@ export function remuxPlayer(
     loadingFrom = from;
     cause = why;
     causeFrom = from;
+    askedAt = null;
     meter.pause();
     return mine;
   }
@@ -251,6 +271,7 @@ export function remuxPlayer(
    */
   async function prepare(response: Response, mine: number): Promise<void> {
     const heard = heardOf(response);
+    rung = heard.rung;
     options.heard?.(heard);
     const type = wanted ?? typeOfCodec(heard.codec);
     if (type === null)
@@ -263,6 +284,7 @@ export function remuxPlayer(
   async function pump(response: Response, mine: number): Promise<void> {
     if (response.body === null) throw new Error("HTTP 本文がありません");
     const reader = response.body.getReader();
+    let any = false;
     for (;;) {
       await room(mine);
       if (mine !== run) {
@@ -270,18 +292,29 @@ export function remuxPlayer(
         return;
       }
       const asked = performance.now();
+      if (any) askedAt = asked;
       const { done, value } = await reader.read();
       if (mine !== run) return;
+      askedAt = null;
+      any = true;
       if (done) break;
       meter.add(value.byteLength, asked, performance.now());
-      // 大きな塊は 1 MB ずつに分けて足す (`mse-sink.ts` の `APPEND_MOST`)
-      await sink.append(value, still(mine));
-      place();
-      options.appended?.();
-      retry.flowing();
-      // 後ろを捨てるのは足したついでに。捨てる長さが溜まってから (毎回は削らない)
-      if (position() - (buffered()[0]?.[0] ?? position()) > BEHIND * 2)
-        await sink.trim(still(mine));
+      /*
+       * 大きな塊は `APPEND_MOST` ずつ足し、間にも先へ溜めすぎていないかを見る (`room`)。Safari は回線から届いたものを手元に溜め、
+       * 1 回の読み出しで 50 MB (45 秒ぶん) を超えて返すことがある。まとめて足すと、読む前に上限を見ていても溜められる量に着く (#4063)。
+       * 途中でやめた足しかけは、次のストリームを足す前に落とす (`cut`)
+       */
+      for (let at = 0; at < value.length; at += APPEND_MOST) {
+        if (at > 0) await room(mine);
+        if (mine !== run) return;
+        await sink.append(value.subarray(at, at + APPEND_MOST), still(mine));
+        place();
+        options.appended?.();
+        retry.flowing();
+        // 後ろを捨てるのは足したついでに。捨てる長さが溜まってから (毎回は削らない)
+        if (position() - (buffered()[0]?.[0] ?? position()) > BEHIND * 2)
+          await sink.trim(still(mine));
+      }
     }
     if (mine !== run) return;
     loadingFrom = null;
@@ -301,6 +334,7 @@ export function remuxPlayer(
   function broke(error: unknown, mine: number): void {
     if (mine !== run || closed) return;
     loadingFrom = null;
+    askedAt = null;
     // 切れた (繋がらない・途中で落ちた・サーバの 5xx) ならリクエストし直す。読めない中身
     // (SourceBuffer が断った) と 4xx は何度やっても同じ。画面が観られる先の案内を出す
     if (video.error !== null || !retryable(error)) {
@@ -308,6 +342,8 @@ export function remuxPlayer(
         .filter((part) => part !== "")
         .join("。");
       console.warn(`[remux] 流せませんでした: ${reason}`, error);
+      // もう読まない。閉じないと、サーバの ffmpeg が残り、ブラウザも受け取り続ける
+      controller?.abort();
       options.state("failed", reason);
       return;
     }
@@ -465,6 +501,16 @@ export function remuxPlayer(
       void load(video.currentTime, "stall");
   };
 
+  /** 手元を使い切ったまま、読んでいるストリームから `STUCK` のあいだ何も届かなければ、続きからリクエストし直す */
+  const watchdog = setInterval(() => {
+    if (askedAt === null || performance.now() - askedAt < STUCK) return;
+    if (video.paused || startAt !== null || retry.waiting) return;
+    // いまの位置の先がまだ残っている。使い切るまでは、届くのを待つ
+    if (aheadOf(buffered(), video.currentTime) > STARVED) return;
+    console.warn(`[remux] 届かなくなったのでリクエストし直します: ${origin()}`);
+    void load(switchPoint(buffered(), video.currentTime), "stall", true);
+  }, 1000);
+
   video.addEventListener("seeking", onSeeking);
   video.addEventListener("play", hold);
   video.addEventListener("pause", onPause);
@@ -526,6 +572,7 @@ export function remuxPlayer(
     throughput: () => meter.bps(),
     destroy(): void {
       closed = true;
+      clearInterval(watchdog);
       run++;
       controller?.abort();
       pendingSwitch?.abort();
