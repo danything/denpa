@@ -1826,7 +1826,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    * `server/recorded-bml.ts`)。描くのはライブと同じ `DataBroadcast`
    */
   /**
-   * データ放送の受け口 (`player/data.svelte.ts`。ライブと同じ)。d ボタンで出しているかと、自動で受信するか
+   * データ放送の受け口 (`player/data.svelte.ts`。ライブと同じ)。出しているかと、自動で受信するか
    * (⚙ の「データ放送」を長押しして切り替える。ライブと同じ 1 つを端末ごとに覚える) と、変化ログを持つ。
    * 録画の入口に自動起動の指定があれば (`data.autoStart`)、開く前から変化ログを取得して流し、入口の文書を裏で動かす
    * (`DataBroadcast` の `receive`)
@@ -1843,7 +1843,7 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     return Math.round(mediaTime() * 1000);
   }
 
-  /** データ放送を出す/消す。d ボタンの振る舞いは `pressD` (DataBroadcast) */
+  /** データ放送を出す/消す */
   async function setData(on: boolean): Promise<void> {
     broadcastData.show = on;
     // 自動で受信しているなら、閉じてもエンジンは残す (入口から出直すのは `DataBroadcast`)

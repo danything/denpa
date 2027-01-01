@@ -103,7 +103,7 @@ test.describe("録画のデータ放送を自動で受信する端末", () => {
     request,
   }) => {
     test.setTimeout(180_000);
-    // d を聞かない文書 (⚙ の「データ放送」で閉じる)
+    // d を受け付けない文書
     const id = await withDataBroadcast(page, request);
     await page.addInitScript(() =>
       localStorage.setItem("player-data-always", "1"),
@@ -143,12 +143,12 @@ test.describe("録画のデータ放送を自動で受信する端末", () => {
     ).toBe("0");
   });
 
-  test("⚙ の「データ放送」をオフにすると、d を聞く文書でも閉じる", async ({
+  test("⚙ の「データ放送」をオフにすると、d を受け付ける文書でも閉じる", async ({
     page,
     request,
   }) => {
     test.setTimeout(180_000);
-    // d (DataButtonPressed) を聞く文書。右の列の d ボタンなら文書に譲る (⚙ の行は譲らない)
+    // d (DataButtonPressed) を受け付ける文書。ライブの d ボタンなら文書に渡す
     const { id, libraryPath } = await recordOne(page, request);
     placeDataBroadcast(libraryPath, SCRIPTED);
     await page.addInitScript(() =>

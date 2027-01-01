@@ -1048,8 +1048,7 @@
               data={data.hasData
                 ? {
                     on: player.showData,
-                    // ⚙ の行は設定の切り替え。右の列の d ボタンと違い、d を受け付ける文書へ譲らず必ず閉じる
-                    // (譲ると、閉じる操作を文書が握っていて行がオンのまま残る)
+                    // 設定の切り替えなので、ライブの d ボタン (`pressD`) と違い、オフにしたら文書が d を受け付けていても閉じる
                     toggle: () => void player.setData(!player.showData),
                     auto: player.receiveData,
                     toggleAuto: toggleReceiveData,
