@@ -103,7 +103,7 @@ test.describe("録画のデータ放送を自動で受信する端末", () => {
     request,
   }) => {
     test.setTimeout(180_000);
-    // d を聞かない文書 (⚙ の「データ放送」で閉じる)
+    // d を受け付けない文書
     const id = await withDataBroadcast(page, request);
     await page.addInitScript(() =>
       localStorage.setItem("player-data-always", "1"),
@@ -141,6 +141,50 @@ test.describe("録画のデータ放送を自動で受信する端末", () => {
     expect(
       await page.evaluate(() => localStorage.getItem("player-data-always")),
     ).toBe("0");
+  });
+
+  test("⚙ の「データ放送」をオフにすると、d を受け付ける文書でも閉じる", async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(180_000);
+    // d (DataButtonPressed) を受け付ける文書。ライブの d ボタンなら文書に渡す
+    const { id, libraryPath } = await recordOne(page, request);
+    placeDataBroadcast(libraryPath, SCRIPTED);
+    await page.addInitScript(() =>
+      localStorage.setItem("player-data-always", "1"),
+    );
+    await goto(page, `/watch/${id}`);
+    const overlay = page.getByTestId("live-data");
+    await expect(overlay).toHaveAttribute("data-state", "ready", {
+      timeout: 15_000,
+    });
+    await wakeControls(page, "watch-stage");
+    await page.getByTestId("watch-settings").click();
+    await page.getByTestId("watch-data").click();
+    await expect(overlay).toHaveAttribute("data-open", "true");
+    // 文書が d を受け付ける (押されたら数える)
+    await expect.poll(() => text(page), { timeout: 10_000 }).toBe("r:NaN|d1|");
+    await expect(page.getByTestId("live-remote")).toBeVisible();
+    // ⚙ の行をオフにすると、文書に譲らず閉じる。行のスイッチもオフになる
+    await wakeControls(page, "watch-stage");
+    await page.getByTestId("watch-settings").click();
+    await expect(page.getByTestId("watch-data")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await page.getByTestId("watch-data").click();
+    await expect(overlay).toHaveAttribute("data-open", "false");
+    await expect(page.getByTestId("live-remote")).toBeHidden();
+    // 自動で受信している端末なので、エンジンは残す
+    await expect(overlay).toHaveAttribute("data-state", "ready");
+    // 行のスイッチもオフになる (行を押すとメニューは閉じるので、開き直して見る)
+    await wakeControls(page, "watch-stage");
+    await page.getByTestId("watch-settings").click();
+    await expect(page.getByTestId("watch-data")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
   });
 
   test("入口に自動起動の指定が無い録画は、自動で受信していても開くまで取得しない", async ({

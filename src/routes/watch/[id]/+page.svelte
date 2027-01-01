@@ -14,9 +14,7 @@
   import ControlRow from "#lib/components/player/ControlRow.svelte";
   import { playerControls } from "#lib/components/player/controls.svelte.js";
   import { dataReceiveNote } from "#lib/components/player/data-receive.js";
-  import DataBroadcast, {
-    pressD,
-  } from "#lib/components/player/DataBroadcast.svelte";
+  import DataBroadcast from "#lib/components/player/DataBroadcast.svelte";
   import EewButtons from "#lib/components/player/EewButtons.svelte";
   import EewNote from "#lib/components/player/EewNote.svelte";
   import Extras from "#lib/components/player/Extras.svelte";
@@ -158,13 +156,12 @@
 
   /** 自動で受信するかを切り替えたときの通知 */
   const dataReceive = new Note();
-  /** リモコンのキーを渡す関数と、d を文書へ渡す関数 (`DataBroadcast` の press / pressD) */
+  /** リモコンのキーを渡す関数 (`DataBroadcast` の press) */
   let dataPress = $state<((code: number) => void) | null>(null);
   /** データ放送が映像の上に出す通知 (`DataBroadcast` の `note`。舞台の通知の列に積む) */
   let dataNote = $state("");
   /** 映像の小窓がある側 (`StageRemote` の置き場) */
   let windowSide = $state<"left" | "right" | null>(null);
-  let dataButton = $state<(() => boolean) | null>(null);
   /** データ放送を自動で受信するかを切り替える (⚙ の「データ放送」の長押し・Shift+D)。切り替えたら通知を出す (ライブと同じ) */
   function toggleReceiveData(): void {
     player.toggleReceiveData();
@@ -816,7 +813,6 @@
           media={player.mediaBox}
           listen={player.listenData}
           bind:press={dataPress}
-          bind:pressD={dataButton}
           bind:note={dataNote}
           bind:windowSide
           postal={data.broadcast.postalCode}
@@ -1052,12 +1048,8 @@
               data={data.hasData
                 ? {
                     on: player.showData,
-                    toggle: () =>
-                      pressD(
-                        player.showData,
-                        dataButton,
-                        (on) => void player.setData(on),
-                      ),
+                    // 設定の切り替えなので、ライブの d ボタン (`pressD`) と違い、オフにしたら文書が d を受け付けていても閉じる
+                    toggle: () => void player.setData(!player.showData),
                     auto: player.receiveData,
                     toggleAuto: toggleReceiveData,
                   }
