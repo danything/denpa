@@ -469,6 +469,13 @@ mac_stop_tray() {
   pkill -f "$PREFIX/bin/denpa-tray" 2>/dev/null || true
 }
 
+# アプリの一覧の denpa.app を消す。macOS の「アプリの管理」の保護は root でも消させないことがあるので、消せなくても先へ進む
+mac_remove_app() {
+  rm -rf "$APP" 2>/dev/null && return 0
+  say "$APP を消せませんでした。要らなければ Finder でゴミ箱に入れてください"
+  return 1
+}
+
 # メニューバーのアプリ (denpa-tray)。**ログインしたら起きる**ように /Library/LaunchAgents に載せる (誰がログインしても出る)。
 # 出すのは本体の様子と新しいバージョンで、更新はメニューから人が選んだときにこの install.sh を Terminal で流す (docs/install-mac.md)。
 # --agent-only では引数 --agent-only とエージェントの TUNERS_FILE を渡す。出すのはエージェントが応答するかと、
@@ -478,11 +485,8 @@ mac_stop_tray() {
 # tar.gz に入っていなければ (手元で組んだ DENPA_AGENT_TARBALL など) 載せず、前に載せたものも消す
 # (残すと、ログインのたびに launchd が無い実行ファイルを起こそうとする)
 mac_register_tray() {
-  # 前のバージョンの tar.gz には無い
-  if [ -d "$PREFIX/bin/denpa.app" ]; then
-    rm -rf "$APP"
-    mv "$PREFIX/bin/denpa.app" "$APP"
-  fi
+  # 前のバージョンの tar.gz には無い (前に置いたものは消す)
+  if mac_remove_app && [ -d "$PREFIX/bin/denpa.app" ]; then mv "$PREFIX/bin/denpa.app" "$APP"; fi
   if [ ! -x "$PREFIX/bin/denpa-tray" ]; then
     rm -f "$TRAY_PLIST"
     return 0
@@ -735,7 +739,7 @@ mac_main() {
     mac_remove_launch_agent
     mac_stop_tray
     rm -f "$SERVER_PLIST" "$AGENT_PLIST" "$TRAY_PLIST" "$DATA/denpa.sh" "$DATA/wake-at"
-    rm -rf "$APP"
+    mac_remove_app || true
     for part in bin px4-userland siano-userland server run; do rm -rf "${PREFIX:?}/$part"; done
     say "外しました。残してあるもの (要らなければ手で消してください):"
     say "  DB と denpa.env $DATA / エージェントの設定 $DENPA_DIR / 録画 $MEDIA / ログ $LOGS"

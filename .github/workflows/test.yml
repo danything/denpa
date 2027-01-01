@@ -1386,9 +1386,13 @@ jobs:
             if pgrep -f "$prefix/bin/denpa-tray" >/dev/null; then echo "denpa-tray が止まりません" >&2; exit 1; fi
             for _ in 1 2; do
               open -W /Applications/denpa.app
-              sleep 3
+              # launchd は、起きてすぐ終わったジョブを起こし直すまで 10 秒ほど空けることがある
+              for _ in $(seq 20); do pgrep -f "$prefix/bin/denpa-tray" >/dev/null && break; sleep 1; done
+              sleep 1
               test "$(pgrep -f "$prefix/bin/denpa-tray" | wc -l | tr -d ' ')" = 1
             done
+          else
+            echo "::warning::ログインした画面が無いので、denpa.app を開く確認を飛ばしました"
           fi
           # アプリの一覧に出る。root のもので、署名も壊れていない
           test "$(stat -f '%Su %Lp' /Applications/denpa.app)" = "root 755"

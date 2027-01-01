@@ -461,13 +461,13 @@ SQLite が拒むので、事実と状態が食い違いません (文字列で�
 同じ PC の denpa の `/api/health` を読み、動いているか・録画とエンコードの本数・新しいバージョンを出す小さなアプリ。
 エージェントと同じ zip・tar.gz に入れて配る。使い方は [install-windows.md](install-windows.md#通知領域のアイコン) と [install-mac.md](install-mac.md#メニューバーのアプリ)。
 
-| ファイル                          | 役割                                                                                                                                    |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `tray/Denpa.Tray/Program.cs`      | Windows の通知領域のアイコン (Native AOT。`Shell_NotifyIcon` を直に呼ぶ)。メニューと、install.ps1 を実行する更新                        |
-| `tray/Denpa.Tray/Health.cs`       | `/api/health` の読み方と、メニュー・通知・更新の前に確かめる文 (Win32 に触らないので `tray/Denpa.Tray.Tests` で試す)                    |
-| `tray/mac/Sources/denpa-tray/`    | Mac のメニューバーのアイコン (`NSStatusItem`)。メニューと、install.sh をターミナルで実行する更新                                        |
-| `tray/mac/Sources/denpa-open/`    | アプリの一覧に出す `denpa.app` の中身。メニューバーのアイコンを出し直して denpa を開く。`.app` にするのは `tray/mac/bundle.sh`          |
-| `tray/mac/Sources/DenpaTrayCore/` | Mac の側の `/api/health` の読み方と、メニュー・更新の前に確かめる文と更新で実行するスクリプト (Windows とそろえる。`swift test` で試す) |
+| ファイル                          | 役割                                                                                                                                                |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tray/Denpa.Tray/Program.cs`      | Windows の通知領域のアイコン (Native AOT。`Shell_NotifyIcon` を直に呼ぶ)。メニューと、install.ps1 を実行する更新                                    |
+| `tray/Denpa.Tray/Health.cs`       | `/api/health` の読み方と、メニュー・通知・更新の前に確かめる文 (Win32 に触らないので `tray/Denpa.Tray.Tests` で試す)                                |
+| `tray/mac/Sources/denpa-tray/`    | Mac のメニューバーのアイコン (`NSStatusItem`)。メニューと、install.sh をターミナルで実行する更新・アンインストール                                  |
+| `tray/mac/Sources/denpa-open/`    | アプリの一覧に出す `denpa.app` の中身。メニューバーのアイコンを出し直して denpa を開く。`.app` にするのは `tray/mac/bundle.sh`                      |
+| `tray/mac/Sources/DenpaTrayCore/` | Mac の側の `/api/health` の読み方と、メニュー・更新・アンインストールの前に確かめる文と実行するスクリプト (Windows とそろえる。`swift test` で試す) |
 
 ## テスト
 
