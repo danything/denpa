@@ -13,6 +13,8 @@
 // (組んでいないので API は呼べない)。メニューは、応答するかの 1 行・登録用の URL を表示…・終了。
 // 「登録用の URL を表示…」は、管理者の PowerShell (UAC を通す) で denpa-agent --pair を流し、URL と QR を出す (Pairing.Script)。
 //
+// スタートメニューの「denpa」は、引数 `--open` で起こす (-AgentOnly なら上の引数のまま)。アイコンが無ければ出し、ブラウザで denpa を開く。
+//
 // WinForms は Native AOT に対応していないので、Shell_NotifyIcon と隠しウィンドウを Win32 で直に呼ぶ
 // (作りは danything/mado の tray/ と同じ)。
 
@@ -50,6 +52,7 @@ internal static unsafe partial class Program
     static int Main(string[] args)
     {
         if (args is ["--agent-only", ..]) agentOnly = args.ElementAtOrDefault(1) ?? "";
+        if (args is ["--open", ..]) Open();
         // サインインし直したときや install.ps1 が起こしたときに、二重に出さない
         CreateMutexW(0, 0, "Local\\denpa-tray");
         if (Marshal.GetLastPInvokeError() == 183 /* ERROR_ALREADY_EXISTS */) return 0;

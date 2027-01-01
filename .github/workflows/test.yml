@@ -1002,6 +1002,9 @@ jobs:
           $entry = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name denpa).denpa
           "tray at sign-in: $entry"
           if ($entry -ne "`"$prefix\bin\denpa-tray.exe`" --agent-only `"$env:USERPROFILE\denpa\config\tuners.json`"") { throw "unexpected Run entry: $entry" }
+          # The Start menu entry brings the icon back
+          $menu = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\denpa.lnk")
+          if ($menu.TargetPath -ne "$prefix\bin\denpa-tray.exe" -or $menu.Arguments -ne "--agent-only `"$env:USERPROFILE\denpa\config\tuners.json`"") { throw "unexpected Start menu entry: $($menu.TargetPath) $($menu.Arguments)" }
           # Redirected, --pair prints only the URL (a terminal also gets the QR below it)
           $env:TUNERS_FILE = "$env:USERPROFILE\denpa\config\tuners.json"
           $pair = @(& "$prefix\bin\denpa-agent.exe" --pair)
@@ -1056,6 +1059,8 @@ jobs:
           if (Get-ScheduledTask -TaskName denpa-agent -ErrorAction SilentlyContinue) { throw 'task left' }
           if (Test-Path $prefix) { throw "$prefix left" }
           if (Get-Process denpa-agent -ErrorAction SilentlyContinue) { throw 'agent still running' }
+          if (Test-Path $menu.FullName) { throw 'Start menu entry left' }
+          if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\denpa') { throw 'still in Settings > Apps' }
           # keeps ~/denpa/config
           if (-not (Test-Path "$env:USERPROFILE\denpa\config")) { throw '~/denpa/config removed' }
           Get-Content "$env:USERPROFILE\denpa\denpa-agent.log"
@@ -1195,6 +1200,15 @@ jobs:
           "tray at sign-in: $entry"
           if ($entry -ne "`"$prefix\bin\denpa-tray.exe`"") { throw "unexpected Run entry: $entry" }
           if (-not (Test-Path "$prefix\bin\denpa-tray.exe")) { throw 'no denpa-tray.exe' }
+          # The Start menu entry brings the icon back, and Settings > Apps lists denpa with its uninstaller
+          $menu = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\denpa.lnk")
+          if ($menu.TargetPath -ne "$prefix\bin\denpa-tray.exe" -or $menu.Arguments -ne '--open') { throw "unexpected Start menu entry: $($menu.TargetPath) $($menu.Arguments)" }
+          $app = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\denpa'
+          $app | Format-List DisplayName, DisplayVersion, UninstallString
+          if ($app.DisplayName -ne 'denpa') { throw 'not in Settings > Apps' }
+          if ($app.UninstallString -ne "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$prefix\uninstall.ps1`"") { throw "unexpected UninstallString: $($app.UninstallString)" }
+          # Windows PowerShell reads a file without a BOM as ANSI
+          if ((Get-Content "$prefix\uninstall.ps1" -Encoding Byte -TotalCount 3) -join ',' -ne '239,187,191') { throw 'uninstall.ps1 has no BOM' }
           # The tray reads /api/health: the recording and encoding counts it asks about before updating
           if ($null -eq $health.recording -or $null -eq $health.encoding) { throw 'no recording/encoding in /api/health' }
 
@@ -1210,7 +1224,12 @@ jobs:
           if (@($trays | Where-Object { -not $_.HasExited }).Count -ne 0) { throw 'install.ps1 left the old denpa-tray running' }
           (Invoke-RestMethod http://127.0.0.1:3000/api/health) | ConvertTo-Json -Compress
 
-          & $script -Uninstall
+          # Uninstall the way Settings > Apps does, but with this checkout's install.ps1 and nobody to press Enter
+          # (functions win over cmdlets). uninstall.ps1 swallows errors to show them, so the checks below catch a failure
+          function global:Invoke-RestMethod { Get-Content install.ps1 -Raw -Encoding UTF8 }
+          function global:Read-Host { }
+          & "$prefix\uninstall.ps1"
+          Remove-Item Function:\Invoke-RestMethod, Function:\Read-Host
           foreach ($name in 'denpa', 'denpa-agent', 'denpa-wake') {
             if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) { throw "task $name left" }
           }
@@ -1218,6 +1237,8 @@ jobs:
           if (Get-Process denpa, denpa-agent, denpa-tray -ErrorAction SilentlyContinue) { throw 'still running' }
           if (Get-NetFirewallRule -Name denpa -ErrorAction SilentlyContinue) { throw 'firewall rule left' }
           if (Get-ItemProperty $run -Name denpa -ErrorAction SilentlyContinue) { throw 'tray left in Run' }
+          if (Test-Path $menu.FullName) { throw 'Start menu entry left' }
+          if (Test-Path $app.PSPath) { throw 'still in Settings > Apps' }
           # keeps the DB
           if (-not (Test-Path "$data\denpa.db")) { throw 'DB removed' }
           Get-Content "$env:USERPROFILE\denpa\denpa.log" -Tail 80
