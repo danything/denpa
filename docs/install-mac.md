@@ -47,9 +47,9 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 | `~/Movies/denpa/recorded`                  | 元の TS (`RAW_DIR`。エージェントと本体の両方が使う)                                                                                                                           |
 | `~/Movies/denpa/library`                   | 出来上がった録画 (`ENCODED_DIR`。Finder から見える)。設定の「録画」の「保存先」で外付けのディスクに変えられる ([録画を外付けのディスクに置く](#録画を外付けのディスクに置く)) |
 
-`~` は初めに入れた人のホームです。別の管理者で上げ直しても、置き場は変わりません。
+`~` は初めに入れた人のホームです。別の管理者で上げ直しても、`DENPA_HOME` を渡さなければ置き場は変わりません。
 
-`~` は sudo を流した人のホームです。`data/` を root だけのものにしてあるのは、root で動くものの環境変数と合言葉を、ほかの人やほかのプログラムに
+`data/` を root だけのものにしてあるのは、root で動くものの環境変数と合言葉を、ほかの人やほかのプログラムに
 読ませたり書き換えさせたりしないためです (`/Library/LaunchDaemons` の plist はだれでも読めるので、合言葉は書かない)。
 
 **録画はその人のものとして扱えます。** 本体は umask 002 で動き、macOS では新しいファイルが置いたフォルダのグループ (`staff`) を継ぐので、

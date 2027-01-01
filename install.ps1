@@ -50,12 +50,15 @@ $WebPort = 3000
 $Url = "http://localhost:$WebPort"
 $Prefix = Join-Path $env:ProgramFiles 'denpa'
 
-# 前に入れたときの置き場。denpa-agent.cmd に書いた環境変数 $Name から末尾の $Tail を除いて返し、読めなければ $Default。
+# 前に入れたときの置き場。denpa-agent.cmd に書いた環境変数 $Name から末尾の $Tail を除いて返し、まだ入れていない・もう無いなら $Default。
 # 入れた人と別の管理者で流すと (通知領域のアイコンの更新で UAC に別の管理者を入れたときなど)、$env:USERPROFILE は別の人のフォルダになる。
 # そこへ置き直すと、設定と録画が見つからなくなり、エージェントの証明書も無いので録画中かを聞けない
 function Get-InstalledDir([string]$Name, [string]$Tail, [string]$Default) {
     $cmd = "$Prefix\denpa-agent.cmd"
-    if ([IO.File]::Exists($cmd) -and [IO.File]::ReadAllText($cmd) -match "(?m)^set `"$Name=(.+)$([regex]::Escape($Tail))`"\r?$") { return $Matches[1].Replace('%%', '%') }
+    if ([IO.File]::Exists($cmd) -and [IO.File]::ReadAllText($cmd) -match "(?m)^set `"$Name=(.+)$([regex]::Escape($Tail))`"\r?$") {
+        $dir = $Matches[1].Replace('%%', '%')
+        if ([IO.Directory]::Exists($dir)) { return $dir }
+    }
     return $Default
 }
 

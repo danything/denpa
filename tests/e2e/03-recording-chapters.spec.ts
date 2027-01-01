@@ -22,6 +22,7 @@ import {
   waitRowState,
   waitWatchable,
 } from "./helpers";
+import { encodeRuns as encodeRunsOf } from "./hwenc";
 
 /**
  * 録画をエンコードしたあと、CM の位置をチャプターとして書き足すところを確認する。
@@ -66,7 +67,7 @@ test.describe("CM のチャプター", () => {
      * **1 回だけエンコードし、キーフレームは指さない** (CM で切らないので境目に置かなくてよい)。
      * 字幕はそのまま写す。チャプターはエンコードしたあとに `-c copy` で書き足す
      */
-    const runs = encodeRuns(
+    const runs = encodeRunsOf(
       stack.encodeArgsFile,
       await recording.getAttribute("data-recording-id"),
     );

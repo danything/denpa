@@ -159,14 +159,17 @@ Register-Loop 'denpa-agent' 'C:\denpa-agent.cmd' 'agent' 4
 if ($registered.Count -ne 1 -or $registered[0][1] -ne 'SYSTEM') { throw "agent: wrong registration: $($registered | Out-String)" }
 Write-Host 'PASS: agent task keeps its user'
 
-# 前に入れたときの置き場: 入れてある denpa-agent.cmd から読む (% は %% で書いてある)。まだ入れていない・末尾が違うときは既定の場所
+# 前に入れたときの置き場: 入れてある denpa-agent.cmd から読む (% は %% で書いてある)。まだ入れていない・末尾が違う・もう無いときは既定の場所
 Set-Case @{}
 $Prefix = Join-Path $case 'prefix'
 if ((Get-InstalledDir 'RAW_DIR' '\recorded' 'C:\default') -ne 'C:\default') { throw 'installed dir without an agent' }
-New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
-Write-Loop "$Prefix\denpa-agent.cmd" ([ordered]@{ AGENT_PORT = '25252'; TUNERS_FILE = 'D:\100%\config\tuners.json'; RAW_DIR = 'D:\video\recorded' }) '' '' 'agent' 'agent.log'
+$config, $video = (Join-Path $case '100%'), (Join-Path $case 'video')
+New-Item -ItemType Directory -Force -Path $Prefix, $config, $video | Out-Null
+Write-Loop "$Prefix\denpa-agent.cmd" ([ordered]@{ AGENT_PORT = '25252'; TUNERS_FILE = "$config\config\tuners.json"; RAW_DIR = "$video\recorded" }) '' '' 'agent' 'agent.log'
 $dirs = (Get-InstalledDir 'TUNERS_FILE' '\config\tuners.json' 'C:\default'), (Get-InstalledDir 'RAW_DIR' '\recorded' 'C:\default'), (Get-InstalledDir 'RAW_DIR' '\other' 'C:\default')
-if (($dirs -join '|') -ne 'D:\100%|D:\video|C:\default') { throw "installed dirs: $($dirs -join '|')" }
+if (($dirs -join '|') -ne "$config|$video|C:\default") { throw "installed dirs: $($dirs -join '|')" }
+Remove-Item -LiteralPath $video
+if ((Get-InstalledDir 'RAW_DIR' '\recorded' 'C:\default') -ne 'C:\default') { throw 'a missing installed dir must fall back' }
 $Prefix = 'C:\Program Files\denpa'
 Write-Host 'PASS: reinstalling keeps the directories of the first install'
 
