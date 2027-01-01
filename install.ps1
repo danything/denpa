@@ -924,6 +924,7 @@ function Register-Tray([switch]$AgentOnly) {
 # PowerShell 5.1 は BOM の無いファイルを ANSI で読むので、BOM を付けて書く。
 # キーは作り直す (-Force は前の値を消す)。手元で組んだ zip ($Ref が空) ならバージョンは出さない
 function Register-App([string]$Ref) {
+    $userProfile, $denpaHome = $env:USERPROFILE, $DenpaDir | ForEach-Object { [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_) }
     Write-Text $UninstallScript @"
 # Windows の設定の「インストールされているアプリ」から denpa を外す (install.ps1 の Register-App が書く)
 `$ErrorActionPreference = 'Stop'
@@ -933,8 +934,8 @@ if (-not `$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administr
     try { Start-Process powershell.exe -Verb RunAs -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f `$PSCommandPath) } catch { }
     return
 }
-`$env:USERPROFILE = '$($env:USERPROFILE -replace "'", "''")'
-`$env:DENPA_HOME = '$($DenpaDir -replace "'", "''")'
+`$env:USERPROFILE = '$userProfile'
+`$env:DENPA_HOME = '$denpaHome'
 try {
     & ([scriptblock]::Create((Invoke-RestMethod $Installer))) -Uninstall
 } catch {
