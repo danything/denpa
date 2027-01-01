@@ -213,7 +213,8 @@ main は ruleset の必須チェックで守ってあります。`check`・`unit
 - .NET の SDK と NuGet は別のキャッシュに置き、置くのは main だけです。PR が置いたキャッシュはその PR でしか使えず、
   PR ごとに置くと (SDK と NuGet で 840 MB) リポジトリの上限 (10 GB) を超え、ffmpeg や Playwright のキャッシュが古いものから消されるためです
 - csproj を変えた PR は main の前の NuGet を戻し、足りないぶんだけを取ります (`restore-keys`)
-- ffmpeg (Windows・Mac) の鍵は、Dockerfile の ffmpeg 段・`patches/`・組むスクリプト (Windows は MSYS2 のパッケージの一覧も) から作ります。そこを変えた PR と、それが main に入った直後の 1 回は組み直します (Windows で 15 分ほど)
+- ffmpeg (Windows・Mac) の鍵は、Dockerfile の ffmpeg 段・`patches/`・組むスクリプト (Windows は MSYS2 のパッケージの一覧も) から作ります。そこを変えた PR と、それが main に入った直後の 1 回は組み直します (Windows で 15 分ほど)。
+  Mac の ffmpeg は、キャッシュに当たれば Linux のランナーで取り出します (Mac のランナーは、始まるまで 5 分待たされることがある)
 - Windows で別に置く Opus と SVT-AV1 の組み上がりは、MSYS2 の gcc のパッケージのバージョンも鍵に入れます。SVT-AV1 の静的ライブラリは LTO の中間表現で、
   組んだ gcc と ffmpeg を繋ぐ gcc がずれると壊れるためです (16.2.0-6 で組んだものを 16.2.0-7 で繋いだら、SVT-AV1 のスレッドが Segmentation fault で落ちた)
 - wdi-simple の鍵は、組むスクリプトとランナーのイメージのバージョンです。イメージが上がるたびに組み直し、新しい MSVC で組めるかを見ます。置くのは main だけです

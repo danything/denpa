@@ -14,8 +14,8 @@ name: Mac server bundle
 # ffmpeg は Mac のランナーで組む。**組んだものは actions/cache に置き、Dockerfile の ffmpeg 段と組むスクリプトが変わるまで使い回す**。
 # 依存 (Opus・SVT-AV1・x264・dav1d・zimg) の組み上がりはそれぞれ別のキャッシュに置き、バージョンと組み方が変わるまで使い回す
 # (ffmpeg の configure の引数だけを変えたときに、依存を組み直さない。windows-server.yml と同じ)。
-# **Mac のジョブは arch ごとに 1 つだけ** (Mac のランナーは混むと待たされる)。キャッシュに当たれば、取り出して渡すだけで終わる。
-# arm64 は macos-26、x64 (Intel の Mac) は macos-26-intel で組む
+# **Mac のランナーを使うのは、組むときだけ。** 混むと始まるまで何分も待たされるので、キャッシュに当たれば Linux で取り出して渡す。
+# 組むときは arm64 は macos-26、x64 (Intel の Mac) は macos-26-intel
 #
 # 組むのは呼んだ workflow のコミット (リリースならタグ)。コミットを入力で受けて取り出すことはしない (windows-server.yml の冒頭と同じ理由)
 
@@ -31,33 +31,68 @@ permissions:
   contents: read
 
 jobs:
+  # 組んだ ffmpeg がキャッシュにあるかを見て、下の ffmpeg を流すランナーを決める
+  cached:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      hash: ${{ steps.key.outputs.hash }}
+      arm64: ${{ steps.arm64.outputs.cache-hit == 'true' && 'ubuntu-latest' || 'macos-26' }}
+      x64: ${{ steps.x64.outputs.cache-hit == 'true' && 'ubuntu-latest' || 'macos-26-intel' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # 鍵は Dockerfile の ffmpeg 段 (土台の FROM の行は除く) と、組むスクリプトと patches/
+      - name: Cache key
+        id: key
+        run: |
+          set -euo pipefail
+          stage=$(awk '/^FROM .* AS ffmpeg$/ { f = 1; next } /^FROM / { f = 0 } f' Dockerfile)
+          hash=$( { printf '%s\n' "$stage"; cat .github/ffmpeg-macos.sh patches/*; } | shasum -a 256 | cut -c1-16)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+
+      - name: Look up ffmpeg (arm64)
+        id: arm64
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ffmpeg-out
+          key: ffmpeg-macos-arm64-${{ steps.key.outputs.hash }}
+          lookup-only: true
+
+      - name: Look up ffmpeg (x64)
+        id: x64
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ffmpeg-out
+          key: ffmpeg-macos-x64-${{ steps.key.outputs.hash }}
+          lookup-only: true
+
   ffmpeg:
+    needs: cached
     strategy:
       # 片方が落ちても、もう片方は最後まで組む (リリースで添えられる方だけでも添える)
       fail-fast: false
       matrix:
-        include:
-          - arch: arm64
-            runner: macos-26
-          - arch: x64
-            runner: macos-26-intel
-    runs-on: ${{ matrix.runner }}
+        arch: [arm64, x64]
+    name: ffmpeg (${{ matrix.arch }})
+    runs-on: ${{ needs.cached.outputs[matrix.arch] }}
     timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # 鍵は Dockerfile の ffmpeg 段 (土台の FROM の行は除く) と、組むスクリプトと patches/。
+      # ffmpeg の鍵の中身は上の cached で作る。
       # 依存の鍵はバージョンと、スクリプトの `# recipe:<名前>:begin` から `:end` までの組み方 (x264・dav1d・zimg はバージョンも中にある)
       - name: Cache key
         id: key
         env:
           ARCH: ${{ matrix.arch }}
+          HASH: ${{ needs.cached.outputs.hash }}
         run: |
           set -euo pipefail
           stage=$(awk '/^FROM .* AS ffmpeg$/ { f = 1; next } /^FROM / { f = 0 } f' Dockerfile)
-          hash=$( { printf '%s\n' "$stage"; cat .github/ffmpeg-macos.sh patches/*; } | shasum -a 256 | cut -c1-16)
-          echo "key=ffmpeg-macos-${ARCH}-$hash" >> "$GITHUB_OUTPUT"
+          echo "key=ffmpeg-macos-${ARCH}-$HASH" >> "$GITHUB_OUTPUT"
           version() { sed -nE "s/^(ARG|ENV) $1=(.+)$/\2/p" <<< "$stage" | head -1; }
           recipe() { sed -n "/^# recipe:$1:begin/,/^# recipe:$1:end/p" .github/ffmpeg-macos.sh | shasum -a 256 | cut -c1-16; }
           # 読めなかったら止める (空のままだと、バージョンや組み方を変えても鍵が変わらない)

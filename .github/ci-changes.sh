@@ -51,7 +51,7 @@ while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
     .github/workflows/test.yml | .github/ci-changes.sh | .github/actions/* | global.json)
-      e2e=true windows=true macos=true android=true bundle=true
+      e2e=true windows=true macos=true android=true bundle=true image=true agent_image=true dist=true
       continue
       ;;
   esac
@@ -98,6 +98,7 @@ while IFS= read -r f; do
     .github/aio.Dockerfile | .github/release.Dockerfile) dist=true ;;
     .github/aio-entrypoint.ts | .github/image-entry.ts | .github/compile.sh) image=true dist=true ;;
     .dockerignore) image=true agent_image=true ;;
+    agent/Denpa.Agent.Tests/* | agent/*.test.ts | agent/*.md) ;;
     agent/*) agent_image=true ;;
     Dockerfile | patches/* | wasm/* | asr/* | package.json | packages/*/package.json | bun.lock | server.js | vite.config.ts | drizzle/* | \
       src/lib/server/address.ts | src/lib/server/compress.ts | src/lib/server/fresh-worker.ts | src/lib/server/hold-signals.ts | \
