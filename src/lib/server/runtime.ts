@@ -48,6 +48,7 @@ import { recheckContracts, tick } from "./scheduler";
 import { forgetRawProbe } from "./scramble";
 import { enableRelearn, reloadHeads } from "./series-heads";
 import { prune as pruneSessions } from "./session";
+import { holdInstance } from "./single";
 import {
   beginDraining,
   cutRecordings,
@@ -120,6 +121,14 @@ function nowAndEvery(
 export function start(): void {
   if (started) return;
   started = true;
+
+  // **DB にも録画にも触る前に、ほかの denpa が動いていないかを見る** (`single.ts`)
+  if (!holdInstance(config.dbPath)) {
+    console.error(
+      `[boot] 同じ DB (${config.dbPath}) で denpa がもう動いています。録画を壊さないように、何も変えずに終わります`,
+    );
+    process.exit(1);
+  }
 
   /*
    * **取り込んだ DB に入れ替える** (設定の「連携」の「denpa を別の機械へ移す」。transfer.ts)。

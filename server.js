@@ -44,6 +44,18 @@ import {
 import { compress } from "./src/lib/server/compress.ts";
 import { freshWorker } from "./src/lib/server/fresh-worker.ts";
 
+/*
+ * **引数は受け取らない。** `--help` のつもりの実行でも、もう 1 つ起動して録画に触らないように、ここで終える (#4096)。
+ * コンパイルした実行ファイルでも `argv` の 2 つ目まではパスなので、3 つ目からが引数
+ */
+const args = process.argv.slice(2);
+if (args.length > 0) {
+  console.log(
+    "denpa に引数はありません。引数を付けずに実行すると、サーバが起動します。設定は環境変数でします (https://github.com/danything/denpa/blob/main/docs/config.md)",
+  );
+  process.exit(args.some((arg) => arg === "--help" || arg === "-h") ? 0 : 2);
+}
+
 /** `src/lib/server/ws.ts` が置く名前 */
 const LIVE = "__denpaLive";
 /** `src/lib/server/runtime.ts` が置く名前 */

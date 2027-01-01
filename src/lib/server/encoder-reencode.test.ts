@@ -302,3 +302,118 @@ test("選ぶコーデックを減らしたら、置き換わらなかった前�
   expect(existsSync(h264)).toBe(false);
   expect(readFileSync(av1, "utf8")).not.toBe(PREVIOUS);
 }, 60_000);
+
+/*
+ * **二重に走っているおそれがあるときは、録画のファイルを消さない** (#4096)。もう 1 つの denpa が走っているジョブの行を待ち行列へ戻し、
+ * 同じジョブが 2 本走って、元の TS と出来上がった動画の両方が消えた
+ */
+test("走っているジョブの行が待ち行列に戻っても、2 本目を始めない", async () => {
+  seed();
+  writeFileSync(hangFile, "");
+  const jobId = enqueue(1);
+  pump();
+  const deadline = Date.now() + 20_000;
+  while (readFileSync(hangFile, "utf8") === "") {
+    if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+    await Bun.sleep(20);
+  }
+  const job = () =>
+    orm().select().from(encodeJobs).where(eq(encodeJobs.id, jobId)).get()!;
+  orm().update(encodeJobs).set({ state: "queued" }).run();
+  pump();
+  expect(job()).toMatchObject({ state: "queued", attempts: 1 });
+  process.kill(Number(readFileSync(hangFile, "utf8")));
+  rmSync(hangFile);
+  await finished(jobId);
+}, 60_000);
+
+test("エンコードの途中でジョブの行が変わったら、出来たものを置き、元の TS も前のものも消さない", async () => {
+  seed({ alt: true });
+  saveSettings({ codecs: ["av1"], keepOriginal: false });
+  orm().run(
+    sql`CREATE TRIGGER taken AFTER UPDATE OF percent ON encode_jobs WHEN NEW.log LIKE 'frame:%' AND NEW.attempts = 1 BEGIN UPDATE encode_jobs SET attempts = 2 WHERE id = NEW.id; END`,
+  );
+  try {
+    expect((await reencode()).state).toBe("done");
+  } finally {
+    orm().run(sql`DROP TRIGGER taken`);
+  }
+  expect(row()).toMatchObject({ library_path: av1, ts_path: ts });
+  expect(readFileSync(av1, "utf8")).not.toBe(PREVIOUS);
+  expect(existsSync(ts)).toBe(true);
+  expect(existsSync(h264)).toBe(true);
+}, 60_000);
+
+/** 復号している間に `during` を走らせて再エンコードする */
+async function reencodeScrambled(during: (input: string) => void) {
+  const scrambled = readFileSync(ts);
+  for (let i = 3; i < scrambled.length; i += 188) scrambled[i] = 0xd0;
+  writeFileSync(ts, scrambled);
+  const clear = readFileSync(ts);
+  for (let i = 3; i < clear.length; i += 188) clear[i] = 0x10;
+  const descramble = spyOn(
+    await import("./scramble"),
+    "descramble",
+  ).mockImplementationOnce(async (input, output) => {
+    writeFileSync(output, clear);
+    during(input);
+    return { ok: true, error: "" };
+  });
+  try {
+    const job = await reencode();
+    expect(descramble).toHaveBeenCalledTimes(1);
+    return { job, scrambled };
+  } finally {
+    descramble.mockRestore();
+  }
+}
+
+test("復号している間にジョブの行が変わったら、元の TS を復号したもので置き換えない", async () => {
+  seed();
+  const { job, scrambled } = await reencodeScrambled(() =>
+    orm().update(encodeJobs).set({ attempts: 2 }).run(),
+  );
+  expect(job.state).toBe("done");
+  expect(readFileSync(ts).equals(scrambled)).toBe(true);
+  expect(existsSync(`${ts}.decoded.m2ts`)).toBe(false);
+}, 60_000);
+
+test("始めたあとに行が指すようになったファイルは、取り残されたものとして消さない", async () => {
+  seed();
+  await reencodeScrambled(() => {
+    writeFileSync(h264, "ほかの実行が置いたもの");
+    orm().update(recordings).set({ alt_path: h264 }).run();
+  });
+  expect(readFileSync(h264, "utf8")).toBe("ほかの実行が置いたもの");
+}, 60_000);
+
+test("元の TS が無くなっていたら、行が指していない動画も消さない", async () => {
+  seed();
+  await reencodeScrambled((input) => {
+    writeFileSync(h264, "ほかの実行が置いたもの");
+    rmSync(input);
+    orm().update(encodeJobs).set({ attempts: 2 }).run();
+  });
+  expect(readFileSync(h264, "utf8")).toBe("ほかの実行が置いたもの");
+}, 60_000);
+
+test("置いたはずの動画が無くなっていたら失敗にし、元の TS と行を残す", async () => {
+  seed();
+  saveSettings({ codecs: ["av1"], keepOriginal: false });
+  // 置いたあと、行に書く前に消える
+  const saveBml = spyOn(
+    await import("./recorded-bml"),
+    "saveRecordedBml",
+  ).mockImplementationOnce(async () => {
+    rmSync(av1);
+  });
+  try {
+    const job = await reencode();
+    expect(job.state).toBe("failed");
+    expect(job.error).toContain("保存先に見つかりません");
+  } finally {
+    saveBml.mockRestore();
+  }
+  expect(existsSync(ts)).toBe(true);
+  expect(row().ts_path).toBe(ts);
+}, 60_000);
