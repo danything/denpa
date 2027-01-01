@@ -296,6 +296,7 @@ function Move-Item { throw 'Install-Denpa: moved files out of the temporary fold
 function Stop-Denpa([string]$Exe, [switch]$Server) { $script:stopped += , [bool]$Server }
 function Register-Agent { }
 function Register-Tray([switch]$AgentOnly) { }
+function Register-App([string]$Ref) { }
 function Remove-Px4Runtime { }
 
 # 本体を入れてあった: 本体も止め、タスク・受信の規則・プログラム・denpa.cmd を外す。DB と denpa.env は残す
