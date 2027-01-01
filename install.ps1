@@ -24,7 +24,8 @@
 #
 # 置き場:
 #   %ProgramFiles%\denpa\                 エージェントと通知領域のアイコン (bin\)・本体 (server\。実行ファイル・ffmpeg・フォント・デコーダ)・
-#                                         エージェントを起こす denpa-agent.cmd・Windows の設定から外すときの uninstall.ps1 (管理者しか書けない。SYSTEM で動かすものを、ほかの人に書き換えさせない)
+#                                         エージェントを起こす denpa-agent.cmd・
+#                                         Windows の設定から外すときの uninstall.ps1 (管理者しか書けない。SYSTEM で動かすものを、ほかの人に書き換えさせない)
 #   %ProgramData%\denpa\                  DB (denpa.db) とその隣のもの (局ロゴ・鍵)・denpa.env (本体の環境変数。無いときだけ雛形を作る)・本体を起こす denpa.cmd。
 #                                         SYSTEM と管理者 (本体のタスクをユーザーで動かすなら、そのユーザーも) だけが読み書きできる
 #   ~/denpa (DENPA_HOME)                  エージェントの config/ (tls\pair-token は denpa とエージェントが組むときの合言葉。無いときだけ作る)・
@@ -919,6 +920,7 @@ function Register-Tray([switch]$AgentOnly) {
 
 # Windows の設定の「インストールされているアプリ」に出す。そこの「アンインストール」は uninstall.ps1 を**昇格せずに**呼ぶので、
 # uninstall.ps1 が自分で UAC を通し、外すときと同じ install.ps1 の 1 行を流す。窓は Enter を押すまで閉じない (残したものの場所を読めるように)。
+# 入れた人と別の管理者が外しても、録画中かを聞けて (エージェントの鍵は $DenpaDir の下)、残したものの場所が合うように、置き場を書いておく。
 # PowerShell 5.1 は BOM の無いファイルを ANSI で読むので、BOM を付けて書く。
 # キーは作り直す (-Force は前の値を消す)。手元で組んだ zip ($Ref が空) ならバージョンは出さない
 function Register-App([string]$Ref) {
@@ -931,6 +933,8 @@ if (-not `$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administr
     try { Start-Process powershell.exe -Verb RunAs -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f `$PSCommandPath) } catch { }
     return
 }
+`$env:USERPROFILE = '$($env:USERPROFILE -replace "'", "''")'
+`$env:DENPA_HOME = '$($DenpaDir -replace "'", "''")'
 try {
     & ([scriptblock]::Create((Invoke-RestMethod $Installer))) -Uninstall
 } catch {
@@ -1009,6 +1013,8 @@ function Install-Denpa([string]$Ref, [string]$Token, [switch]$AgentOnly, [pscred
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
     }
 
+    # この先で失敗しても、Windows の設定から外せるように先に載せる
+    Register-App $Ref
     Register-Agent
     if ($AgentOnly) {
         if (Test-Server) {
@@ -1019,7 +1025,6 @@ function Install-Denpa([string]$Ref, [string]$Token, [switch]$AgentOnly, [pscred
         Register-Server $(if ($env:DENPA_SERVER_ZIP) { $Ref } else { $script:ServerVersion }) $Token -Credential $Credential -AsSystem:$AsSystem
     }
     Register-Tray -AgentOnly:$AgentOnly
-    Register-App $Ref
 }
 
 function Invoke-Main([switch]$NoOpen, [switch]$Uninstall, [switch]$AgentOnly, [switch]$WinUsb, [switch]$Yes, [string]$User) {
@@ -1062,10 +1067,14 @@ function Invoke-Main([switch]$NoOpen, [switch]$Uninstall, [switch]$AgentOnly, [s
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
         Remove-Server
         Remove-ItemProperty -Path $RunKey -Name $RunName -ErrorAction SilentlyContinue
-        foreach ($dir in $Prefix, $OldPrefix) {
-            if (Test-Path -LiteralPath $dir) { Remove-Item -Recurse -Force -LiteralPath $dir }
+        # スタートメニューから起こされたアイコンが残っていると bin\ を消せない。Stop-Denpa は、タスクが無ければ (前に途中で失敗したとき) 落とさない
+        if (Test-Path -LiteralPath $StartMenu) { Remove-Item -Force -LiteralPath $StartMenu }
+        Get-DenpaProcess @('denpa-tray.exe') | ForEach-Object {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+            Wait-Process -Id $_.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
         }
-        foreach ($entry in $StartMenu, $AppKey) {
+        # 設定の登録は、途中で失敗してもやり直せるように最後に消す
+        foreach ($entry in $Prefix, $OldPrefix, $AppKey) {
             if (Test-Path -LiteralPath $entry) { Remove-Item -Recurse -Force -LiteralPath $entry }
         }
         Remove-Px4Runtime

@@ -1002,7 +1002,7 @@ jobs:
           $entry = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name denpa).denpa
           "tray at sign-in: $entry"
           if ($entry -ne "`"$prefix\bin\denpa-tray.exe`" --agent-only `"$env:USERPROFILE\denpa\config\tuners.json`"") { throw "unexpected Run entry: $entry" }
-          # The Start menu entry brings the icon back, and Settings > Apps lists denpa with its uninstaller
+          # The Start menu entry brings the icon back
           $menu = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\denpa.lnk")
           if ($menu.TargetPath -ne "$prefix\bin\denpa-tray.exe" -or $menu.Arguments -ne "--agent-only `"$env:USERPROFILE\denpa\config\tuners.json`"") { throw "unexpected Start menu entry: $($menu.TargetPath) $($menu.Arguments)" }
           # Redirected, --pair prints only the URL (a terminal also gets the QR below it)
@@ -1059,6 +1059,8 @@ jobs:
           if (Get-ScheduledTask -TaskName denpa-agent -ErrorAction SilentlyContinue) { throw 'task left' }
           if (Test-Path $prefix) { throw "$prefix left" }
           if (Get-Process denpa-agent -ErrorAction SilentlyContinue) { throw 'agent still running' }
+          if (Test-Path $menu.FullName) { throw 'Start menu entry left' }
+          if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\denpa') { throw 'still in Settings > Apps' }
           # keeps ~/denpa/config
           if (-not (Test-Path "$env:USERPROFILE\denpa\config")) { throw '~/denpa/config removed' }
           Get-Content "$env:USERPROFILE\denpa\denpa-agent.log"
@@ -1205,6 +1207,8 @@ jobs:
           $app | Format-List DisplayName, DisplayVersion, UninstallString
           if ($app.DisplayName -ne 'denpa') { throw 'not in Settings > Apps' }
           if ($app.UninstallString -ne "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$prefix\uninstall.ps1`"") { throw "unexpected UninstallString: $($app.UninstallString)" }
+          # Windows PowerShell reads a file without a BOM as ANSI
+          if ((Get-Content "$prefix\uninstall.ps1" -Encoding Byte -TotalCount 3) -join ',' -ne '239,187,191') { throw 'uninstall.ps1 has no BOM' }
           # The tray reads /api/health: the recording and encoding counts it asks about before updating
           if ($null -eq $health.recording -or $null -eq $health.encoding) { throw 'no recording/encoding in /api/health' }
 

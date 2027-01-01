@@ -272,9 +272,9 @@ SYSTEM は SMB の共有にこの PC のコンピューターのアカウント�
 ## アンインストール
 
 Windows の設定の「アプリ」→「インストールされているアプリ」で「denpa」の「…」から「アンインストール」を選びます (UAC で許可を求める。インターネットに繋がっている必要がある)。
-PowerShell の窓に進み具合と残したものの場所が出て、Enter を押すと閉じます。
+Windows 10 では「アプリと機能」で「denpa」を選びます。PowerShell の窓に進み具合と残したものの場所が出て、Enter を押すと閉じます。
 
-一覧に無いとき (v2.90.3 以前を入れたまま) は、スタートボタンを右クリックして「ターミナル (管理者)」を開き、次を流します。
+一覧に無いとき (一覧に出るようになる前に入れたまま) は、スタートボタンを右クリックして「ターミナル (管理者)」を開き、次を流します。
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1))) -Uninstall
