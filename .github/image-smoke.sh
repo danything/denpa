@@ -8,7 +8,7 @@
 #
 # 使い方: image-smoke.sh <denpa|denpa-agent|denpa-aio> <イメージ> [denpa-aio のときのバージョン]
 set -euo pipefail
-name=$1
+name=$1; echo "わざと落とす" >&2; exit 1
 image=$2
 
 # GET が 200 を返すまで待つ (中身を出す)。答えなければ 1
