@@ -463,9 +463,9 @@ SQLite が拒むので、事実と状態が食い違いません (文字列で�
 
 | ファイル                          | 役割                                                                                                                                                     |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tray/Denpa.Tray/Program.cs`      | Windows の通知領域のアイコン (Native AOT。`Shell_NotifyIcon` を直に呼ぶ)。メニューと、install.ps1 を実行する更新                                         |
+| `tray/Denpa.Tray/Program.cs`      | Windows の通知領域のアイコン (Native AOT。`Shell_NotifyIcon` を直に呼ぶ)。メニューと、install.ps1 を実行する更新・終了と、起動                           |
 | `tray/Denpa.Tray/Health.cs`       | `/api/health` の読み方と、メニュー・通知・更新の前に確かめる文 (Win32 に触らないので `tray/Denpa.Tray.Tests` で試す)                                     |
-| `tray/mac/Sources/denpa-tray/`    | Mac のメニューバーのアイコン (`NSStatusItem`)。メニューと、install.sh をターミナルで実行する更新・アンインストール                                       |
+| `tray/mac/Sources/denpa-tray/`    | Mac のメニューバーのアイコン (`NSStatusItem`)。メニューと、install.sh をターミナルで実行する更新・終了・アンインストールと、起動                         |
 | `tray/mac/Sources/denpa-open/`    | アプリの一覧に出す `denpa.app` の中身。止めた denpa を起動し、メニューバーのアイコンを出し直して、ブラウザで開く。`.app` にするのは `tray/mac/bundle.sh` |
 | `tray/mac/Sources/DenpaTrayCore/` | Mac の側の `/api/health` の読み方と、メニュー・更新・アンインストールの前に確かめる文と実行するスクリプト (Windows とそろえる。`swift test` で試す)      |
 

@@ -122,7 +122,7 @@ public static class Installer
 
 /// <summary>
 /// 「終了…」で止めた denpa を起動する PowerShell (タスクを起こすのに管理者の権限が要る)。install.ps1 は使わないので、インターネットに繋がっていなくてよい。
-/// 動いているタスクは二重に起きない (install.ps1 の IgnoreNew)。本体が答えたらブラウザで開く (エクスプローラーに開かせ、ブラウザを管理者で動かさない)
+/// 動いているタスクには触らない。本体が答えたらブラウザで開く (エクスプローラーに開かせ、ブラウザを管理者で動かさない)
 /// </summary>
 public static class Starter
 {
@@ -130,9 +130,10 @@ public static class Starter
         "$ErrorActionPreference = 'Stop'\n" +
         "try {\n" +
         $"    Write-Host '{(agentOnly ? "エージェント" : "denpa")} を起動しています'\n" +
-        "    Start-ScheduledTask -TaskName denpa-agent\n" +
+        $"    foreach ($name in {(agentOnly ? "'denpa-agent'" : "'denpa-agent', 'denpa'")}) {{\n" +
+        "        if ((Get-ScheduledTask -TaskName $name).State -ne 'Running') { Start-ScheduledTask -TaskName $name }\n" +
+        "    }\n" +
         (agentOnly ? "" :
-            "    Start-ScheduledTask -TaskName denpa\n" +
             "    for ($i = 0; $i -lt 60; $i++) {\n" +
             "        & curl.exe -fs --max-time 5 -o NUL http://127.0.0.1:3000/api/health\n" +
             "        if ($LASTEXITCODE -eq 0) { Start-Process \"$env:WINDIR\\explorer.exe\" http://localhost:3000; return }\n" +

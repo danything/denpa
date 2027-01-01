@@ -103,7 +103,9 @@ internal static unsafe partial class Program
                     switch ((uint)(l & 0xffff))
                     {
                         case 0x0203: // WM_LBUTTONDBLCLK
-                            Open();
+                            if (agentOnly is not null) break;
+                            if (health is null) Start();
+                            else Open();
                             break;
                         case 0x0205: // WM_RBUTTONUP
                         case 0x007B: // WM_CONTEXTMENU
@@ -257,8 +259,8 @@ internal static unsafe partial class Program
         RunAsAdmin(Pairing.Script(agent, agentOnly));
     }
 
-    /// <summary>管理者の PowerShell で流す。UAC で断られたら何もしない (ShellExecute がエラーを返すだけ)</summary>
-    static void RunAsAdmin(string script) => ShellExecuteW(hwnd, "runas", "powershell.exe", Installer.Arguments(script), null, 1);
+    /// <summary>管理者の PowerShell で流す。UAC で断られたら何もせず false (ShellExecute が 32 以下を返す)</summary>
+    static bool RunAsAdmin(string script) => ShellExecuteW(hwnd, "runas", "powershell.exe", Installer.Arguments(script), null, 1) > 32;
 
     /// <summary>スタートメニューから起こされたとき。止まっていれば起動し、動いていればブラウザで開く (エージェントだけならアイコンを出すだけ)</summary>
     static void OpenOrStart()
@@ -271,9 +273,10 @@ internal static unsafe partial class Program
 
     static void Start() => RunAsAdmin(Starter.Script(agentOnly is not null));
 
+    /// <summary>アイコンは自分で消す (install.ps1 に落とされると、マウスを重ねるまで通知領域に残る)。録画を待つ間の様子は PowerShell の窓に出る</summary>
     static void Stop()
     {
-        if (Confirm(agentOnly is null ? Words.AskBeforeStop : AgentWords.AskBeforeStop, "denpa の終了")) RunAsAdmin(Installer.StopScript);
+        if (Confirm(agentOnly is null ? Words.AskBeforeStop : AgentWords.AskBeforeStop, "denpa の終了") && RunAsAdmin(Installer.StopScript)) Quit();
     }
 
     static bool Confirm(string question, string title) =>

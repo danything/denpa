@@ -475,7 +475,7 @@ mac_stop_tray() {
 # アプリの一覧の denpa.app を消す。macOS の「アプリの管理」の保護は root でも消させないことがあるので、消せなくても先へ進む
 mac_remove_app() {
   rm -rf "$APP" 2>/dev/null && return 0
-  say "$APP を消せませんでした。要らなければ Finder でゴミ箱に入れてください"
+  say "$APP を消せませんでした。Finder でゴミ箱に入れてください (入れ直すときは、そのあとでもう一度流すと新しいものを置きます)"
   return 1
 }
 
@@ -731,9 +731,12 @@ mac_main() {
   MEDIA="$USER_HOME/Movies/denpa"
 
   if [ "$stop" = yes ]; then
-    # plist は残すので、再起動すれば launchd がまた起こす
+    [ -f "$AGENT_PLIST" ] || die "denpa が入っていません"
+    # plist は残すので、再起動すれば launchd がまた起こす。
+    # エージェントを待つ間に denpa.app が本体を起こしていることがあるので、本体は最後にもう一度見る
     mac_stop "system/$SERVER_LABEL"
     mac_stop "system/$LABEL"
+    mac_stop "system/$SERVER_LABEL"
     mac_stop_tray
     say "止めました。始めるときは、「アプリケーション」の「denpa」を開いてください。Mac を再起動したときも始まります"
     return 0

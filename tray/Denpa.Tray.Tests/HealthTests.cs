@@ -100,10 +100,10 @@ public class HealthTests
     public void 起動はエージェントと本体のタスクを起こし_答えたらブラウザで開く()
     {
         var script = Starter.Script(false);
-        Assert.Contains("Start-ScheduledTask -TaskName denpa-agent\n    Start-ScheduledTask -TaskName denpa\n", script);
+        Assert.Contains("foreach ($name in 'denpa-agent', 'denpa') {\n", script);
         Assert.Contains("Start-Process \"$env:WINDIR\\explorer.exe\" http://localhost:3000; return", script);
         // エージェントだけなら、本体のタスクは無い
-        Assert.DoesNotContain("-TaskName denpa\n", Starter.Script(true));
+        Assert.Contains("foreach ($name in 'denpa-agent') {\n", Starter.Script(true));
         Assert.DoesNotContain("localhost", Starter.Script(true));
     }
 
