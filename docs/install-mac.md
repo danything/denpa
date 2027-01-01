@@ -41,6 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 | `/Library/Application Support/denpa/data/` | DB (`denpa.db`) と、その隣の局ロゴ・鍵・本体の環境変数 `denpa.env`・本体を起こす `denpa.sh` (エージェントと組む合言葉が入る)。root だけ                                       |
 | `/Library/LaunchDaemons/`                  | `io.github.danything.denpa.plist`・`io.github.danything.denpa-agent.plist`                                                                                                    |
 | `/Library/LaunchAgents/`                   | `io.github.danything.denpa-tray.plist` (メニューバーのアプリをログインしたら起こす)                                                                                           |
+| `/Applications/denpa.app`                  | アプリの一覧から開くと、メニューバーのアイコンを出し直して denpa を開く                                                                                                       |
 | `/Library/Logs/denpa/`                     | ログ (`denpa.log` は本体、`denpa-agent.log` はエージェント。回さずに足していく)                                                                                               |
 | `~/denpa/config/` (`DENPA_HOME`)           | エージェントの `tuners.json` / `channels.json`・`tls/` (`tls/pair-token` は組むときの合言葉)                                                                                  |
 | `~/Movies/denpa/recorded`                  | 元の TS (`RAW_DIR`。エージェントと本体の両方が使う)                                                                                                                           |
@@ -53,7 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 root が書いた録画も Finder から消したり動かしたりできます。`~/Movies` はその人しか開けないので、ほかの人からは見えません。
 
 - もう一度流せば上げ直し (本体もエージェントも最新のリリースへ)。録画中なら、本体とエージェントが録画の終わりを待ってから入れ替わります
-- 消すときは `… | sudo bash -s -- --uninstall`。LaunchDaemon・プログラムを外し、DB と `denpa.env`・エージェントの設定・録画・ログは残して、消し方を表示します
+- 消すときは、メニューバーのアイコンの「アンインストール…」を選ぶか、`… | sudo bash -s -- --uninstall` を流します。LaunchDaemon・プログラム・`denpa.app` を外し、DB と `denpa.env`・エージェントの設定・録画・ログは残して、消し方を表示します
 - denpa 本体は別の機械で動かし、Mac にはエージェントだけ置くなら `… | sudo bash -s -- --agent-only`。
   前に本体も入れていた Mac では、録画の終わりを待って本体を外します (DB と `denpa.env` は残し、`--agent-only` なしで流し直すと続きから使います)。
   install.sh が最後に出す登録用の URL (`https://<Mac の名前>.local:25252#pair=<合言葉>`) とその下の QR を、denpa の設定の「受信」の「エージェントを追加」に貼るか読ませます。`TUNER_AGENT_URL` に書いても登録できます
@@ -74,13 +75,15 @@ IT930x のファームウェアはエージェントに同梱しているので�
 
 - denpa が答えれば電波塔のアイコン、答えなければ斜線の入ったアイコンになります。新しいバージョン (denpa が GitHub の最新のリリースと見比べたもの) があると、
   アイコンの横に「更新」と出ます。**更新は勝手には始めません**
-- メニューは、バージョンと録画・エンコードの本数の 1 行・「denpa を開く」・新しいバージョンがあるときだけの「v2.31.0 に更新…」・「終了」です
-- 「終了」で消したアイコンは、次のログインでまた出ます。外すと LaunchAgent も消します
+- メニューは、バージョンと録画・エンコードの本数の 1 行・「denpa を開く」・新しいバージョンがあるときだけの「v2.31.0 に更新…」・「アンインストール…」です
+- **消えたアイコンは、「アプリケーション」の「denpa」を開くと出し直せます。** denpa もブラウザで開きます (`--agent-only` ではアイコンだけ)。次のログインでもまた出ます
+- 「アンインストール…」を選ぶと、確かめてから `install.sh --uninstall` をターミナルで流します (sudo のパスワードはターミナルで聞く)。
+  **`denpa.app` をゴミ箱に入れても、denpa は外れません** (本体とエージェントは動き続ける)
 
 **`--agent-only` では、本体の代わりにエージェントの様子を出します。** この Mac に denpa はいないので、10 秒ごとにエージェント (`127.0.0.1:25252`) へ TLS で繋ぎ、
 エージェントの証明書が返るかだけを見ます (組んでいないので API は呼べない)。
 
-- メニューは「エージェントが応答しています」か「エージェントが応答しません」の 1 行・「登録用の URL を表示…」・「終了」です。組んだ denpa があるかは出しません
+- メニューは「エージェントが応答しています」か「エージェントが応答しません」の 1 行・「登録用の URL を表示…」・「アンインストール…」です。組んだ denpa があるかは出しません
 - 「登録用の URL を表示…」を選ぶと、ターミナルで `sudo denpa-agent --pair` を流し、登録用の URL とその QR を出します (合言葉は root だけが読めるので、sudo のパスワードを聞く)。
   denpa の設定の「受信」の「エージェントを追加」に URL を貼るか、QR を読ませます
 
@@ -207,14 +210,14 @@ Docker Desktop か OrbStack を起動するよう表示します。途中で止�
   進み具合を fd 3 で受け、スリープを止める呼び出しが `pmset -g assertions` に、起こす予約が `pmset -g sched` に出て取り消せることを見る。
   本体の `app/denpa` を起こして画面・フォント・デコーダが返ることを見る。install.sh で本体ごと入れて root の LaunchDaemon で動き、
   本体がエージェントと組むところまで。Docker の本体からの移行は偽の docker で流す (`tests/install-mac-migrate.sh`)。メニューバーのアプリは、組んで起こして落ちないこと・
-  LaunchAgent に載ること・上げ直すと動いているものを止めること・外すと消えることまで
+  LaunchAgent に載ること・`denpa.app` を開くと出し直すこと・上げ直すと動いているものを止めること・外すと消えることまで
 - **Intel の Mac** (CI の `macos-26-intel`。test.yml の `server-macos (x64)`・`agent-macos-x64`): 配布物の ffmpeg と `app/denpa` は arm64 と同じことを見る。
   エージェントは組んで起こし、`--status` が答えるところまで。install.sh で入れる流れは arm64 だけで流す
 - **Mac の実機でチューナーとカードの両方を繋いで動いた報告は、PIX-DT295 (ファームウェアを入れる以前の方式) と CECH-ZD1 J だけです。** PIX-DT295 (#2218、[tuners.md](tuners.md#pixela-pix-dt295)) は、
   エージェントがユーザーの LaunchAgent だった前のバージョンの報告です。CECH-ZD1 J ([#3679](https://github.com/danything/denpa/issues/3679)) は、root の LaunchDaemon で動くエージェントで、内蔵の差し込み口に挿したカードで復号でき、VideoToolbox の H.265 でライブを観られました
 - **まだ確かめていないこと**: root の LaunchDaemon で動くエージェントから CECH-ZD1 J 以外の USB の機材とカードリーダー (PC/SC) を使えるか (PX-S1UD は初めて開いたときの受信まで報告がある)、VideoToolbox で
   エンコードした録画の画質と大きさ、スリープから起こす予約で録画が始まるか、実機の Docker からの移行、メニューバーのアプリの見た目と、
-  そこからターミナルで更新する流れ。実機で当てるのは
+  そこからターミナルで更新・アンインストールする流れ。実機で当てるのは
   `sudo "/Library/Application Support/denpa/bin/denpa-agent" --card` など (下の手順でエージェントを止めてから)
 
 ## カードが読めないとき

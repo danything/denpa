@@ -2,7 +2,7 @@
 //
 // 10 秒ごとに同じ PC の denpa の http://127.0.0.1:3000/api/health を呼ぶ (ポートは install.ps1 の $WebPort と同じ)。
 // 答えればアプリのアイコン、答えなければ注意のアイコンにする。出すのは動いているか・録画とエンコードの本数・新しいバージョンがあるか。
-// メニューは、denpa を開く・新しいバージョンへの更新 (あるときだけ)・終了。アイコンのダブルクリックでも開く。
+// メニューは、denpa を開く・新しいバージョンへの更新 (あるときだけ)。アイコンのダブルクリックでも開く。
 //
 // 更新は勝手に始めない。新しいバージョンが出たら通知を 1 回出し、人がメニューから選んだら install.ps1 を管理者の
 // PowerShell で流す (UAC を通す)。録画中・エンコード中なら先に確かめる (Words.AskBeforeUpdate)。
@@ -10,7 +10,7 @@
 //
 // **エージェントだけ入れたとき** (install.ps1 -AgentOnly) は、引数 `--agent-only <TUNERS_FILE>` で起こされる。
 // denpa はこの PC にいないので、10 秒ごとにエージェント (127.0.0.1:25252) へ TLS で繋ぎ、証明書が返るかだけを見る
-// (組んでいないので API は呼べない)。メニューは、応答するかの 1 行・登録用の URL を表示…・終了。
+// (組んでいないので API は呼べない)。メニューは、応答するかの 1 行・登録用の URL を表示…。
 // 「登録用の URL を表示…」は、管理者の PowerShell (UAC を通す) で denpa-agent --pair を流し、URL と QR を出す (Pairing.Script)。
 //
 // スタートメニューの「denpa」は、引数 `--open` で起こす (-AgentOnly なら上の引数のまま)。アイコンが無ければ出し、ブラウザで denpa を開く。
@@ -29,7 +29,7 @@ internal static unsafe partial class Program
     const uint WmTrayIcon = 0x8000 + 1; // WM_APP + 1。アイコンの上のマウス
     const uint WmHealth = 0x8000 + 2; // WM_APP + 2。バックグラウンドで取得した様子を出す
     const uint WmUpdate = 0x8000 + 3; // WM_APP + 3。更新の前に取得し直した様子で確かめる
-    const int MenuOpen = 1, MenuUpdate = 2, MenuPair = 3, MenuExit = 9;
+    const int MenuOpen = 1, MenuUpdate = 2, MenuPair = 3;
 
     static nint hwnd, appIcon, warnIcon;
     static uint taskbarCreated;
@@ -204,29 +204,23 @@ internal static unsafe partial class Program
         AppendMenuW(menu, 0x800 /* MF_SEPARATOR */, 0, null);
         AppendMenuW(menu, now is null ? 1u : 0, MenuOpen, "denpa を開く");
         if (now?.Latest is { } latest) AppendMenuW(menu, 0, MenuUpdate, Words.UpdateItem(latest));
-        AppendMenuW(menu, 0x800, 0, null);
-        AppendMenuW(menu, 0, MenuExit, "終了");
         switch (Track(menu))
         {
             case MenuOpen: Open(); break;
             case MenuUpdate: Update(now!); break;
-            case MenuExit: Quit(); break;
         }
     }
 
-    /// <summary>エージェントだけ入れたときのメニュー。応答するかの 1 行・登録用の URL を表示…・終了</summary>
+    /// <summary>エージェントだけ入れたときのメニュー。応答するかの 1 行・登録用の URL を表示…</summary>
     static void ShowAgentMenu()
     {
         var menu = CreatePopupMenu();
         AppendMenuW(menu, 1 /* MF_GRAYED */, 0, AgentWords.Summary(agentUp));
         AppendMenuW(menu, 0x800 /* MF_SEPARATOR */, 0, null);
         AppendMenuW(menu, 0, MenuPair, AgentWords.PairItem);
-        AppendMenuW(menu, 0x800, 0, null);
-        AppendMenuW(menu, 0, MenuExit, "終了");
         switch (Track(menu))
         {
             case MenuPair: ShowPairUrl(); break;
-            case MenuExit: Quit(); break;
         }
     }
 

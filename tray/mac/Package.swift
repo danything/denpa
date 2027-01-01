@@ -3,6 +3,7 @@
 //
 // - DenpaTrayCore: denpa の /api/health を読み、メニューに出す文言を作る。AppKit に触らないのでテストできる
 // - denpa-tray: NSStatusItem を出す実行ファイル。.app にせず実行ファイル 1 個で配る (エージェントと同じ tar.gz に入れる)
+// - denpa-open: アプリの一覧に出す denpa.app の中身。アイコンを出し直して denpa を開く。.app にするのは bundle.sh
 //
 //   swift test --package-path tray/mac
 //   swift build -c release --package-path tray/mac
@@ -14,6 +15,7 @@ let package = Package(
     targets: [
         .target(name: "DenpaTrayCore"),
         .executableTarget(name: "denpa-tray", dependencies: ["DenpaTrayCore"]),
+        .executableTarget(name: "denpa-open"),
         .testTarget(name: "DenpaTrayCoreTests", dependencies: ["DenpaTrayCore"]),
     ]
 )

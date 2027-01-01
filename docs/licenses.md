@@ -180,8 +180,8 @@ Xbox One Digital TV Tuner をエージェントが USB で直に動かす層 (`X
 
 ### Mac に入れるもの (`install.sh`)
 
-リリースに添えた `denpa-agent-<バージョン>-darwin-<arm64 | x64>.tar.gz` (上と同じ .NET の Native AOT のバイナリと、メニューバーのアプリ `denpa-tray`。
-`denpa-tray` は denpa 本体と同じ AGPL-3.0 で、Swift で書き、OS の AppKit だけを使う) を入れます。
+リリースに添えた `denpa-agent-<バージョン>-darwin-<arm64 | x64>.tar.gz` (上と同じ .NET の Native AOT のバイナリと、メニューバーのアプリ `denpa-tray`、それを出し直す `denpa.app`。
+`denpa-tray` と `denpa.app` は denpa 本体と同じ AGPL-3.0 で、Swift で書き、OS の AppKit だけを使う) を入れます。
 ファームウェア (IT930x・Siano・DiB0700) はエージェントに埋め込んであり、Siano と DiB0700 の許諾の文面 (`LICENCE.siano`・`LICENSE.dib0700`) を tar.gz に添えています。ASICEN 系の機材の子プロセス (`asicen/denpa-asicen`。GPL-2.0-only の別のプログラム。ad-hoc で署名する) と、そのライセンスの文書・対応するソースの入手先 (`asicen/licenses/`) も入れます ([上](#asicen-の子プロセス))。ASICEN のファームウェアは入れません (利用者が置く。[上](#asicen-のファームウェア))。
 USB のカードリーダーは macOS の PCSC.framework (OS の一部) を呼びます。
 

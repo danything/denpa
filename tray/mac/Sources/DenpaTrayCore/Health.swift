@@ -40,6 +40,13 @@ public struct Health: Equatable, Sendable {
 }
 
 public enum Words {
+    /// メニューの、denpa を外す項目 (Mac だけ。Windows は設定の「インストールされているアプリ」から外す)
+    public static let uninstallItem = "アンインストール…"
+
+    /// 外す前に確かめる文
+    public static let askBeforeUninstall =
+        "録画中なら、録画が終わるまで待ってから外します。録画と設定は残ります。\nパスワードはターミナルで入力します。"
+
     /// メニューの先頭に出す 1 行 (選べない)。答えが無ければ、応答しないと出す
     public static func summary(_ health: Health?) -> String {
         guard let health else { return "denpa が応答しません" }
@@ -70,18 +77,33 @@ public enum Installer {
     /// 更新に流すシェルスクリプト (Terminal で開く .command)。入れたときと同じ install.sh の 1 行 (docs/install-mac.md)。
     /// sudo のパスワードを聞き、録画を待つ間の表示と結果を Terminal に出す。ブラウザは開かない。
     /// 読み込まれたら自分を消す。失敗したら Enter を押すまで閉じない
-    public static let command = """
-        #!/bin/bash
-        # denpa-tray が書いた (denpa を更新するために Terminal で開く)
-        rm -f "$0"
-        # install.sh を取得できなかったときも、失敗にする (sudo bash は空の入力を成功で終える)
-        set -o pipefail
-        curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash -s -- --no-open || {
+    public static let command = script("""
+        \(run) --no-open || {
           echo
           read -r -p '更新できませんでした。Enter で閉じます'
         }
+        """)
+
+    /// 外すのに流すシェルスクリプト。残したものの場所を読めるように、Enter を押すまで閉じない
+    public static let uninstallCommand = script("""
+        \(run) --uninstall || echo 'アンインストールできませんでした'
+        echo
+        read -r -p 'Enter で閉じます'
+        """)
+
+    private static let run = "curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash -s --"
+
+    private static func script(_ body: String) -> String {
+        """
+        #!/bin/bash
+        # denpa-tray が書いた (Terminal で開く)
+        rm -f "$0"
+        # install.sh を取得できなかったときも、失敗にする (sudo bash は空の入力を成功で終える)
+        set -o pipefail
+        \(body)
 
         """
+    }
 }
 
 /// エージェントだけ入れたとき (install.sh --agent-only) の文言。denpa はこの Mac にいないので、エージェントが応答するかと、

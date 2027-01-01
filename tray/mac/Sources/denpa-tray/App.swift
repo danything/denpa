@@ -3,15 +3,16 @@
 //
 // 10 秒ごとに同じ Mac の denpa の http://127.0.0.1:3000/api/health を呼ぶ。答えれば電波塔のアイコン、答えなければ
 // 斜線の入ったアイコンにする。新しいバージョンがあれば、アイコンの横に「更新」と出す。
-// メニューは、様子の 1 行・denpa を開く・新しいバージョンへの更新 (あるときだけ)・終了。
+// メニューは、様子の 1 行・denpa を開く・新しいバージョンへの更新 (あるときだけ)・アンインストール…。
+// このアプリが落ちて消えたアイコンは、次のログインか denpa.app (denpa-open) でまた出る。
 //
 // 更新は勝手に始めない。人がメニューから選んだら、install.sh の 1 行を書いた .command を Terminal で開く
 // (sudo のパスワードは Terminal で聞く)。録画中・エンコード中なら先に確かめる (Words.askBeforeUpdate)。
-// install.sh は録画の終わりを待ってから、このアプリごと入れ替えて起動し直す。
+// install.sh は録画の終わりを待ってから、このアプリごと入れ替えて起動し直す。「アンインストール…」も確かめてから同じように流す。
 //
 // **エージェントだけ入れたとき** (install.sh --agent-only) は、引数 `--agent-only <TUNERS_FILE>` で起こされる。
 // denpa はこの Mac にいないので、10 秒ごとにエージェント (127.0.0.1:25252) へ TLS で繋ぎ、証明書が返るかだけを見る
-// (組んでいないので API は呼べない)。メニューは、応答するかの 1 行・登録用の URL を表示…・終了。
+// (組んでいないので API は呼べない)。メニューは、応答するかの 1 行・登録用の URL を表示…・アンインストール…。
 // 「登録用の URL を表示…」は、sudo denpa-agent --pair を書いた .command を Terminal で開き、URL と QR を出す (Pairing.command)。
 //
 // .app にせず実行ファイル 1 個で動かすので、Dock には出さない (accessory)。
@@ -151,13 +152,11 @@ final class Tray: NSObject, NSApplicationDelegate {
             menu.addItem(update)
         }
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "終了", action: #selector(quit), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
+        addUninstallItem(menu)
         item.menu = menu
     }
 
-    /// エージェントだけ入れたときのアイコンとメニュー。応答するかの 1 行・登録用の URL を表示…・終了
+    /// エージェントだけ入れたときのアイコンとメニュー。応答するかの 1 行・登録用の URL を表示…・アンインストール…
     private func renderAgent() {
         guard let button = item.button else { return }
         if item.menu != nil, shownAgent == .some(agentUp) { return }
@@ -180,24 +179,50 @@ final class Tray: NSObject, NSApplicationDelegate {
         pair.target = self
         menu.addItem(pair)
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "終了", action: #selector(quit), keyEquivalent: "q")
-        quit.target = self
-        menu.addItem(quit)
+        addUninstallItem(menu)
         item.menu = menu
+    }
+
+    /// どちらのメニューでも最後に出す項目
+    private func addUninstallItem(_ menu: NSMenu) {
+        let uninstall = NSMenuItem(title: Words.uninstallItem, action: #selector(uninstall), keyEquivalent: "")
+        uninstall.target = self
+        menu.addItem(uninstall)
     }
 
     /// 登録用の URL と QR を出す。同じ bin/ の denpa-agent を sudo で流す .command を Terminal で開く (sudo のパスワードは Terminal で聞く)
     @objc private func showPairUrl() {
         let agent = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
             .deletingLastPathComponent().appendingPathComponent("denpa-agent").path
-        let script = FileManager.default.temporaryDirectory.appendingPathComponent("denpa-pair.command")
+        openInTerminal("denpa-pair.command", Pairing.command(agent: agent, tunersFile: agentOnly))
+    }
+
+    /// シェルスクリプトを Terminal で開く。.command は Terminal が開く種類で、Terminal を操作する許可は要らない
+    private func openInTerminal(_ name: String, _ text: String) {
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
-            try Pairing.command(agent: agent, tunersFile: agentOnly).write(to: script, atomically: true, encoding: .utf8)
+            try text.write(to: script, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
         } catch {
             return
         }
         NSWorkspace.shared.open(script)
+    }
+
+    /// 確かめてから進むか。取消なら false
+    private func confirm(_ title: String, _ text: String, _ action: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: "取消")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    @objc private func uninstall() {
+        guard confirm("denpa のアンインストール", Words.askBeforeUninstall, "アンインストール") else { return }
+        openInTerminal("denpa-uninstall.command", Installer.uninstallCommand)
     }
 
     @objc private func openDenpa() {
@@ -216,28 +241,8 @@ final class Tray: NSObject, NSApplicationDelegate {
     }
 
     private func confirmAndUpdate(_ now: Health) {
-        if let question = Words.askBeforeUpdate(now) {
-            let alert = NSAlert()
-            alert.messageText = "denpa の更新"
-            alert.informativeText = question
-            alert.addButton(withTitle: "更新")
-            alert.addButton(withTitle: "取消")
-            NSApp.activate(ignoringOtherApps: true)
-            if alert.runModal() != .alertFirstButtonReturn { return }
-        }
-        // Terminal で開く。.command は Terminal が開く種類で、Terminal を操作する許可は要らない
-        let script = FileManager.default.temporaryDirectory.appendingPathComponent("denpa-update.command")
-        do {
-            try Installer.command.write(to: script, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-        } catch {
-            return
-        }
-        NSWorkspace.shared.open(script)
-    }
-
-    @objc private func quit() {
-        NSApp.terminate(nil)
+        if let question = Words.askBeforeUpdate(now), !confirm("denpa の更新", question, "更新") { return }
+        openInTerminal("denpa-update.command", Installer.command)
     }
 }
 

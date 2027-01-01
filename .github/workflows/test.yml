@@ -666,29 +666,26 @@ jobs:
       - name: Unit tests
         run: swift test --package-path tray/mac
 
+      # 配るときと同じ形 (release.yml)
       - name: Build
-        run: swift build -c release --package-path tray/mac
+        run: bash tray/mac/bundle.sh "$RUNNER_TEMP/tray"
 
       - name: Smoke test
         run: |
           set -euo pipefail
-          bin="$(swift build -c release --package-path tray/mac --show-bin-path)/denpa-tray"
-          # 配るときと同じく ad-hoc で署名して起こす (release.yml)
-          codesign --force --sign - "$bin"
-          "$bin" > tray.log 2>&1 &
+          "$RUNNER_TEMP/tray/denpa-tray" > tray.log 2>&1 &
           pid=$!
           sleep 5
           if ! kill -0 "$pid" 2>/dev/null; then cat tray.log; echo "denpa-tray が終わってしまいました" >&2; exit 1; fi
           kill "$pid"
           cat tray.log
-          cp "$bin" "$RUNNER_TEMP/denpa-tray"
 
       # 本体ごと入れるジョブ (server-macos) が、エージェントと同じ tar.gz に入れて install.sh で入れる (リリースと同じ形)
       - name: Upload the tray
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: denpa-tray-macos
-          path: ${{ runner.temp }}/denpa-tray
+          path: ${{ runner.temp }}/tray
           retention-days: 3
 
   # Intel の Mac (x64) で動かすエージェント。agent-macos と同じものを osx-x64 で組んで起こす (テストと入れ方の通しは agent-macos だけ)。
@@ -1347,9 +1344,9 @@ jobs:
           bundle="$RUNNER_TEMP/agent-bundle"
           mkdir -p "$bundle"
           tar -xzf "$RUNNER_TEMP/agent/denpa-agent.tar.gz" -C "$bundle"
-          cp "$RUNNER_TEMP/tray/denpa-tray" "$bundle/denpa-tray"
-          chmod 755 "$bundle/denpa-agent" "$bundle/denpa-tray"
-          tar -czf "$RUNNER_TEMP/denpa-agent-tray.tar.gz" -C "$bundle" denpa-agent denpa-tray LICENCE.siano LICENSE.dib0700
+          cp -R "$RUNNER_TEMP/tray/" "$bundle"
+          chmod 755 "$bundle/denpa-agent" "$bundle/denpa-tray" "$bundle/denpa.app/Contents/MacOS/denpa-open"
+          tar -czf "$RUNNER_TEMP/denpa-agent-tray.tar.gz" -C "$bundle" denpa-agent denpa-tray denpa.app LICENCE.siano LICENSE.dib0700
           export DENPA_AGENT_TARBALL="$RUNNER_TEMP/denpa-agent-tray.tar.gz"
           tray_plist=/Library/LaunchAgents/io.github.danything.denpa-tray.plist
           DENPA_SERVER_TARBALL=$(ls "$RUNNER_TEMP"/server/denpa-*-darwin-arm64.tar.gz)
@@ -1383,7 +1380,19 @@ jobs:
           # ランナーにログインした画面 (gui のドメイン) があれば、install.sh がここで起こしている
           if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
             launchctl print "gui/$(id -u)/io.github.danything.denpa-tray" | grep -E 'state|program'
+            # アイコンが消えたあと、denpa.app を開くとまた出る。出ているときに開いても増えない
+            pkill -f "$prefix/bin/denpa-tray"
+            for _ in $(seq 10); do pgrep -f "$prefix/bin/denpa-tray" >/dev/null || break; sleep 1; done
+            if pgrep -f "$prefix/bin/denpa-tray" >/dev/null; then echo "denpa-tray が止まりません" >&2; exit 1; fi
+            for _ in 1 2; do
+              open -W /Applications/denpa.app
+              sleep 3
+              test "$(pgrep -f "$prefix/bin/denpa-tray" | wc -l | tr -d ' ')" = 1
+            done
           fi
+          # アプリの一覧に出る。root のもので、署名も壊れていない
+          test "$(stat -f '%Su %Lp' /Applications/denpa.app)" = "root 755"
+          codesign --verify --strict /Applications/denpa.app
           # 上げ直す前に動いているもの (メニューから更新を始めたときと同じ)。上げ直しで止まること
           if ! pgrep -f "$prefix/bin/denpa-tray" >/dev/null; then
             "$prefix/bin/denpa-tray" > "$RUNNER_TEMP/tray.log" 2>&1 &
@@ -1406,6 +1415,7 @@ jobs:
           test ! -e "$prefix/server"
           test ! -e "$prefix/bin"
           test ! -e "$tray_plist"
+          test ! -e /Applications/denpa.app
           if launchctl print "gui/$(id -u)/io.github.danything.denpa-tray" >/dev/null 2>&1; then echo "denpa-tray が launchd に残っています" >&2; exit 1; fi
           if pgrep -f "$prefix/" >/dev/null; then echo "まだ動いています" >&2; exit 1; fi
           # DB は残す

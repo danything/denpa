@@ -77,6 +77,14 @@ final class HealthTests: XCTestCase {
         XCTAssertTrue(Installer.command.contains("\nset -o pipefail\ncurl "))
     }
 
+    func testアンインストールはinstall_shをsudoで流し残したものを読めるように閉じない() {
+        XCTAssertTrue(Installer.uninstallCommand.hasPrefix("#!/bin/bash\n"))
+        XCTAssertTrue(Installer.uninstallCommand.contains(
+            "\nset -o pipefail\ncurl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash -s -- --uninstall || "
+        ))
+        XCTAssertTrue(Installer.uninstallCommand.hasSuffix("\nread -r -p 'Enter で閉じます'\n"))
+    }
+
     func testエージェントだけのときは応答するかを出す() {
         XCTAssertEqual(AgentWords.summary(true), "エージェントが応答しています")
         XCTAssertEqual(AgentWords.summary(false), "エージェントが応答しません")
