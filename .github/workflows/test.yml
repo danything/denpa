@@ -62,6 +62,9 @@ jobs:
       macos: ${{ steps.files.outputs.macos }}
       android: ${{ steps.files.outputs.android }}
       bundle: ${{ steps.files.outputs.bundle }}
+      image: ${{ steps.files.outputs.image }}
+      agent-image: ${{ steps.files.outputs.agent-image }}
+      dist: ${{ steps.files.outputs.dist }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,14 +87,42 @@ jobs:
               case "$name" in
                 e2e) jobs="e2e (1)〜(14)" ;;
                 windows) jobs="agent-windows・agent-windows-install・agent-asicen-windows" ;;
-                macos) jobs="agent-macos・agent-macos-x64・tray-macos" ;;
+                macos) jobs="agent-macos・agent-macos-install・agent-macos-x64・tray-macos" ;;
                 android) jobs="agent-android" ;;
                 bundle) jobs="server-windows-bundle・server-windows・server-macos-bundle・server-macos" ;;
+                image) jobs="images / image (denpa, …)" ;;
+                agent-image) jobs="images / image (denpa-agent, …)" ;;
+                dist) jobs="images / dist (…)" ;;
               esac
               if [ "$value" = true ]; then echo "| 回す | $jobs |"; else echo "| 飛ばす (この PR は関係するファイルを触っていない) | $jobs |"; fi
             done < "$RUNNER_TEMP/changes"
           } >> "$GITHUB_STEP_SUMMARY"
           cat "$RUNNER_TEMP/changes"
+
+  # イメージを両方の arch で組んで起動する (docker-build-check.yml)。組むのは中身が変わる PR だけ。main では build-and-deploy が組む
+  images:
+    needs: changes
+    if: needs.changes.outputs.image == 'true' || needs.changes.outputs.agent-image == 'true' || needs.changes.outputs.dist == 'true'
+    uses: ./.github/workflows/docker-build-check.yml
+    with:
+      images: >-
+        ${{ needs.changes.outputs.image == 'true' && needs.changes.outputs.agent-image == 'true' && '["denpa", "denpa-agent"]'
+        || needs.changes.outputs.image == 'true' && '["denpa"]' || needs.changes.outputs.agent-image == 'true' && '["denpa-agent"]' || '[]' }}
+      dist: ${{ needs.changes.outputs.dist == 'true' }}
+
+  # **組んだイメージが起動しない PR を止める** (必須チェック)。images の中のジョブは PR ごとに変わるので、必須チェックには入れられない
+  # (動かなかった名前は「保留」のまま残り、マージできなくなる)。代わりに、images のどれかが落ちたときだけこのジョブが走って落ちる。
+  # 全部通ったときと、組まなかったときは飛ばされ、必須チェックでは成功として数えられる (ランナーも使わない)
+  image-check:
+    needs: [changes, images]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.images.result == 'failure' || needs.images.result == 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: The image did not build or start
+        run: |
+          echo "::error::イメージを組めないか、起動を確かめられませんでした。images のジョブのログを見てください"
+          exit 1
 
   # リント・型・マイグレーション。**いちばん早く赤くなるところ**なので、先に見えるように分ける
   check:
@@ -487,6 +518,7 @@ jobs:
           echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/dotnet" >> "$GITHUB_ENV"
           echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget" >> "$GITHUB_ENV"
           echo "sdk=$(sed -nE 's/.*dotnet-version: "([^"]+)".*/\1/p' .github/workflows/test.yml | head -1)" >> "$GITHUB_OUTPUT"
+          echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
 
       - name: Restore the SDK
         id: sdk
@@ -500,8 +532,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/nuget
-          key: nuget-macos-${{ hashFiles('agent/**/*.csproj') }}
-          restore-keys: nuget-macos-
+          key: nuget-macos-test-${{ hashFiles('agent/**/*.csproj') }}
+          restore-keys: nuget-macos-test-
 
       - name: Set up .NET
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -509,12 +541,28 @@ jobs:
           dotnet-version: "11.0.101"
 
       # ASICEN 系の機材の子プロセス (denpa-asicen) を偽の機材で組む。libusb は IOKit の経路で中に入る (agent/asicen/build.sh)。
-      # 下の単体テストが起動して、AsicenChildTests を Mac でも通す
+      # 下の単体テストが起動して、AsicenChildTests を Mac でも通す。
+      # 組むと 1 分ほどかかるので、agent-asicen-mock と同じ鍵の作り方で使い回す
+      - name: Restore denpa-asicen (mock)
+        id: asicen
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: asicen-mock
+          key: asicen-mock-${{ steps.dirs.outputs.image }}-${{ hashFiles('agent/asicen/**') }}
+
       - name: Build denpa-asicen (mock)
+        if: steps.asicen.outputs.cache-hit != 'true'
         run: |
           command -v ninja > /dev/null || brew install ninja > /dev/null
           bash agent/asicen/build.sh asicen-mock --mock
           otool -L asicen-mock/denpa-asicen
+
+      - name: Save denpa-asicen (mock)
+        if: steps.asicen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: asicen-mock
+          key: ${{ steps.asicen.outputs.cache-primary-key }}
 
       # Linux でしか意味の無いテスト (/proc を数える・Linux の pipe の深さに頼る偽物) は中で飛ばしてある。
       # 1 本ずつ結果を出して上限を切る。Mac でだけ止まるものがあったとき、どれなのかが残るように
@@ -522,19 +570,64 @@ jobs:
         timeout-minutes: 8
         run: ASICEN_CHILD="$PWD/asicen-mock/denpa-asicen" dotnet test --project agent/Denpa.Agent.Tests/Denpa.Agent.Tests.csproj --output detailed --timeout 5m
 
-      # 署名は ad-hoc (`codesign -s -`。リリースと同じ。curl で取ったものには隔離の印が付かないので、Developer ID は要らない)
-      - name: Publish (Native AOT, osx-arm64)
-        run: |
-          dotnet publish agent/Denpa.Agent/Denpa.Agent.csproj -c Release -r osx-arm64 -o out
-          codesign --force -s - out/denpa-agent
-          codesign -v out/denpa-agent
-
       - name: Save the SDK
         if: github.ref == 'refs/heads/main' && steps.sdk.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/dotnet
           key: ${{ steps.sdk.outputs.cache-primary-key }}
+
+      - name: Save NuGet packages
+        if: github.ref == 'refs/heads/main' && steps.nuget.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nuget
+          key: ${{ steps.nuget.outputs.cache-primary-key }}
+
+  # Mac (arm64) のエージェントをビルドして起こし、入れ方を通しで。テスト (agent-macos) とは別のランナーで同時に流す
+  # (1 本に並べていた頃は 5 分半で、PR の必須チェックの中でいちばん遅かった)
+  agent-macos-install:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Put the SDK and NuGet in the runner's temp
+        id: dirs
+        run: |
+          echo "DOTNET_INSTALL_DIR=$RUNNER_TEMP/dotnet" >> "$GITHUB_ENV"
+          echo "NUGET_PACKAGES=$RUNNER_TEMP/nuget" >> "$GITHUB_ENV"
+          echo "sdk=$(sed -nE 's/.*dotnet-version: "([^"]+)".*/\1/p' .github/workflows/test.yml | head -1)" >> "$GITHUB_OUTPUT"
+
+      # SDK を置くのは agent-macos
+      - name: Restore the SDK
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/dotnet
+          key: dotnet-sdk-macos-${{ steps.dirs.outputs.sdk }}
+
+      - name: Restore NuGet packages
+        id: nuget
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/nuget
+          key: nuget-macos-publish-${{ hashFiles('agent/Denpa.Agent/*.csproj') }}
+          restore-keys: nuget-macos-publish-
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "11.0.101"
+
+      # 署名は ad-hoc (`codesign -s -`。リリースと同じ。curl で取ったものには隔離の印が付かないので、Developer ID は要らない)
+      - name: Publish (Native AOT, osx-arm64)
+        run: |
+          dotnet publish agent/Denpa.Agent/Denpa.Agent.csproj -c Release -r osx-arm64 -o out
+          codesign --force -s - out/denpa-agent
+          codesign -v out/denpa-agent
 
       - name: Save NuGet packages
         if: github.ref == 'refs/heads/main' && steps.nuget.outputs.cache-hit != 'true'
@@ -688,7 +781,7 @@ jobs:
           path: ${{ runner.temp }}/tray
           retention-days: 3
 
-  # Intel の Mac (x64) で動かすエージェント。agent-macos と同じものを osx-x64 で組んで起こす (テストと入れ方の通しは agent-macos だけ)。
+  # Intel の Mac (x64) で動かすエージェント。agent-macos-install と同じものを osx-x64 で組んで起こす (テストと入れ方の通しは arm64 だけ)。
   # **必須チェックにはしない** (Mac のランナーは混むと待たされる)
   agent-macos-x64:
     needs: changes
@@ -1269,7 +1362,7 @@ jobs:
   # チェックの名前は `server-macos (arm64, …)`・`server-macos (x64, …)` で、どちらも必須チェックではない。
   # 片方の arch の配布物が組めなくても、もう片方は流す (`!cancelled()`。組めなかった arch は配布物を取るところで落ちる)
   server-macos:
-    needs: [changes, server-macos-bundle, agent-macos, tray-macos]
+    needs: [changes, server-macos-bundle, agent-macos-install, tray-macos]
     if: ${{ !cancelled() && needs.changes.outputs.bundle == 'true' }}
     strategy:
       fail-fast: false
@@ -1615,8 +1708,9 @@ jobs:
           WORKERS: ${{ (matrix.shard == 9 || matrix.shard == 10) && '--workers=1' || '' }}
         run: bunx playwright test $WORKERS ${{ steps.specs.outputs.files }}
 
+      # 再試行で通ったもの (flaky) も、失敗した回の trace が残っていれば置く。たまにしか起きない失敗は、trace が無いと原因を追えない
       - name: Upload Playwright report
-        if: failure()
+        if: ${{ !cancelled() && hashFiles('test-results/**/trace.zip') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # 割った先ごとに名前を変える。同じ名前だと後から上げたほうで断られる

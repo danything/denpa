@@ -130,7 +130,7 @@ E2E の組は準備と片付けに 30 秒ほどかかるので、組を増やし
 
 - **1 本のスペックは 80 秒以下にします。** 組の時間の下限は、いちばん長いファイル 1 本の時間です。80 秒を超えたら、確かめる中身はそのままで、describe やテストの切れ目で
   ファイルを分けます。いまは 03-recording・15-scramble・16-scan・20-live・22-watch・23-watch-data・26-hwenc・28-live-raw・
-  38-live-compat・39-watch-stream・39-watch-adapt・39-watch-resume・40-watch-compat・57-jikkyo・57-jikkyo-recorded・58-volume をそうして分けてあります
+  38-live-compat・39-watch-stream・39-watch-adapt・39-watch-resume・40-watch-compat・57-jikkyo・57-jikkyo-recorded・58-volume・75-offline-resume をそうして分けてあります
 - 1 本の秒数は、同じ組で何が動いているかで揺れます (09-behaviour は 48〜83 秒)。割るときは、何回かの CI の結果から 10 回に 9 回はそれ以下になる値を使います。4 回に 3 回の値で割ったときは、短く見積もったファイルの後に長いファイルが始まった組が、見積もりより 2 割ほど延びました
 - 分けた先のファイルは、ほかのファイルの後でも前でも、単独でも通るようにします。同じファイルの前のテストが録った録画を
   使い回していたもの (22-watch・23-watch-data) は、ファイルごとに 1 本録ります (`tests/e2e/watch.ts` の `sharedRecording`)。
@@ -177,7 +177,7 @@ Linux の WebKit は H.264 の fMP4 を再生できないので、iPhone の Saf
 PR で飛ばしたものが main で赤くなったら、見て直します。
 
 main は ruleset の必須チェックで守ってあります。`check`・`unit`・`agent`・`agent-conformance`・`agent-asicen-mock`・`install-linux`・`talos`・
-`agent-windows`・`agent-windows-install`・`agent-macos`・`e2e (1)`〜`(14)`・`claude-review` です。確かめるには `gh api repos/danything/denpa/rules/branches/main`。
+`agent-windows`・`agent-windows-install`・`agent-macos`・`agent-macos-install`・`image-check`・`e2e (1)`〜`(14)`・`claude-review` です。確かめるには `gh api repos/danything/denpa/rules/branches/main`。
 
 ### 中身を回すジョブを決める
 
@@ -185,13 +185,14 @@ main は ruleset の必須チェックで守ってあります。`check`・`unit
 
 - 決めるのは `.github/ci-changes.sh` です。PR の触ったファイルを GitHub の API から読み、下の組ごとに回すかを出します
 
-  | 組      | ジョブ                                                                           | 回すとき                                                                                      |
-  | ------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-  | e2e     | `e2e (1)`〜`(14)`                                                                | エージェント・通知領域のアプリ・文書・入れ方・配備のほかを触ったとき                          |
-  | windows | `agent-windows`・`agent-windows-install`・`agent-asicen-windows`                 | `agent/`・`tray/Denpa.Tray*`・`install.ps1`・`scripts/build-wdi-simple.ps1`                   |
-  | macos   | `agent-macos`・`agent-macos-x64`・`tray-macos`                                   | `agent/`・`tray/mac/`・`install.sh`                                                           |
-  | android | `agent-android`                                                                  | `agent/`・`android/`・Android で組む部品・Android の ffmpeg と native-smoke が使うもの        |
-  | bundle  | `server-windows-bundle`・`server-windows`・`server-macos-bundle`・`server-macos` | 配布物の組み方・ffmpeg・入れ方・`tests/native-*`・依存と、OS ごとに扱いが違うサーバのファイル |
+  | 組                       | ジョブ                                                                           | 回すとき                                                                                      |
+  | ------------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+  | e2e                      | `e2e (1)`〜`(14)`                                                                | エージェント・通知領域のアプリ・文書・入れ方・配備のほかを触ったとき                          |
+  | windows                  | `agent-windows`・`agent-windows-install`・`agent-asicen-windows`                 | `agent/`・`tray/Denpa.Tray*`・`install.ps1`・`scripts/build-wdi-simple.ps1`                   |
+  | macos                    | `agent-macos`・`agent-macos-install`・`agent-macos-x64`・`tray-macos`            | `agent/`・`tray/mac/`・`install.sh`                                                           |
+  | android                  | `agent-android`                                                                  | `agent/`・`android/`・Android で組む部品・Android の ffmpeg と native-smoke が使うもの        |
+  | bundle                   | `server-windows-bundle`・`server-windows`・`server-macos-bundle`・`server-macos` | 配布物の組み方・ffmpeg・入れ方・`tests/native-*`・依存と、OS ごとに扱いが違うサーバのファイル |
+  | image・agent-image・dist | `images / image (…)`・`images / dist (…)`                                        | イメージに入るもの・起動の確認に使うもの・配布用のイメージの組み方                            |
 
 - test.yml・ci-changes.sh・`.github/actions/` (いくつもの workflow が使う composite action)・global.json を触ったときは全部回します。bundle を回すときは windows・macos・android も回します (配布物を確かめるジョブがそちらで組んだエージェントを使い、Android の APK にも同じ denpa 本体を入れる)
 - 回したか飛ばしたかは `changes` ジョブの Summary に出ます。`changes` が落ちたときも、必須チェックのジョブは回します
@@ -199,6 +200,10 @@ main は ruleset の必須チェックで守ってあります。`check`・`unit
 - `check`・`unit`・`agent`・`agent-conformance`・`agent-asicen-mock`・`install-linux`・`talos` はいつも回します。どれも ubuntu のランナーで 1 分ほどです。
   `changes` の後に始めるのは、ランナーの同時に動く数 (20 台) を超えたときに E2E が先にランナーを取るためです ([並べて流す](#並べて流す))。
   単体テストは `--parallel=2` で 2 つのプロセスに分けて流します (3 つ以上にすると、時間を測るテストが CPU の取り合いで落ちる)
+- イメージ (`images`。docker-build-check.yml) は PR だけで組んで起動します。main では build-and-deploy.yml が同じ確認をしてから push します。
+  必須チェックは `image-check` です。`images` のどれかが落ちたときだけ走って落ち、ほかでは飛ばされて成功として数えられます。
+  `images` の中のジョブは PR ごとに変わり、動かなかった名前は「保留」のまま残るので、必須チェックに入れません
+- E2E の失敗した回の trace は、再試行で通ったときも `playwright-report-<組>` に残ります (7 日)
 - ジョブが読むファイルを足したら、ci-changes.sh の一覧にも足します。足さないと、そのファイルだけを触った PR でジョブの中身が回りません
 
 ### キャッシュ
@@ -208,11 +213,12 @@ main は ruleset の必須チェックで守ってあります。`check`・`unit
 - .NET の SDK と NuGet は別のキャッシュに置き、置くのは main だけです。PR が置いたキャッシュはその PR でしか使えず、
   PR ごとに置くと (SDK と NuGet で 840 MB) リポジトリの上限 (10 GB) を超え、ffmpeg や Playwright のキャッシュが古いものから消されるためです
 - csproj を変えた PR は main の前の NuGet を戻し、足りないぶんだけを取ります (`restore-keys`)
-- ffmpeg (Windows・Mac) の鍵は、Dockerfile の ffmpeg 段・`patches/`・組むスクリプト (Windows は MSYS2 のパッケージの一覧も) から作ります。そこを変えた PR と、それが main に入った直後の 1 回は組み直します (Windows で 15 分ほど)
+- ffmpeg (Windows・Mac) の鍵は、Dockerfile の ffmpeg 段・`patches/`・組むスクリプト (Windows は MSYS2 のパッケージの一覧も) から作ります。そこを変えた PR と、それが main に入った直後の 1 回は組み直します (Windows で 15 分ほど)。
+  Mac の ffmpeg は、キャッシュに当たれば Linux のランナーで取り出します (Mac のランナーは、始まるまで 5 分待たされることがある)
 - Windows で別に置く Opus と SVT-AV1 の組み上がりは、MSYS2 の gcc のパッケージのバージョンも鍵に入れます。SVT-AV1 の静的ライブラリは LTO の中間表現で、
   組んだ gcc と ffmpeg を繋ぐ gcc がずれると壊れるためです (16.2.0-6 で組んだものを 16.2.0-7 で繋いだら、SVT-AV1 のスレッドが Segmentation fault で落ちた)
 - wdi-simple の鍵は、組むスクリプトとランナーのイメージのバージョンです。イメージが上がるたびに組み直し、新しい MSVC で組めるかを見ます。置くのは main だけです
-- ASICEN の子プロセス (偽の機材。agent-asicen-mock) の鍵は、`agent/asicen/` の中身とランナーのイメージのバージョンです。組み方も上流のバージョンも `agent/asicen/` にあり、cmake と g++ はイメージと apt から入ります
+- ASICEN の子プロセス (偽の機材。agent-asicen-mock・agent-macos) の鍵は、`agent/asicen/` の中身とランナーのイメージのバージョンです。組み方も上流のバージョンも `agent/asicen/` にあり、cmake と g++ はイメージと apt から入ります
 
 ## DB の列を足す
 

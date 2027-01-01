@@ -140,7 +140,7 @@ jobs:
 
       # **push する前に起こしてみる。** 組めても起きないイメージ (ライブラリの欠け・
       # runtime に写し忘れたファイル) を develop に出すと、そのままデプロイされて止まる。
-      # PR の docker-build-check はイメージに入るパスを触ったときしか走らない (src だけの PR は
+      # PR の docker-build-check はイメージに入るものを触ったときしか走らない (.github/ci-changes.sh。src だけの PR は
       # 見ていない) ので、ここが最後の関所になる。
       #
       # まず手元 (docker) に読み込んで、PR と同じ .github/image-smoke.sh を通す。通ったら

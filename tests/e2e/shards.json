@@ -17,7 +17,6 @@
     "22-oidc",
     "26-hwenc-vendors",
     "39-watch-adapt-relay",
-    "43-raw-cadence",
     "46-home-timeline",
     "49-guide-skeleton",
     "54-lite",
@@ -41,25 +40,27 @@
     "14-serve",
     "15-scramble-live",
     "18-pwa",
-    "28-live-raw-device",
     "45-buttons",
+    "58-volume",
     "72-windows-unslip",
-    "74-eew-live"
+    "74-eew-live",
+    "75-offline-resume"
   ],
   "5": [
     "16-scan-tuners",
+    "26-hwenc-hevc",
     "28-live-raw",
-    "58-volume",
+    "31-device",
     "70-season",
-    "75-offline-resume",
+    "75-offline-fetch",
     "78-chase-to-watch"
   ],
   "6": [
     "01-dashboard",
+    "04-external-delete",
     "20-live",
     "20-live-player",
     "30-api",
-    "31-device",
     "36-bml",
     "57-jikkyo-list",
     "60-embed-data",
@@ -79,12 +80,12 @@
   ],
   "8": [
     "03-recording-chapters",
-    "04-external-delete",
     "15-scramble",
     "22-watch-layout",
     "27-encode-cancel",
     "29-subpath",
     "39-watch-adapt-encode",
+    "39-watch-resume",
     "42-copy-never",
     "62-chase-raw"
   ],
@@ -104,16 +105,16 @@
   "12": [
     "09-behaviour",
     "20-live-tune",
-    "26-hwenc-hevc",
     "33-recordings-group",
     "39-watch-adapt",
+    "43-raw-cadence",
     "55-tabletop",
     "65-catv",
     "69-live-handoff"
   ],
   "13": [
     "21-onair-fallback",
-    "39-watch-resume",
+    "28-live-raw-device",
     "39-watch-resume-file",
     "57-jikkyo-recorded",
     "57-jikkyo-recorded-list",
