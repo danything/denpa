@@ -723,7 +723,11 @@ mac_installed_dir() {
   local value=""
   if [ -f "$AGENT_PLIST" ]; then value=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:$1" "$AGENT_PLIST" 2>/dev/null) || value=""; fi
   case "$value" in /*"$2") value=${value%"$2"} ;; *) value="" ;; esac
-  if [ -n "$value" ] && [ -d "$value" ]; then printf '%s' "$value"; else printf '%s' "$3"; fi
+  if [ -n "$value" ] && [ ! -d "$value" ]; then
+    say "前の置き場 $value が見つからないので、$3 を使います" >&2
+    value=""
+  fi
+  printf '%s' "${value:-$3}"
 }
 
 # フォルダを、入れる先のフォルダと同じ人のものとして作る (別の人のホームには、sudo を流した人では作れない)
@@ -733,7 +737,7 @@ mac_own_dir() {
   parent=$(dirname "$1")
   mac_own_dir "$parent"
   mkdir "$1"
-  chown "$(stat -f %u:%g "$parent")" "$1"
+  chown -h "$(stat -f %u:%g "$parent")" "$1"
 }
 
 mac_main() {

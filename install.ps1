@@ -58,6 +58,7 @@ function Get-InstalledDir([string]$Name, [string]$Tail, [string]$Default) {
     if ([IO.File]::Exists($cmd) -and [IO.File]::ReadAllText($cmd) -match "(?m)^set `"$Name=(.+)$([regex]::Escape($Tail))`"\r?$") {
         $dir = $Matches[1].Replace('%%', '%')
         if ([IO.Directory]::Exists($dir)) { return $dir }
+        Write-Host "==> 前の置き場 $dir が見つからないので、$Default を使います"
     }
     return $Default
 }
