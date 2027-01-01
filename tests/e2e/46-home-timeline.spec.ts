@@ -1,8 +1,6 @@
-import { spawnSync } from "node:child_process";
-
 import type { Page } from "@playwright/test";
 
-import { expect, goto, homeFilter, syncEpg, test } from "./helpers";
+import { expect, goto, homeFilter, sqlite, syncEpg, test } from "./helpers";
 
 /**
  * ホームの 1 本の一覧 (録れたもの → 録画中 → 「いま」→ 予約) と、右のサイドバー・狭い画面の絞り込みの一枚。
@@ -15,17 +13,17 @@ const DAY = 86_400_000;
 const BASE = new Date(2099, 2, 1, 21, 0).getTime();
 const FUTURE = new Date(2100, 2, 1, 21, 0).getTime();
 
-function sqlite(db: string, script: string): void {
-  const done = spawnSync(
-    "bun",
-    [
-      "-e",
-      `import { Database } from 'bun:sqlite'; const db = new Database(process.env.SEED_DB); db.exec('PRAGMA busy_timeout = 5000'); ${script}`,
-    ],
-    { env: { ...process.env, SEED_DB: db }, encoding: "utf8" },
-  );
-  if (done.status !== 0)
-    throw new Error(`DB に書けませんでした: ${done.stderr}`);
+/**
+ * 観ていない録画を観終えたことにし、その ID の JSON を返す (終わったら戻す)。
+ * `where` は範囲を絞る条件
+ */
+function watchAll(db: string, where = ""): string {
+  return sqlite(
+    db,
+    `const ids = db.query("SELECT id FROM recordings WHERE watched_at IS NULL ${where}").all().map((r) => r.id);
+            db.run("UPDATE recordings SET watched_at = ? WHERE watched_at IS NULL ${where}", [Date.now()]);
+            console.log(JSON.stringify(ids));`,
+  ).trim();
 }
 
 /** 一覧の行 (予約・録画・録り逃し) */
@@ -213,17 +211,10 @@ test.describe("ホームの 1 本の一覧", () => {
      * ホームは観ていない録画のいちばん古いものを映すので、それが残っていると先頭まで戻り、録画中の行が窓の外に出る。
      * ここで映るのは、このファイルが入れた観ていない録画 (録画中の行のすぐ上) か「いま」の行
      */
-    const unwatched = spawnSync(
-      "bun",
-      [
-        "-e",
-        `import { Database } from 'bun:sqlite'; const db = new Database(process.env.SEED_DB); const ids = db.query("SELECT id FROM recordings WHERE watched_at IS NULL AND name NOT LIKE '一覧試験%'").all().map((r) => r.id); const s = db.prepare('UPDATE recordings SET watched_at = ? WHERE id = ?'); for (const id of ids) s.run(Date.now(), id); console.log(JSON.stringify(ids));`,
-      ],
-      {
-        env: { ...process.env, SEED_DB: `${stack.root}/denpa.db` },
-        encoding: "utf8",
-      },
-    ).stdout.trim();
+    const unwatched = watchAll(
+      `${stack.root}/denpa.db`,
+      "AND name NOT LIKE '一覧試験%'",
+    );
     // 録画中の録画は DB に直に置く (終わった時刻が無ければ録画中)。終わりの時刻まで片付け (`failStrayRecordings`) は触らない
     sqlite(
       `${stack.root}/denpa.db`,
@@ -296,7 +287,7 @@ test.describe("ホームの 1 本の一覧", () => {
         /*
          * 「いま」の行のすぐ上 (「いま」の行の手前から上へ続く録画中の行に、この行がいる)。
          * **「いま」の行の手前の 1 行だけを見ない。** 同じワーカーの前のスペックが立てた予約が、ちょうど録画中のことがある
-         * (偽の番組は 10 分。この行より後に始まったので、「いま」の行の側に並ぶ)。CI で時々落ちていた
+         * (地上波の偽の番組は 30 分。この行より後に始まったので、「いま」の行の側に並ぶ)。CI で時々落ちていた
          */
         const live = await page.getByTestId("timeline").evaluate((list) => {
           const all = [
@@ -546,7 +537,7 @@ test.describe("ホームの 1 本の一覧", () => {
 
   /*
    * **競合・失敗などは絞り込みの並びの続き。** 見出しは分けず、件数のあるものだけ出て、押すと一覧がそれで絞られ、
-   * もう一度押すと「すべて」に戻る。「続きから観る」「録画中」はサイドバーに置かない
+   * もう一度押すと「すべて」に戻る
    */
   test("絞り込みの続きの失敗は一覧を絞り、もう一度押すと戻る", async ({
     page,
@@ -554,7 +545,6 @@ test.describe("ホームの 1 本の一覧", () => {
     await page.setViewportSize({ width: 1366, height: 768 });
     await goto(page, "/");
     const side = page.getByTestId("sidebar");
-    await expect(side.getByTestId("continue-item")).toHaveCount(0);
     const failed = side.locator(
       '[data-testid="attention-item"][data-filter="failed"]',
     );
@@ -739,17 +729,7 @@ test.describe("ホームの 1 本の一覧", () => {
   }) => {
     const now = Date.now();
     // ほかのスペックが残した未視聴の録画は、いったん観終えたことにする (開いたときにそこまで描かれてしまう。終わったら戻す)
-    const unwatched = spawnSync(
-      "bun",
-      [
-        "-e",
-        `import { Database } from 'bun:sqlite'; const db = new Database(process.env.SEED_DB); const ids = db.query('SELECT id FROM recordings WHERE watched_at IS NULL').all().map((r) => r.id); db.run('UPDATE recordings SET watched_at = ? WHERE watched_at IS NULL', [Date.now()]); console.log(JSON.stringify(ids));`,
-      ],
-      {
-        env: { ...process.env, SEED_DB: `${stack.root}/denpa.db` },
-        encoding: "utf8",
-      },
-    ).stdout.trim();
+    const unwatched = watchAll(`${stack.root}/denpa.db`);
     sqlite(
       `${stack.root}/denpa.db`,
       `const rec = db.prepare('INSERT INTO recordings (service_id, service_name, name, series, start_at, end_at, finished_at, library_path, watched_at, created_at, updated_at) VALUES (211, ?, ?, ?, ?, ?, ?, ?, ${now}, ${now}, ${now})');
@@ -1063,17 +1043,7 @@ test.describe("ホームの 1 本の一覧", () => {
     }) => {
       const now = Date.now();
       // 開いたときに古い未視聴の録画まで描かれないよう、いったん観終えたことにする (足し試験と同じ。終わったら戻す)
-      const unwatched = spawnSync(
-        "bun",
-        [
-          "-e",
-          `import { Database } from 'bun:sqlite'; const db = new Database(process.env.SEED_DB); const ids = db.query('SELECT id FROM recordings WHERE watched_at IS NULL').all().map((r) => r.id); db.run('UPDATE recordings SET watched_at = ? WHERE watched_at IS NULL', [Date.now()]); console.log(JSON.stringify(ids));`,
-        ],
-        {
-          env: { ...process.env, SEED_DB: `${stack.root}/denpa.db` },
-          encoding: "utf8",
-        },
-      ).stdout.trim();
+      const unwatched = watchAll(`${stack.root}/denpa.db`);
       sqlite(
         `${stack.root}/denpa.db`,
         `const rec = db.prepare('INSERT INTO recordings (service_id, service_name, name, series, start_at, end_at, finished_at, library_path, watched_at, created_at, updated_at) VALUES (211, ?, ?, ?, ?, ?, ?, ?, ${now}, ${now}, ${now})');

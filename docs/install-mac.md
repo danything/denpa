@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 (sudo を付けなければ、install.sh がそう表示して止まる)。
 
 - **要るのは macOS 14 (Sonoma) 以降だけです。** Apple Silicon・Intel の Mac のどちらも同じです。
-  エージェントとメニューバーのアプリは .NET 11 の Native AOT で作っていて、その既定の最低バージョンが macOS 14 です。
+  エージェントは .NET 11 の Native AOT で作っていて、その既定の最低バージョンが macOS 14 です。
   それより古い macOS では install.sh が止まります。Homebrew も要りません。エージェントは USB を OS の IOKit で直に扱い、
   同梱の ffmpeg も macOS に最初からあるものにしか繋ぎません
 - **Developer ID の署名と公証はしていません。** curl で取ったファイルには「インターネットから来た」印 (隔離) が付かないので、
@@ -46,6 +46,8 @@ curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | s
 | `~/denpa/config/` (`DENPA_HOME`)           | エージェントの `tuners.json` / `channels.json`・`tls/` (`tls/pair-token` は組むときの合言葉)                                                                                  |
 | `~/Movies/denpa/recorded`                  | 元の TS (`RAW_DIR`。エージェントと本体の両方が使う)                                                                                                                           |
 | `~/Movies/denpa/library`                   | 出来上がった録画 (`ENCODED_DIR`。Finder から見える)。設定の「録画」の「保存先」で外付けのディスクに変えられる ([録画を外付けのディスクに置く](#録画を外付けのディスクに置く)) |
+
+`~` は初めに入れた人のホームです。別の管理者で上げ直しても、置き場は変わりません。
 
 `~` は sudo を流した人のホームです。`data/` を root だけのものにしてあるのは、root で動くものの環境変数と合言葉を、ほかの人やほかのプログラムに
 読ませたり書き換えさせたりしないためです (`/Library/LaunchDaemons` の plist はだれでも読めるので、合言葉は書かない)。
@@ -79,10 +81,10 @@ IT930x のファームウェアはエージェントに同梱しているので�
   denpa が答えないときは、「denpa を開く」の代わりに「denpa を起動…」が出ます
 - **「終了…」は denpa を止めます。** 確かめてから `install.sh --stop` をターミナルで流し、本体・エージェント・アイコンを止めます。録画中なら、録画の終わりを待ちます。
   待っている間は「denpa」を開いても取り消せません。止めている間は、予約した録画も録れません
-- **止めた denpa は、「アプリケーション」の「denpa」で起動します** (ターミナルで sudo のパスワードを聞く。起動したらブラウザで開く)。Mac を再起動したときも始まります
+- **止めた denpa は、「アプリケーション」の「denpa」で起動します。** ターミナルで sudo のパスワードを入れると、起動してブラウザで開きます。Mac を再起動したときも始まります
 - 消えたアイコンも、「アプリケーション」の「denpa」で出し直せます。次のログインでもまた出ます
 - 「アンインストール…」を選ぶと、確かめてから `install.sh --uninstall` をターミナルで流します (sudo のパスワードはターミナルで聞く)。
-  **`denpa.app` をゴミ箱に入れても、denpa は外れません** (本体とエージェントは動き続ける)
+  **`denpa.app` をゴミ箱に入れても、denpa は外れません。** 本体とエージェントは動き続けます
 
 **`--agent-only` では、本体の代わりにエージェントの様子を出します。** この Mac に denpa はいないので、10 秒ごとにエージェント (`127.0.0.1:25252`) へ TLS で繋ぎ、
 エージェントの証明書が返るかだけを見ます (組んでいないので API は呼べない)。

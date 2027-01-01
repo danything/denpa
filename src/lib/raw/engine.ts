@@ -527,8 +527,10 @@ export class RawEngine {
         this.canvas.dataset["aspect"] = `${message.width} / ${message.height}`;
         break;
       case "stats":
-        // 描いたコマ数が進んだ時刻 (`frameAt`)。音は進むのにコマが増えなければ、映像だけ止まっている
-        if (message.shown > this.shownCount) this.frameAt = Date.now();
+        // 描いたコマ数が進んだ時刻 (`frameAt`)。音は進むのにコマが増えなければ、映像だけ止まっている。
+        // 数は選局し直しても 0 に戻らないので、この選局の 1 枚目 (`shownAt`) を描くまでは進んだことにしない
+        if (this.shownAt > 0 && message.shown > this.shownCount)
+          this.frameAt = Date.now();
         this.shownCount = message.shown;
         this.dropped = message.dropped;
         this.decodeMs = message.p95;

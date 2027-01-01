@@ -48,14 +48,24 @@ $WinUsbCommand = "& ([scriptblock]::Create((irm $Installer))) -WinUsb"
 $Repo = 'danything/denpa'
 $WebPort = 3000
 $Url = "http://localhost:$WebPort"
-$DenpaDir = if ($env:DENPA_HOME) { $env:DENPA_HOME } else { Join-Path $env:USERPROFILE 'denpa' }
 $Prefix = Join-Path $env:ProgramFiles 'denpa'
+
+# 前に入れたときの置き場。denpa-agent.cmd に書いた環境変数 $Name から末尾の $Tail を除いて返し、読めなければ $Default。
+# 入れた人と別の管理者で流すと (通知領域のアイコンの更新で UAC に別の管理者を入れたときなど)、$env:USERPROFILE は別の人のフォルダになる。
+# そこへ置き直すと、設定と録画が見つからなくなり、エージェントの証明書も無いので録画中かを聞けない
+function Get-InstalledDir([string]$Name, [string]$Tail, [string]$Default) {
+    $cmd = "$Prefix\denpa-agent.cmd"
+    if ([IO.File]::Exists($cmd) -and [IO.File]::ReadAllText($cmd) -match "(?m)^set `"$Name=(.+)$([regex]::Escape($Tail))`"\r?$") { return $Matches[1].Replace('%%', '%') }
+    return $Default
+}
+
+$DenpaDir = if ($env:DENPA_HOME) { $env:DENPA_HOME } else { Get-InstalledDir 'TUNERS_FILE' '\config\tuners.json' (Join-Path $env:USERPROFILE 'denpa') }
 $Data = Join-Path $env:ProgramData 'denpa'
 # 前のバージョンの置き場 (ユーザーのフォルダの下。エージェントと wslc の本体を起こす denpa-start.ps1)。見つけたら移して消す
 $OldPrefix = Join-Path $env:LOCALAPPDATA 'denpa-agent'
 # 前のバージョンが px4d のソケットを置いていた場所 (Remove-Px4Runtime)
 $Px4Runtime = 'C:\denpa-run'
-$Media = Join-Path $env:USERPROFILE 'Videos\denpa'
+$Media = Get-InstalledDir 'RAW_DIR' '\recorded' (Join-Path $env:USERPROFILE 'Videos\denpa')
 $Log = Join-Path $DenpaDir 'denpa-agent.log'
 $ServerLog = Join-Path $DenpaDir 'denpa.log'
 $TaskName = 'denpa-agent'
@@ -922,11 +932,9 @@ function Register-Tray([switch]$AgentOnly) {
 
 # Windows の設定の「インストールされているアプリ」に出す。そこの「アンインストール」は uninstall.ps1 を**昇格せずに**呼ぶので、
 # uninstall.ps1 が自分で UAC を通し、外すときと同じ install.ps1 の 1 行を流す。窓は Enter を押すまで閉じない (残したものの場所を読めるように)。
-# 入れた人と別の管理者が外しても、録画中かを聞けて (エージェントの鍵は $DenpaDir の下)、残したものの場所が合うように、置き場を書いておく。
 # PowerShell 5.1 は BOM の無いファイルを ANSI で読むので、BOM を付けて書く。
 # キーは作り直す (-Force は前の値を消す)。手元で組んだ zip ($Ref が空) ならバージョンは出さない
 function Register-App([string]$Ref) {
-    $userProfile, $denpaHome = $env:USERPROFILE, $DenpaDir | ForEach-Object { [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_) }
     Write-Text $UninstallScript @"
 # Windows の設定の「インストールされているアプリ」から denpa を外す (install.ps1 の Register-App が書く)
 `$ErrorActionPreference = 'Stop'
@@ -936,8 +944,6 @@ if (-not `$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administr
     try { Start-Process powershell.exe -Verb RunAs -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f `$PSCommandPath) } catch { }
     return
 }
-`$env:USERPROFILE = '$userProfile'
-`$env:DENPA_HOME = '$denpaHome'
 try {
     & ([scriptblock]::Create((Invoke-RestMethod $Installer))) -Uninstall
 } catch {

@@ -5,6 +5,7 @@
     - href: ../../docs/install.md
     - href: ../../docs/install-mac.md
     - href: ../../docs/install-windows.md
+    - href: ../../docs/install-android.md
     - href: ../../docs/install-talos.md
     - href: ../../docs/screens.md
     - href: ../../docs/faq.md
@@ -16,6 +17,7 @@
     - href: ../../docs/tuner-pt3.md
     - href: ../../docs/tuner-it930x.md
     - href: ../../docs/tuner-px-s1ud.md
+    - href: ../../docs/tuner-xbox-one.md
 - name: 乗り換え
   expanded: true
   items:
@@ -56,5 +58,3 @@
     - href: ../../docs/writing.md
     - href: ../../docs/design.md
     - href: ../../docs/licenses.md
-    - href: ../../docs/install-android.md
-    - href: ../../docs/tuner-xbox-one.md

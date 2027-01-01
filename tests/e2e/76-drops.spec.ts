@@ -1,6 +1,4 @@
-import { spawnSync } from "node:child_process";
-
-import { expect, flipSetting, goto, test } from "./helpers";
+import { expect, flipSetting, goto, sqlite, test } from "./helpers";
 import { sharedRecording } from "./watch";
 
 /**
@@ -10,35 +8,18 @@ import { sharedRecording } from "./watch";
 const watchable = sharedRecording();
 
 /**
- * 録画の行に、番組の始めからの秒でドロップを置く。番組の長さと先頭の時刻も決め、再生位置が番組の始めからの秒と同じになるようにする。
- * Playwright は CI では node で動くので、`bun:sqlite` は bun を 1 回起こして使う
+ * 録画の行に、番組の始めからの秒でドロップを置く。番組の長さと先頭の時刻も決め、再生位置が番組の始めからの秒と同じになるようにする
  */
 function putDrops(db: string, id: string, seconds: number[]): void {
-  const done = spawnSync(
-    "bun",
-    [
-      "-e",
-      `import { Database } from 'bun:sqlite';
-       const db = new Database(process.env.SEED_DB);
-       db.exec('PRAGMA busy_timeout = 5000');
-       const id = Number(process.env.SEED_ID);
+  sqlite(
+    db,
+    `const [id, seconds] = rows;
        const { start_at } = db.query('SELECT start_at FROM recordings WHERE id = ?').get(id);
-       const places = JSON.parse(process.env.SEED_DROPS).map((at) => start_at + at * 1000);
+       const places = seconds.map((at) => start_at + at * 1000);
        db.query('UPDATE recordings SET drop_places = ?, end_at = ?, ts_head = ?, encode_skip = 0, cm_kept = NULL, video_loss = NULL WHERE id = ?')
          .run(JSON.stringify(places), start_at + 4_000_000, start_at, id);`,
-    ],
-    {
-      env: {
-        ...process.env,
-        SEED_DB: db,
-        SEED_ID: id,
-        SEED_DROPS: JSON.stringify(seconds),
-      },
-      encoding: "utf8",
-    },
+    [Number(id), seconds],
   );
-  if (done.status !== 0)
-    throw new Error(`DB に書けませんでした: ${done.stderr}`);
 }
 
 test.describe("録画のドロップ", () => {

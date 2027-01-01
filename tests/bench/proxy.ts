@@ -26,7 +26,7 @@ Bun.serve({
     const url = new URL(request.url);
     const name = url.pathname.match(/^\/bench\/([\w.]+)$/)?.[1];
     if (name !== undefined) {
-      // ふだんの Chrome で測ったもの (`probe.js` の `__bench.send`)。1 回 1 行で足す。数えるのは report.ts
+      // ふだんの Chrome で測ったもの (`probe.js` の `__bench.run`)。1 回 1 行で足す。数えるのは report.ts
       if (name === "result" && request.method === "POST") {
         appendFileSync(
           join(dir, "..", "chrome.jsonl"),
@@ -64,7 +64,7 @@ Bun.serve({
           ? undefined
           : request.body,
       redirect: "manual",
-      // 圧縮されたまま渡す (解いてしまうと Content-Encoding と食い違う)
+      // 圧縮されたまま渡す (展開すると Content-Encoding と食い違う)
       decompress: false,
     } as RequestInit);
     /*

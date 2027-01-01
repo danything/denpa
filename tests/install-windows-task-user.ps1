@@ -10,14 +10,15 @@ param([string]$Installer = (Join-Path $PSScriptRoot '../install.ps1'))
 # 本体を入れてあった PC に -AgentOnly で流すと、本体を止めて外し、DB と denpa.env は残す (Install-Denpa・Remove-Server) /
 # プログラムは一時フォルダから移さずに写す (Install-Denpa) /
 # 前のバージョンの置き場を指すエージェントのタスクは、SYSTEM で載せ直す (Install-Denpa) /
-# ダウンロードの失敗は、リリースにファイルが無いのか、回線か、ハッシュの違いかで文を分ける (Get-ReleaseFile)
+# ダウンロードの失敗は、リリースにファイルが無いのか、回線か、ハッシュの違いかで文を分ける (Get-ReleaseFile) /
+# 別の管理者で流しても、前に入れたときの置き場を使う (Get-InstalledDir)
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput(
     [IO.File]::ReadAllText((Resolve-Path $Installer)), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors) { throw ($parseErrors | Out-String) }
-foreach ($name in 'Say', 'Write-Text', 'Write-Loop', 'Set-DataDir', 'Test-SystemName', 'Get-TaskUser', 'Grant-Modify', 'Register-Loop', 'Remove-WakeTask', 'Register-Server', 'Select-ServerUser', 'Test-Server', 'Remove-Server', 'Install-Denpa', 'Get-Url', 'Assert-Hash', 'Get-ReleaseFile') {
+foreach ($name in 'Say', 'Write-Text', 'Write-Loop', 'Set-DataDir', 'Test-SystemName', 'Get-InstalledDir', 'Get-TaskUser', 'Grant-Modify', 'Register-Loop', 'Remove-WakeTask', 'Register-Server', 'Select-ServerUser', 'Test-Server', 'Remove-Server', 'Install-Denpa', 'Get-Url', 'Assert-Hash', 'Get-ReleaseFile') {
     $definition = $ast.Find({ param($node)
             $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
         }, $true)
@@ -157,6 +158,17 @@ Set-Case @{ 'denpa-agent' = 'NT AUTHORITY\SYSTEM' }
 Register-Loop 'denpa-agent' 'C:\denpa-agent.cmd' 'agent' 4
 if ($registered.Count -ne 1 -or $registered[0][1] -ne 'SYSTEM') { throw "agent: wrong registration: $($registered | Out-String)" }
 Write-Host 'PASS: agent task keeps its user'
+
+# 前に入れたときの置き場: 入れてある denpa-agent.cmd から読む (% は %% で書いてある)。まだ入れていない・末尾が違うときは既定の場所
+Set-Case @{}
+$Prefix = Join-Path $case 'prefix'
+if ((Get-InstalledDir 'RAW_DIR' '\recorded' 'C:\default') -ne 'C:\default') { throw 'installed dir without an agent' }
+New-Item -ItemType Directory -Force -Path $Prefix | Out-Null
+Write-Loop "$Prefix\denpa-agent.cmd" ([ordered]@{ AGENT_PORT = '25252'; TUNERS_FILE = 'D:\100%\config\tuners.json'; RAW_DIR = 'D:\video\recorded' }) '' '' 'agent' 'agent.log'
+$dirs = (Get-InstalledDir 'TUNERS_FILE' '\config\tuners.json' 'C:\default'), (Get-InstalledDir 'RAW_DIR' '\recorded' 'C:\default'), (Get-InstalledDir 'RAW_DIR' '\other' 'C:\default')
+if (($dirs -join '|') -ne 'D:\100%|D:\video|C:\default') { throw "installed dirs: $($dirs -join '|')" }
+$Prefix = 'C:\Program Files\denpa'
+Write-Host 'PASS: reinstalling keeps the directories of the first install'
 
 # 前のバージョンの本体が SYSTEM で書いていた起こすタスク (denpa-wake) と XML: 初めて・上げ直し・SYSTEM からユーザー・ユーザーから SYSTEM の
 # どれでも消す (いまの本体はタスクを書かず、自分のプロセスのタイマーで起こすので、実行ユーザーに合わせて付け直す権限は無い)

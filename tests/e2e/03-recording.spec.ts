@@ -73,7 +73,7 @@ test.describe("録画とエンコード", () => {
     // 途中で止めたときは実物と合わない
     const recorded = Number(await recording.getAttribute("data-duration-ms"));
     expect(recorded).toBeGreaterThan(0);
-    // 番組表の尺(BS の偽番組は 10 秒)から大きく外れていないこと
+    // 番組表の尺(BS の偽番組は 5 秒)から大きく外れていないこと
     expect(recorded).toBeLessThan(5 * 60_000);
 
     // サムネイル (denpa の画面が出す画像) が隣に置かれていること。

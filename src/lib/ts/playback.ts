@@ -76,7 +76,7 @@ export interface PlaybackInfo {
   /** サーバが選んだ観方 (`autoPick`)。**`?playable=` を付けて聞いたときだけ**ある。選べなければ null */
   auto?: AutoPick | null;
   /**
-   * 放送のままのコーデック。**4K の局の元の録画 (`.mmts`) だけ** `hevc` (放送の HEVC の詰め替え)。省けば MPEG-2。
+   * 放送のままのコーデック。**4K の局の元の録画 (`.mmts` と、PMT の映像が HEVC の `.m2ts`) だけ** `hevc` (放送の HEVC の詰め替え)。省けば MPEG-2。
    * 録画しか無いときの「自動」の順で、MPEG-2 の場所に HEVC を入れる (`autoOrder`。ライブの 4K の局と同じ)
    */
   broadcast?: BroadcastCodec;

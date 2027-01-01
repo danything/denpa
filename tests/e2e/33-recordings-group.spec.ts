@@ -1,19 +1,24 @@
-import { spawnSync } from "node:child_process";
-
 import type { Page } from "@playwright/test";
 
-import { deleteRule, expect, goto, homeTools, syncEpg, test } from "./helpers";
+import {
+  deleteRule,
+  expect,
+  goto,
+  homeTools,
+  sqlite,
+  syncEpg,
+  test,
+} from "./helpers";
 
 /**
  * ホームの 1 本の一覧の「まとめて表示」(issue #480) と、開いたときの位置。
  *
  * **録画と予約は DB に直に入れる。** 番組ごとに何本も要るので、本当に録ると偽の放送の
  * 番組の巡り (5 秒ずつ・タイトルは数本の使い回し) を何周も待つことになる。並べ方を
- * 見たいだけなので、録り終えた行 (`finished_at` だけある = 「録画済み」) と、先の予約を足す。
- * Playwright は CI では node で動くので、`bun:sqlite` は bun を 1 回起こして使う
+ * 見たいだけなので、録り終えた行 (`finished_at` だけある = 「録画済み」) と、先の予約を足す
  *
  * 録画の放送日は 2099 年にして、同じワーカーの他のスペックが残した録画より必ず新しく
- * (= 「いま」の行のすぐ下に) 来るようにする。予約は 2100 年 (いちばん先 = 一覧の先頭)
+ * (= 「いま」の行のすぐ上に) 来るようにする。予約は 2100 年 (いちばん先 = 一覧の末尾)
  */
 const DAY = 86_400_000;
 const BASE = new Date(2099, 0, 1, 21, 0).getTime();
@@ -28,7 +33,7 @@ interface Seed {
 }
 
 const SEEDS: Seed[] = [
-  // 3 本の番組。いちばん新しい回がいちばん新しい → 先頭の見出し
+  // 3 本の番組。いちばん新しい回がどの番組よりも新しい → 「いま」の行のすぐ上の見出し
   {
     name: "グループ試験アニメ #1",
     series: "グループ試験アニメ",
@@ -70,28 +75,6 @@ const RESERVATIONS: Seed[] = [
   { name: "グループ試験映画 #1", series: "", at: FUTURE + 3 * DAY },
   { name: "グループ試験映画 #2", series: "", at: FUTURE + 4 * DAY },
 ];
-
-/** bun:sqlite で DB に書く。`script` の中では `db` と `rows` (渡した行) が使える */
-function sqlite(db: string, script: string, rows: unknown = []): string {
-  const done = spawnSync(
-    "bun",
-    [
-      "-e",
-      `import { Database } from 'bun:sqlite';
-             const db = new Database(process.env.SEED_DB);
-             db.exec('PRAGMA busy_timeout = 5000');
-             const rows = JSON.parse(process.env.SEED_ROWS);
-             ${script}`,
-    ],
-    {
-      env: { ...process.env, SEED_DB: db, SEED_ROWS: JSON.stringify(rows) },
-      encoding: "utf8",
-    },
-  );
-  if (done.status !== 0)
-    throw new Error(`DB に書けませんでした: ${done.stderr}`);
-  return done.stdout;
-}
 
 function seed(db: string, rows: Seed[]): void {
   sqlite(

@@ -718,6 +718,16 @@ mac_payload() {
   xattr -dr com.apple.quarantine new 2>/dev/null || true
 }
 
+# 前に入れたときの置き場。エージェントの plist の環境変数 $1 から末尾の $2 を除いて返し、読めなければ $3
+mac_installed_dir() {
+  local value
+  value=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:$1" "$AGENT_PLIST" 2>/dev/null) || value=
+  case "$value" in
+    /*"$2") printf '%s' "${value%"$2"}" ;;
+    *) printf '%s' "$3" ;;
+  esac
+}
+
 mac_main() {
   [ "$(id -u)" = 0 ] || die "Mac は管理者で流してください: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo bash (denpa とエージェントを、ログインしなくても動く LaunchDaemon に載せるためです)"
   # sudo を流した人。録画とエージェントの設定はその人のホームに置く
@@ -727,8 +737,9 @@ mac_main() {
   USER_ID=$(id -u "$USER_NAME")
   USER_HOME=$(dscl . -read "/Users/$USER_NAME" NFSHomeDirectory | awk '{print $2}')
   [ -d "$USER_HOME" ] || die "$USER_NAME のホームが見つかりません"
-  DENPA_DIR="${DENPA_HOME:-$USER_HOME/denpa}"
-  MEDIA="$USER_HOME/Movies/denpa"
+  # 前に入れたのが別のユーザーなら、そのときの置き場を使う (この人のホームに置き直すと、設定と録画が見つからなくなる)
+  DENPA_DIR="${DENPA_HOME:-$(mac_installed_dir TUNERS_FILE /config/tuners.json "$USER_HOME/denpa")}"
+  MEDIA=$(mac_installed_dir RAW_DIR /recorded "$USER_HOME/Movies/denpa")
 
   if [ "$stop" = yes ]; then
     [ -f "$AGENT_PLIST" ] || die "denpa が入っていません"
@@ -767,7 +778,7 @@ mac_main() {
     x86_64) if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then MAC_ARCH=arm64; else MAC_ARCH=x64; fi ;;
     *) die "対応しているのは Apple Silicon (arm64) と Intel (x86_64) の Mac です (この Mac は $(uname -m))" ;;
   esac
-  # エージェントとトレイは .NET 11 の Native AOT で、既定の最低バージョンが macOS 14 (bun と同梱の ffmpeg は 13 から動く)
+  # エージェントは .NET 11 の Native AOT で、既定の最低バージョンが macOS 14 (bun と同梱の ffmpeg は 13 から動く)
   mac_ver=$(sw_vers -productVersion)
   [ "${mac_ver%%.*}" -ge 14 ] 2>/dev/null || die "macOS 14 (Sonoma) 以降が要ります (この Mac は $mac_ver)"
 
@@ -805,8 +816,10 @@ mac_main() {
   # 前のバージョンが置いていた siano-userland・px4-userland と px4d のソケットの置き場 (run/)。
   # いまは Siano と IT930x の機材をエージェントが USB で直に動かすので要らない
   rm -rf "${PREFIX:?}/siano-userland" "${PREFIX:?}/px4-userland" "${PREFIX:?}/run"
-  # その人のフォルダは、その人のものとして作る
-  as_user mkdir -p "$DENPA_DIR/config" "$MEDIA/recorded" "$MEDIA/library"
+  # その人のフォルダは、その人のものとして作る (別の人のホームにもうあるものは、この人からは見えないので root で見る)
+  for dir in "$DENPA_DIR/config" "$MEDIA/recorded" "$MEDIA/library"; do
+    [ -d "$dir" ] || as_user mkdir -p "$dir"
+  done
 
   # エージェントを起こす前に置いておく (無ければエージェントが自分で作り、そちらと食い違わないように)
   mac_pair_token

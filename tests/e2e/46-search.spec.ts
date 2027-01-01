@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
 import {
@@ -7,47 +6,31 @@ import {
   goto,
   recordOne,
   searchRowStart,
+  sqlite,
   syncEpg,
   test,
 } from "./helpers";
 
 /**
- * 録画に字幕「富士」を 2 枚入れる。元の TS は番組の 1 分前から録れていて、字幕はその 5 秒と 30 秒 (番組の始まりより前)。
- * Playwright は CI では node で動くので、`bun:sqlite` は bun を 1 回起こして使う
+ * 録画に字幕「富士」を 2 枚入れる。元の TS は番組の 1 分前から録れていて、字幕はその 5 秒と 30 秒 (番組の始まりより前)
  */
 function captionsBeforeStart(db: string, id: string): void {
   const version = /CAPTION_INDEX_VERSION = (\d+)/.exec(
     readFileSync("src/lib/server/caption-index.ts", "utf8"),
   )?.[1];
-  const done = spawnSync(
-    "bun",
-    [
-      "-e",
-      `import { Database } from 'bun:sqlite';
-       const db = new Database(process.env.SEED_DB);
-       db.exec('PRAGMA busy_timeout = 5000');
-       const id = Number(process.env.SEED_ID);
+  sqlite(
+    db,
+    `const [id, version] = rows;
        db.query('UPDATE recordings SET ts_head = start_at - 60000 WHERE id = ?').run(id);
        db.query("INSERT OR REPLACE INTO caption_index (recording_id, version, state, library_path, ts_path, encode_skip, lines, updated_at) SELECT id, ?, 'done', library_path, ts_path, encode_skip, 2, ? FROM recordings WHERE id = ?")
-         .run(Number(process.env.SEED_VERSION), Date.now(), id);
+         .run(version, Date.now(), id);
        for (const [seq, at] of [[1000, 5000], [1001, 30000]]) {
          const line = id * 2 ** 24 + seq;
          db.query("INSERT INTO caption_lines (id, recording_id, at_ms, text) VALUES (?, ?, ?, '富士')").run(line, id, at);
          db.query("INSERT INTO caption_fts (rowid, grams) VALUES (?, '富士')").run(line);
        }`,
-    ],
-    {
-      env: {
-        ...process.env,
-        SEED_DB: db,
-        SEED_ID: id,
-        SEED_VERSION: version ?? "",
-      },
-      encoding: "utf8",
-    },
+    [Number(id), Number(version)],
   );
-  if (done.status !== 0)
-    throw new Error(`DB に書けませんでした: ${done.stderr}`);
 }
 
 /**
@@ -80,7 +63,7 @@ test.describe("検索", () => {
     await field.press("Enter");
     await page.waitForURL(/\/search\?q=/);
     await expect(field).toHaveValue("テストアニメ");
-    // 画面の中に別の欄は置かない (狭い幅の上の帯は広い幅では出さない)
+    // 画面の中に別の欄は置かない (狭い幅の検索欄は広い幅では出さない)
     await expect(page.getByRole("search")).toHaveCount(1);
     await field.fill("ひとつめ");
     await field.press("Enter");
