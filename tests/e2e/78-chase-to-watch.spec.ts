@@ -4,7 +4,14 @@ import type { Browser, Page } from "@playwright/test";
 
 import { clipFrom, readClip } from "../fake/fmp4-clip";
 import { MX } from "../fake/services";
-import { expect, goto, syncEpg, test, wakeControls } from "./helpers";
+import {
+  airingProgram,
+  expect,
+  goto,
+  syncEpg,
+  test,
+  wakeControls,
+} from "./helpers";
 
 /**
  * **エンコードが終わったら、追っかけから観る画面へ自動で移る** (`player/handover.ts`)。
@@ -113,12 +120,8 @@ test("エンコードが終わったら、位置・全画面・一時停止を�
 }) => {
   test.setTimeout(240_000);
   await syncEpg(request);
-  const services = (await (await request.get("/api/services")).json()) as {
-    id: number;
-    now: { id: number } | null;
-  }[];
-  const programId = services.find((s) => s.id === MX.id)?.now?.id ?? null;
-  expect(programId, `${MX.name} にいま放送中の番組が要る`).not.toBeNull();
+  // 40 秒録ってから開き、止めるまで録り続ける
+  const programId = await airingProgram(request, MX, 90_000);
   const small = await phone(browser);
   let id = 0;
   try {

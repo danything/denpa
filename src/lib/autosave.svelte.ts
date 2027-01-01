@@ -115,6 +115,9 @@ export function autosave(node: HTMLFormElement, status: SaveState) {
     const sent = new Map(edits);
     return async (options) => {
       if (pending) {
+        // 保存できた値は控える。次が断られたときに、もう保存した変更まで画面で戻さない
+        if (options.result.type === "success")
+          for (const [element, value] of sent) snapshot.set(element, value);
         // 返事を待つ間に変わった。今の値でもう 1 度送る (この返事では画面を書き換えない)
         inFlight = false;
         pending = false;

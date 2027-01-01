@@ -9,6 +9,7 @@ import {
   CATV_OWN,
 } from "../fake/services";
 import {
+  airingProgram,
   encodeRuns,
   expect,
   goto,
@@ -577,12 +578,7 @@ test.describe("ケーブル", () => {
     test.setTimeout(180_000);
     await syncEpg(request);
     await setRecording(request, { codecs: [] });
-    const listed = (await (await request.get("/api/services")).json()) as {
-      id: number;
-      now: { id: number } | null;
-    }[];
-    const programId = listed.find((s) => s.id === CATV_4K_FREE.id)?.now?.id;
-    expect(programId, "4K の局にいま放送中の番組が要る").toBeDefined();
+    const programId = await airingProgram(request, CATV_4K_FREE);
     let id = 0;
     try {
       // いまの番組を録る (ライブの録画ボタンと同じ API)

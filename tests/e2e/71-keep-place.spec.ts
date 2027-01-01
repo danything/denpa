@@ -165,6 +165,8 @@ for (const [form, viewport] of [
     test("番組表: 右のほうの局で予約しても、表の位置はそのまま", async ({
       page,
     }) => {
+      // 前のスペックの予約が同じ番組に残っていると、詳細に「予約」が出ない
+      await cancelAllReservations(page);
       await goto(page, "/guide?type=GR");
       // いちばん右の列の、これから始まる番組
       let target = (await upcoming(page))[0];

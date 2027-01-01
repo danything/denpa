@@ -10,6 +10,7 @@ import {
   useCompatStream,
 } from "./compat";
 import {
+  airingProgram,
   captureSockets,
   expect,
   feedNotice,
@@ -55,12 +56,7 @@ test.describe("互換モードの追っかけ", () => {
       localStorage.setItem("canvas-video", "on");
       localStorage.setItem("canvas-drive-notice", "1");
     });
-    const services = (await (await request.get("/api/services")).json()) as {
-      id: number;
-      now: { id: number } | null;
-    }[];
-    programId = services.find((s) => s.id === MX.id)?.now?.id ?? null;
-    expect(programId, `${MX.name} にいま放送中の番組が要る`).not.toBeNull();
+    programId = await airingProgram(request, MX);
     expect(
       (
         await request.post("/live?/record", {

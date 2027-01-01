@@ -213,7 +213,13 @@ function cadence(draws: Draw[], ticks: Tick[], vsyncs: number[]): Cadence {
   };
 }
 
-/** `ms` のあいだ、画面の切り替わりと worker の描いた回・刻んだ回を控えて数える */
+/** 録画の終わりの手前で測るのをやめる幅 (秒) */
+const TAIL = 0.5;
+
+/**
+ * `ms` のあいだ、画面の切り替わりと worker の描いた回・刻んだ回を控えて数える。**録画の終わりの手前 (`TAIL`) まで来たら、そこでやめる。**
+ * 終わりまで描いたあとは最後のフィールドが出たままで、間合いが崩れていなくても重なりに数えてしまう
+ */
 async function measure(
   page: Page,
   workers: Worker[],
@@ -223,18 +229,22 @@ async function measure(
     () => performance.timeOrigin + performance.now(),
   );
   const vsyncs = await page.evaluate(
-    (ms) =>
+    ([ms, tail]) =>
       new Promise<number[]>((resolve) => {
+        const seek = document.querySelector<HTMLInputElement>(
+          '[data-testid="watch-seek"]',
+        )!;
         const out: number[] = [];
         const end = performance.now() + ms;
         const frame = (at: number) => {
           out.push(performance.timeOrigin + at);
-          if (at < end) requestAnimationFrame(frame);
+          const left = Number(seek.max) - Number(seek.value);
+          if (at < end && left > tail) requestAnimationFrame(frame);
           else resolve(out);
         };
         requestAnimationFrame(frame);
       }),
-    ms,
+    [ms, TAIL] as const,
   );
   const lists = await Promise.all(
     workers.map((worker) =>
@@ -259,6 +269,20 @@ async function measure(
     drawer.ticks.filter(([, end]) => end >= from - 100),
     vsyncs,
   );
+}
+
+/** worker が描いた回数 (`instrument`)。破棄した worker は数えない */
+async function drawn(workers: Worker[]): Promise<number> {
+  const counts = await Promise.all(
+    workers.map((worker) =>
+      worker
+        .evaluate(
+          () => (self as unknown as { __draws?: Draw[] }).__draws?.length ?? 0,
+        )
+        .catch(() => 0),
+    ),
+  );
+  return Math.max(0, ...counts);
 }
 
 /** 続けて何枚か撮る (動きの段差を目で見るため) */
@@ -326,10 +350,9 @@ test.describe("元の TS を出す間合い", () => {
         '[data-testid="live-raw"][data-input="ts-mpeg2"]',
       );
       await expect(canvas).toBeVisible({ timeout: 30_000 });
+      // 描き始めたらすぐ測る。`data-shown` は 1 秒に 1 回しか変わらず、待つと 5 秒の録画の終わりに掛かる
       await expect
-        .poll(async () =>
-          Number((await canvas.getAttribute("data-shown")) ?? 0),
-        )
+        .poll(() => drawn(workers), { intervals: [50] })
         .toBeGreaterThan(5);
       const result = await measure(page, workers, 2500);
       results.push(result);

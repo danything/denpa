@@ -4,6 +4,7 @@ import type { Locator, Page } from "@playwright/test";
 
 import { MX } from "../fake/services";
 import {
+  airingProgram,
   captureSockets,
   expect,
   feedNotice,
@@ -450,6 +451,7 @@ test.describe("音量", () => {
     await expect(await soundSlider(page, "live")).toHaveValue("60");
 
     // 追っかけ (録っている最中の録画)
+    const programId = await airingProgram(request, MX);
     expect(
       (
         await request.post("/live?/record", {
@@ -480,15 +482,9 @@ test.describe("音量", () => {
         "音量 55%",
       );
     } finally {
-      const services = (await (await request.get("/api/services")).json()) as {
-        id: number;
-        now: { id: number } | null;
-      }[];
-      const now = services.find((s) => s.id === MX.id)?.now;
-      if (now)
-        await request.post("/guide?/cancel", {
-          form: { programId: String(now.id) },
-        });
+      await request.post("/guide?/cancel", {
+        form: { programId: String(programId) },
+      });
     }
 
     // 観る画面

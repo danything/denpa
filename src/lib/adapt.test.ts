@@ -355,6 +355,24 @@ describe("観る画面で、届く速さがエンコードに縛られている�
     ).toBeNull();
   });
 
+  test("止めていた時間を、送り残しが伸び続けた時間に数えない (止めている間の reset)", () => {
+    // 10 秒まで観て、30 秒まで止めて、再開する。送り残しは再開した直後に 1 度だけ伸びる
+    const resumed = (reset: boolean) => {
+      const a = new RungAdapter();
+      const before = { backlog: 0, dropped: 0, speed: 1.2, wait: null };
+      const after = { ...before, backlog: 100_000 };
+      const live = { route: "live", ahead: 3 } as const;
+      expect(first(a, 0, 10_000, { ...live, pace: before })).toBeNull();
+      if (reset) a.reset(30_000);
+      return first(a, 30_500, 40_000, { ...live, pace: after });
+    };
+    expect(resumed(false)).toEqual({
+      at: 30_500,
+      decision: { step: 1, reason: "slow" },
+    });
+    expect(resumed(true)).toBeNull();
+  });
+
   test("シークしたら (reset) 覚えた割合を捨て、新しいストリームで測り直す", () => {
     const a = new RungAdapter();
     const bound = encodeBound(0.8);

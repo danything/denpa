@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { existsSync, mkdirSync, type Stats, statSync } from "node:fs";
 import { dirname, extname } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import type { EitEvent } from "@danything/arib/eit";
 import { MmtServiceFilter } from "@danything/arib/mmt-service-filter";
@@ -571,6 +572,14 @@ const OPEN_RETRIES = 5;
 const OPEN_RETRY_WAIT = 2000;
 
 /**
+ * 掛け直すまで待つ。**録画を止めたら、そこで待つのをやめる。** 最後まで待っていた頃は、選局の答えを待っている間に
+ * 取り消すと、行が 2 秒「録画中」のまま残った
+ */
+async function retryWait(signal: AbortSignal): Promise<void> {
+  await sleep(OPEN_RETRY_WAIT, undefined, { signal }).catch(() => undefined);
+}
+
+/**
  * チューナーが空くのを少し待つ。
  *
  * 使えない理由は「本当に足りない」だけとは限らない。番組の先頭を数秒落としてでも
@@ -590,7 +599,7 @@ async function openWithRetry(
       if (error instanceof TransportChangedError) throw error;
       last = error;
       if (attempt < OPEN_RETRIES - 1) {
-        await Bun.sleep(OPEN_RETRY_WAIT);
+        await retryWait(signal);
       }
     }
   }
@@ -938,7 +947,7 @@ async function pump(
             `[recorder] 録画 ${recording.id}: 選局を取り直せません (${interrupted} 回目: ${error})。` +
               `待って掛け直します`,
           );
-          await Bun.sleep(OPEN_RETRY_WAIT);
+          await retryWait(controller.signal);
           continue;
         }
 
@@ -1089,7 +1098,7 @@ async function pump(
           `[recorder] 録画 ${recording.id}: 選局が切れました (${interrupted} 回目` +
             `${broke === null ? "" : `: ${broke}`})。取り直します`,
         );
-        await Bun.sleep(OPEN_RETRY_WAIT);
+        await retryWait(controller.signal);
       }
     } finally {
       if (interrupted > 0) {

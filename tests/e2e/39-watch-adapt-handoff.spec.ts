@@ -55,17 +55,64 @@ test.describe("観る画面でその場で流す", () => {
        * 2 秒を切ると、段を下げる。
        * 続きを届かないままにすると、作り置きの fMP4 は索引を作るのに全部の moof を読むので、読み始めない。
        * そこで 12 秒のファイルをまるごと返し、ブラウザは読み続けている (`networkState` が `NETWORK_LOADING` で、
-       * `suspend` が来ない) ことにする。読み終えたままだと、回線は足りていると見て下げない (`adapt.ts` の `idle`)
+       * `suspend` が来ない) ことにする。読み終えたままだと、回線は足りていると見て下げない (`adapt.ts` の `idle`)。
+       *
+       * **末尾まで観終えたら、変換をリクエストするまでは、続きを待って詰まっていることにする。** 本物の細い回線では `ended` にならず
+       * 詰まるので、そこで段を下げる。`ended` にすると画面は段を決めるのをやめる。段を下げられるのが残り 2 秒を切ってから
+       * 末尾までの 2 秒だけになり、1 秒ごとの刻みがその間に回らないと、いつまでもリクエストしない
        */
       await page.addInitScript(() => {
-        Object.defineProperty(HTMLMediaElement.prototype, "networkState", {
-          get: () => HTMLMediaElement.NETWORK_LOADING,
+        const proto = HTMLMediaElement.prototype;
+        const native = <T>(name: keyof HTMLMediaElement) => {
+          const { get } = Object.getOwnPropertyDescriptor(proto, name)!;
+          return (media: HTMLMediaElement): T => get!.call(media) as T;
+        };
+        const ended = native<boolean>("ended");
+        const paused = native<boolean>("paused");
+        const readyState = native<number>("readyState");
+        // 変換をリクエストしたか
+        let asked = false;
+        const send = window.fetch;
+        window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (/\/stream\?/.test(url)) asked = true;
+          return send(input, init);
+        }) as typeof window.fetch;
+        const starved = (media: HTMLMediaElement): boolean =>
+          !asked && ended(media) && media.currentSrc.includes("/file?");
+        Object.defineProperties(proto, {
+          networkState: { get: () => HTMLMediaElement.NETWORK_LOADING },
+          ended: {
+            get(this: HTMLMediaElement) {
+              return ended(this) && !starved(this);
+            },
+          },
+          paused: {
+            get(this: HTMLMediaElement) {
+              return paused(this) && !starved(this);
+            },
+          },
+          readyState: {
+            get(this: HTMLMediaElement) {
+              return starved(this)
+                ? HTMLMediaElement.HAVE_CURRENT_DATA
+                : readyState(this);
+            },
+          },
         });
-        window.addEventListener(
-          "suspend",
-          (event) => event.stopImmediatePropagation(),
-          true,
-        );
+        for (const type of ["suspend", "pause", "ended"])
+          window.addEventListener(
+            type,
+            (event) => {
+              if (
+                type === "suspend" ||
+                (event.target instanceof HTMLMediaElement &&
+                  starved(event.target))
+              )
+                event.stopImmediatePropagation();
+            },
+            true,
+          );
       });
       const file = Buffer.from(clipFrom(clip, 0, 12));
       await page.route(`**/api/recordings/${id}/file?**`, (route) =>

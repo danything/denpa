@@ -1,7 +1,8 @@
-import type { APIRequestContext, Browser, Page } from "@playwright/test";
+import type { Browser, Page } from "@playwright/test";
 
 import { MX } from "../fake/services";
 import {
+  airingProgram,
   CAPTION_SCREENS,
   captureSockets,
   expect,
@@ -32,17 +33,6 @@ import {
 /** 観る画面のデータ (画面の中で移るときに読む) */
 const WATCH_DATA = /\/watch\/\d+\/__data\.json/;
 
-/** いま放送中の番組 (`/api/services` の `now.id`)。録画を止めるのに使う */
-async function airingProgram(request: APIRequestContext): Promise<number> {
-  const services = (await (await request.get("/api/services")).json()) as {
-    id: number;
-    now: { id: number } | null;
-  }[];
-  const now = services.find((s) => s.id === MX.id)?.now;
-  expect(now, `${MX.name} にいま放送中の番組が要る`).toBeTruthy();
-  return now!.id;
-}
-
 test.describe("追っかけ再生の入口", () => {
   // Service Worker が取得すると、下の `page.route` (`WATCH_DATA`) を通らず、観る画面へ自動で移って案内が出ない
   test.use({ serviceWorkers: "block" });
@@ -56,7 +46,7 @@ test.describe("追っかけ再生の入口", () => {
     // 字幕を流す関数 (`feedCaption`)
     await captureSockets(page);
     await syncEpg(request);
-    const programId = await airingProgram(request);
+    const programId = await airingProgram(request, MX);
     // いまの番組を録る (ライブの録画ボタンと同じ API)
     expect(
       (

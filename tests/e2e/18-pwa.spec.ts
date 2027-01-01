@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import type { BrowserContext, Page } from "@playwright/test";
 
 import {
+  cancelAllReservations,
   expect,
   goto,
   reserveSoon,
@@ -780,4 +781,8 @@ test("通知が届かない間に増えた予約も、戻ってきたら一覧�
     document.dispatchEvent(new Event("visibilitychange")),
   );
   await expect(row).toHaveCount(1);
+
+  // 残すと、同じワーカーの後のスペックが同じ番組を予約しようとして「予約」を押せない
+  await context.unroute("**/api/events");
+  await cancelAllReservations(page);
 });

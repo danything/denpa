@@ -269,6 +269,36 @@ export async function airing(page: Page): Promise<[Cell, ...Cell[]]> {
   return atLeastOne([...latest.values()], "いま流れている番組");
 }
 
+/**
+ * 局 `service` でいま放送中の番組 (`/api/services` の `now.id`)。ライブの録画ボタンと同じ API で録るテストが、止めるのに使う。
+ *
+ * **番組の残りが `need` (ms) より短ければ、次の番組に替わるまで待つ。** 地上波の偽番組は毎時 0 分と 30 分に替わる。
+ * 替わる間際に録ると、開く前に録り終えて追っかけが観る画面へ送られるか、録り始めないまま予約が終わる。
+ * 待ったぶんはテストの制限時間に足す
+ */
+export async function airingProgram(
+  request: APIRequestContext,
+  service: { id: number; name: string },
+  need = 60_000,
+): Promise<number> {
+  const read = async () => {
+    const services = (await (await request.get("/api/services")).json()) as {
+      id: number;
+      now: { id: number; endAt: number } | null;
+    }[];
+    const now = services.find((s) => s.id === service.id)?.now;
+    expect(now, `${service.name} にいま放送中の番組が要る`).toBeTruthy();
+    return now!;
+  };
+  const now = await read();
+  const left = now.endAt - Date.now();
+  if (left >= need) return now.id;
+  const wait = Math.max(0, left) + 500;
+  test.setTimeout(test.info().timeout + wait);
+  await new Promise((resolve) => setTimeout(resolve, wait));
+  return (await read()).id;
+}
+
 export async function upcoming(page: Page): Promise<[Cell, ...Cell[]]> {
   let soon = await cellsOn(page);
   if (soon.length === 0) {
@@ -1119,6 +1149,16 @@ export async function captionsSeenInDataWindow(page: Page): Promise<void> {
       message: "小窓の中で字幕が持ち上げられたまま",
     })
     .toBe("none");
+  /*
+   * 観る画面の字幕の位置と大きさは、映像の大きさが変わったあとの `ResizeObserver` で書き直す (`player/core-recording.svelte.ts` の `place`)。
+   * 画面に出る前に済むが、その間に測ると映像だけが縮んで見える。2 回目の rAF は、1 回目のフレームの `ResizeObserver` のあとに来る
+   */
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      }),
+  );
   const { video, captions, stage, sameBox, inShadow, translate } =
     await boxes();
   expect.soft(inShadow, "映像の箱が影の中へ移されている").toBe(false);

@@ -330,6 +330,36 @@ describe("録画のドロップ", () => {
   );
 });
 
+test("選局の掛け直しを待っている間に止めたら、待たずに終える", async () => {
+  refuse = Number.POSITIVE_INFINITY;
+  const start = now();
+  const rec = await startRecording(
+    orm()
+      .insert(reservations)
+      .values({
+        program_id: SERVICE * 100000 + ++programs,
+        rule_id: null,
+        service_id: SERVICE,
+        name: "番組",
+        start_at: start,
+        end_at: start + 60_000,
+        manual: true,
+        encode: false,
+        state: "scheduled",
+        started_at: start,
+        created_at: start,
+        updated_at: start,
+      })
+      .returning()
+      .get(),
+  );
+  await Bun.sleep(100);
+  const at = Date.now();
+  await finish(rec.id);
+  // 掛け直すまでの間は 2 秒
+  expect(Date.now() - at).toBeLessThan(1_000);
+});
+
 test("録ったエージェントを行に書けなくても録画する", async () => {
   orm().run(
     sql`CREATE TRIGGER refuse_agent BEFORE UPDATE OF agent_id ON recordings BEGIN SELECT RAISE(ABORT, '書けません'); END`,

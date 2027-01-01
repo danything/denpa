@@ -921,6 +921,8 @@ export function playbackCore(options: PlaybackCoreOptions) {
     if (left || paused) {
       // 止めている間の先の無さを、再開したときの詰まりに数えない (`stuckNow`)
       starvedSince = null;
+      // 止めていた時間を、先が減り続けた・送り残しが伸び続けた時間に数えない
+      adapter.reset(Date.now());
       return;
     }
     const now = Date.now();
