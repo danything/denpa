@@ -90,6 +90,24 @@ public class HealthTests
     }
 
     [TestMethod]
+    public void 終了は_install_ps1_の_Stop_を流す()
+    {
+        Assert.Contains("main/install.ps1))) -Stop\n} catch {", Installer.StopScript);
+        Assert.Contains("Read-Host '終了できませんでした。Enter で閉じます'", Installer.StopScript);
+    }
+
+    [TestMethod]
+    public void 起動はエージェントと本体のタスクを起こし_答えたらブラウザで開く()
+    {
+        var script = Starter.Script(false);
+        Assert.Contains("foreach ($name in 'denpa-agent', 'denpa') {\n", script);
+        Assert.Contains("Start-Process \"$env:WINDIR\\explorer.exe\" http://localhost:3000; return", script);
+        // エージェントだけなら、本体のタスクは無い
+        Assert.Contains("foreach ($name in 'denpa-agent') {\n", Starter.Script(true));
+        Assert.DoesNotContain("localhost", Starter.Script(true));
+    }
+
+    [TestMethod]
     public void PowerShell_には_UTF_16LE_の_base64_で渡す()
     {
         var args = Installer.Arguments("Write-Host '更新'");

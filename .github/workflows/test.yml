@@ -666,29 +666,26 @@ jobs:
       - name: Unit tests
         run: swift test --package-path tray/mac
 
+      # 配るときと同じ形 (release.yml)
       - name: Build
-        run: swift build -c release --package-path tray/mac
+        run: bash tray/mac/bundle.sh "$RUNNER_TEMP/tray"
 
       - name: Smoke test
         run: |
           set -euo pipefail
-          bin="$(swift build -c release --package-path tray/mac --show-bin-path)/denpa-tray"
-          # 配るときと同じく ad-hoc で署名して起こす (release.yml)
-          codesign --force --sign - "$bin"
-          "$bin" > tray.log 2>&1 &
+          "$RUNNER_TEMP/tray/denpa-tray" > tray.log 2>&1 &
           pid=$!
           sleep 5
           if ! kill -0 "$pid" 2>/dev/null; then cat tray.log; echo "denpa-tray が終わってしまいました" >&2; exit 1; fi
           kill "$pid"
           cat tray.log
-          cp "$bin" "$RUNNER_TEMP/denpa-tray"
 
       # 本体ごと入れるジョブ (server-macos) が、エージェントと同じ tar.gz に入れて install.sh で入れる (リリースと同じ形)
       - name: Upload the tray
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: denpa-tray-macos
-          path: ${{ runner.temp }}/denpa-tray
+          path: ${{ runner.temp }}/tray
           retention-days: 3
 
   # Intel の Mac (x64) で動かすエージェント。agent-macos と同じものを osx-x64 で組んで起こす (テストと入れ方の通しは agent-macos だけ)。
@@ -1004,7 +1001,7 @@ jobs:
           if ($entry -ne "`"$prefix\bin\denpa-tray.exe`" --agent-only `"$env:USERPROFILE\denpa\config\tuners.json`"") { throw "unexpected Run entry: $entry" }
           # The Start menu entry brings the icon back
           $menu = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\denpa.lnk")
-          if ($menu.TargetPath -ne "$prefix\bin\denpa-tray.exe" -or $menu.Arguments -ne "--agent-only `"$env:USERPROFILE\denpa\config\tuners.json`"") { throw "unexpected Start menu entry: $($menu.TargetPath) $($menu.Arguments)" }
+          if ($menu.TargetPath -ne "$prefix\bin\denpa-tray.exe" -or $menu.Arguments -ne "--agent-only `"$env:USERPROFILE\denpa\config\tuners.json`" --open") { throw "unexpected Start menu entry: $($menu.TargetPath) $($menu.Arguments)" }
           # Redirected, --pair prints only the URL (a terminal also gets the QR below it)
           $env:TUNERS_FILE = "$env:USERPROFILE\denpa\config\tuners.json"
           $pair = @(& "$prefix\bin\denpa-agent.exe" --pair)
@@ -1224,6 +1221,17 @@ jobs:
           if (@($trays | Where-Object { -not $_.HasExited }).Count -ne 0) { throw 'install.ps1 left the old denpa-tray running' }
           (Invoke-RestMethod http://127.0.0.1:3000/api/health) | ConvertTo-Json -Compress
 
+          # -Stop (the tray's Quit) ends everything but keeps the tasks, and starting the tasks brings denpa back
+          & $script -Stop
+          if (Get-Process denpa, denpa-agent, denpa-tray -ErrorAction SilentlyContinue) { throw 'still running after -Stop' }
+          foreach ($name in 'denpa-agent', 'denpa') { Start-ScheduledTask -TaskName $name }
+          for ($i = 0; $i -lt 60; $i++) {
+            & curl.exe -fs --max-time 5 -o NUL http://127.0.0.1:3000/api/health
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep 1
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'denpa did not come back after -Stop' }
+
           # Uninstall the way Settings > Apps does, but with this checkout's install.ps1 and nobody to press Enter
           # (functions win over cmdlets). uninstall.ps1 swallows errors to show them, so the checks below catch a failure
           function global:Invoke-RestMethod { Get-Content install.ps1 -Raw -Encoding UTF8 }
@@ -1347,9 +1355,9 @@ jobs:
           bundle="$RUNNER_TEMP/agent-bundle"
           mkdir -p "$bundle"
           tar -xzf "$RUNNER_TEMP/agent/denpa-agent.tar.gz" -C "$bundle"
-          cp "$RUNNER_TEMP/tray/denpa-tray" "$bundle/denpa-tray"
-          chmod 755 "$bundle/denpa-agent" "$bundle/denpa-tray"
-          tar -czf "$RUNNER_TEMP/denpa-agent-tray.tar.gz" -C "$bundle" denpa-agent denpa-tray LICENCE.siano LICENSE.dib0700
+          cp -R "$RUNNER_TEMP/tray/" "$bundle"
+          chmod 755 "$bundle/denpa-agent" "$bundle/denpa-tray" "$bundle/denpa.app/Contents/MacOS/denpa-open"
+          tar -czf "$RUNNER_TEMP/denpa-agent-tray.tar.gz" -C "$bundle" denpa-agent denpa-tray denpa.app LICENCE.siano LICENSE.dib0700
           export DENPA_AGENT_TARBALL="$RUNNER_TEMP/denpa-agent-tray.tar.gz"
           tray_plist=/Library/LaunchAgents/io.github.danything.denpa-tray.plist
           DENPA_SERVER_TARBALL=$(ls "$RUNNER_TEMP"/server/denpa-*-darwin-arm64.tar.gz)
@@ -1383,7 +1391,23 @@ jobs:
           # ランナーにログインした画面 (gui のドメイン) があれば、install.sh がここで起こしている
           if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
             launchctl print "gui/$(id -u)/io.github.danything.denpa-tray" | grep -E 'state|program'
+            # アイコンが消えたあと、denpa.app を開くとまた出る。出ているときに開いても増えない
+            pkill -f "$prefix/bin/denpa-tray"
+            for _ in $(seq 10); do pgrep -f "$prefix/bin/denpa-tray" >/dev/null || break; sleep 1; done
+            if pgrep -f "$prefix/bin/denpa-tray" >/dev/null; then echo "denpa-tray が止まりません" >&2; exit 1; fi
+            for _ in 1 2; do
+              open -W /Applications/denpa.app
+              # launchd は、起きてすぐ終わったジョブを起こし直すまで 10 秒ほど空けることがある
+              for _ in $(seq 20); do pgrep -f "$prefix/bin/denpa-tray" >/dev/null && break; sleep 1; done
+              sleep 1
+              test "$(pgrep -f "$prefix/bin/denpa-tray" | wc -l | tr -d ' ')" = 1
+            done
+          else
+            echo "::warning::ログインした画面が無いので、denpa.app を開く確認を飛ばしました"
           fi
+          # アプリの一覧に出る。root のもので、署名も壊れていない
+          test "$(stat -f '%Su %Lp' /Applications/denpa.app)" = "root 755"
+          codesign --verify --strict /Applications/denpa.app
           # 上げ直す前に動いているもの (メニューから更新を始めたときと同じ)。上げ直しで止まること
           if ! pgrep -f "$prefix/bin/denpa-tray" >/dev/null; then
             "$prefix/bin/denpa-tray" > "$RUNNER_TEMP/tray.log" 2>&1 &
@@ -1398,6 +1422,15 @@ jobs:
             if kill -0 "$pid" 2>/dev/null; then echo "install.sh が前の denpa-tray ($pid) を止めていません" >&2; exit 1; fi
           done
 
+          # --stop (メニューの「終了…」) は全部を止めて plist を残す。載せ直すとまた動く (Starter.command と同じ順)
+          sudo -E env PATH="$PATH" bash install.sh --stop
+          if pgrep -f "$prefix/" >/dev/null; then echo "--stop のあとも動いています" >&2; exit 1; fi
+          for label in denpa-agent denpa; do
+            sudo launchctl bootstrap system "/Library/LaunchDaemons/io.github.danything.$label.plist"
+          done
+          for _ in $(seq 60); do curl -fsS -o /dev/null http://127.0.0.1:3000/api/health 2>/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3000/api/health; echo
+
           sudo -E env PATH="$PATH" bash install.sh --uninstall
           for label in denpa denpa-agent; do
             if sudo launchctl print "system/io.github.danything.$label" >/dev/null 2>&1; then echo "$label が残っています" >&2; exit 1; fi
@@ -1406,6 +1439,7 @@ jobs:
           test ! -e "$prefix/server"
           test ! -e "$prefix/bin"
           test ! -e "$tray_plist"
+          test ! -e /Applications/denpa.app
           if launchctl print "gui/$(id -u)/io.github.danything.denpa-tray" >/dev/null 2>&1; then echo "denpa-tray が launchd に残っています" >&2; exit 1; fi
           if pgrep -f "$prefix/" >/dev/null; then echo "まだ動いています" >&2; exit 1; fi
           # DB は残す

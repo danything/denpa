@@ -42,6 +42,18 @@ public sealed record Health(string Version, string? Latest, int Recording, int E
 
 public static class Words
 {
+    /// <summary>メニューの、denpa を起動する項目 (答えないときだけ)</summary>
+    public const string StartItem = "denpa を起動…";
+
+    /// <summary>メニューの、denpa を止める項目</summary>
+    public const string StopItem = "終了…";
+
+    /// <summary>止める前に確かめる文</summary>
+    public const string AskBeforeStop =
+        "denpa を止めます。止めている間は、予約した録画も録れません。\n" +
+        "録画中なら、録画が終わるまで待ってから止めます。エンコード中なら中断し、次に起動したときに最初からやり直します。\n\n" +
+        "もう一度始めるときは、スタートメニューの「denpa」を開きます。PC を再起動したときも始まります。\n\n終了しますか";
+
     /// <summary>メニューの先頭に出す 1 行 (選べない)。答えが無ければ、応答しないと出す</summary>
     public static string Summary(Health? health)
     {
@@ -85,14 +97,20 @@ public static class Installer
     /// 更新に流す PowerShell。**入れたときと同じ install.ps1 の 1 行** (docs/install-windows.md)。ブラウザは開かない。
     /// 窓は開いたままにして、録画を待っている間の表示と結果を見せる。失敗したら Enter を押すまで閉じない
     /// </summary>
-    public const string Script =
+    public const string Script = Before + " -NoOpen" + After + "更新" + End;
+
+    /// <summary>「終了…」で流す PowerShell。録画の終わりを待ってから止め、このアプリも終える</summary>
+    public const string StopScript = Before + " -Stop" + After + "終了" + End;
+
+    const string Before =
         "$ErrorActionPreference = 'Stop'\n" +
         "try {\n" +
-        "    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1))) -NoOpen\n" +
-        "} catch {\n" +
+        "    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1)))";
+    const string After =
+        "\n} catch {\n" +
         "    Write-Host $_ -ForegroundColor Red\n" +
-        "    Read-Host '更新できませんでした。Enter で閉じます'\n" +
-        "}\n";
+        "    Read-Host '";
+    const string End = "できませんでした。Enter で閉じます'\n}\n";
 
     /// <summary>
     /// powershell.exe に渡す引数。中身は -EncodedCommand (UTF-16LE の base64) で渡す
@@ -100,6 +118,32 @@ public static class Installer
     /// </summary>
     public static string Arguments(string script) =>
         "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+}
+
+/// <summary>
+/// 「終了…」で止めた denpa を起動する PowerShell (タスクを起こすのに管理者の権限が要る)。install.ps1 は使わないので、インターネットに繋がっていなくてよい。
+/// 動いているタスクには触らない。本体が答えたらブラウザで開く (エクスプローラーに開かせ、ブラウザを管理者で動かさない)
+/// </summary>
+public static class Starter
+{
+    public static string Script(bool agentOnly) =>
+        "$ErrorActionPreference = 'Stop'\n" +
+        "try {\n" +
+        $"    Write-Host '{(agentOnly ? "エージェント" : "denpa")} を起動しています'\n" +
+        $"    foreach ($name in {(agentOnly ? "'denpa-agent'" : "'denpa-agent', 'denpa'")}) {{\n" +
+        "        if ((Get-ScheduledTask -TaskName $name).State -ne 'Running') { Start-ScheduledTask -TaskName $name }\n" +
+        "    }\n" +
+        (agentOnly ? "" :
+            "    for ($i = 0; $i -lt 60; $i++) {\n" +
+            "        & curl.exe -fs --max-time 5 -o NUL http://127.0.0.1:3000/api/health\n" +
+            "        if ($LASTEXITCODE -eq 0) { Start-Process \"$env:WINDIR\\explorer.exe\" http://localhost:3000; return }\n" +
+            "        Start-Sleep -Seconds 2\n" +
+            "    }\n" +
+            "    throw 'denpa が応答しません'\n") +
+        "} catch {\n" +
+        "    Write-Host $_ -ForegroundColor Red\n" +
+        "    Read-Host '起動できませんでした。Enter で閉じます'\n" +
+        "}\n";
 }
 
 /// <summary>
@@ -113,6 +157,14 @@ public static class AgentWords
 
     /// <summary>メニューの、登録用の URL を出す項目</summary>
     public const string PairItem = "登録用の URL を表示…";
+
+    public const string StartItem = "エージェントを起動…";
+
+    /// <summary>止める前に確かめる文</summary>
+    public const string AskBeforeStop =
+        "エージェントを止めます。止めている間は、この PC のチューナーで視聴も録画もできません。\n" +
+        "録画中なら、録画が終わるまで待ってから止めます。\n\n" +
+        "もう一度始めるときは、スタートメニューの「denpa」を開きます。PC を再起動したときも始まります。\n\n終了しますか";
 }
 
 public static class Pairing
