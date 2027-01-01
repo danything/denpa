@@ -160,9 +160,8 @@ test.describe("チューナーの設定", () => {
     await expect(card.getByTestId("settings-error")).toContainText(
       "「使う」をオフに",
     );
-    await expect(
-      card.locator('input[name^="type.0."]:checked').first(),
-    ).toBeChecked();
+    // 戻すのは最後に保存できた値。先に外して保存した種別まで戻すと、画面とエージェントの値が食い違う
+    await expect(checked).toHaveCount(1);
   });
 
   /*

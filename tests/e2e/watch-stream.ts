@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 /**
  * 観る画面で、サーバがその場で流すものを観るスペックの部品
@@ -30,9 +30,16 @@ export async function streamOnly(page: Page, id: string): Promise<void> {
   });
 }
 
-/** 音を消して再生を始める (音を消した自動再生はブラウザが断らない) */
+/**
+ * 音を消して再生を始める (音を消した自動再生はブラウザが断らない)。
+ *
+ * **`src` が入ってから再生する。** 空の `<video>` に `play()` した直後に `src` が入ると、ブラウザは読み込みを始め直して
+ * 止めた状態に戻し、最初のコマを出したまま再生が始まらないことがある (HTML の仕様の media element load algorithm)
+ */
 export async function playMuted(page: Page): Promise<void> {
-  await page.getByTestId("watch-video").evaluate((v) => {
+  const video = page.getByTestId("watch-video");
+  await expect(video).toHaveAttribute("src", /./);
+  await video.evaluate((v) => {
     const media = v as HTMLVideoElement;
     media.muted = true;
     void media.play().catch(() => undefined);

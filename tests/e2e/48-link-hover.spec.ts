@@ -25,9 +25,21 @@ interface Seen {
   ratio: number;
 }
 
-/** 字の色と、その下に見えている地の色。どちらも不透明の rgb に直してから比べる */
+/**
+ * 字の色と、その下に見えている地の色。どちらも不透明の rgb に直してから比べる。
+ *
+ * **測る前に一覧が描き直されて外れた要素は、測り直す。** 外れた要素の色は空になり、字も地も黒に読める
+ */
 async function contrastOf(link: Locator): Promise<Seen> {
+  let seen = null as Seen | null;
+  await expect.poll(async () => (seen = await measure(link))).not.toBeNull();
+  return seen!;
+}
+
+/** {@link contrastOf} の 1 回ぶん。画面から外れた要素なら null */
+async function measure(link: Locator): Promise<Seen | null> {
   return await link.evaluate((el) => {
+    if (!el.isConnected) return null;
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     const ctx = canvas.getContext("2d", { willReadFrequently: true })!;

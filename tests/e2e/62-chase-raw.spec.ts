@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 
 import { MX } from "../fake/services";
 import {
+  airingProgram,
   expect,
   goto,
   pickCodec,
@@ -69,12 +70,7 @@ test.describe("追っかけを MPEG-2 のまま観る", () => {
   }) => {
     test.setTimeout(180_000);
     writeFileSync(stack.failFile, "1");
-    const services = (await (await request.get("/api/services")).json()) as {
-      id: number;
-      now: { id: number } | null;
-    }[];
-    programId = services.find((s) => s.id === MX.id)?.now?.id ?? null;
-    expect(programId, `${MX.name} にいま放送中の番組が要る`).not.toBeNull();
+    programId = await airingProgram(request, MX);
     expect(
       (
         await request.post("/live?/record", {

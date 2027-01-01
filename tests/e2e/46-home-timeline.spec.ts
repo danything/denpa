@@ -266,23 +266,38 @@ test.describe("ホームの 1 本の一覧", () => {
         );
         await expect(row.getByTestId("recording-progress")).toBeVisible();
         // 進み具合のバーは面の下端いっぱいに付く
-        const rowBox = (await row.boundingBox())!;
-        const barBox = (await row
-          .getByTestId("recording-progress")
-          .boundingBox())!;
-        expect(Math.abs(barBox.x - rowBox.x)).toBeLessThan(1);
-        expect(Math.abs(barBox.width - rowBox.width)).toBeLessThan(1);
-        expect(
-          Math.abs(barBox.y + barBox.height - (rowBox.y + rowBox.height)),
-        ).toBeLessThan(1);
-        // 「いま」の時刻は 3 段目と同じ高さで、字の右に置く (行の高さを増やさない)
-        const now = (await row.getByTestId("recording-now").boundingBox())!;
-        const activity = (await status.boundingBox())!;
-        expect(
-          Math.abs(now.y + now.height / 2 - (activity.y + activity.height / 2)),
-        ).toBeLessThan(2);
-        const label = (await status.locator(".act-text").boundingBox())!;
-        expect(now.x).toBeGreaterThan(label.x + label.width);
+        // 1 つずつ測ると、その間に上の行が増減したとき、行の高さのぶんずれて見える。同じ 1 回の処理の中で測る
+        await settled(async () => {
+          const at = await row.evaluate((node) => {
+            const box = (el: Element) => {
+              const { x, y, width, height } = el.getBoundingClientRect();
+              return { x, y, width, height };
+            };
+            const part = (selector: string) =>
+              box(node.querySelector(selector)!);
+            return {
+              row: box(node),
+              bar: part('[data-testid="recording-progress"]'),
+              now: part('[data-testid="recording-now"]'),
+              activity: part('[data-testid="row-activity"]'),
+              label: part('[data-testid="row-activity"] .act-text'),
+            };
+          });
+          expect(Math.abs(at.bar.x - at.row.x)).toBeLessThan(1);
+          expect(Math.abs(at.bar.width - at.row.width)).toBeLessThan(1);
+          expect(
+            Math.abs(at.bar.y + at.bar.height - (at.row.y + at.row.height)),
+          ).toBeLessThan(1);
+          // 「いま」の時刻は 3 段目と同じ高さで、字の右に置く (行の高さを増やさない)
+          expect(
+            Math.abs(
+              at.now.y +
+                at.now.height / 2 -
+                (at.activity.y + at.activity.height / 2),
+            ),
+          ).toBeLessThan(2);
+          expect(at.now.x).toBeGreaterThan(at.label.x + at.label.width);
+        });
 
         /*
          * 「いま」の行のすぐ上 (「いま」の行の手前から上へ続く録画中の行に、この行がいる)。

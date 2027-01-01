@@ -5,6 +5,7 @@ import type { Page } from "@playwright/test";
 import { clipFrom, readClip } from "../fake/fmp4-clip";
 import { MX } from "../fake/services";
 import {
+  airingProgram,
   expect,
   goto,
   recordOne,
@@ -240,6 +241,18 @@ test.describe("遅れを測れない端末は、開いて 5 秒後に 1 回飛�
       await watchJumps(page, true);
       await goto(page, `/watch/${id}`);
       await playMuted(page);
+      // 止まったままなら 5 秒映すところまで行かない。飛ばないのと見分ける
+      await expect
+        .poll(() =>
+          page
+            .getByTestId("watch-video")
+            .evaluate(
+              (v) =>
+                !(v as HTMLVideoElement).paused &&
+                (v as HTMLVideoElement).currentTime > 0,
+            ),
+        )
+        .toBe(true);
       const log = await settleJumped(page);
       expectSettleJump(log);
       // 自分で飛んだシークでは「読み込み中」を出さない (`unslip.own`)
@@ -278,12 +291,7 @@ test.describe("追っかけも開いて 5 秒後に 1 回飛ぶ", () => {
     test.setTimeout(180_000);
     // エンコードは失敗させておく (エンコードできると元の TS が無くなる。62-chase-raw と同じ)
     writeFileSync(stack.failFile, "1");
-    const services = (await (await request.get("/api/services")).json()) as {
-      id: number;
-      now: { id: number } | null;
-    }[];
-    programId = services.find((s) => s.id === MX.id)?.now?.id ?? null;
-    expect(programId, `${MX.name} にいま放送中の番組が要る`).not.toBeNull();
+    programId = await airingProgram(request, MX);
     expect(
       (
         await request.post("/live?/record", {
