@@ -253,6 +253,45 @@ describe("いま流れている番組を録る", () => {
     });
     expect(orm().select().from(reservations).all()).toHaveLength(2);
   });
+
+  test("競合のまま取り消した予約を戻すと、チューナーが空いていれば前の理由は残らない", async () => {
+    for (const again of ["restore", "reserve"] as const) {
+      reset();
+      // 地上波 1 台を、先に始まった別の物理チャンネルの予約が使っている
+      const other = orm()
+        .insert(reservations)
+        .values({
+          program_id: 99,
+          service_id: OTHER,
+          name: "先の予約",
+          start_at: NOW - 20 * MINUTE,
+          end_at: NOW + 40 * MINUTE,
+          created_at: 0,
+          updated_at: 0,
+        })
+        .returning({ id: reservations.id })
+        .get().id;
+      program(2, NOW - 10 * MINUTE, NOW + 20 * MINUTE);
+      await recordAiring(SERVICE, NOW);
+      const row = () =>
+        orm()
+          .select()
+          .from(reservations)
+          .where(eq(reservations.program_id, 2))
+          .get()!;
+      expect(row().state).toBe("conflict");
+      expect(row().conflict_reason).not.toBeNull();
+
+      await cancel(row().id);
+      await cancel(other);
+      if (again === "restore") await restore(row().id);
+      else await reserve(2);
+      expect(row()).toMatchObject({
+        state: "scheduled",
+        conflict_reason: null,
+      });
+    }
+  });
 });
 
 /*

@@ -16,7 +16,7 @@ test.describe("手動予約", () => {
   });
 
   test("番組表から予約して、予約一覧に出て、取り消せる", async ({ page }) => {
-    // グリッドは実番組の尺を前提にしていて、10 秒の偽番組だとマスが潰れて押せない。
+    // グリッドは実番組の尺を前提にしていて、5 秒の偽番組だとマスが潰れて押せない。
     // 地上波は 30 分枠にしてある
     await goto(page, "/guide?type=GR");
     const [target] = await upcoming(page);

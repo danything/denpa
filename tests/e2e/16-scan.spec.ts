@@ -212,7 +212,6 @@ test.describe("設定のチューナーとチャンネル", () => {
     await expect(order.last()).toHaveText("局ロゴの取得");
 
     // スキャンで見つかった物理チャンネルと、denpa が取り込んだ局名 (設定のチャンネル)
-    await goto(page, "/settings/reception");
     const channels = page.getByTestId("channel-list");
     await expect(channels.getByTestId("channel-row").first()).toBeVisible();
     // 局名は放送のとおりの幅で出す (全角の英数は全角のまま)

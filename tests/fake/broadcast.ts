@@ -1190,7 +1190,7 @@ export function broadcastTlv(
   const timer = setInterval(() => {
     ticks++;
     /*
-     * 表は繰り返し流れてくる。番組表は数秒おきに流し直す (途中から読んでも揃うように)。
+     * 表は繰り返し流れてくる。番組表は 30 秒おきに流し直す (途中から読んでも揃うように)。
      * p/f は 1 秒ごと (本物も 2 秒に 1 回以上来る。`pf-event.PF_WAIT`)
      */
     send(tlvTables(services));

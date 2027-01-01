@@ -22,6 +22,7 @@ import {
   waitRowState,
   waitWatchable,
 } from "./helpers";
+import { encodeRuns as encodeRunsOf } from "./hwenc";
 
 /**
  * 録画をエンコードしたあと、CM の位置をチャプターとして書き足すところを確認する。
@@ -42,7 +43,7 @@ test.describe("CM のチャプター", () => {
     const cells = await upcoming(page);
     const target = cells[0]!;
     const res = await request.post("/guide?/reserve", {
-      form: { programId: target.programId, options: "1", encode: "on" },
+      form: { programId: target.programId },
     });
     expect(res.ok()).toBeTruthy();
 
@@ -66,17 +67,10 @@ test.describe("CM のチャプター", () => {
      * **1 回だけエンコードし、キーフレームは指さない** (CM で切らないので境目に置かなくてよい)。
      * 字幕はそのまま写す。チャプターはエンコードしたあとに `-c copy` で書き足す
      */
-    const id = (await recording.getAttribute("data-recording-id")) ?? "";
-    const mine = new RegExp(`-${id}\\.m2ts$`);
-    const runs = existsSync(stack.encodeArgsFile)
-      ? readFileSync(stack.encodeArgsFile, "utf8")
-          .split("---\n")
-          .map((run) => run.split("\n"))
-          .filter((run) => run.some((a) => a.endsWith(".encoding")))
-          .filter((run) =>
-            run.some((a, i) => run[i - 1] === "-i" && mine.test(a)),
-          )
-      : [];
+    const runs = encodeRunsOf(
+      stack.encodeArgsFile,
+      await recording.getAttribute("data-recording-id"),
+    );
     expect(runs).toHaveLength(1);
     expect(runs[0]).not.toContain("-force_key_frames:v");
     expect(runs[0]).toContain("-c:s");

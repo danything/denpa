@@ -13,9 +13,8 @@ test.describe("チューナーの設定", () => {
    * ここで減らしたままにすると、後のファイルがチューナー不足で落ちる
    * (実際それで、延長のテストが時々失敗した)
    */
-  test.afterAll(async ({ request }, info) => {
-    const port = 25252 + (info.workerIndex ?? 0) * 10;
-    await request.put(`http://127.0.0.1:${port}/denpa/tuners`, {
+  test.afterAll(async ({ request, stack }) => {
+    await request.put(`${stack.agentUrl}/denpa/tuners`, {
       data: {
         tuners: [0, 1, 2, 3].map((index) => ({
           name: `adapter${index}`,

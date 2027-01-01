@@ -1,7 +1,6 @@
-import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 
-import { expect, goto, test } from "./helpers";
+import { expect, goto, sqlite, test } from "./helpers";
 import { sharedRecording } from "./watch";
 
 /**
@@ -19,35 +18,17 @@ const INDEX_VERSION =
 /** モデルの大きさ (`server/asr.ts` の `MODEL`)。中身は偽の denpa-asr が読まない */
 const MODEL_SIZE = 360_813_344;
 
-/**
- * 録画を「字幕なし」にし、録り終えたのを 10 分前にする。Playwright は CI では node で動くので、`bun:sqlite` は bun を 1 回起こして使う
- */
+/** 録画を「字幕なし」にし、録り終えたのを 10 分前にする */
 function withoutCaptions(db: string, id: string): void {
-  const done = spawnSync(
-    "bun",
-    [
-      "-e",
-      `import { Database } from 'bun:sqlite';
-       const db = new Database(process.env.SEED_DB);
-       db.exec('PRAGMA busy_timeout = 5000');
-       const id = Number(process.env.SEED_ID);
+  sqlite(
+    db,
+    `const [id, version] = rows;
        const at = Date.now() - 600_000;
        db.query('UPDATE recordings SET finished_at = ?, ts_head = start_at, encode_skip = 0, cm_kept = NULL WHERE id = ?').run(at, id);
        db.query("INSERT OR REPLACE INTO caption_index (recording_id, version, state, library_path, ts_path, encode_skip, updated_at) SELECT id, ?, 'missing', library_path, ts_path, encode_skip, ? FROM recordings WHERE id = ?")
-         .run(Number(process.env.SEED_VERSION), at, id);`,
-    ],
-    {
-      env: {
-        ...process.env,
-        SEED_DB: db,
-        SEED_ID: id,
-        SEED_VERSION: INDEX_VERSION,
-      },
-      encoding: "utf8",
-    },
+         .run(version, at, id);`,
+    [Number(id), Number(INDEX_VERSION)],
   );
-  if (done.status !== 0)
-    throw new Error(`DB に書けませんでした: ${done.stderr}`);
 }
 
 test.describe("音声から作った字幕", () => {

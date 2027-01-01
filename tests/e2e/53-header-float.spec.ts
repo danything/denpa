@@ -245,7 +245,7 @@ test("番組表の時の列と角は横に送ると浮き、縦に巻いても�
   await expect.poll(() => guideFloat(page)).toEqual({ corner: 0, hour: 0 });
   expect(
     await page.evaluate(() => {
-      // 地の色 (`--dp-bg`) を同じ書き方で解いて比べる
+      // 地の色 (`--dp-bg`) も計算後の値にして比べる
       const probe = document.createElement("div");
       probe.style.background = "var(--dp-bg)";
       document.body.append(probe);

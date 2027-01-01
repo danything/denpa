@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import { copyFileSync } from "node:fs";
 
 import type { Page } from "@playwright/test";
@@ -8,6 +7,7 @@ import {
   cellOf,
   expect,
   goto,
+  sqlite,
   stopGuideClock,
   syncEpg,
   test,
@@ -25,19 +25,6 @@ import {
  */
 const HOUR = 3_600_000;
 const COUNT = 40;
-
-function sqlite(db: string, script: string): void {
-  const done = spawnSync(
-    "bun",
-    [
-      "-e",
-      `import { Database } from 'bun:sqlite'; const db = new Database(process.env.SEED_DB); db.exec('PRAGMA busy_timeout = 5000'); ${script}`,
-    ],
-    { env: { ...process.env, SEED_DB: db }, encoding: "utf8" },
-  );
-  if (done.status !== 0)
-    throw new Error(`DB に書けませんでした: ${done.stderr}`);
-}
 
 /** 広い形はヘッダー、スマホの形は下のタブのリンクを押す */
 async function openTab(page: Page, slug: string): Promise<void> {

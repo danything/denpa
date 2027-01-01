@@ -4,8 +4,10 @@ import {
   getTableColumns,
   gt,
   inArray,
+  isNotNull,
   isNull,
   lte,
+  ne,
   or,
   sql,
 } from "drizzle-orm";
@@ -169,12 +171,17 @@ export async function resolveConflicts(): Promise<{
         .run();
     }
     for (const a of accepted) {
+      // 競合のまま取り消して戻した予約は、状態が `scheduled` でも前の理由が残っている。理由も消す
       tx.update(reservations)
         .set({ state: "scheduled", conflict_reason: null, updated_at: at })
         .where(
           and(
             eq(reservations.id, a.reservation.id),
-            inArray(reservations.state, ["conflict", "skipped"]),
+            inArray(reservations.state, HELD_STATES),
+            or(
+              ne(reservations.state, "scheduled"),
+              isNotNull(reservations.conflict_reason),
+            ),
           ),
         )
         .run();

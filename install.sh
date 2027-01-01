@@ -39,7 +39,7 @@
 #                /Library/Logs/denpa/{denpa,denpa-agent}.log                          ログ
 #                ~/denpa/config (DENPA_HOME)          エージェントの tuners.json・channels.json・tls/ (tls/pair-token は組むときの合言葉)
 #                ~/Movies/denpa/{recorded,library}    元の TS と出来上がった録画。出来上がった録画は設定の「録画」の「保存先」で外付けのディスクに変えられる
-#   (Mac の ~ は sudo を流した人のホーム)
+#   (Mac の ~ は初めに sudo で入れた人のホーム)
 #
 # 前のバージョン (Mac で本体を Docker で、エージェントを LaunchAgent で動かしていた) からは、DB を写して移る (mac_move_from_docker)。
 #
@@ -395,7 +395,7 @@ check() {
   [ "$(shasum -a 256 "$1" | awk '{print $1}')" = "$2" ] || die "$1 のハッシュが合いません (ダウンロード中に壊れた可能性があります。もう一度流してください)"
 }
 
-# sudo を流した人として (Docker と、その人のフォルダを作るとき)。PATH はそのまま渡す (OrbStack の docker は ~/.orbstack/bin にもある)
+# sudo を流した人として (Docker を使うとき)。PATH はそのまま渡す (OrbStack の docker は ~/.orbstack/bin にもある)
 as_user() { sudo -u "$USER_NAME" -H env PATH="$PATH" "$@"; }
 
 # sh の一重引用符で囲む (denpa.sh に置き場を書くため。"Application Support" に空白がある)
@@ -596,7 +596,7 @@ EOF
 # 合言葉 (TUNER_AGENT_URL の #pair=) が入るので、denpa.sh は root だけが読める $DATA に置く
 # (/Library/LaunchDaemons の plist はだれでも読める)。
 #
-# **Umask 002 で動かす。** 録画は sudo を流した人の ~/Movies/denpa に置く。macOS では新しいファイルが
+# **Umask 002 で動かす。** 録画は初めに入れた人の ~/Movies/denpa に置く。macOS では新しいファイルが
 # 置いたフォルダのグループ (staff) を継ぐので、root が書いた録画もその人が Finder から消したり動かしたりできる
 # (~/Movies はその人しか開けないので、ほかの人からは見えない)
 mac_register_server() {
@@ -718,17 +718,40 @@ mac_payload() {
   xattr -dr com.apple.quarantine new 2>/dev/null || true
 }
 
+# 前に入れたときの置き場。エージェントの plist の環境変数 $1 から末尾の $2 を除いて返す。まだ入れていない・もう無いなら $3
+mac_installed_dir() {
+  local value=""
+  if [ -f "$AGENT_PLIST" ]; then value=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:$1" "$AGENT_PLIST" 2>/dev/null) || value=""; fi
+  case "$value" in /*"$2") value=${value%"$2"} ;; *) value="" ;; esac
+  if [ -n "$value" ] && [ ! -d "$value" ]; then
+    say "前の置き場 $value が見つからないので、$3 を使います" >&2
+    value=""
+  fi
+  printf '%s' "${value:-$3}"
+}
+
+# フォルダを、入れる先のフォルダと同じ人のものとして作る (別の人のホームには、sudo を流した人では作れない)
+mac_own_dir() {
+  local parent
+  if [ -d "$1" ]; then return 0; fi
+  parent=$(dirname "$1")
+  mac_own_dir "$parent"
+  mkdir "$1"
+  chown -h "$(stat -f %u:%g "$parent")" "$1"
+}
+
 mac_main() {
   [ "$(id -u)" = 0 ] || die "Mac は管理者で流してください: curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo bash (denpa とエージェントを、ログインしなくても動く LaunchDaemon に載せるためです)"
-  # sudo を流した人。録画とエージェントの設定はその人のホームに置く
+  # sudo を流した人。初めて入れるときは、録画とエージェントの設定をその人のホームに置く
   USER_NAME=${SUDO_USER:-}
   if [ -z "$USER_NAME" ] || [ "$USER_NAME" = root ]; then USER_NAME=$(stat -f %Su /dev/console); fi
   if [ -z "$USER_NAME" ] || [ "$USER_NAME" = root ]; then die "誰のホームに置くか分かりません。ログインしているユーザーから sudo で流してください"; fi
   USER_ID=$(id -u "$USER_NAME")
   USER_HOME=$(dscl . -read "/Users/$USER_NAME" NFSHomeDirectory | awk '{print $2}')
   [ -d "$USER_HOME" ] || die "$USER_NAME のホームが見つかりません"
-  DENPA_DIR="${DENPA_HOME:-$USER_HOME/denpa}"
-  MEDIA="$USER_HOME/Movies/denpa"
+  # 前に入れたのが別のユーザーなら、そのときの置き場を使う (この人のホームに置き直すと、設定と録画が見つからなくなる)
+  DENPA_DIR="${DENPA_HOME:-$(mac_installed_dir TUNERS_FILE /config/tuners.json "$USER_HOME/denpa")}"
+  MEDIA=$(mac_installed_dir RAW_DIR /recorded "$USER_HOME/Movies/denpa")
 
   if [ "$stop" = yes ]; then
     [ -f "$AGENT_PLIST" ] || die "denpa が入っていません"
@@ -767,7 +790,7 @@ mac_main() {
     x86_64) if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then MAC_ARCH=arm64; else MAC_ARCH=x64; fi ;;
     *) die "対応しているのは Apple Silicon (arm64) と Intel (x86_64) の Mac です (この Mac は $(uname -m))" ;;
   esac
-  # エージェントとトレイは .NET 11 の Native AOT で、既定の最低バージョンが macOS 14 (bun と同梱の ffmpeg は 13 から動く)
+  # エージェントは .NET 11 の Native AOT で、既定の最低バージョンが macOS 14 (bun と同梱の ffmpeg は 13 から動く)
   mac_ver=$(sw_vers -productVersion)
   [ "${mac_ver%%.*}" -ge 14 ] 2>/dev/null || die "macOS 14 (Sonoma) 以降が要ります (この Mac は $mac_ver)"
 
@@ -805,8 +828,7 @@ mac_main() {
   # 前のバージョンが置いていた siano-userland・px4-userland と px4d のソケットの置き場 (run/)。
   # いまは Siano と IT930x の機材をエージェントが USB で直に動かすので要らない
   rm -rf "${PREFIX:?}/siano-userland" "${PREFIX:?}/px4-userland" "${PREFIX:?}/run"
-  # その人のフォルダは、その人のものとして作る
-  as_user mkdir -p "$DENPA_DIR/config" "$MEDIA/recorded" "$MEDIA/library"
+  for dir in "$DENPA_DIR/config" "$MEDIA/recorded" "$MEDIA/library"; do mac_own_dir "$dir"; done
 
   # エージェントを起こす前に置いておく (無ければエージェントが自分で作り、そちらと食い違わないように)
   mac_pair_token

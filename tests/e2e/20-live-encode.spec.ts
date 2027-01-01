@@ -9,6 +9,7 @@ import {
   expect,
   expectSharpCaptions,
   feedCaption,
+  feedNotice,
   goto,
   holdCaptions,
   later,
@@ -372,7 +373,7 @@ test.describe("ライブ視聴", () => {
   /*
    * **字幕は、見えている大きさ × 画面の画素で描く** (`CaptionPainter`)。描く画素が見えている
    * 大きさと食い違うと、ブラウザが引き伸ばして字がぼやける。偽の放送に字幕は乗っていないので
-   * 1 枚流す (`feedCaption`)。データ放送の小窓の中は上の「小窓へ縮んで見えている」で見る
+   * 1 枚流す (`feedCaption`)。データ放送の小窓の中は `23-watch-data-receive` で見る
    */
   test("字幕の画素は、PC (DPR 1・2) でもスマホでも見えている大きさ × DPR と合う", async ({
     browser,
@@ -431,16 +432,7 @@ test.describe("ライブ視聴", () => {
       ],
       language: 1,
     };
-    await page.evaluate((json) => {
-      const socket = (
-        window as unknown as { __sockets: WebSocket[] }
-      ).__sockets.at(-1);
-      const body = new TextEncoder().encode(json);
-      const data = new Uint8Array(9 + body.length);
-      data[0] = 0x40;
-      data.set(body, 9);
-      socket?.dispatchEvent(new MessageEvent("message", { data: data.buffer }));
-    }, JSON.stringify(notice));
+    await feedNotice(page, [notice]);
 
     await wakeControls(page, "live-frame");
     const row = page.getByTestId("live-subtitle");
@@ -525,16 +517,7 @@ test.describe("ライブ視聴", () => {
       ],
       track: 0,
     };
-    await page.evaluate((json) => {
-      const socket = (
-        window as unknown as { __sockets: WebSocket[] }
-      ).__sockets.at(-1);
-      const body = new TextEncoder().encode(json);
-      const data = new Uint8Array(9 + body.length);
-      data[0] = 0x40;
-      data.set(body, 9);
-      socket?.dispatchEvent(new MessageEvent("message", { data: data.buffer }));
-    }, JSON.stringify(notice));
+    await feedNotice(page, [notice]);
 
     const tunes = async () =>
       (

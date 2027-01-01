@@ -1,20 +1,4 @@
-import { spawnSync } from "node:child_process";
-
-import { expect, goto, homeTools, syncEpg, test } from "./helpers";
-
-/** このワーカーの DB に直に書く (46 と同じ) */
-function sqlite(db: string, script: string): void {
-  const done = spawnSync(
-    "bun",
-    [
-      "-e",
-      `import { Database } from 'bun:sqlite'; const db = new Database(process.env.SEED_DB); db.exec('PRAGMA busy_timeout = 5000'); ${script}`,
-    ],
-    { env: { ...process.env, SEED_DB: db }, encoding: "utf8" },
-  );
-  if (done.status !== 0)
-    throw new Error(`DB に書けませんでした: ${done.stderr}`);
-}
+import { expect, goto, homeTools, sqlite, syncEpg, test } from "./helpers";
 
 test.describe("ホームと画面遷移", () => {
   test("部分受信の印の無い控えのデータ放送の局は取り込まない", async ({

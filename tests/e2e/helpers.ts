@@ -410,6 +410,31 @@ export async function recordOne(
   };
 }
 
+/**
+ * ワーカーの DB に直に書く。`script` の中では `db` と `rows` (渡した行) が使え、`console.log` したものを返す。
+ * Playwright は CI では node で動くので、`bun:sqlite` は bun を 1 回起こして使う
+ */
+export function sqlite(db: string, script: string, rows: unknown = []): string {
+  const done = spawnSync(
+    "bun",
+    [
+      "-e",
+      `import { Database } from 'bun:sqlite';
+       const db = new Database(process.env.SEED_DB);
+       db.exec('PRAGMA busy_timeout = 5000');
+       const rows = JSON.parse(process.env.SEED_ROWS);
+       ${script}`,
+    ],
+    {
+      env: { ...process.env, SEED_DB: db, SEED_ROWS: JSON.stringify(rows) },
+      encoding: "utf8",
+    },
+  );
+  if (done.status !== 0)
+    throw new Error(`DB に書けませんでした: ${done.stderr}`);
+  return done.stdout;
+}
+
 /** `setParallel` で書き換える前の行 (JSON)。書き換えていなければ null */
 let parallelBefore: string | null = null;
 
@@ -430,7 +455,7 @@ export function setParallel(db: string, parallel: number | null): void {
       ? parallelBefore === null
         ? `db.run("DELETE FROM encode_measurements WHERE rig = 'e2e'");`
         : `db.run("DELETE FROM encode_measurements WHERE ${where}");
-         for (const row of JSON.parse(process.env.BEFORE)) {
+         for (const row of rows) {
            const keys = Object.keys(row);
            db.prepare("INSERT INTO encode_measurements (" + keys.join(",") + ") VALUES (" + keys.map(() => "?").join(",") + ")").run(...keys.map((k) => row[k]));
          }`
@@ -441,21 +466,9 @@ export function setParallel(db: string, parallel: number | null): void {
          for (const rig of rigs)
            db.prepare("INSERT INTO encode_measurements (rig, purpose, encoder, kind, identity, codec, point, parallel, busy, measured_at) VALUES (?, 'parallel', 'software', 'software', '', 'h264', 300, ${parallel}, 0, ${Date.now()})").run(rig);
          console.log(JSON.stringify(before));`;
-  const done = spawnSync(
-    "bun",
-    [
-      "-e",
-      `import { Database } from 'bun:sqlite'; const db = new Database(process.env.SEED_DB); db.exec('PRAGMA busy_timeout = 5000'); ${script}`,
-    ],
-    {
-      env: { ...process.env, SEED_DB: db, BEFORE: parallelBefore ?? "[]" },
-      encoding: "utf8",
-    },
-  );
-  if (done.status !== 0)
-    throw new Error(`DB に書けませんでした: ${done.stderr}`);
+  const before = sqlite(db, script, JSON.parse(parallelBefore ?? "[]"));
   if (parallel === null) parallelBefore = null;
-  else parallelBefore ??= done.stdout.trim() || "[]";
+  else parallelBefore ??= before.trim() || "[]";
 }
 
 /**

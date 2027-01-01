@@ -41,6 +41,29 @@ async function holdSheets(page: Page) {
   };
 }
 
+/** 番組を 1 分ずつのマスに割る (マスの数を増やす) */
+async function minuteCells(page: Page): Promise<void> {
+  await page.route("**/api/guide?*", async (route) => {
+    const res = await route.fetch();
+    const sheet = (await res.json()) as {
+      programs: { id: number; start_at: number; end_at: number }[];
+    };
+    const MINUTE = 60_000;
+    sheet.programs = sheet.programs.flatMap((program) =>
+      Array.from(
+        { length: Math.ceil((program.end_at - program.start_at) / MINUTE) },
+        (_, i) => ({
+          ...program,
+          id: program.id * 1000 + i,
+          start_at: program.start_at + i * MINUTE,
+          end_at: Math.min(program.end_at, program.start_at + (i + 1) * MINUTE),
+        }),
+      ),
+    );
+    await route.fulfill({ response: res, json: sheet });
+  });
+}
+
 /** 表の枠・局名・時刻の位置と、縦の送り位置 */
 function layout(page: Page) {
   return page.evaluate(() => {
@@ -321,25 +344,7 @@ test("マスを少しずつ描いている間、表の箱に aria-busy を付け
   request,
 }) => {
   await syncEpg(request);
-  await page.route("**/api/guide?*", async (route) => {
-    const res = await route.fetch();
-    const sheet = (await res.json()) as {
-      programs: { id: number; start_at: number; end_at: number }[];
-    };
-    const MINUTE = 60_000;
-    sheet.programs = sheet.programs.flatMap((program) =>
-      Array.from(
-        { length: Math.ceil((program.end_at - program.start_at) / MINUTE) },
-        (_, i) => ({
-          ...program,
-          id: program.id * 1000 + i,
-          start_at: program.start_at + i * MINUTE,
-          end_at: Math.min(program.end_at, program.start_at + (i + 1) * MINUTE),
-        }),
-      ),
-    );
-    await route.fulfill({ response: res, json: sheet });
-  });
+  await minuteCells(page);
   await page.addInitScript(() => {
     const seen = { busyWithCells: false, drawingWithCells: false };
     (window as unknown as { __seen: typeof seen }).__seen = seen;
@@ -378,25 +383,7 @@ test("番組表から移るとき、押してすぐ次の画面のデータを�
   request,
 }) => {
   await syncEpg(request);
-  await page.route("**/api/guide?*", async (route) => {
-    const res = await route.fetch();
-    const sheet = (await res.json()) as {
-      programs: { id: number; start_at: number; end_at: number }[];
-    };
-    const MINUTE = 60_000;
-    sheet.programs = sheet.programs.flatMap((program) =>
-      Array.from(
-        { length: Math.ceil((program.end_at - program.start_at) / MINUTE) },
-        (_, i) => ({
-          ...program,
-          id: program.id * 1000 + i,
-          start_at: program.start_at + i * MINUTE,
-          end_at: Math.min(program.end_at, program.start_at + (i + 1) * MINUTE),
-        }),
-      ),
-    );
-    await route.fulfill({ response: res, json: sheet });
-  });
+  await minuteCells(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await goto(page, "/guide?type=GR");
   expect(await page.getByTestId("grid-program").count()).toBeGreaterThan(600);

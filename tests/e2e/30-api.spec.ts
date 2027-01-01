@@ -157,7 +157,7 @@ test.describe("外から使う API", () => {
         extended: expect.any(Object),
       });
       for (const file of rec.files) {
-        expect(["av1", "h264", "mpeg2"]).toContain(file.codec);
+        expect(["av1", "hevc", "h264", "mpeg2"]).toContain(file.codec);
         expect(file.url).toBe(
           `api/recordings/${rec.id}/file?source=${file.source}`,
         );

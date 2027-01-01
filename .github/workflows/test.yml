@@ -1422,6 +1422,19 @@ jobs:
             if kill -0 "$pid" 2>/dev/null; then echo "install.sh が前の denpa-tray ($pid) を止めていません" >&2; exit 1; fi
           done
 
+          # 別の管理者で上げ直しても、初めに入れた人の置き場を使い続ける。無くなったフォルダはその人のものとして作り直す
+          sudo sysadminctl -addUser denpa-second -home /Users/denpa-second
+          sudo createhomedir -c -u denpa-second >/dev/null
+          rmdir "$HOME/Movies/denpa/library"
+          sudo env SUDO_USER=denpa-second PATH="$PATH" \
+            DENPA_AGENT_TARBALL="$DENPA_AGENT_TARBALL" DENPA_SERVER_TARBALL="$DENPA_SERVER_TARBALL" bash install.sh --no-open
+          agent_plist=/Library/LaunchDaemons/io.github.danything.denpa-agent.plist
+          test "$(plutil -extract EnvironmentVariables.TUNERS_FILE raw "$agent_plist")" = "$HOME/denpa/config/tuners.json"
+          test "$(plutil -extract EnvironmentVariables.RAW_DIR raw "$agent_plist")" = "$HOME/Movies/denpa/recorded"
+          test "$(stat -f %Su "$HOME/Movies/denpa/library")" = "$(id -un)"
+          test "$(sudo cat "$HOME/denpa/config/tls/pair-token")" = "$token"
+          curl -fsS http://127.0.0.1:3000/api/health; echo
+
           # --stop (メニューの「終了…」) は全部を止めて plist を残す。載せ直すとまた動く (Starter.command と同じ順)
           sudo -E env PATH="$PATH" bash install.sh --stop
           if pgrep -f "$prefix/" >/dev/null; then echo "--stop のあとも動いています" >&2; exit 1; fi
