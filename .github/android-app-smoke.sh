@@ -148,7 +148,7 @@ adb shell run-as "$pkg" ls -lZ u | tr -d '\r' | tee "$logs/socket.txt"
 grep -qE '^srw------- .* u:object_r:app_data_file:' "$logs/socket.txt"
 wait_until notified "チューナー 0 台"
 
-# --- denpa と同じように組む (test.yml の agent-macos と同じ手順)。鍵と合言葉はアプリの置き場にあるので run-as で読む
+# --- denpa と同じように組む (test.yml の agent-macos-install と同じ手順)。鍵と合言葉はアプリの置き場にあるので run-as で読む
 echo "=== denpa と同じように組む"
 adb forward "tcp:$port" "tcp:$port"
 adb shell run-as "$pkg" cat files/denpa/config/tls/agent.crt | tr -d '\r' > "$host/agent.crt"
