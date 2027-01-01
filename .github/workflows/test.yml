@@ -1001,7 +1001,7 @@ jobs:
           if ($entry -ne "`"$prefix\bin\denpa-tray.exe`" --agent-only `"$env:USERPROFILE\denpa\config\tuners.json`"") { throw "unexpected Run entry: $entry" }
           # The Start menu entry brings the icon back
           $menu = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:ProgramData\Microsoft\Windows\Start Menu\Programs\denpa.lnk")
-          if ($menu.TargetPath -ne "$prefix\bin\denpa-tray.exe" -or $menu.Arguments -ne "--agent-only `"$env:USERPROFILE\denpa\config\tuners.json`"") { throw "unexpected Start menu entry: $($menu.TargetPath) $($menu.Arguments)" }
+          if ($menu.TargetPath -ne "$prefix\bin\denpa-tray.exe" -or $menu.Arguments -ne "--agent-only `"$env:USERPROFILE\denpa\config\tuners.json`" --open") { throw "unexpected Start menu entry: $($menu.TargetPath) $($menu.Arguments)" }
           # Redirected, --pair prints only the URL (a terminal also gets the QR below it)
           $env:TUNERS_FILE = "$env:USERPROFILE\denpa\config\tuners.json"
           $pair = @(& "$prefix\bin\denpa-agent.exe" --pair)
@@ -1221,6 +1221,17 @@ jobs:
           if (@($trays | Where-Object { -not $_.HasExited }).Count -ne 0) { throw 'install.ps1 left the old denpa-tray running' }
           (Invoke-RestMethod http://127.0.0.1:3000/api/health) | ConvertTo-Json -Compress
 
+          # -Stop (the tray's Quit) ends everything but keeps the tasks, and starting the tasks brings denpa back
+          & $script -Stop
+          if (Get-Process denpa, denpa-agent, denpa-tray -ErrorAction SilentlyContinue) { throw 'still running after -Stop' }
+          foreach ($name in 'denpa-agent', 'denpa') { Start-ScheduledTask -TaskName $name }
+          for ($i = 0; $i -lt 60; $i++) {
+            & curl.exe -fs --max-time 5 -o NUL http://127.0.0.1:3000/api/health
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep 1
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'denpa did not come back after -Stop' }
+
           # Uninstall the way Settings > Apps does, but with this checkout's install.ps1 and nobody to press Enter
           # (functions win over cmdlets). uninstall.ps1 swallows errors to show them, so the checks below catch a failure
           function global:Invoke-RestMethod { Get-Content install.ps1 -Raw -Encoding UTF8 }
@@ -1410,6 +1421,15 @@ jobs:
           for pid in $before; do
             if kill -0 "$pid" 2>/dev/null; then echo "install.sh が前の denpa-tray ($pid) を止めていません" >&2; exit 1; fi
           done
+
+          # --stop (メニューの「終了…」) は全部を止めて plist を残す。載せ直すとまた動く (Starter.command と同じ順)
+          sudo -E env PATH="$PATH" bash install.sh --stop
+          if pgrep -f "$prefix/" >/dev/null; then echo "--stop のあとも動いています" >&2; exit 1; fi
+          for label in denpa-agent denpa; do
+            sudo launchctl bootstrap system "/Library/LaunchDaemons/io.github.danything.$label.plist"
+          done
+          for _ in $(seq 60); do curl -fsS -o /dev/null http://127.0.0.1:3000/api/health 2>/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:3000/api/health; echo
 
           sudo -E env PATH="$PATH" bash install.sh --uninstall
           for label in denpa denpa-agent; do

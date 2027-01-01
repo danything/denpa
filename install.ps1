@@ -4,6 +4,7 @@
 #   irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1 | iex
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1))) -Uninstall
 #       引数を渡すときはこの書き方。-NoOpen (ブラウザを開かない) / -Uninstall (止めて外す。DB・設定・録画は残す) /
+#       -Stop (止める。スタートメニューの「denpa」か PC の再起動でまた始まる) /
 #       -AgentOnly (エージェントだけ。denpa 本体は別の機械で動かす。前に本体も入れていたら外し、DB と設定は残す。Remove-Server) /
 #       -User <ユーザー> (本体のタスクをそのユーザーで動かす。パスワードを聞く。-User SYSTEM なら SYSTEM で動かす。Select-ServerUser)
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/danything/denpa/main/install.ps1))) -WinUsb
@@ -38,7 +39,7 @@
 # Windows に最初から入っている PowerShell 5.1 で動くように書く (pwsh でも動く)。
 # `irm | iex` は呼んだ人のセッションでそのまま走るので、exit は使わない (窓ごと閉じる)。
 # ---------------------------------------------------------------------------
-param([switch]$NoOpen, [switch]$Uninstall, [switch]$AgentOnly, [switch]$WinUsb, [switch]$Yes, [string]$User)
+param([switch]$NoOpen, [switch]$Uninstall, [switch]$Stop, [switch]$AgentOnly, [switch]$WinUsb, [switch]$Yes, [string]$User)
 
 # 入れ方の 1 行 (案内に出す)
 $Installer = 'https://raw.githubusercontent.com/danything/denpa/main/install.ps1'
@@ -900,8 +901,8 @@ function Show-PairUrl([string]$Token) {
 # -AgentOnly では引数 --agent-only とエージェントの TUNERS_FILE を渡す。出すのはエージェントが応答するかと、
 # 登録用の URL と QR (メニューから人が選んだときに管理者の PowerShell で denpa-agent --pair を流す)。
 # いまサインインしている人にはここで起こす。管理者の窓から起こすと管理者で動いてしまうので、エクスプローラーに起こさせる
-# (ブラウザを開くのと同じ)。エクスプローラーは引数を渡せないので、-AgentOnly では引数を書いたスタートメニューの「denpa」を開かせる。
-# スタートメニューの「denpa」は、落ちるなどして消えたアイコンを出し直す。本体を入れていれば --open でブラウザも開く。
+# (ブラウザを開くのと同じ)。エクスプローラーは引数を渡せないので、-AgentOnly では引数を書いたスタートメニューの「denpa」を開かせる (エージェントはもう動いている)。
+# スタートメニューの「denpa」は --open を足して起こす (止めた denpa を起動し、ブラウザで開き、消えたアイコンを出し直す)。
 # この窓のセッションにエクスプローラーがいなければ (CI など) 起こさず、次のサインインを待つ。
 # zip に入っていなければ (手元で組んだ DENPA_AGENT_ZIP など) 載せない
 function Register-Tray([switch]$AgentOnly) {
@@ -910,7 +911,8 @@ function Register-Tray([switch]$AgentOnly) {
     New-ItemProperty -Path $RunKey -Name $RunName -Value ("`"$TrayExe`" $arguments".TrimEnd()) -PropertyType String -Force | Out-Null
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($StartMenu)
     $shortcut.TargetPath = $TrayExe
-    $shortcut.Arguments = if ($AgentOnly) { $arguments } else { '--open' }
+    # 前のバージョンの denpa-tray.exe は --open を知らず、--agent-only は先頭でしか読まない
+    $shortcut.Arguments = "$arguments --open".TrimStart()
     $shortcut.Save()
     $session = (Get-Process -Id $PID).SessionId
     if (Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session }) {
@@ -1028,7 +1030,7 @@ function Install-Denpa([string]$Ref, [string]$Token, [switch]$AgentOnly, [pscred
     Register-Tray -AgentOnly:$AgentOnly
 }
 
-function Invoke-Main([switch]$NoOpen, [switch]$Uninstall, [switch]$AgentOnly, [switch]$WinUsb, [switch]$Yes, [string]$User) {
+function Invoke-Main([switch]$NoOpen, [switch]$Uninstall, [switch]$Stop, [switch]$AgentOnly, [switch]$WinUsb, [switch]$Yes, [string]$User) {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
 
@@ -1051,6 +1053,13 @@ function Invoke-Main([switch]$NoOpen, [switch]$Uninstall, [switch]$AgentOnly, [s
     $build = [int](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
     if (-not $Uninstall -and $build -lt $MinBuild) {
         throw "この Windows (ビルド $build) では動きません。Windows 10 1809 / Windows Server 2019 (ビルド $MinBuild) 以降が必要です"
+    }
+
+    if ($Stop) {
+        if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) { throw 'denpa が入っていません' }
+        Stop-Denpa "$Prefix\bin\denpa-agent.exe" -Server:(Test-Server)
+        Say '止めました。始めるときは、スタートメニューの「denpa」を開いてください。PC を再起動したときも始まります'
+        return
     }
 
     if ($Uninstall) {
@@ -1111,4 +1120,4 @@ function Invoke-Main([switch]$NoOpen, [switch]$Uninstall, [switch]$AgentOnly, [s
     if (-not $NoOpen) { Start-Process "$env:WINDIR\explorer.exe" $Url }
 }
 
-Invoke-Main -NoOpen:$NoOpen -Uninstall:$Uninstall -AgentOnly:$AgentOnly -WinUsb:$WinUsb -Yes:$Yes -User $User
+Invoke-Main -NoOpen:$NoOpen -Uninstall:$Uninstall -Stop:$Stop -AgentOnly:$AgentOnly -WinUsb:$WinUsb -Yes:$Yes -User $User

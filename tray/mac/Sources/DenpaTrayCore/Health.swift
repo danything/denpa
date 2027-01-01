@@ -40,6 +40,19 @@ public struct Health: Equatable, Sendable {
 }
 
 public enum Words {
+    /// メニューの、denpa を起動する項目 (答えないときだけ)
+    public static let startItem = "denpa を起動…"
+
+    /// メニューの、denpa を止める項目
+    public static let stopItem = "終了…"
+
+    /// 止める前に確かめる文
+    public static let askBeforeStop =
+        "止めている間は、予約した録画も録れません。\n"
+            + "録画中なら、録画が終わるまで待ってから止めます。エンコード中なら中断し、次に起動したときに最初からやり直します。\n\n"
+            + "もう一度始めるときは、「アプリケーション」の「denpa」を開きます。Mac を再起動したときも始まります。\n\n"
+            + "パスワードはターミナルで入力します。"
+
     /// メニューの、denpa を外す項目 (Mac だけ。Windows は設定の「インストールされているアプリ」から外す)
     public static let uninstallItem = "アンインストール…"
 
@@ -91,6 +104,14 @@ public enum Installer {
         read -r -p 'Enter で閉じます'
         """)
 
+    /// 止めるのに流すシェルスクリプト
+    public static let stopCommand = script("""
+        \(run) --stop || {
+          echo
+          read -r -p '終了できませんでした。Enter で閉じます'
+        }
+        """)
+
     private static let run = "curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash -s --"
 
     private static func script(_ body: String) -> String {
@@ -116,6 +137,63 @@ public enum AgentWords {
 
     /// メニューの、登録用の URL を出す項目
     public static let pairItem = "登録用の URL を表示…"
+
+    public static let startItem = "エージェントを起動…"
+
+    /// 止める前に確かめる文
+    public static let askBeforeStop =
+        "エージェントを止めます。止めている間は、この Mac のチューナーで視聴も録画もできません。\n"
+            + "録画中なら、録画が終わるまで待ってから止めます。\n\n"
+            + "もう一度始めるときは、「アプリケーション」の「denpa」を開きます。Mac を再起動したときも始まります。\n\n"
+            + "パスワードはターミナルで入力します。"
+}
+
+/// 「終了…」で止めた denpa を起動する。メニューと denpa.app (denpa-open) が使う
+public enum Starter {
+    /// install.sh の AGENT_PLIST・SERVER_PLIST のラベル。本体はエージェントを使うので、エージェントが先
+    public static let labels = ["io.github.danything.denpa-agent", "io.github.danything.denpa"]
+
+    public static func plist(_ label: String) -> String { "/Library/LaunchDaemons/\(label).plist" }
+
+    /// Terminal で開く .command。launchd に載っていないものだけを載せる (RunAtLoad で起きる)。install.sh は使わないので、
+    /// インターネットに繋がっていなくてよい。本体を入れていれば、答えるのを待ってブラウザで開く
+    public static let command = """
+        #!/bin/bash
+        # denpa を起動するために Terminal で開く
+        rm -f "$0"
+        fail() {
+          echo "$1"
+          read -r -p 'Enter で閉じます'
+          exit 1
+        }
+        echo 'denpa を起動します。パスワードを聞かれたら、この Mac のパスワードを入れてください'
+        for label in \(labels.joined(separator: " ")); do
+          plist="\(plist("$label"))"
+          [ -f "$plist" ] || continue
+          launchctl print "system/$label" >/dev/null 2>&1 && continue
+          sudo launchctl bootstrap system "$plist" || fail '起動できませんでした'
+        done
+        [ -f "\(plist(labels[1]))" ] || exit 0
+        for _ in $(seq 60); do
+          if curl -fs --max-time 5 -o /dev/null http://127.0.0.1:3000/api/health; then
+            open http://localhost:3000
+            exit 0
+          fi
+          sleep 2
+        done
+        fail 'denpa が応答しません。ログを見てください: /Library/Logs/denpa/denpa.log'
+
+        """
+}
+
+public enum CommandFile {
+    /// Terminal で開く .command を書き、その場所を返す。Terminal が開く種類のファイルなので、Terminal を操作する許可は要らない
+    public static func write(_ name: String, _ text: String) throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        return file
+    }
 }
 
 public enum Pairing {

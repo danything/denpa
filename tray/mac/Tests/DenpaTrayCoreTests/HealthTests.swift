@@ -85,6 +85,26 @@ final class HealthTests: XCTestCase {
         XCTAssertTrue(Installer.uninstallCommand.hasSuffix("\nread -r -p 'Enter で閉じます'\n"))
     }
 
+    func test終了はinstall_shのstopをsudoで流す() {
+        XCTAssertTrue(Installer.stopCommand.contains("/install.sh | sudo bash -s -- --stop || {\n"))
+    }
+
+    func test起動は載っていないLaunchDaemonだけを載せ答えたらブラウザで開く() throws {
+        let command = Starter.command
+        XCTAssertTrue(command.contains("for label in io.github.danything.denpa-agent io.github.danything.denpa; do\n"))
+        XCTAssertTrue(command.contains("  plist=\"/Library/LaunchDaemons/$label.plist\"\n"))
+        XCTAssertTrue(command.contains("[ -f \"/Library/LaunchDaemons/io.github.danything.denpa.plist\" ] || exit 0\n"))
+        // bash として読める
+        let file = try CommandFile.write("denpa-start-test.command", command)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let bash = Process()
+        bash.executableURL = URL(fileURLWithPath: "/bin/bash")
+        bash.arguments = ["-n", file.path]
+        try bash.run()
+        bash.waitUntilExit()
+        XCTAssertEqual(bash.terminationStatus, 0)
+    }
+
     func testエージェントだけのときは応答するかを出す() {
         XCTAssertEqual(AgentWords.summary(true), "エージェントが応答しています")
         XCTAssertEqual(AgentWords.summary(false), "エージェントが応答しません")

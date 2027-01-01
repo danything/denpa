@@ -6,6 +6,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/danything/denpa/main/install.sh | sudo bash   Mac (管理者で)
 #   … | bash -s -- --no-open      ブラウザを開かない
 #   … | bash -s -- --uninstall    止めて外す (録画・DB・設定は残す)
+#   … | bash -s -- --stop         Mac だけ: 止める (「アプリケーション」の「denpa」か再起動でまた始まる)
 #   … | bash -s -- --agent-only   Mac だけ: エージェントだけ (denpa 本体は別の機械で動かす)
 #
 # Windows は install.ps1 (同じ作りを PowerShell で。docs/install-windows.md)
@@ -34,7 +35,7 @@
 #                                                     本体を起こす denpa.sh。root だけが読み書きできる)
 #                /Library/LaunchDaemons/io.github.danything.{denpa,denpa-agent}.plist  起動したら起こし、落ちたら起こし直す
 #                /Library/LaunchAgents/io.github.danything.denpa-tray.plist          メニューバーのアプリ (bin/denpa-tray) をログインしたら起こす
-#                /Applications/denpa.app              アプリの一覧から開くと、メニューバーのアイコンを出し直して denpa を開く
+#                /Applications/denpa.app              アプリの一覧から開くと、止めた denpa を起動し、アイコンを出し直して、ブラウザで開く
 #                /Library/Logs/denpa/{denpa,denpa-agent}.log                          ログ
 #                ~/denpa/config (DENPA_HOME)          エージェントの tuners.json・channels.json・tls/ (tls/pair-token は組むときの合言葉)
 #                ~/Movies/denpa/{recorded,library}    元の TS と出来上がった録画。出来上がった録画は設定の「録画」の「保存先」で外付けのディスクに変えられる
@@ -58,13 +59,14 @@ DENPA_DIR="${DENPA_HOME:-$HOME/denpa}"
 # Mac では、前のバージョン (本体を Docker で動かしていた) が残っている目印にもなる
 MARK="# install.sh が置いた (版"
 
-open_browser=yes uninstall=no agent_only=no
+open_browser=yes uninstall=no stop=no agent_only=no
 for arg in "$@"; do
   case "$arg" in
     --no-open) open_browser=no ;;
     --uninstall) uninstall=yes ;;
+    --stop) stop=yes ;;
     --agent-only) agent_only=yes ;;
-    *) echo "知らない引数: $arg (--no-open / --uninstall / --agent-only)" >&2; exit 2 ;;
+    *) echo "知らない引数: $arg (--no-open / --uninstall / --stop / --agent-only)" >&2; exit 2 ;;
   esac
 done
 
@@ -336,6 +338,7 @@ wait_and_open() {
 # Linux: compose.prod.yml をそのまま置いて起こす
 # ---------------------------------------------------------------------------
 linux_main() {
+  [ "$stop" = no ] || die "--stop は Mac だけです (Linux は cd $DENPA_DIR && docker compose stop)"
   if [ "$uninstall" = yes ]; then
     if stop_denpa; then say "止めました。"; fi
     say "残してあるもの (要らなければ手で消してください):"
@@ -726,6 +729,15 @@ mac_main() {
   [ -d "$USER_HOME" ] || die "$USER_NAME のホームが見つかりません"
   DENPA_DIR="${DENPA_HOME:-$USER_HOME/denpa}"
   MEDIA="$USER_HOME/Movies/denpa"
+
+  if [ "$stop" = yes ]; then
+    # plist は残すので、再起動すれば launchd がまた起こす
+    mac_stop "system/$SERVER_LABEL"
+    mac_stop "system/$LABEL"
+    mac_stop_tray
+    say "止めました。始めるときは、「アプリケーション」の「denpa」を開いてください。Mac を再起動したときも始まります"
+    return 0
+  fi
 
   if [ "$uninstall" = yes ]; then
     # **録画中なら終わるまで待つ** (本体・エージェントは ExitTimeOut、前のバージョンのコンテナは stop_grace_period)
