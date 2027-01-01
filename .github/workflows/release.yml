@@ -312,7 +312,8 @@ jobs:
   # 本文は、人が書いた所と --generate-notes が作る変更点のまま、その後ろに足す。流し直したとき (エージェントの zip を組み直したときも) は、
   # 前に足した節 (末尾の「## Code signing policy」から後ろ) を書き直す。
   # 署名したかの 1 行は、エージェントの zip に入れた exe を本番の証明書で署名したか (windows-agent.yml の出力 `signed`) で書き分ける。
-  # そのためエージェントの zip を組み終えてから動く。組めなかったときも節は足し、「署名していない」と書く
+  # そのためエージェントの zip を組み終えてから動く。組めなかったときも節は足し、「署名していない」と書く。
+  # 本文を直すときに「最新」へ切り替えないように、`--latest=false` を付ける (「最新」にするのは下の `latest`)
   release-notes:
     if: ${{ !cancelled() && github.event_name == 'release' }}
     needs: agent-windows
@@ -341,7 +342,7 @@ jobs:
             printf '%s\n\n' 'Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org) ([policy](https://github.com/danything/denpa#code-signing-policy))'
             printf '%s\n' "$status"
           } > notes.md
-          gh release edit "$TAG" -R "${{ github.repository }}" --notes-file notes.md
+          gh release edit "$TAG" -R "${{ github.repository }}" --latest=false --notes-file notes.md
 
   # **Windows (x64) 用のエージェントも添える** (install.ps1 が取りに来る)。組み方と署名は windows-agent.yml。
   # 署名のポリシーが本番の証明書 (release-signing) なら、SignPath で承認されるまで zip は添わない (上限 60 分。docs/development.md「リリース」)。
@@ -527,6 +528,39 @@ jobs:
           own="denpa-asicen-${TAG#v}-source.tar.gz"
           tar -czf "$own" agent/asicen
           gh release upload "$TAG" "$archive" "$own" --clobber -R "${{ github.repository }}"
+
+  # **配布物が全部そろってから、リリースを「最新」にする。** install.ps1・install.sh と更新の通知は releases/latest を見る。
+  # 作ったときから最新にすると、配布物が付くまでの数分間、入れる人と更新する人が 404 で止まる (v2.91.0)。
+  # そのためリリースは `--latest=false` で作る (docs/development.md「リリース」)。どれかが付かなければ、前のバージョンが最新のまま残る。
+  # 失敗したジョブを流し直せば、ここも流れる。もっと新しいバージョンが最新になっていれば触らない
+  latest:
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    needs:
+      - publish
+      - agent-macos
+      - release-notes
+      - agent-windows-attach
+      - server-windows-attach
+      - server-macos-attach
+      - android-attach
+      - asicen-source
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Mark as the latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          if [ "$(printf '%s\n' "$current" "$TAG" | sort -V | tail -n 1)" != "$TAG" ]; then
+            echo "$current のほうが新しいので、最新のままにします"
+            exit 0
+          fi
+          gh release edit "$TAG" --latest
 
   # **Helm chart もリリースのたびに出す** (README が案内している `oci://ghcr.io/danything/charts/…`)。
   # chart のバージョン (Chart.yaml の version) とアプリのバージョン (appVersion) をリリースの
