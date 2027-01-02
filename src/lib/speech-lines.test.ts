@@ -154,6 +154,10 @@ describe("文が次の 1 枚へ続くか", () => {
     expect(
       marks([...spoken("そうですね", 0), ...spoken("では次です", 1.45)]),
     ).toEqual([false, false]);
+    // 物差しを直すときの丸めで、間が 100 ms より短くなったもの
+    expect(
+      speechContinues([0, 1_500, "そうですね"], [1_599, 3_000, "では"]),
+    ).toBe(false);
     // 1 秒に延ばして次と間が空かないもの
     expect(marks([[1, "え"], ...spoken("何ですか", 1.8)])).toEqual([
       false,

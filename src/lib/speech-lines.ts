@@ -150,8 +150,11 @@ function tooLong(cue: readonly Char[]): boolean {
 const FINISHED = /[。？！?!][」』）)]*$/;
 /** 「、」で終わる 1 枚の次がこれより後なら、続きとみなさない (ms) */
 const CONTINUES = 2_000;
-/** 声の切れ目で分けた 2 枚の間は、短くてもこれだけ空く (ms) */
-const PAUSE_GAP = Math.round((PAUSE - LEAD - TAIL) * 1000);
+/**
+ * 途中で切った 2 枚の間は、これより空かない (ms)。声の切れ目で分けた 2 枚は 100 ms (`PAUSE` から `LEAD` と `TAIL` を引いた長さ) 以上空く。
+ * `denpa-asr` の時刻は 0.08 秒刻みなので、途中で切ったものは 20 ms まで。丸めでずれても見分けられるよう、間に置く
+ */
+const CUT_GAP = 50;
 
 /**
  * 文が次の 1 枚へ続くか。放送の字幕と同じく、続くなら末尾に「➡」を付ける (`speechPage`)。
@@ -165,7 +168,7 @@ export function speechContinues(
   if (next === undefined || FINISHED.test(text)) return false;
   const gap = next[0] - end;
   if (/[、，]$/.test(text)) return gap <= CONTINUES;
-  return gap < PAUSE_GAP && end - start > SHORTEST * 1000;
+  return gap < CUT_GAP && end - start > SHORTEST * 1000;
 }
 
 /** 長すぎる 1 枚をどこで切るか。後ろ半分で、切った所と 2 行に分ける所が読みやすく、長く入る所 */
