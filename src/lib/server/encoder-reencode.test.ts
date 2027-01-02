@@ -327,7 +327,32 @@ test("走っているジョブの行が待ち行列に戻っても、2 本目を
   await finished(jobId);
 }, 60_000);
 
-test("エンコードの途中でジョブの行が変わったら、出来たものを置き、元の TS も前のものも消さない", async () => {
+test("もう一方だけが無くなっていたら、主を行に書いて失敗にし、元の TS を残す", async () => {
+  seed();
+  saveSettings({ codecs: ["av1", "h264"], keepOriginal: false });
+  const saveBml = spyOn(
+    await import("./recorded-bml"),
+    "saveRecordedBml",
+  ).mockImplementationOnce(async () => {
+    rmSync(h264);
+    return 0;
+  });
+  try {
+    const job = await reencode();
+    expect(job.state).toBe("failed");
+    expect(job.error).toContain("保存先に見つかりません");
+  } finally {
+    saveBml.mockRestore();
+  }
+  expect(row()).toMatchObject({
+    library_path: av1,
+    alt_path: null,
+    ts_path: ts,
+  });
+  expect(existsSync(ts)).toBe(true);
+}, 60_000);
+
+test("エンコードの途中でジョブの行が変わったら、出来たものを置き、元の TS を消さない", async () => {
   seed({ alt: true });
   saveSettings({ codecs: ["av1"], keepOriginal: false });
   orm().run(
@@ -341,7 +366,6 @@ test("エンコードの途中でジョブの行が変わったら、出来た�
   expect(row()).toMatchObject({ library_path: av1, ts_path: ts });
   expect(readFileSync(av1, "utf8")).not.toBe(PREVIOUS);
   expect(existsSync(ts)).toBe(true);
-  expect(existsSync(h264)).toBe(true);
 }, 60_000);
 
 /** 復号している間に `during` を走らせて再エンコードする */
@@ -406,6 +430,7 @@ test("置いたはずの動画が無くなっていたら失敗にし、元の T
     "saveRecordedBml",
   ).mockImplementationOnce(async () => {
     rmSync(av1);
+    return 0;
   });
   try {
     const job = await reencode();

@@ -2885,7 +2885,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   }
   // 落ちたコーデックの作業ファイルは捨てる
   for (const { codec } of failures) removeWorking(codec);
-  const failure = failureText();
+  let failure = failureText();
   if (placed.length === 0) {
     removeIfExists(decoded);
     failOrRequeue(jobId, recording, failure ?? "エンコードできませんでした");
@@ -2905,8 +2905,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     throw new Error("エンコード済みのファイルがありません");
   const secondary = (codec: HwCodec) =>
     ordered.find((p) => p !== primary && p.codec === codec)?.path ?? null;
-  const hevc = secondary("hevc");
-  const alt = secondary("h264");
+  let hevc = secondary("hevc");
+  let alt = secondary("h264");
   const output = primary.path;
 
   /*
@@ -3029,23 +3029,26 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     finishCanceled(jobId, null);
     return;
   }
-  // 置いたものが無くなっているか空なら、行も元の TS も前のものも変えない
-  const lost = [output, hevc, alt].filter(
-    (path) => path !== null && !((fileSize(path) ?? 0) > 0),
-  );
-  if (lost.length > 0) {
-    failOrRequeue(
-      jobId,
-      recording,
-      `エンコードしたファイルが保存先に見つかりません: ${lost.join("・")}`,
-    );
+  /*
+   * **置いたものが無くなっているか空なら、元の TS を消さない。** 主が無ければ行も変えずに失敗にする。
+   * もう一方だけなら、落ちたコーデックと同じに扱う (主は行に書き、ジョブは失敗にする)
+   */
+  const isLost = (path: string | null): path is string =>
+    path !== null && (fileSize(path) ?? 0) === 0;
+  const lost = [output, hevc, alt].filter(isLost);
+  if (lost.length > 0)
+    failure ??= `エンコードしたファイルが保存先に見つかりません: ${lost.join("・")}`;
+  if (isLost(output)) {
+    failOrRequeue(jobId, recording, failure!);
     return;
   }
-  /** 元の TS と前のものを消してよいか。`markDone` が行を変える前に見る */
+  if (isLost(hevc)) hevc = null;
+  if (isLost(alt)) alt = null;
+  /** 元の TS を消してよいか。`markDone` が行を変える前に見る */
   const mine = owns(job);
   if (!mine)
     console.warn(
-      `[encode] 録画 ${recording.id}: エンコードの途中でジョブの行が変わったため、元の TS と前のファイルを消さずに残します`,
+      `[encode] 録画 ${recording.id}: エンコードの途中でジョブの行が変わったため、元の TS を消さずに残します`,
     );
   // 保存先が入った時点で「視聴可能」になる (recordings.state は生成列)。
   // 主は `output` (AV1 → H.265 → H.264 の先頭)、もう一方は `hevc`・`alt` (主でないときだけ)。
@@ -3118,7 +3121,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * 落ちたコーデックの前のものも残さない。CM の区間と先頭を捨てた長さ (`encode_skip`) は新しいものに合わせて書いたので、
    * 前のものを混ぜるとチャプターと再生位置がずれる。元の TS は残すので、再エンコードすれば作り直せる
    */
-  for (const path of mine ? previous : []) {
+  for (const path of previous) {
     if (path === output || path === hevc || path === alt) continue;
     if (usedByOther(path, recording.id)) continue;
     try {

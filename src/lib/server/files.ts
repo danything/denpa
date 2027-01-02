@@ -27,6 +27,7 @@ import { affected, now, orm } from "./db";
 import { emit } from "./events";
 import {
   DELETING,
+  fileSize,
   finishRemoval,
   type Presence,
   presence,
@@ -142,6 +143,8 @@ export function retireMissing(recording: Recording): boolean {
         library_path: null,
         hevc_path: null,
         alt_path: null,
+        // 配るものが元の TS に替わる
+        ts_size: fileSize(recording.ts_path!),
         updated_at: now(),
       })
       .where(eq(recordings.id, recording.id))

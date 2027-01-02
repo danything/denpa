@@ -6,6 +6,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -799,6 +800,13 @@ describe("実体との照合", () => {
     expect(rowOf(22).deleted).not.toBeNull();
     expect(rowOf(23)).toMatchObject({ lib: null, deleted: null });
     expect(existsSync(kept.ts)).toBe(true);
+    expect(
+      orm()
+        .select({ size: recordings.ts_size })
+        .from(recordings)
+        .where(eq(recordings.id, 23))
+        .get()!.size,
+    ).toBe(statSync(kept.ts).size);
   });
 
   test("録画が 1 本だけなら、外から消したものとして削除済みにする", async () => {
