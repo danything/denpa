@@ -425,7 +425,7 @@ const MISSING = "保存先から消えていました";
  *
  * 探すのは置くときと同じ名前 (`libraryCandidates`) で、エンコードしたもの (`encodedCandidates`) が先、無ければ
  * エンコードせずに置いた元の TS。主は AV1 → H.265 → H.264 の先頭 (`encoder.ts` と同じ)。
- * 画面から消した録画はファイルも消してあるので当たらない。ほかの録画が使っている名前も取らない。
+ * 人が消した録画は、行が指していないファイルが残っていても戻さない (`deleted_reason` で見分ける)。ほかの録画が使っている名前も取らない。
  * エンコードのジョブが走っている録画は探さない。エンコードしている間に消された録画では、置いたばかりの動画をジョブが消す (`encoder.runJob`)。
  * EPGStation から引き継いだ録画のうち、拡張子が `.mkv`・`.m2ts`・`.mmts` でないもの (`.mp4` など) は、探す名前に無いので戻らない。
  * 元の TS の置き場 (`ts_path`) と切り抜きの行き先は、削除済みにしたときに外したので戻らない
@@ -437,6 +437,7 @@ async function restoreFound(): Promise<number> {
     .where(
       and(
         isNotNull(recordings.deleted_at),
+        eq(recordings.deleted_reason, MISSING),
         isNull(recordings.library_path),
         isNotNull(recordings.finished_at),
         notInArray(

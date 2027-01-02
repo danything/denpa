@@ -2867,6 +2867,13 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     cleanup();
     throw new StorageUnreachable();
   }
+  // 二重に走っていると、作業ファイルの名前が同じなので、書きかけを置くことがある。何も置かず、行はいまの持ち主に任せる
+  if (!owns(job)) {
+    console.warn(
+      `[encode] 録画 ${recording.id}: エンコードの途中でジョブの行が変わったため、出来たものを置かずに終えます`,
+    );
+    return;
+  }
   const placed: (Made & { path: string })[] = [];
   for (const m of made) {
     const path = encodedPath(recording, m.codec);
@@ -3044,11 +3051,11 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   }
   if (isLost(hevc)) hevc = null;
   if (isLost(alt)) alt = null;
-  /** 元の TS を消してよいか。`markDone` が行を変える前に見る */
+  /** 元の TS と前のものを消してよいか。`markDone` が行を変える前に見る */
   const mine = owns(job);
   if (!mine)
     console.warn(
-      `[encode] 録画 ${recording.id}: エンコードの途中でジョブの行が変わったため、元の TS を消さずに残します`,
+      `[encode] 録画 ${recording.id}: 置いたあとにジョブの行が変わったため、元の TS と前のファイルを消さずに残します`,
     );
   // 保存先が入った時点で「視聴可能」になる (recordings.state は生成列)。
   // 主は `output` (AV1 → H.265 → H.264 の先頭)、もう一方は `hevc`・`alt` (主でないときだけ)。
@@ -3121,7 +3128,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * 落ちたコーデックの前のものも残さない。CM の区間と先頭を捨てた長さ (`encode_skip`) は新しいものに合わせて書いたので、
    * 前のものを混ぜるとチャプターと再生位置がずれる。元の TS は残すので、再エンコードすれば作り直せる
    */
-  for (const path of previous) {
+  for (const path of mine ? previous : []) {
     if (path === output || path === hevc || path === alt) continue;
     if (usedByOther(path, recording.id)) continue;
     try {

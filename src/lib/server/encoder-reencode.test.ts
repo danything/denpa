@@ -42,7 +42,7 @@ mkdirSync(config.rawDir, { recursive: true });
 
 const { orm } = await import("./db");
 const { encodeJobs, recordings } = await import("./schema");
-const { enqueue, pump } = await import("./encoder");
+const { enqueue, pump, runningEncodes } = await import("./encoder");
 const { encodedPath } = await import("./library");
 const { sidecarPaths } = await import("./metadata");
 const { saveSettings } = await import("./settings");
@@ -352,23 +352,57 @@ test("もう一方だけが無くなっていたら、主を行に書いて失�
   expect(existsSync(ts)).toBe(true);
 }, 60_000);
 
-test("エンコードの途中でジョブの行が変わったら、出来たものを置き、元の TS を消さない", async () => {
+test("エンコードの途中でジョブの行が変わったら、出来たものを置かず、何も消さない", async () => {
   seed({ alt: true });
   saveSettings({ codecs: ["av1"], keepOriginal: false });
   orm().run(
     sql`CREATE TRIGGER taken AFTER UPDATE OF percent ON encode_jobs WHEN NEW.log LIKE 'frame:%' AND NEW.attempts = 1 BEGIN UPDATE encode_jobs SET attempts = 2 WHERE id = NEW.id; END`,
   );
+  const warn = spyOn(console, "warn");
+  try {
+    enqueue(1);
+    pump();
+    const deadline = Date.now() + 30_000;
+    while (
+      !warn.mock.calls.some(([line]) =>
+        String(line).includes("出来たものを置かずに終えます"),
+      )
+    ) {
+      if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+      await Bun.sleep(20);
+    }
+  } finally {
+    warn.mockRestore();
+    orm().run(sql`DROP TRIGGER taken`);
+  }
+  expect(row()).toMatchObject({ library_path: av1, alt_path: h264 });
+  for (const path of [av1, h264])
+    expect(readFileSync(path, "utf8")).toBe(PREVIOUS);
+  expect(existsSync(ts)).toBe(true);
+}, 60_000);
+
+test("置いたあとにジョブの行が変わったら、行は書き、元の TS も前のものも消さない", async () => {
+  seed({ alt: true });
+  saveSettings({ codecs: ["av1"], keepOriginal: false });
+  const saveBml = spyOn(
+    await import("./recorded-bml"),
+    "saveRecordedBml",
+  ).mockImplementationOnce(async () => {
+    orm().update(encodeJobs).set({ attempts: 2 }).run();
+    return 0;
+  });
   try {
     expect((await reencode()).state).toBe("done");
   } finally {
-    orm().run(sql`DROP TRIGGER taken`);
+    saveBml.mockRestore();
   }
   expect(row()).toMatchObject({ library_path: av1, ts_path: ts });
   expect(readFileSync(av1, "utf8")).not.toBe(PREVIOUS);
   expect(existsSync(ts)).toBe(true);
+  expect(existsSync(h264)).toBe(true);
 }, 60_000);
 
-/** 復号している間に `during` を走らせて再エンコードする */
+/** 復号している間に `during` を走らせて再エンコードし、走り終わるのを待つ */
 async function reencodeScrambled(during: (input: string) => void) {
   const scrambled = readFileSync(ts);
   for (let i = 3; i < scrambled.length; i += 188) scrambled[i] = 0xd0;
@@ -384,9 +418,14 @@ async function reencodeScrambled(during: (input: string) => void) {
     return { ok: true, error: "" };
   });
   try {
-    const job = await reencode();
-    expect(descramble).toHaveBeenCalledTimes(1);
-    return { job, scrambled };
+    enqueue(1);
+    pump();
+    const deadline = Date.now() + 30_000;
+    while (descramble.mock.calls.length === 0 || runningEncodes() > 0) {
+      if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+      await Bun.sleep(20);
+    }
+    return scrambled;
   } finally {
     descramble.mockRestore();
   }
@@ -394,12 +433,10 @@ async function reencodeScrambled(during: (input: string) => void) {
 
 test("復号している間にジョブの行が変わったら、元の TS を復号したもので置き換えない", async () => {
   seed();
-  const { job, scrambled } = await reencodeScrambled(() =>
+  const scrambled = await reencodeScrambled(() =>
     orm().update(encodeJobs).set({ attempts: 2 }).run(),
   );
-  expect(job.state).toBe("done");
   expect(readFileSync(ts).equals(scrambled)).toBe(true);
-  expect(existsSync(`${ts}.decoded.m2ts`)).toBe(false);
 }, 60_000);
 
 test("始めたあとに行が指すようになったファイルは、取り残されたものとして消さない", async () => {

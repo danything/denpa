@@ -921,22 +921,33 @@ describe("実体との照合", () => {
     const { h264 } = placedRecording(24, ["h264"]);
     orm()
       .update(recordings)
-      .set({ deleted_at: now, library_path: null, alt_path: null })
+      .set({
+        deleted_at: now,
+        library_path: null,
+        alt_path: null,
+        deleted_reason: "保存先から消えていました",
+      })
       .where(eq(recordings.id, 24))
       .run();
     expect((await reconcile()).restored).toBe(1);
     expect(rowOf(24)).toMatchObject({ lib: h264, alt: null, deleted: null });
   });
 
-  test("画面から消した録画は戻さない (ファイルも消してある)", async () => {
+  test("画面から消した録画は、行が指していないファイルが残っていても戻さない", async () => {
     fresh();
-    placedRecording(25, ["av1", "h264"]);
+    const { h264 } = placedRecording(25, ["av1", "h264"]);
+    orm()
+      .update(recordings)
+      .set({ alt_path: null })
+      .where(eq(recordings.id, 25))
+      .run();
     const row = orm()
       .select()
       .from(recordings)
       .where(eq(recordings.id, 25))
       .get()!;
     expect(removeRecording(row, "削除")).toBeNull();
+    expect(existsSync(h264)).toBe(true);
     expect((await reconcile()).restored).toBe(0);
     expect(rowOf(25).deleted).not.toBeNull();
   });
@@ -946,7 +957,12 @@ describe("実体との照合", () => {
     const { av1 } = placedRecording(27, ["av1"]);
     orm()
       .update(recordings)
-      .set({ deleted_at: now, library_path: null, alt_path: null })
+      .set({
+        deleted_at: now,
+        library_path: null,
+        alt_path: null,
+        deleted_reason: "保存先から消えていました",
+      })
       .where(eq(recordings.id, 27))
       .run();
     orm().delete(encodeJobs).run();
@@ -977,7 +993,11 @@ describe("実体との照合", () => {
     renameSync(av1, `${av1}.deleting`);
     orm()
       .update(recordings)
-      .set({ deleted_at: now, library_path: null })
+      .set({
+        deleted_at: now,
+        library_path: null,
+        deleted_reason: "保存先から消えていました",
+      })
       .where(eq(recordings.id, 26))
       .run();
     expect((await reconcile()).restored).toBe(0);
