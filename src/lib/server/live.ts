@@ -4908,7 +4908,10 @@ function sideSession(
       if (shared !== undefined && !shared.raw && shared.codec === form)
         found.add(shared);
     }
-    return found.size === 1 ? [...found][0] : undefined;
+    // 放送のままの目印は段で分けないので、同じ段のものを先に選ぶ
+    const same = [...found].filter((session) => session.rung === rung);
+    const fits = same.length > 0 ? same : [...found];
+    return fits.length === 1 ? fits[0] : undefined;
   };
   /*
    * AV1・H.265 の目印で見つからなければ、同じ局・音声・段の H.264 も探す。CPU に残りが無いなどで映像を H.264 に替えたもの

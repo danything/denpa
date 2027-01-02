@@ -299,6 +299,25 @@ describe("PMT を読んで形式を替えた映像の字幕 (liveCaptions)", () 
     await captions?.cancel();
     await media.cancel();
   });
+
+  test("放送のままをリクエストして H.264 に替わった映像が同じ局にあっても、同じ段の映像に繋ぐ", async () => {
+    measured = false;
+    await until(() => usesNow().length === 0);
+    const raw = liveStream(SERVICE, "raw", undefined, 0, [
+      "h264",
+    ]) as ReadableStream<Uint8Array>;
+    expect(await liveServed(raw)).toEqual({ codec: "h264", raw: false });
+    const low = liveStream(SERVICE, "hevc", undefined, 1, [
+      "hevc",
+      "h264",
+    ]) as ReadableStream<Uint8Array>;
+    expect(await liveServed(low)).toEqual({ codec: "h264", raw: false });
+    const captions = liveCaptions(SERVICE, 1, "h264", undefined, 1);
+    expect(captions).not.toBeNull();
+    await captions?.cancel();
+    await low.cancel();
+    await raw.cancel();
+  });
 });
 
 describe("先回りしただけのセッション (`warm`)", () => {
