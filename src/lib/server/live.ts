@@ -4896,22 +4896,23 @@ function sideSession(
   /*
    * PMT を読んで TS で送る 4K の局と分かり、送る形式を替えたものは、応答の `X-Denpa-Codec` で来る。目印はリクエストされた形式の
    * ままなので、その目印で探して送っている形式を比べる。替わるのは、`codec=auto` で選ばれた放送のまま (`servedFormat`) と、
-   * 段を下げた H.265、GPU に載らない AV1 (`hevcTsCodec`)。当てはまるものがいくつもあれば、どの映像のものか決められず、
+   * 段を下げた H.265、GPU に載らない AV1 (`hevcTsCodec`)。この 2 つがどちらもあれば、どちらの映像のものか決められず、
    * 時刻の違う映像に繋ぎうるので、繋がない
    */
   const switched = (): Session | undefined => {
     if (form === "raw") return undefined;
-    const found = new Set<Session>();
-    for (const asked of ["raw", "hevc", "av1"] as const) {
+    const find = (asked: LiveCodec | "raw"): Session[] => {
       const wanted = httpWant(serviceId, asked, audio, rung);
       const shared = wanted === null ? undefined : sharedSession(wanted);
-      if (shared !== undefined && !shared.raw && shared.codec === form)
-        found.add(shared);
-    }
-    // 放送のままの目印は段で分けないので、同じ段のものを先に選ぶ
-    const same = [...found].filter((session) => session.rung === rung);
-    const fits = same.length > 0 ? same : [...found];
-    return fits.length === 1 ? fits[0] : undefined;
+      return shared !== undefined && !shared.raw && shared.codec === form
+        ? [shared]
+        : [];
+    };
+    const [raw] = find("raw");
+    // 放送のままの目印は段で分けないので、段の違うものは最後に回す
+    if (raw?.rung === rung) return raw;
+    const found = [...find("hevc"), ...find("av1")];
+    return found.length > 1 ? undefined : (found[0] ?? raw);
   };
   /*
    * AV1・H.265 の目印で見つからなければ、同じ局・音声・段の H.264 も探す。CPU に残りが無いなどで映像を H.264 に替えたもの
