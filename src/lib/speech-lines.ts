@@ -151,13 +151,16 @@ const FINISHED = /[。？！?!][」』）)]*$/;
 /** 「、」で終わる 1 枚の次がこれより後なら、続きとみなさない (ms) */
 const CONTINUES = 2_000;
 /**
- * 文の途中にしか来ない助詞で終わる 1 枚と、「でも」「だから」だけの 1 枚。「待って」「帰るから」「どこ行くの」「なんで」のように
- * 言い終わりにもなるものと、「こんにちは」は除く
+ * たいてい文の途中に来る助詞で終わる 1 枚と、「でも」「だから」だけの 1 枚。「待って」「急いで」「帰るから」「いいのに」「ですが」
+ * 「どこ行くの」のように言い終わりにもなるものと、あいさつや相づち (`INTERJECTION`) は除く。「お名前は」のような問いかけは
+ * 文字だけでは見分けられず、すぐ返事が来ると「➡」が付く
  */
 const PARTICLE =
-  /(?:(?<!こんにち|こんばん)は|[がをにへ]|(?<!なん)で|(?<![うくぐすつぬぶむるたないもん])の|^でも|^だから)$/;
+  /(?:は|(?<![すただん])が|を|(?<!の)に|へ|(?<![んい])で|(?<![うくぐすつぬぶむるたないもん誰])の|^でも|^だから)$/;
+const INTERJECTION =
+  /(?:こんにちは|こんばんは|[はへ]は|ほんとに|本当に|まじで|なに|^へ)$/;
 /** 助詞で終わる 1 枚の次がこれより後なら、続きとみなさない (ms) */
-const PARTICLE_GAP = 1_000;
+const PARTICLE_GAP = 500;
 /**
  * 途中で切った 2 枚の間は、これより空かない (ms)。声の切れ目で分けた 2 枚は 100 ms (`PAUSE` から `LEAD` と `TAIL` を引いた長さ) 以上空く。
  * `denpa-asr` の時刻は 0.08 秒刻みなので、途中で切ったものは 20 ms まで。丸めでずれても見分けられるよう、間に置く
@@ -176,7 +179,8 @@ export function speechContinues(
   if (next === undefined || FINISHED.test(text)) return false;
   const gap = next[0] - end;
   if (/[、，]$/.test(text)) return gap <= CONTINUES;
-  if (PARTICLE.test(text) && gap <= PARTICLE_GAP) return true;
+  if (PARTICLE.test(text) && !INTERJECTION.test(text) && gap <= PARTICLE_GAP)
+    return true;
   return gap < CUT_GAP && end - start > SHORTEST * 1000;
 }
 
