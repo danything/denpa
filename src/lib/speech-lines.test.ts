@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  speechContinues,
   speechLines,
   speechPage,
   speechRows,
@@ -114,5 +115,33 @@ describe("1 枚を行に分けて置く", () => {
     expect(run.y + run.h).toBe(510);
     const two = speechPage("あ".repeat(30), 2_000);
     expect(two.runs.map((r) => r.y)).toEqual([390, 450]);
+  });
+
+  test("文が次へ続く 1 枚は、末尾の「、」を「➡」に替える。20 字の行も面に収まる", () => {
+    const text = (...args: Parameters<typeof speechPage>) =>
+      speechPage(...args).runs.map((run) => run.text);
+    expect(text("今日は、", 2_000, true)).toEqual(["今日は➡"]);
+    expect(text("東京の", 2_000, true)).toEqual(["東京の➡"]);
+    expect(text("今日は、", 2_000)).toEqual(["今日は、"]);
+    const two = speechPage("あ".repeat(40), 2_000, true).runs;
+    expect(two.map((run) => [...run.text].length)).toEqual([20, 21]);
+    for (const run of two) {
+      expect(run.x).toBeGreaterThanOrEqual(0);
+      expect(run.x + [...run.text].length * run.w).toBeLessThanOrEqual(960);
+    }
+  });
+});
+
+describe("文が次の 1 枚へ続くか", () => {
+  test("文の途中で終わり、2 秒以内に次があれば続く", () => {
+    const next: [number, number, string] = [5_000, 6_000, "次"];
+    const at = (end: number, text: string) =>
+      speechContinues([1_000, end, text], next);
+    expect(at(5_000, "今日は、")).toBe(true);
+    expect(at(3_000, "今日は")).toBe(true);
+    expect(at(2_900, "今日は")).toBe(false);
+    expect(at(5_000, "晴れです。")).toBe(false);
+    expect(at(5_000, "「晴れですか？」")).toBe(false);
+    expect(speechContinues([1_000, 2_000, "今日は"], undefined)).toBe(false);
   });
 });

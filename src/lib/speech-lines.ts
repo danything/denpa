@@ -146,6 +146,23 @@ function tooLong(cue: readonly Char[]): boolean {
   );
 }
 
+/** 文の終わりで終わる 1 枚。かぎ括弧や丸括弧の閉じが続いてもよい */
+const FINISHED = /[。？！?!][」』）)]*$/;
+/** 次の 1 枚がこれより後なら、文の途中で終わっていても続きとみなさない (ms) */
+const CONTINUES = 2_000;
+
+/** 文が次の 1 枚へ続くか。放送の字幕と同じく、続くなら末尾に「➡」を付ける (`speechPage`) */
+export function speechContinues(
+  line: SpeechLine,
+  next: SpeechLine | undefined,
+): boolean {
+  return (
+    next !== undefined &&
+    !FINISHED.test(line[2]) &&
+    next[0] - line[1] <= CONTINUES
+  );
+}
+
 /** 長すぎる 1 枚をどこで切るか。後ろ半分で、切った所と 2 行に分ける所が読みやすく、長く入る所 */
 function cutAt(cue: readonly Char[]): number {
   const fits = cue.filter(
@@ -208,9 +225,15 @@ function wide(text: string): string {
   );
 }
 
-/** 1 枚を、画面の下の中央に置いた字幕にする */
-export function speechPage(text: string, duration: number): CaptionPage {
+/** 1 枚を、画面の下の中央に置いた字幕にする。文が次の 1 枚へ続くなら、末尾の「、」を「➡」に替える (無ければ足す) */
+export function speechPage(
+  text: string,
+  duration: number,
+  continues = false,
+): CaptionPage {
   const rows = speechRows(text);
+  // 行に分けたあとに付けるので、20 字の行は 21 字になる (面には 24 字入る)
+  if (continues) rows.push(`${rows.pop()!.replace(/[、，]$/, "")}➡`);
   const runs: CaptionRun[] = rows.map((row, i) => ({
     x: Math.round((PLANE[0] - [...row].length * CELL.w) / 2),
     y: BOTTOM - (rows.length - 1 - i) * CELL.h,

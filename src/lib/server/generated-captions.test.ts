@@ -234,14 +234,25 @@ describe("時刻", () => {
       state: "done",
       lines: [
         [70_000, 72_000, "本編"],
-        [150_000, 152_000, "切った所"],
+        [72_000, 74_000, "本編です。"],
+        [118_000, 119_900, "切る前"],
+        [120_100, 122_000, "切った所"],
         [190_000, 193_000, "続き"],
       ],
     });
     const pages = generatedPages(row(1));
     expect(pages?.pages.map((p) => [p.at, p.page.duration])).toEqual([
       [10, 2000],
+      [12, 2000],
+      [58, 1900],
       [70, 3000],
+    ]);
+    // 次へ続くものにだけ「➡」を付ける。次が切った CM の中なら付けない
+    expect(pages?.pages.map((p) => p.page.runs[0]!.text)).toEqual([
+      "本編➡",
+      "本編です。",
+      "切る前",
+      "続き",
     ]);
     expect(pages?.language?.label).toBe("日本語 (自動生成)");
     saveSettings({ autoCaptions: false });
