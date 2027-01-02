@@ -144,7 +144,7 @@ export function retireMissing(recording: Recording): boolean {
         hevc_path: null,
         alt_path: null,
         // 配るものが元の TS に替わる
-        ts_size: fileSize(recording.ts_path!),
+        ts_size: fileSize(recording.ts_path!) ?? recording.ts_size,
         updated_at: now(),
       })
       .where(eq(recordings.id, recording.id))
