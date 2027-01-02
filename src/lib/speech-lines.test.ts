@@ -165,6 +165,20 @@ describe("文が次の 1 枚へ続くか", () => {
     ]);
   });
 
+  test("助詞で終わる 1 枚は、0.5 秒以内に次があれば続く。言い終わりにもなる語は続かない", () => {
+    const at = (text: string, next = 2_500) =>
+      speechContinues([1_000, 2_000, text], [next, 9_000, "次"]);
+    for (const text of "私たちは でも 生活を だから 先生の そういう中で シワが".split(
+      " ",
+    ))
+      expect([text, at(text)]).toEqual([text, true]);
+    for (const text of "待って 急いで なんで 帰るから いいのに すみませんが どこ行くの どうしたの 誰の なに あはは こんにちは ドラマ".split(
+      " ",
+    ))
+      expect([text, at(text)]).toEqual([text, false]);
+    expect(at("私たちは", 2_501)).toBe(false);
+  });
+
   test("「、」で終わる 1 枚は、2 秒以内に次があれば続く", () => {
     const at = (next: number) =>
       speechContinues([1_000, 2_000, "今日は、"], [next, 9_000, "晴れ"]);
