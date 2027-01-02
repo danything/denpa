@@ -1925,8 +1925,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    */
   function feedData(): void {
     const to = nowMs();
-    // 戻っていた。channel を変えると close→open して listenData が積み直す
-    if (!broadcastData.follow(to)) dataChannel = `${rec.id}:${to}`;
+    // 戻っていた。channel を変えると close→open して listenData が積み直す。変化ログが無い間は null のまま残し、次に開いたとき取り直す
+    if (!broadcastData.follow(to) && dataChannel !== null)
+      dataChannel = `${rec.id}:${to}`;
   }
 
   let playing = $state(false);
