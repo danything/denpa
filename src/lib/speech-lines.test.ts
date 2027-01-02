@@ -133,15 +133,39 @@ describe("1 枚を行に分けて置く", () => {
 });
 
 describe("文が次の 1 枚へ続くか", () => {
-  test("文の途中で終わり、2 秒以内に次があれば続く", () => {
-    const next: [number, number, string] = [5_000, 6_000, "次"];
-    const at = (end: number, text: string) =>
-      speechContinues([1_000, end, text], next);
-    expect(at(5_000, "今日は、")).toBe(true);
-    expect(at(3_000, "今日は")).toBe(true);
-    expect(at(2_900, "今日は")).toBe(false);
-    expect(at(5_000, "晴れです。")).toBe(false);
-    expect(at(5_000, "「晴れですか？」")).toBe(false);
-    expect(speechContinues([1_000, 2_000, "今日は"], undefined)).toBe(false);
+  const marks = (tokens: SpeechToken[]) => {
+    const lines = speechLines(tokens);
+    return lines.map((line, i) => speechContinues(line, lines[i + 1]));
+  };
+
+  test("長くて途中で切った 1 枚は続く。文の終わりは続かない", () => {
+    const text = `${"あ".repeat(30)}${"い".repeat(30)}。`;
+    expect(marks([...spoken(text, 0, 0.1), ...spoken("次です。", 7)])).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(marks([...spoken("「本当ですか？」", 0), [1.3, "はい。"]])[0]).toBe(
+      false,
+    );
+  });
+
+  test("「。」が無くても、声の切れ目で分けた 1 枚は続かない", () => {
+    expect(
+      marks([...spoken("そうですね", 0), ...spoken("では次です", 1.45)]),
+    ).toEqual([false, false]);
+    // 1 秒に延ばして次と間が空かないもの
+    expect(marks([[1, "え"], ...spoken("何ですか", 1.8)])).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  test("「、」で終わる 1 枚は、2 秒以内に次があれば続く", () => {
+    const at = (next: number) =>
+      speechContinues([1_000, 2_000, "今日は、"], [next, 9_000, "晴れ"]);
+    expect(at(4_000)).toBe(true);
+    expect(at(4_001)).toBe(false);
+    expect(speechContinues([1_000, 2_000, "今日は、"], undefined)).toBe(false);
   });
 });

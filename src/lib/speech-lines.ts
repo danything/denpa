@@ -148,19 +148,24 @@ function tooLong(cue: readonly Char[]): boolean {
 
 /** 文の終わりで終わる 1 枚。かぎ括弧や丸括弧の閉じが続いてもよい */
 const FINISHED = /[。？！?!][」』）)]*$/;
-/** 次の 1 枚がこれより後なら、文の途中で終わっていても続きとみなさない (ms) */
+/** 「、」で終わる 1 枚の次がこれより後なら、続きとみなさない (ms) */
 const CONTINUES = 2_000;
+/** 声の切れ目で分けた 2 枚の間は、短くてもこれだけ空く (ms) */
+const PAUSE_GAP = Math.round((PAUSE - LEAD - TAIL) * 1000);
 
-/** 文が次の 1 枚へ続くか。放送の字幕と同じく、続くなら末尾に「➡」を付ける (`speechPage`) */
+/**
+ * 文が次の 1 枚へ続くか。放送の字幕と同じく、続くなら末尾に「➡」を付ける (`speechPage`)。
+ * 「、」で終わるものと、長くて途中で切ったものだけを続きとみなす。言い終えても「。」が付かないことがあるので、声の切れ目で
+ * 分けたものには付けない。短い 1 枚は `SHORTEST` まで延ばして次と間が空かないので、長さでも見分ける
+ */
 export function speechContinues(
-  line: SpeechLine,
+  [start, end, text]: SpeechLine,
   next: SpeechLine | undefined,
 ): boolean {
-  return (
-    next !== undefined &&
-    !FINISHED.test(line[2]) &&
-    next[0] - line[1] <= CONTINUES
-  );
+  if (next === undefined || FINISHED.test(text)) return false;
+  const gap = next[0] - end;
+  if (/[、，]$/.test(text)) return gap <= CONTINUES;
+  return gap < PAUSE_GAP && end - start > SHORTEST * 1000;
 }
 
 /** 長すぎる 1 枚をどこで切るか。後ろ半分で、切った所と 2 行に分ける所が読みやすく、長く入る所 */
