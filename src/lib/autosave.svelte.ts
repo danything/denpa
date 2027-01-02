@@ -114,10 +114,10 @@ export function autosave(node: HTMLFormElement, status: SaveState) {
     // この回で送った値。保存できたら、`edits` のうち同じ値のものは片付く
     const sent = new Map(edits);
     return async (options) => {
+      // 保存できた値は控える。次が断られたときに、もう保存した変更まで画面で戻さない
+      if (options.result.type === "success")
+        for (const [element, value] of sent) snapshot.set(element, value);
       if (pending) {
-        // 保存できた値は控える。次が断られたときに、もう保存した変更まで画面で戻さない
-        if (options.result.type === "success")
-          for (const [element, value] of sent) snapshot.set(element, value);
         // 返事を待つ間に変わった。今の値でもう 1 度送る (この返事では画面を書き換えない)
         inFlight = false;
         pending = false;
@@ -129,7 +129,13 @@ export function autosave(node: HTMLFormElement, status: SaveState) {
         await options.update({ reset: false });
         for (const [element, value] of sent)
           if (edits.get(element) === value) edits.delete(element);
-        snapshot = take(node);
+        // 読み直している間に変わった欄には、まだ保存していない値が残っていることがある。控えは前に保存できた値のままにする
+        const taken = take(node);
+        for (const element of edits.keys()) {
+          const saved = snapshot.get(element);
+          if (saved !== undefined) taken.set(element, saved);
+        }
+        snapshot = taken;
         reapply();
         inFlight = false;
         if (pending) {

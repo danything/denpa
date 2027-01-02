@@ -806,7 +806,7 @@ async function pump(
       ? new TsHead()
       : null;
   const drops = dropCounter(recording, service.transport, path);
-  /** 録画を止めた時刻。止めてから `finally` に着くまで、取り直しの待ちで遅れることがある */
+  /** 録画を止めた時刻。止めてから `finally` に着くまで遅れることがある */
   let stoppedAt: number | null = null;
   controller.signal.addEventListener(
     "abort",

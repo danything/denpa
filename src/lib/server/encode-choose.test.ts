@@ -472,7 +472,7 @@ describe("ライブのエンコーダ", () => {
     ).toEqual({ devices: [A310, "/dev/dri/renderD130"], slow: false });
   });
 
-  test("間に合う GPU が無ければ、H.264 は x264、H.265 と AV1 は出さない", () => {
+  test("間に合う GPU が無ければ、H.264 は x264、H.265 と AV1 はソフトウェア", () => {
     const gpus = [{ device: A310, speed: 0.7 }];
     expect(
       chooseLive({ codec: "h264", gpus, software: 1.5, manual: null }),
@@ -521,7 +521,7 @@ describe("ライブのエンコーダ", () => {
 /**
  * **本番機と同じ形の機械で、上げたあと自動になっても今の割り振り (録画は svt-av1、ライブは A310 の AV1) になる。**
  * 本番機は録画を手でソフトウェア、ライブを手で A310 にしていたが、マイグレーション 0054 で両方が自動から始まる。
- * Xeon 22 コア・32 GB・A310 1 枚 (VA-API で AV1・H.265・H.264)、録画のコーデックは AV1、並べる本数は GPU があるときの既定の 4
+ * Xeon 22 コア・32 GB・A310 1 枚 (VA-API で AV1・H.265・H.264)、録画のコーデックは AV1
  */
 describe("本番機と同じ形の機械", () => {
   const prod = (
@@ -569,7 +569,7 @@ describe("本番機と同じ形の機械", () => {
       );
       expect(first(plan, "av1")).toEqual(["software", A310]);
       expect(plan.behind).toBe(false);
-      // 6 時間 × CPU 秒 30 ÷ min(22 × 0.8, 4 × 15) で 1 日に収まる
+      // 6 時間 × CPU 秒 30 ÷ min(22 × 0.8, 2 × 15) で 1 日に収まる
       expect(plan.need).toBeCloseTo((6 * 3600 * 30) / 17.6);
     }
     expect(

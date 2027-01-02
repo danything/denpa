@@ -369,8 +369,8 @@ release は組み直さず、main で組んだイメージにバージョンを 
 で .NET の RID を読み替え、
 Intel と AMD の VA-API ドライバは amd64 だけに入れます
 (Debian の arm64 には Intel のドライバが無く、AMD の GPU を載せた arm の機械はまず無い)。Dockerfile やそこへ入るもの (`agent/`・`patches/`・依存) を
-触った PR では、`Docker build check` が両方の arch を本物のランナーで組みます
-(push はしない。必須チェックではない)。手元で arm64 を組むなら
+触った PR では、`images` のジョブが両方の arch を本物のランナーで組みます
+(push はしない。落ちれば必須チェックの `image-check` が落ちる。[CI](#ci))。手元で arm64 を組むなら
 `docker buildx build --platform linux/arm64 -f agent/Dockerfile .` (amd64 の機械では
 QEMU が要り、ffmpeg や AOT はかなり遅い)。
 
