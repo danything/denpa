@@ -170,7 +170,15 @@ describe("文が次の 1 枚へ続くか", () => {
       speechContinues([1_000, 2_000, text], [next, 9_000, "次"]);
     for (const text of ["私たちは", "でも", "生活を", "だから", "先生の"])
       expect(at(text)).toBe(true);
-    for (const text of ["疲れのせいかも", "そんなこと", "どうしたの", "ドラマ"])
+    for (const text of [
+      "待って",
+      "帰るから",
+      "どこ行くの",
+      "どうしたの",
+      "なんで",
+      "こんにちは",
+      "ドラマ",
+    ])
       expect(at(text)).toBe(false);
     expect(at("私たちは", 3_001)).toBe(false);
   });
