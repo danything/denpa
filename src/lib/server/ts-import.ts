@@ -10,7 +10,7 @@
  * - 番組は TS の中の SDT・EIT[p/f]・TDT/TOT から決める (`ts-import-read.ts`)。読めなければファイルの名前と更新時刻から作る
  * - 入れた録画は、ふだんの録画と同じく字幕の索引とエンコード (設定どおり。待ち行列では denpa が録ったものより後ろ。`encoder.pump`) に乗る
  * - **元のフォルダには何も書かない。** サムネイル・データ放送の変化ログはエンコードしたもの (保存先) の隣にだけ置く。エンコードしない録画には作らない
- *   (`recorder.finish` のように保存先へ移して作ることをしない)。エンコードの作業ファイルは `RAW_DIR/.import/` (`fsx.scratchBase`)
+ *   (`recorder.placeRecorded` のように保存先へ移して作ることをしない)。エンコードの作業ファイルは `RAW_DIR/.import/` (`fsx.scratchBase`)
  */
 
 import type { Dirent } from "node:fs";

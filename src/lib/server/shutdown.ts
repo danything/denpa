@@ -34,7 +34,7 @@ export function stopsAtOnce(
   return platform === "android" && signal === "SIGINT";
 }
 
-/** 録画を止めてから、後始末 (残りの書き込み・行の更新) が終わるまで待つ上限 (ms)。選局の掛け直しの待ちの途中なら、その待ちのあとに終わる */
+/** 録画を止めてから、後始末 (残りの書き込み・行の更新) が終わるまで待つ上限 (ms) */
 const CUT_WAIT = 10_000;
 
 /**

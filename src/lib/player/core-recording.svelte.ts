@@ -1846,8 +1846,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
   /** データ放送を出す/消す */
   async function setData(on: boolean): Promise<void> {
     broadcastData.show = on;
-    // 自動で受信しているなら、閉じてもエンジンは残す (入口から出直すのは `DataBroadcast`)
-    if (on || receiving) await startData();
+    // 自動で受信しているなら、閉じてもエンジンは残す (入口から出直すのは `DataBroadcast`)。変化ログが空なら残さず、次に開いたとき取り直す
+    if (on || (receiving && broadcastData.timeline.length > 0))
+      await startData();
     else dataChannel = null;
   }
 
@@ -1878,8 +1879,12 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
     // 取得は 1 回だけ。開いた直後 (自動で受信) と押したのが重なっても二重に取らない
     dataLoading ??= loadTimeline();
     await dataLoading;
-    // 取得している間に、閉じて自動で受信もやめていたら作らない
-    if (!broadcastData.show && !receiving) return;
+    // 取得している間に、閉じて自動で受信もやめていたら作らない。開く前に空だったときも作らず、次に開いたとき取り直す
+    if (
+      !broadcastData.show &&
+      (!receiving || broadcastData.timeline.length === 0)
+    )
+      return;
     broadcastData.rewind();
     // エンジンを作らせる。open のあと listenData が呼ばれて、いまの位置まで積み直す
     dataChannel = `${rec.id}`;
@@ -1920,8 +1925,9 @@ export function recordingPlayback(options: RecordingPlaybackOptions) {
    */
   function feedData(): void {
     const to = nowMs();
-    // 戻っていた。channel を変えると close→open して listenData が積み直す
-    if (!broadcastData.follow(to)) dataChannel = `${rec.id}:${to}`;
+    // 戻っていた。channel を変えると close→open して listenData が積み直す。変化ログが無い間は null のまま残し、次に開いたとき取り直す
+    if (!broadcastData.follow(to) && dataChannel !== null)
+      dataChannel = `${rec.id}:${to}`;
   }
 
   let playing = $state(false);

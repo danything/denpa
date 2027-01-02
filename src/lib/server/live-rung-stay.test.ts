@@ -114,7 +114,8 @@ mock.module("./transcode", () => ({
 const { now, orm } = await import("./db");
 const { services } = await import("./schema");
 const { placeServices } = await import("./fake-channels");
-const { attend, warm } = await import("./live");
+const { attend, liveCaptions, liveServed, liveStream, warm } =
+  await import("./live");
 const { Connection } = await import("./ws");
 
 orm()
@@ -276,6 +277,46 @@ describe("段を下げる枠が空かないとき", () => {
     expect(usesNow().filter((u) => u.use === "live")).toEqual([]);
 
     a.connection.finish();
+  });
+});
+
+/** アプリ向けの字幕は、映像の応答の `X-Denpa-Codec` (`liveServed`) を渡して映像と同じセッションに繋ぐ (`sideSession`) */
+describe("PMT を読んで形式を替えた映像の字幕 (liveCaptions)", () => {
+  test("段を下げた H.265 を H.264 に替えた映像に、応答の形式と段を渡して繋ぐ", async () => {
+    measured = false;
+    await until(() => usesNow().length === 0);
+    const media = liveStream(SERVICE, "hevc", undefined, 1, [
+      "hevc",
+      "h264",
+    ]) as ReadableStream<Uint8Array>;
+    expect(await liveServed(media)).toEqual({ codec: "h264", raw: false });
+    const before = tunes;
+    const captions = liveCaptions(SERVICE, 1, "h264", undefined, 1);
+    expect(captions).not.toBeNull();
+    // 違う段には繋がない
+    expect(liveCaptions(SERVICE, 1, "h264", undefined, 2)).toBeNull();
+    expect(tunes).toBe(before);
+    await captions?.cancel();
+    await media.cancel();
+  });
+
+  test("放送のままをリクエストして H.264 に替わった映像が同じ局にあっても、同じ段の映像に繋ぐ", async () => {
+    measured = false;
+    await until(() => usesNow().length === 0);
+    const raw = liveStream(SERVICE, "raw", undefined, 0, [
+      "h264",
+    ]) as ReadableStream<Uint8Array>;
+    expect(await liveServed(raw)).toEqual({ codec: "h264", raw: false });
+    const low = liveStream(SERVICE, "hevc", undefined, 1, [
+      "hevc",
+      "h264",
+    ]) as ReadableStream<Uint8Array>;
+    expect(await liveServed(low)).toEqual({ codec: "h264", raw: false });
+    const captions = liveCaptions(SERVICE, 1, "h264", undefined, 1);
+    expect(captions).not.toBeNull();
+    await captions?.cancel();
+    await low.cancel();
+    await raw.cancel();
   });
 });
 

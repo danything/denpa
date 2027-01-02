@@ -9,7 +9,7 @@ import type { RequestHandler } from "./$types";
 /**
  * 録画のデータ放送 (再生位置つきの変化ログ)。**d ボタンで開いたときに読む。**
  *
- * エンコードするとき (映像の無い録画は、元の TS を置くとき。`recorder.finish`) に元の TS から取り出してサイドカーへ置いてある (`server/recorded-bml.ts`)。
+ * エンコードするとき (映像の無い録画は、元の TS を置くとき。`recorder.placeRecorded`) に元の TS から取り出してサイドカーへ置いてある (`server/recorded-bml.ts`)。
  * ここは録画 ID から場所を引いて、そのまま JSON で配るだけ。持っていない録画
  * (データ放送の無い局・古い録画) は空を返す。画面はそれを見て「出せない」と出す。
  */
