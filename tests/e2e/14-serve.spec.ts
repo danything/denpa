@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+
 import { bootClosed } from "../stack";
 import { expect, test } from "./helpers";
 
@@ -44,6 +46,30 @@ test.describe("入る方法を何も設定していないとき", () => {
       await closed.shutdown();
     }
   });
+});
+
+/*
+ * 動いている denpa のコンテナの中でもう 1 つ起動すると、前の起動が落ちて残したものと読んで、録画とエンコードをやり直していた (#4096)
+ */
+test("同じ DB で 2 つ目を起動すると、何も変えずに終わる", async ({ stack }) => {
+  const second = spawnSync("bun", ["./server.js"], {
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: "0",
+      DENPA_DB: `${stack.root}/denpa.db`,
+      RAW_DIR: `${stack.root}/raw`,
+      ENCODED_DIR: `${stack.root}/encoded`,
+    },
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  const log = second.stdout + second.stderr;
+  expect(second.status, log).toBe(1);
+  expect(log).toContain("denpa がもう動いています");
+  expect(log).not.toContain("前回の異常終了を回収");
+  // 1 つ目は動き続ける
+  expect((await fetch(`${stack.appUrl}/api/health`)).status).toBe(200);
 });
 
 test.describe("接続元のアドレス", () => {

@@ -27,6 +27,7 @@ import { affected, now, orm } from "./db";
 import { emit } from "./events";
 import {
   DELETING,
+  fileSize,
   finishRemoval,
   type Presence,
   presence,
@@ -49,12 +50,7 @@ import {
   recordings,
   reservations,
 } from "./schema";
-import {
-  chosenLibrary,
-  reachable,
-  readReachable,
-  unreachableReason,
-} from "./storage";
+import { reachable, readReachable, unreachableReason } from "./storage";
 
 // nosemgrep: javascript_dos_rule-non-literal-regexp -- 定数の接尾辞をエスケープして作る
 const SIDECAR_ORPHAN = new RegExp(
@@ -125,14 +121,14 @@ function markDeleted(id: number, reason: string): void {
 }
 
 /**
- * **ファイルを消さずに、見つからない録画の行だけを直す。** 選んだ保存先 (`library.json`) があるときの照合と、
+ * **ファイルを消さずに、見つからない録画の行だけを直す。** 照合 (`reconcile`) と、
  * 移さずに保存先を切り替えたあとの行の書き換え (`storage-move.rewriteDetached`) で使う。
  *
  * - 元の TS を残している録画は、エンコードしたものの列を空にして残す。元の TS で観られるまま一覧に残る
  * - ほかの録画は削除済みにする (理由は `MISSING`)。元の TS は残していないので消すものは無い
  *
  * `deleteRecordingFiles` を呼ばないのは、同じ場所に付いた別のディスク (HDD を丸ごと写した古い写しなど) のファイルと、
- * `RAW_DIR` に残した元の TS を消さないため
+ * `RAW_DIR` に残した元の TS を消さないため。エンコードしたものが消えた録画では、元の TS が最後の 1 つになる
  *
  * @returns 削除済みにしたら true、元の TS で残したら false
  */
@@ -147,6 +143,8 @@ export function retireMissing(recording: Recording): boolean {
         library_path: null,
         hevc_path: null,
         alt_path: null,
+        // 配るものが元の TS に替わる
+        ts_size: fileSize(recording.ts_path!) ?? recording.ts_size,
         updated_at: now(),
       })
       .where(eq(recordings.id, recording.id))
@@ -252,7 +250,8 @@ function begin(): Promise<Reconciled> {
  * **行とファイルに手を付ける直前に、ファイルが無いことと行が変わっていないことを確かめ直し、そこからは await を挟まない**
  *
  * - **行はあるが実体が無い。** ファイルマネージャなど外から録画を消すと、DB には
- *   実体の無い行だけが残る。削除済みに倒して一覧から外す
+ *   実体の無い行だけが残る。**ファイルは消さずに行だけを直す** (`retireMissing`)。元の TS があれば列を空にして残し (`emptied`)、
+ *   無ければ削除済みに倒して一覧から外す
  * - **実体はあるが行が無い。** 動画のサイドカー (作業ファイル・サムネイル・データ放送・字幕) は
  *   動画と同じ名前で隣に置くので、動画が消えたあとに取り残されることがある
  *
@@ -260,20 +259,15 @@ function begin(): Promise<Reconciled> {
  * 数だけ数えて、消すかどうかは人が決める。
  *
  * **保存先に繋がっていない回は、行を書き換えない** (`unreachable`)。保存先そのものが開けないか、
- * 2 本以上ある録画が 1 本も見つからない回をそう読む。「全部消された」と読むと、録画が全部削除済みになり、元の TS まで消す。
+ * 2 本以上ある録画が 1 本も見つからない回をそう読む。「全部消された」と読むと、録画が全部削除済みになる。
  * NAS に置いて、NAS の資格情報を持たないユーザー (Windows の SYSTEM) で動かしたときに起きていた。
  * 録画が 1 本だけなら、外から消したものとして削除済みにする (2 本以上を外から全部消したのは、外れたマウントと見分けられない)。
  * 削除済みにした録画のファイルが置き場に戻っていれば、行を戻す (`restoreFound`)
  *
- * **保存先を選んでいる (`library.json` がある) ときは、さらに 2 つを守る。**
- *
- * - 保存先に繋がらない回 (`storage.readReachable` が偽) は、何もしない。行を戻すのも付属ファイルと空のフォルダを片付けるのも飛ばす。
- *   別のディスクが同じ場所に付いていると、そのディスクのファイルを消してしまうため (`skipped`)
- * - 見つからない録画を `deleteRecordingFiles` に回さず、行だけを直す (`retireMissing`)。HDD を丸ごと写した古い写しが同じ場所に付いて
- *   繋がっていると判定されても、`RAW_DIR` に残した元の TS を消さないため。元の TS を残した録画は列を空にして残す (`emptied`)
+ * **選んだ保存先 (`library.json`) に繋がらない回 (`storage.readReachable` が偽) は、何もしない。** 行を戻すのも付属ファイルと空の
+ * フォルダを片付けるのも飛ばす。別のディスクが同じ場所に付いていると、そのディスクのファイルを消してしまうため (`skipped`)
  */
 async function reconcileOnce(): Promise<Reconciled> {
-  const library = chosenLibrary();
   // 選んでいない denpa でも、最後の 1 周の間 (`storage.isSwitching`) は偽になる
   if (!(await readReachable())) {
     console.warn(
@@ -392,14 +386,13 @@ async function reconcileOnce(): Promise<Reconciled> {
       continue;
     }
     changed = true;
-    if (library !== null && !retireMissing(recording)) {
+    if (!retireMissing(recording)) {
       emptied++;
       console.log(
         `[files] 保存先から消えていたので、元の TS だけを残しました: ${recording.name}`,
       );
       continue;
     }
-    if (library === null) deleteRecordingFiles(recording, MISSING);
     removed++;
     console.log(
       `[files] 保存先から消えていたので削除済みにしました: ${recording.name}`,
@@ -432,7 +425,7 @@ const MISSING = "保存先から消えていました";
  *
  * 探すのは置くときと同じ名前 (`libraryCandidates`) で、エンコードしたもの (`encodedCandidates`) が先、無ければ
  * エンコードせずに置いた元の TS。主は AV1 → H.265 → H.264 の先頭 (`encoder.ts` と同じ)。
- * 画面から消した録画はファイルも消してあるので当たらない。ほかの録画が使っている名前も取らない。
+ * 人が消した録画は、行が指していないファイルが残っていても戻さない (`deleted_reason` で見分ける)。ほかの録画が使っている名前も取らない。
  * エンコードのジョブが走っている録画は探さない。エンコードしている間に消された録画では、置いたばかりの動画をジョブが消す (`encoder.runJob`)。
  * EPGStation から引き継いだ録画のうち、拡張子が `.mkv`・`.m2ts`・`.mmts` でないもの (`.mp4` など) は、探す名前に無いので戻らない。
  * 元の TS の置き場 (`ts_path`) と切り抜きの行き先は、削除済みにしたときに外したので戻らない
@@ -444,6 +437,7 @@ async function restoreFound(): Promise<number> {
     .where(
       and(
         isNotNull(recordings.deleted_at),
+        eq(recordings.deleted_reason, MISSING),
         isNull(recordings.library_path),
         isNotNull(recordings.finished_at),
         notInArray(

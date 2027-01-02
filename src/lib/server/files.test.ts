@@ -6,6 +6,7 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -784,21 +785,33 @@ describe("実体との照合", () => {
     expect(existsSync(one.ts)).toBe(true);
   });
 
-  test("1 本でも見つかれば、消えたものは削除済みにする", async () => {
+  test("1 本でも見つかれば、消えたものは削除済みにする。元の TS があれば消さずに残す", async () => {
     fresh();
     placedRecording(21, ["av1"]);
-    const gone = placedRecording(22, []);
+    rmSync(placedRecording(22, []).ts);
+    const kept = placedRecording(23, []);
     const result = await reconcile();
-    expect(result.unreachable).toBe(false);
-    expect(result.removed).toBe(1);
+    expect(result).toMatchObject({
+      unreachable: false,
+      removed: 1,
+      emptied: 1,
+    });
     expect(rowOf(21).deleted).toBeNull();
     expect(rowOf(22).deleted).not.toBeNull();
-    expect(existsSync(gone.ts)).toBe(false);
+    expect(rowOf(23)).toMatchObject({ lib: null, deleted: null });
+    expect(existsSync(kept.ts)).toBe(true);
+    expect(
+      orm()
+        .select({ size: recordings.ts_size })
+        .from(recordings)
+        .where(eq(recordings.id, 23))
+        .get()!.size,
+    ).toBe(statSync(kept.ts).size);
   });
 
   test("録画が 1 本だけなら、外から消したものとして削除済みにする", async () => {
     fresh();
-    placedRecording(21, []);
+    rmSync(placedRecording(21, []).ts);
     const result = await reconcile();
     expect(result.unreachable).toBe(false);
     expect(result.removed).toBe(1);
@@ -861,7 +874,8 @@ describe("実体との照合", () => {
   test("走っている間に呼ばれたら、終わってからもう 1 回走らせる", async () => {
     fresh();
     placedRecording(21, ["av1"]);
-    const { av1 } = placedRecording(22, ["av1"]);
+    const { av1, ts } = placedRecording(22, ["av1"]);
+    rmSync(ts);
     const first = reconcile();
     const second = reconcile();
     expect(reconcile()).toBe(second);
@@ -907,22 +921,33 @@ describe("実体との照合", () => {
     const { h264 } = placedRecording(24, ["h264"]);
     orm()
       .update(recordings)
-      .set({ deleted_at: now, library_path: null, alt_path: null })
+      .set({
+        deleted_at: now,
+        library_path: null,
+        alt_path: null,
+        deleted_reason: "保存先から消えていました",
+      })
       .where(eq(recordings.id, 24))
       .run();
     expect((await reconcile()).restored).toBe(1);
     expect(rowOf(24)).toMatchObject({ lib: h264, alt: null, deleted: null });
   });
 
-  test("画面から消した録画は戻さない (ファイルも消してある)", async () => {
+  test("画面から消した録画は、行が指していないファイルが残っていても戻さない", async () => {
     fresh();
-    placedRecording(25, ["av1", "h264"]);
+    const { h264 } = placedRecording(25, ["av1", "h264"]);
+    orm()
+      .update(recordings)
+      .set({ alt_path: null })
+      .where(eq(recordings.id, 25))
+      .run();
     const row = orm()
       .select()
       .from(recordings)
       .where(eq(recordings.id, 25))
       .get()!;
     expect(removeRecording(row, "削除")).toBeNull();
+    expect(existsSync(h264)).toBe(true);
     expect((await reconcile()).restored).toBe(0);
     expect(rowOf(25).deleted).not.toBeNull();
   });
@@ -932,7 +957,12 @@ describe("実体との照合", () => {
     const { av1 } = placedRecording(27, ["av1"]);
     orm()
       .update(recordings)
-      .set({ deleted_at: now, library_path: null, alt_path: null })
+      .set({
+        deleted_at: now,
+        library_path: null,
+        alt_path: null,
+        deleted_reason: "保存先から消えていました",
+      })
       .where(eq(recordings.id, 27))
       .run();
     orm().delete(encodeJobs).run();
@@ -963,7 +993,11 @@ describe("実体との照合", () => {
     renameSync(av1, `${av1}.deleting`);
     orm()
       .update(recordings)
-      .set({ deleted_at: now, library_path: null })
+      .set({
+        deleted_at: now,
+        library_path: null,
+        deleted_reason: "保存先から消えていました",
+      })
       .where(eq(recordings.id, 26))
       .run();
     expect((await reconcile()).restored).toBe(0);
@@ -977,7 +1011,8 @@ describe("実体との照合", () => {
    */
   test("失敗した録画は、削除済みにしても戻しても失敗の理由が残る", async () => {
     fresh();
-    const { av1, h264 } = placedRecording(26, ["av1", "h264"]);
+    const { av1, h264, ts } = placedRecording(26, ["av1", "h264"]);
+    rmSync(ts);
     orm()
       .update(recordings)
       .set({ error: "チューナーが切れました" })
@@ -1105,7 +1140,7 @@ describe("実体との照合", () => {
       expect(rowOf(39).lib).not.toBeNull();
     });
 
-    test("Docker・Linux では library.json を読まず、今までどおり元の TS も消す", async () => {
+    test("Docker・Linux でも、エンコードしたものが消えた録画の元の TS は消さず、元の TS だけで残す", async () => {
       fresh();
       placedRecording(41, ["av1"]);
       const gone = placedRecording(42, []);
@@ -1114,8 +1149,9 @@ describe("実体との照合", () => {
         JSON.stringify({ path: config.encodedDir, id: ID }),
       );
       loadLibrary("linux");
-      expect(await reconcile()).toMatchObject({ removed: 1, emptied: 0 });
-      expect(existsSync(gone.ts)).toBe(false);
+      expect(await reconcile()).toMatchObject({ removed: 0, emptied: 1 });
+      expect(existsSync(gone.ts)).toBe(true);
+      expect(rowOf(42)).toMatchObject({ lib: null, deleted: null });
     });
 
     test("繋がらない間は、保存先にファイルがある録画を消さない。元の TS だけの録画は消せる", () => {

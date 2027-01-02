@@ -42,7 +42,7 @@ mkdirSync(config.rawDir, { recursive: true });
 
 const { orm } = await import("./db");
 const { encodeJobs, recordings } = await import("./schema");
-const { enqueue, pump } = await import("./encoder");
+const { enqueue, pump, runningEncodes } = await import("./encoder");
 const { encodedPath } = await import("./library");
 const { sidecarPaths } = await import("./metadata");
 const { saveSettings } = await import("./settings");
@@ -301,4 +301,181 @@ test("選ぶコーデックを減らしたら、置き換わらなかった前�
   expect(rec.alt_path).toBeNull();
   expect(existsSync(h264)).toBe(false);
   expect(readFileSync(av1, "utf8")).not.toBe(PREVIOUS);
+}, 60_000);
+
+/*
+ * **二重に走っているおそれがあるときは、録画のファイルを消さない** (#4096)。もう 1 つの denpa が走っているジョブの行を待ち行列へ戻し、
+ * 同じジョブが 2 本走って、元の TS と出来上がった動画の両方が消えた
+ */
+test("走っているジョブの行が待ち行列に戻っても、2 本目を始めない", async () => {
+  seed();
+  writeFileSync(hangFile, "");
+  const jobId = enqueue(1);
+  pump();
+  const deadline = Date.now() + 20_000;
+  while (readFileSync(hangFile, "utf8") === "") {
+    if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+    await Bun.sleep(20);
+  }
+  const job = () =>
+    orm().select().from(encodeJobs).where(eq(encodeJobs.id, jobId)).get()!;
+  orm().update(encodeJobs).set({ state: "queued" }).run();
+  pump();
+  expect(job()).toMatchObject({ state: "queued", attempts: 1 });
+  process.kill(Number(readFileSync(hangFile, "utf8")));
+  rmSync(hangFile);
+  await finished(jobId);
+}, 60_000);
+
+test("もう一方だけが無くなっていたら、主を行に書いて失敗にし、元の TS を残す", async () => {
+  seed();
+  saveSettings({ codecs: ["av1", "h264"], keepOriginal: false });
+  const saveBml = spyOn(
+    await import("./recorded-bml"),
+    "saveRecordedBml",
+  ).mockImplementationOnce(async () => {
+    rmSync(h264);
+    return 0;
+  });
+  try {
+    const job = await reencode();
+    expect(job.state).toBe("failed");
+    expect(job.error).toContain("保存先に見つかりません");
+  } finally {
+    saveBml.mockRestore();
+  }
+  expect(row()).toMatchObject({
+    library_path: av1,
+    alt_path: null,
+    ts_path: ts,
+  });
+  expect(existsSync(ts)).toBe(true);
+}, 60_000);
+
+test("エンコードの途中でジョブの行が変わったら、出来たものを置かず、何も消さない", async () => {
+  seed({ alt: true });
+  saveSettings({ codecs: ["av1"], keepOriginal: false });
+  orm().run(
+    sql`CREATE TRIGGER taken AFTER UPDATE OF percent ON encode_jobs WHEN NEW.log LIKE 'frame:%' AND NEW.attempts = 1 BEGIN UPDATE encode_jobs SET attempts = 2 WHERE id = NEW.id; END`,
+  );
+  const warn = spyOn(console, "warn");
+  try {
+    enqueue(1);
+    pump();
+    const deadline = Date.now() + 30_000;
+    while (
+      !warn.mock.calls.some(([line]) =>
+        String(line).includes("出来たものを置かずに終えます"),
+      )
+    ) {
+      if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+      await Bun.sleep(20);
+    }
+  } finally {
+    warn.mockRestore();
+    orm().run(sql`DROP TRIGGER taken`);
+  }
+  expect(row()).toMatchObject({ library_path: av1, alt_path: h264 });
+  for (const path of [av1, h264])
+    expect(readFileSync(path, "utf8")).toBe(PREVIOUS);
+  expect(existsSync(ts)).toBe(true);
+}, 60_000);
+
+test("置いたあとにジョブの行が変わったら、行は書き、元の TS も前のものも消さない", async () => {
+  seed({ alt: true });
+  saveSettings({ codecs: ["av1"], keepOriginal: false });
+  const saveBml = spyOn(
+    await import("./recorded-bml"),
+    "saveRecordedBml",
+  ).mockImplementationOnce(async () => {
+    orm().update(encodeJobs).set({ attempts: 2 }).run();
+    return 0;
+  });
+  try {
+    expect((await reencode()).state).toBe("done");
+  } finally {
+    saveBml.mockRestore();
+  }
+  expect(row()).toMatchObject({ library_path: av1, ts_path: ts });
+  expect(readFileSync(av1, "utf8")).not.toBe(PREVIOUS);
+  expect(existsSync(ts)).toBe(true);
+  expect(existsSync(h264)).toBe(true);
+}, 60_000);
+
+/** 復号している間に `during` を走らせて再エンコードし、走り終わるのを待つ */
+async function reencodeScrambled(during: (input: string) => void) {
+  const scrambled = readFileSync(ts);
+  for (let i = 3; i < scrambled.length; i += 188) scrambled[i] = 0xd0;
+  writeFileSync(ts, scrambled);
+  const clear = readFileSync(ts);
+  for (let i = 3; i < clear.length; i += 188) clear[i] = 0x10;
+  const descramble = spyOn(
+    await import("./scramble"),
+    "descramble",
+  ).mockImplementationOnce(async (input, output) => {
+    writeFileSync(output, clear);
+    during(input);
+    return { ok: true, error: "" };
+  });
+  try {
+    enqueue(1);
+    pump();
+    const deadline = Date.now() + 30_000;
+    while (descramble.mock.calls.length === 0 || runningEncodes() > 0) {
+      if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+      await Bun.sleep(20);
+    }
+    return scrambled;
+  } finally {
+    descramble.mockRestore();
+  }
+}
+
+test("復号している間にジョブの行が変わったら、元の TS を復号したもので置き換えない", async () => {
+  seed();
+  const scrambled = await reencodeScrambled(() =>
+    orm().update(encodeJobs).set({ attempts: 2 }).run(),
+  );
+  expect(readFileSync(ts).equals(scrambled)).toBe(true);
+}, 60_000);
+
+test("始めたあとに行が指すようになったファイルは、取り残されたものとして消さない", async () => {
+  seed();
+  await reencodeScrambled(() => {
+    writeFileSync(h264, "ほかの実行が置いたもの");
+    orm().update(recordings).set({ alt_path: h264 }).run();
+  });
+  expect(readFileSync(h264, "utf8")).toBe("ほかの実行が置いたもの");
+}, 60_000);
+
+test("元の TS が無くなっていたら、行が指していない動画も消さない", async () => {
+  seed();
+  await reencodeScrambled((input) => {
+    writeFileSync(h264, "ほかの実行が置いたもの");
+    rmSync(input);
+    orm().update(encodeJobs).set({ attempts: 2 }).run();
+  });
+  expect(readFileSync(h264, "utf8")).toBe("ほかの実行が置いたもの");
+}, 60_000);
+
+test("置いたはずの動画が無くなっていたら失敗にし、元の TS と行を残す", async () => {
+  seed();
+  saveSettings({ codecs: ["av1"], keepOriginal: false });
+  // 置いたあと、行に書く前に消える
+  const saveBml = spyOn(
+    await import("./recorded-bml"),
+    "saveRecordedBml",
+  ).mockImplementationOnce(async () => {
+    rmSync(av1);
+    return 0;
+  });
+  try {
+    const job = await reencode();
+    expect(job.state).toBe("failed");
+    expect(job.error).toContain("保存先に見つかりません");
+  } finally {
+    saveBml.mockRestore();
+  }
+  expect(existsSync(ts)).toBe(true);
+  expect(row().ts_path).toBe(ts);
 }, 60_000);

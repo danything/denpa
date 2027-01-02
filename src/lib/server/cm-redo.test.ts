@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -92,7 +93,11 @@ test("CM を切ってエンコードしたものは受けない", async () => {
   expect(job.error).toBe(CM_CUT_ALREADY);
 });
 
-test("チャプターを書き直している間に録画を消したら、動画を戻さずに中止にする", async () => {
+/** チャプターを書き直したもの (`.post`) を置き換える前に `during` を走らせる。`ended` はジョブの終わりを待つ */
+async function redoWhile(
+  during: () => void,
+  ended: (jobId: number, post: string) => Promise<void>,
+): Promise<void> {
   seed(null);
   orm().update(recordings).set({ finished_at: now }).run();
   // 書き直したもの (`.post`) を書いてから、`hold` が消えるまで終わらない ffmpeg
@@ -104,24 +109,16 @@ test("チャプターを書き直している間に録画を消したら、動�
     `#!/bin/sh\n'${join(process.cwd(), "tests/fake/ffmpeg.sh")}' "$@" || exit 1\ncase "$*" in *.post) while [ -f '${hold}' ]; do sleep 0.05; done;; esac\n`,
     { mode: 0o755 },
   );
-  const { removeRecording } = await import("./files");
   const ffmpeg = config.ffmpeg;
   config.ffmpeg = slow;
   try {
     const jobId = enqueue(1, "cm");
     pump();
     const post = `${mkv}.${jobId}.post`;
-    const deadline = Date.now() + 30_000;
-    while (!existsSync(post)) {
-      if (Date.now() > deadline) throw new Error("待ちきれませんでした");
-      await Bun.sleep(20);
-    }
-    expect(
-      removeRecording(orm().select().from(recordings).get()!, "手動削除"),
-    ).toBeNull();
+    await until(() => existsSync(post));
+    during();
     rmSync(hold);
-    expect((await finished(jobId)).state).toBe("canceled");
-    expect(existsSync(mkv)).toBe(false);
+    await ended(jobId, post);
     expect(existsSync(post)).toBe(false);
   } finally {
     rmSync(hold, { force: true });
@@ -129,6 +126,43 @@ test("チャプターを書き直している間に録画を消したら、動�
     // あとのテストのために戻す
     writeFileSync(mkv, "mkv");
   }
+}
+
+async function until(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error("待ちきれませんでした");
+    await Bun.sleep(20);
+  }
+}
+
+test("チャプターを書き直している間に録画を消したら、動画を戻さずに中止にする", async () => {
+  const { removeRecording } = await import("./files");
+  await redoWhile(
+    () =>
+      expect(
+        removeRecording(orm().select().from(recordings).get()!, "手動削除"),
+      ).toBeNull(),
+    async (jobId) => {
+      expect((await finished(jobId)).state).toBe("canceled");
+      expect(existsSync(mkv)).toBe(false);
+    },
+  );
+}, 60_000);
+
+test("チャプターを書き直している間にジョブの行が変わったら、動画を置き換えない (#4096)", async () => {
+  await redoWhile(
+    () => orm().update(encodeJobs).set({ attempts: 2 }).run(),
+    async (jobId, post) => {
+      await until(() => !existsSync(post));
+      expect(readFileSync(mkv, "utf8")).toBe("mkv");
+      // 行はいまの持ち主のもの。終わりを書かない
+      expect(
+        orm().select().from(encodeJobs).where(eq(encodeJobs.id, jobId)).get()!
+          .state,
+      ).toBe("running");
+    },
+  );
 }, 60_000);
 
 test("同じ録画に 2 つは積まない (エンコードするジョブがあればそれを返す)", () => {

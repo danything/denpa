@@ -407,6 +407,8 @@ const PROGRESS_INTERVAL = 2000;
 
 /** 走っているジョブの ID。ffmpeg の起動前から入る */
 const runningJobs = new Set<number>();
+/** 走っているジョブの録画の ID。同じ録画のジョブを並べて始めない (`pump`) */
+const runningRecordings = new Set<number>();
 /** 走っているジョブのうち 4K の局の録画。メモリを 1080p の何倍かで見積もり、同時に `encode-room.UHD_MOST` 本まで */
 const runningUhd = new Set<number>();
 /** 走っているジョブのうち CM 検出だけのもの。録画のエンコードのメモリ (`runningRss`) には数えない */
@@ -1811,6 +1813,21 @@ function startJob(jobId: number) {
   return { signal: controller.signal, job, recording };
 }
 
+type EncodeJob = typeof encodeJobs.$inferSelect;
+
+/**
+ * **ジョブの行が、まだこの実行のものか。** 取り出したあとに行が待ち行列へ戻されたり、ほかの実行が取り出したりしていれば false。
+ * 二重に走っているおそれがあるので、録画のファイルを消す・置き換える前に見て、違えば残す (#4096)
+ */
+function owns(job: Pick<EncodeJob, "id" | "attempts">): boolean {
+  const row = orm()
+    .select({ state: encodeJobs.state, attempts: encodeJobs.attempts })
+    .from(encodeJobs)
+    .where(eq(encodeJobs.id, job.id))
+    .get();
+  return row?.state === "running" && row.attempts === job.attempts;
+}
+
 /** 番組の長さと始まりを出すのに読む列 (`programSpan`) */
 type SpanColumns = Pick<
   Recording,
@@ -1944,7 +1961,7 @@ export function* encodeTries(
  * 返すのは `pump` が受け持つ (ここで使わなくても `pump` が最後に返す)
  */
 async function runJob(jobId: number, start: Placed | null): Promise<void> {
-  const { signal, recording } = startJob(jobId);
+  const { signal, job, recording } = startJob(jobId);
   if (recording === undefined) {
     markFailed(jobId, "録画が見つかりません");
     return;
@@ -2083,7 +2100,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
       // 元の TS を残すかは録画ごとではなく全体設定 (settings.keepOriginal)
       decodedBy = result.agent ?? null;
       // 取り込んだ TS (ユーザーのファイル) は置き換えない (`source.ownsTs`)。取り込みは掛かったままの TS を入れないので、ここへは来ない
-      if (settings().keepOriginal && ownsTs(recording)) {
+      if (settings().keepOriginal && ownsTs(recording) && owns(job)) {
         // 元の TS を残す設定なら、残すのは復号できたほうだけにする。
         // 掛かったままの TS を取っておいても、あとから復号できる保証は無い
         renameSync(target, input);
@@ -2253,11 +2270,15 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    *
    * **この録画が取りうる名前の取り残されたファイル (DB が指していないもの) は、ここで消す** (`libraryFamily`)。
    * 残っていると置き場所を「衝突」と読ませて `[録画ID]` が付く。
-   * **ほかの録画が現に使っている置き場所は消さない** (DB で確認する)
+   * **ほかの録画が現に使っている置き場所は消さない** (DB で確認する)。
+   * 始めてからここまでに行が変わっていれば、いまの行が指すものも残す。元の TS が無くなっていたら、作り直せないので何も消さない
    */
   const previous = encodedPaths(recording);
-  for (const candidate of libraryFamily(recording)) {
-    if (previous.includes(candidate) || !existsSync(candidate)) continue;
+  const latest = jobRecording(jobId);
+  const inUse = [...previous, ...(latest ? encodedPaths(latest) : [])];
+  const strays = owns(job) && existsSync(input) ? libraryFamily(recording) : [];
+  for (const candidate of strays) {
+    if (inUse.includes(candidate) || !existsSync(candidate)) continue;
     if (usedByOther(candidate, recording.id)) continue;
     removeIfExists(candidate);
     removeSidecars(candidate);
@@ -2846,6 +2867,13 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     cleanup();
     throw new StorageUnreachable();
   }
+  // 二重に走っていると、作業ファイルの名前が同じなので、書きかけを置くことがある。何も置かず、行はいまの持ち主に任せる
+  if (!owns(job)) {
+    console.warn(
+      `[encode] 録画 ${recording.id}: エンコードの途中でジョブの行が変わったため、出来たものを置かずに終えます`,
+    );
+    return;
+  }
   const placed: (Made & { path: string })[] = [];
   for (const m of made) {
     const path = encodedPath(recording, m.codec);
@@ -2864,7 +2892,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
   }
   // 落ちたコーデックの作業ファイルは捨てる
   for (const { codec } of failures) removeWorking(codec);
-  const failure = failureText();
+  let failure = failureText();
   if (placed.length === 0) {
     removeIfExists(decoded);
     failOrRequeue(jobId, recording, failure ?? "エンコードできませんでした");
@@ -2884,8 +2912,8 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     throw new Error("エンコード済みのファイルがありません");
   const secondary = (codec: HwCodec) =>
     ordered.find((p) => p !== primary && p.codec === codec)?.path ?? null;
-  const hevc = secondary("hevc");
-  const alt = secondary("h264");
+  let hevc = secondary("hevc");
+  let alt = secondary("h264");
   const output = primary.path;
 
   /*
@@ -3008,6 +3036,27 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
     finishCanceled(jobId, null);
     return;
   }
+  /*
+   * **置いたものが無くなっているか空なら、元の TS を消さない。** 主が無ければ行も変えずに失敗にする。
+   * もう一方だけなら、落ちたコーデックと同じに扱う (主は行に書き、ジョブは失敗にする)
+   */
+  const isLost = (path: string | null): path is string =>
+    path !== null && (fileSize(path) ?? 0) === 0;
+  const lost = [output, hevc, alt].filter(isLost);
+  if (lost.length > 0)
+    failure ??= `エンコードしたファイルが保存先に見つかりません: ${lost.join("・")}`;
+  if (isLost(output)) {
+    failOrRequeue(jobId, recording, failure!);
+    return;
+  }
+  if (isLost(hevc)) hevc = null;
+  if (isLost(alt)) alt = null;
+  /** 元の TS と前のものを消してよいか。`markDone` が行を変える前に見る */
+  const mine = owns(job);
+  if (!mine)
+    console.warn(
+      `[encode] 録画 ${recording.id}: 置いたあとにジョブの行が変わったため、元の TS と前のファイルを消さずに残します`,
+    );
   // 保存先が入った時点で「視聴可能」になる (recordings.state は生成列)。
   // 主は `output` (AV1 → H.265 → H.264 の先頭)、もう一方は `hevc`・`alt` (主でないときだけ)。
   // 実測したコマ数も一緒に書く。番組詳細のラベルはここからしか出せない
@@ -3053,7 +3102,12 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
 
   // 落ちたコーデックがあれば元の TS は消さない (再エンコードすれば全部作り直せるように)。
   // 取り込んだ TS はユーザーのファイルなので、設定に関係なく消さない (`source.ownsTs`)
-  if (!settings().keepOriginal && failure === null && ownsTs(recording)) {
+  if (
+    mine &&
+    !settings().keepOriginal &&
+    failure === null &&
+    ownsTs(recording)
+  ) {
     // 消せなければ (Windows でほかの処理が開いている)、元の TS は行ごと残す。エンコードは終わっているので失敗にしない
     try {
       removeIfExists(recording.ts_path);
@@ -3074,7 +3128,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
    * 落ちたコーデックの前のものも残さない。CM の区間と先頭を捨てた長さ (`encode_skip`) は新しいものに合わせて書いたので、
    * 前のものを混ぜるとチャプターと再生位置がずれる。元の TS は残すので、再エンコードすれば作り直せる
    */
-  for (const path of previous) {
+  for (const path of mine ? previous : []) {
     if (path === output || path === hevc || path === alt) continue;
     if (usedByOther(path, recording.id)) continue;
     try {
@@ -3108,7 +3162,7 @@ async function runJob(jobId: number, start: Placed | null): Promise<void> {
  * 待ち行列・中止・進み具合・失敗の通知はエンコードするジョブと同じ (`pump`)
  */
 async function runCmJob(jobId: number): Promise<void> {
-  const { signal, recording } = startJob(jobId);
+  const { signal, job, recording } = startJob(jobId);
   const what = "CM 検出";
   if (recording === undefined) {
     markFailed(jobId, "録画が見つかりません");
@@ -3151,7 +3205,7 @@ async function runCmJob(jobId: number): Promise<void> {
   const ts =
     scratch ?? (raw !== null && !tlv && !isScrambled(raw) ? raw : null);
   try {
-    await detectCm(jobId, signal, recording, ts, files);
+    await detectCm(job, signal, recording, ts, files);
   } finally {
     removeIfExists(scratch);
   }
@@ -3161,12 +3215,13 @@ async function runCmJob(jobId: number): Promise<void> {
  * CM 検出だけやり直す (`runCmJob`) の続き。`ts` は読む元の TS (4K の録画は詰め替えた MP4)。無ければエンコードしたもの (`files`) から読む
  */
 async function detectCm(
-  jobId: number,
+  job: EncodeJob,
   signal: AbortSignal,
   recording: Recording,
   ts: string | null,
   files: string[],
 ): Promise<void> {
+  const jobId = job.id;
   const what = "CM 検出";
   const input = ts ?? files[0];
   if (input === undefined) {
@@ -3310,6 +3365,13 @@ async function detectCm(
     if (!reachable()) throw new StorageUnreachable();
     // 読んでいる間に録画が消されていたら置かない。置くと、消した動画が戻り、照合 (`files.restoreFound`) が録画を一覧に戻す
     if (recordingGone(recording.id)) return finishCanceled(jobId, null);
+    // 二重に走っていると、`.post` は書きかけのことがある。置き換えず、行はいまの持ち主に任せる
+    if (!owns(job)) {
+      console.warn(
+        `[encode] 録画 ${recording.id}: CM 検出の途中でジョブの行が変わったため、動画を置き換えません`,
+      );
+      return;
+    }
     for (const [i, file] of files.entries()) renameSync(outputs[i]!, file);
   } finally {
     // 例外のときも書きかけ (`.post`) を残さない。片付け (`files.ownerOf`) も消すが、消すのは書いてから 1 時間経ったあと (`files.SETTLE`)
@@ -3526,7 +3588,7 @@ function recordMemory(): number {
  *   空いたデバイスは先に待っていたコーデックへ回す。選んだ GPU が上限に達しているか、ライブを優先して空けておくなら、
  *   そのジョブと同じ録画のジョブを飛ばして次のジョブを見る
  * - **メモリが足りなければ、そこで止める** (後ろのジョブも始めない。前のジョブを追い越して始めない)。動いているジョブが無ければ始める
- * - 保存先に置いている途中の録画のジョブは飛ばす (`placing`)
+ * - 保存先に置いている途中の録画 (`placing`) と、ジョブが走っている録画 (`runningRecordings`) のジョブは飛ばす
  * - 4K の局の録画は同時に `encode-room.UHD_MOST` 本まで (飛ばして次を見る)
  * - 元の TS を読んで 4K か確かめる (`planStart`) のはジョブごとに 1 回。方式を選べなかった 1080p・4K は、その回は選び直さない。
  *   飛ばした録画が `encode-room.SKIP_MOST` に達したか、1080p も 4K も始められなければ、CM 検出のジョブだけを見る
@@ -3542,7 +3604,8 @@ export function pump(): void {
    * 置く先が無いままエンコードしても置けず、最後の 1 周 (`storage-move.finalPass`) の間に始めると前の保存先に書くため
    */
   if (!reachable()) return;
-  const skipped: number[] = [...placing];
+  const closed = new Set([...placing, ...runningRecordings]);
+  const skipped: number[] = [...closed];
   // この回で方式を選べなかった 1080p (`false`) と 4K (`true`)。ジョブを始めても空きは増えないので、選び直さない
   const noWay = new Set<boolean>();
   let blocked = false;
@@ -3553,7 +3616,7 @@ export function pump(): void {
   const codec = probed ? leadCodec() : undefined;
   const cmOnly = () =>
     recordsClosed({
-      skipped: skipped.length - placing.size,
+      skipped: skipped.length - closed.size,
       noHd: noWay.has(false),
       noUhd: noWay.has(true),
       uhdRunning: runningUhd.size,
@@ -3642,6 +3705,9 @@ export function pump(): void {
     // ジョブの持ち枠。上の `free` で空きを確かめてから同期で取るので、取り損ねることはない
     slots.open(jobId);
     runningJobs.add(jobId);
+    runningRecordings.add(next.recordingId);
+    closed.add(next.recordingId);
+    skipped.push(next.recordingId);
     watchPeaks();
     // 空いている前提でエンコーダを測っていれば、ここで止める (ジョブは待たせない。`encode-measure.ts`)
     sendMeasureSignal("encode-start");
@@ -3663,6 +3729,7 @@ export function pump(): void {
       .finally(() => {
         start?.held.release();
         runningJobs.delete(jobId);
+        runningRecordings.delete(next.recordingId);
         runningUhd.delete(jobId);
         runningCm.delete(jobId);
         watchPeaks();
