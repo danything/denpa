@@ -146,6 +146,31 @@ function tooLong(cue: readonly Char[]): boolean {
   );
 }
 
+/** 文の終わりで終わる 1 枚。かぎ括弧や丸括弧の閉じが続いてもよい */
+const FINISHED = /[。？！?!][」』）)]*$/;
+/** 「、」で終わる 1 枚の次がこれより後なら、続きとみなさない (ms) */
+const CONTINUES = 2_000;
+/**
+ * 途中で切った 2 枚の間は、これより空かない (ms)。声の切れ目で分けた 2 枚は 100 ms (`PAUSE` から `LEAD` と `TAIL` を引いた長さ) 以上空く。
+ * `denpa-asr` の時刻は 0.08 秒刻みなので、途中で切ったものは 20 ms まで。丸めでずれても見分けられるよう、間に置く
+ */
+const CUT_GAP = 50;
+
+/**
+ * 文が次の 1 枚へ続くか。放送の字幕と同じく、続くなら末尾に「➡」を付ける (`speechPage`)。
+ * 「、」で終わるものと、長くて途中で切ったものだけを続きとみなす。言い終えても「。」が付かないことがあるので、声の切れ目で
+ * 分けたものには付けない。短い 1 枚は `SHORTEST` まで延ばして次と間が空かないので、長さでも見分ける
+ */
+export function speechContinues(
+  [start, end, text]: SpeechLine,
+  next: SpeechLine | undefined,
+): boolean {
+  if (next === undefined || FINISHED.test(text)) return false;
+  const gap = next[0] - end;
+  if (/[、，]$/.test(text)) return gap <= CONTINUES;
+  return gap < CUT_GAP && end - start > SHORTEST * 1000;
+}
+
 /** 長すぎる 1 枚をどこで切るか。後ろ半分で、切った所と 2 行に分ける所が読みやすく、長く入る所 */
 function cutAt(cue: readonly Char[]): number {
   const fits = cue.filter(
@@ -208,9 +233,15 @@ function wide(text: string): string {
   );
 }
 
-/** 1 枚を、画面の下の中央に置いた字幕にする */
-export function speechPage(text: string, duration: number): CaptionPage {
+/** 1 枚を、画面の下の中央に置いた字幕にする。文が次の 1 枚へ続くなら、末尾の「、」を「➡」に替える (無ければ足す) */
+export function speechPage(
+  text: string,
+  duration: number,
+  continues = false,
+): CaptionPage {
   const rows = speechRows(text);
+  // 行に分けたあとに付けるので、20 字の行は 21 字になる (面には 24 字入る)
+  if (continues) rows.push(`${rows.pop()!.replace(/[、，]$/, "")}➡`);
   const runs: CaptionRun[] = rows.map((row, i) => ({
     x: Math.round((PLANE[0] - [...row].length * CELL.w) / 2),
     y: BOTTOM - (rows.length - 1 - i) * CELL.h,

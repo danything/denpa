@@ -10,7 +10,12 @@ import {
   sql,
 } from "drizzle-orm";
 
-import { type SpeechLine, speechLines, speechPage } from "#lib/speech-lines.js";
+import {
+  speechContinues,
+  type SpeechLine,
+  speechLines,
+  speechPage,
+} from "#lib/speech-lines.js";
 import { playbackAt, type Ruler, toTsTime } from "#lib/ts/watch.js";
 import type { Recording } from "#lib/types.js";
 
@@ -259,14 +264,20 @@ export function generatedPages(recording: Recording): CaptionPages | null {
     .get();
   if (row === undefined) return null;
   const ruler = rulerOf(recording);
+  const shown = row.lines.flatMap((line) => {
+    const at = playbackAt(line[0] / 1000, ruler);
+    return typeof at === "number" ? [{ at, line }] : [];
+  });
   return {
     v: 1,
-    pages: row.lines.flatMap(([start, end, text]) => {
-      const at = playbackAt(start / 1000, ruler);
-      return typeof at === "number"
-        ? [{ at, page: speechPage(text, end - start) }]
-        : [];
-    }),
+    pages: shown.map(({ at, line }, i) => ({
+      at,
+      page: speechPage(
+        line[2],
+        line[1] - line[0],
+        speechContinues(line, shown[i + 1]?.line),
+      ),
+    })),
     language: { index: 1, code: "jpn", label: "日本語 (自動生成)" },
   };
 }

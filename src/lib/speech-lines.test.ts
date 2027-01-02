@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  speechContinues,
   speechLines,
   speechPage,
   speechRows,
@@ -114,5 +115,61 @@ describe("1 枚を行に分けて置く", () => {
     expect(run.y + run.h).toBe(510);
     const two = speechPage("あ".repeat(30), 2_000);
     expect(two.runs.map((r) => r.y)).toEqual([390, 450]);
+  });
+
+  test("文が次へ続く 1 枚は、末尾の「、」を「➡」に替える。20 字の行も面に収まる", () => {
+    const text = (...args: Parameters<typeof speechPage>) =>
+      speechPage(...args).runs.map((run) => run.text);
+    expect(text("今日は、", 2_000, true)).toEqual(["今日は➡"]);
+    expect(text("東京の", 2_000, true)).toEqual(["東京の➡"]);
+    expect(text("今日は、", 2_000)).toEqual(["今日は、"]);
+    const two = speechPage("あ".repeat(40), 2_000, true).runs;
+    expect(two.map((run) => [...run.text].length)).toEqual([20, 21]);
+    for (const run of two) {
+      expect(run.x).toBeGreaterThanOrEqual(0);
+      expect(run.x + [...run.text].length * run.w).toBeLessThanOrEqual(960);
+    }
+  });
+});
+
+describe("文が次の 1 枚へ続くか", () => {
+  const marks = (tokens: SpeechToken[]) => {
+    const lines = speechLines(tokens);
+    return lines.map((line, i) => speechContinues(line, lines[i + 1]));
+  };
+
+  test("長くて途中で切った 1 枚は続く。文の終わりは続かない", () => {
+    const text = `${"あ".repeat(30)}${"い".repeat(30)}。`;
+    expect(marks([...spoken(text, 0, 0.1), ...spoken("次です。", 7)])).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(marks([...spoken("「本当ですか？」", 0), [1.3, "はい。"]])[0]).toBe(
+      false,
+    );
+  });
+
+  test("「。」が無くても、声の切れ目で分けた 1 枚は続かない", () => {
+    expect(
+      marks([...spoken("そうですね", 0), ...spoken("では次です", 1.45)]),
+    ).toEqual([false, false]);
+    // 物差しを直すときの丸めで、間が 100 ms より短くなったもの
+    expect(
+      speechContinues([0, 1_500, "そうですね"], [1_599, 3_000, "では"]),
+    ).toBe(false);
+    // 1 秒に延ばして次と間が空かないもの
+    expect(marks([[1, "え"], ...spoken("何ですか", 1.8)])).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  test("「、」で終わる 1 枚は、2 秒以内に次があれば続く", () => {
+    const at = (next: number) =>
+      speechContinues([1_000, 2_000, "今日は、"], [next, 9_000, "晴れ"]);
+    expect(at(4_000)).toBe(true);
+    expect(at(4_001)).toBe(false);
+    expect(speechContinues([1_000, 2_000, "今日は、"], undefined)).toBe(false);
   });
 });
